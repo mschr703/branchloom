@@ -1,6 +1,5 @@
 # Jarvis Studio
 
-Eigenständige lokale Windows-App für Projekte, Kanban-Boards, CLI-Agenten, Workflows, Browser und verknüpfte Notizen. Das Ziel ist zunächst Funktionsparität mit Kangentic und danach der Ausbau von Jarvis. Der Quellcode dieser App ist neu geschrieben; [die Paritätsliste](docs/PARITY.md) zeigt die noch offenen Funktionen.
 
 ## Starten
 

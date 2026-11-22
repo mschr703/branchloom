@@ -7,4 +7,3 @@
 - Änderungen an Karten und Workflows müssen nach einem App-Neustart erhalten bleiben. Fehler und Grenzen müssen in der jeweiligen Feature-Dokumentation klar beschrieben werden.
 - Vor einem öffentlichen Push: Diff, `npm audit`, Tests, Typprüfung und Build prüfen. Keine personenbezogenen Pfade oder Secrets committen.
 
-Aktuelle Nutzerpriorität: erst eine eigene App mit Kangentic-artiger Funktionsbreite (Board, CLI-Agenten, Workflows, Sprache, Memory), dann Jarvis weiterentwickeln. Das Produkt soll später über Kangentic hinausgehen. Neue Verhaltenswünsche des Nutzers gehen vor dieser Datei.
