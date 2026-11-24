@@ -83,5 +83,7 @@ npm audit --audit-level=critical
 
 Vor einer öffentlichen Veröffentlichung zusätzlich `node scripts/check-public.mjs` auf den gestagten Dateien und der erreichbaren Git-Historie ausführen. Das Skript sperrt typische Schlüssel, persönliche Benutzerpfade und lokale Datenordner; es meldet Datei, Zeile und Kategorie ohne Werte. Auch vor einem neuen Modellübergabepfad prüft Branchloom die vorbereiteten Textfelder lokal und sperrt erkannte Fundstellen. [Ablauf und Grenzen](docs/MODEL_HANDOFF_GUARD.md). Öffentliche Beispiele verwenden synthetische Daten.
 
+Auf dem Board zeigt die [UI-Abdeckung](docs/QA_COVERAGE.md) nur ausdrücklich ausgewählte lokale Kartenrouten und Größen mit ihren jüngsten gespeicherten Browser-QA-Berichten. Eine fehlende oder alte Prüfung lässt sich gezielt neu starten.
+
 ## Stand und Grenzen
 
