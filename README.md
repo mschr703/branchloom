@@ -1,6 +1,8 @@
 # Branchloom
 
 
+Der aktuelle Quellcode steht unter [PolyForm Noncommercial 1.0.0](LICENSE): private Nutzung, nichtkommerzielle Forks, Änderungen und Weitergabe sind nach den Lizenzbedingungen erlaubt. Für geschäftliche Nutzung ist eine separate schriftliche Lizenz erforderlich; [Lizenzhinweise](docs/COMMERCIAL_LICENSING.md). Frühere unter MIT veröffentlichte Stände behalten ihre MIT-Rechte. Branchloom ist damit öffentlich einsehbarer Quellcode, aber keine OSI-Open-Source-Software.
+
 ## Starten
 
 Wenn du Branchloom nur benutzen möchtest, öffne die [Windows-CI-Läufe](https://github.com/mschr703/branchloom/actions/workflows/ci.yml), wähle einen **grünen Lauf auf `main`** und lade unter **Artifacts** `branchloom-windows-portable` herunter. Entpacke zuerst das GitHub-Artefakt und dann das darin liegende ZIP. Im zweiten entpackten Ordner startest du `Branchloom.exe`. Dafür sind Node.js und Visual-Studio-Build-Tools nicht nötig; das Paket ist derzeit unsigniert. [Details zum Paket](docs/RELEASE.md).
