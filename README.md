@@ -112,3 +112,5 @@ Auf dem Board zeigt die [UI-Abdeckung](docs/QA_COVERAGE.md) nur ausdrücklich au
 
 ## Stand und Grenzen
 
+Der [Changelog](docs/CHANGELOG.md) zeigt gespeicherte Karten-Übernahmen mit erneut geprüftem Git-Stand, passenden Diff-/Testbelegen und direkten Links zu Karten und QA-Berichten. Browser-QA wird nicht als Beweis für einen ausgelieferten Commit ausgegeben.
+
