@@ -66,4 +66,15 @@ Existing local projects stay local until the owner chooses a team migration prev
 4. **Decision dashboard and shared AI drafts:** show actual questions, reviews, conflicts, and teammate activity with source links. AI drafts remain proposed until a permitted member applies them.
 5. **Worker coordination:** laptops bring their own agents, work in isolated Git worktrees, and report changed paths and revision evidence. The coordinator warns about overlap before integration. A later optional server worker uses team-owned credentials.
 
+### First member-owned worker slice (planned)
+
+The current joined Board is a remote project view, with no local repository mapping on the member computer. Its auto-start column still launches the owner's worker. The first member-worker action should therefore be an explicit **Run on my device** on a permitted shared card, not an implicit consequence of a column move.
+
+1. The member explicitly maps the team project to a local Git checkout and chooses an installed, signed-in CLI agent on that computer. The coordinator receives neither the local checkout path nor CLI credentials.
+2. The coordinator checks project access, `start_agent`, card revision and an unreserved card slot. It stores an immutable job request with a mutation ID, actor, target member/device, card brief and Git base commit. Repeating the mutation ID returns the same reservation.
+3. The member worker verifies the mapped checkout and expected Git base before starting in an isolated worktree. It reports bounded, source-backed state and changed relative paths; raw logs and provider tokens stay local. If process launch becomes uncertain after a crash, it does not silently start a second process.
+4. An active member reservation blocks a simultaneous owner auto-start on that card. File-path overlap across different worktrees is a warning before integration, not an automatic merge decision. Revocation stops new dispatch and status reads according to project rights.
+
+Acceptance needs two separate profiles and a real local test CLI, wrong-project/revoked checks, repeated mutation IDs, changed Git base, disconnects before and after process start, and a blocked parallel host start. This is a design slice, not implemented member-owned execution.
+
 The first acceptance demo uses two distinct authenticated clients, not two anonymous labels in one app. A separate self-hosted run verifies that a colleague can still edit while the owner's laptop is off. Each slice needs backend authorization tests, a real two-client UI path, restart/offline tests, and a visible failure state before it is called complete.
