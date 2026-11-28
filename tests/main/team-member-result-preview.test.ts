@@ -101,6 +101,25 @@ it('rejects a missing reserved base and a committed gitlink before any transfer'
   expect(symlink.blockers.join(' ')).toMatch(/Symbolic links/);
 });
 
+it('uses original Git objects despite a local replace ref', () => {
+  const f = fixture();
+  writeFileSync(join(f.path, 'original.txt'), 'actual result');
+  f.git(f.path, ['add', 'original.txt']);
+  f.commit('Original result');
+  const originalHead = f.git(f.path, ['rev-parse', 'HEAD']);
+  f.git(f.path, ['checkout', '-q', '-b', 'alternative', f.run.baseCommit]);
+  writeFileSync(join(f.path, 'replacement.txt'), 'different result');
+  f.git(f.path, ['add', 'replacement.txt']);
+  f.commit('Replacement result');
+  const replacementHead = f.git(f.path, ['rev-parse', 'HEAD']);
+  f.git(f.path, ['checkout', '-q', `branchloom/member-${f.run.id}`]);
+  f.git(f.path, ['replace', originalHead, replacementHead]);
+  const preview = previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
+  expect(preview.headCommit).toBe(originalHead);
+  expect(preview.changedPaths).toEqual(['original.txt']);
+  expect(preview.commits[0]?.subject).toBe('Original result');
+});
+
 it('allows only the signed-in member and local device to preview the exact successful run', async () => {
   const f = fixture();
   writeFileSync(join(f.path, 'safe.txt'), 'safe');
