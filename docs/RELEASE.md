@@ -1,6 +1,6 @@
 # Windows-Paket und Start
 
-Das letzte veröffentlichte Windows-Paket ist [v0.1.5](https://github.com/mschr703/branchloom/releases/tag/v0.1.5). Der Quellstand wird für v0.1.6 geprüft; erst ein grüner Release-Lauf und der veröffentlichte Tag machen daraus ein Update für installierte Nutzer. Die Release-Seite stellt den Installer und `latest.yml` mit SHA-512-Prüfsumme bereit. Der Installer ist weiterhin nicht signiert.
+Das letzte veröffentlichte Windows-Paket ist [v0.1.6](https://github.com/mschr703/branchloom/releases/tag/v0.1.6). [Release-CI 46144588651](https://github.com/mschr703/branchloom/actions/runs/46144588651) bestand mit Tests, Quell- und Installer-Smokes, Paket- und Public-Scan. Der öffentlich heruntergeladene Installer `Branchloom-Setup-0.1.6.exe` stimmt per SHA-512 mit der veröffentlichten `latest.yml` überein. Das Setup liegt zusätzlich auf dem Desktop des Entwicklungslaptops; der Installer ist weiterhin nicht signiert. Für den Test der Team-Vorschau auf zwei Geräten dient die [Abnahme-Checkliste](TEAM_TWO_DEVICE_ACCEPTANCE.md).
 
 ## Aus Quellcode starten
 
