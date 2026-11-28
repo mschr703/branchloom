@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Card, CardContextReference, Project, ProjectSnapshot, Session } from '../../src/shared/types';
-import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles } from '../../src/renderer/project-knowledge-map';
+import type { Card, CardContextReference, MemoryNote, Project, ProjectSnapshot, Session } from '../../src/shared/types';
+import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles, visibleKnowledgeSessionNotes } from '../../src/renderer/project-knowledge-map';
 import { knowledgeMapFlow, knowledgeMapRelationships, ProjectKnowledgeMap } from '../../src/renderer/components/ProjectKnowledgeMap';
 import type { ProjectMemoryMapSources } from '../../src/shared/project-memory-index';
+import { sessionMemoryDraft } from '../../src/renderer/activity-transcript';
 
 const project: Project = { id: 'p', name: 'Project', path: 'synthetic', createdAt: '2026-01-01T00:00:00Z' };
 function card(id: string, projectId = 'p'): Card {
@@ -15,6 +16,10 @@ function session(id: string, cardId: string, state: Session['state'] = 'exited',
 }
 function reference(id: string, cardId: string, target: string, projectId = 'p', kind: CardContextReference['kind'] = 'file', available = true): CardContextReference {
   return { id, cardId, projectId, kind, target, addedAt: `2026-01-0${Math.min(Number(id.replace(/\D/g, '')) || 1, 9)}T00:00:00Z`, available };
+}
+function runNote(id: string, runId: string, projectId = 'p', updatedAt = '2026-01-03T00:00:00Z'): MemoryNote {
+  const draft = sessionMemoryDraft(session(runId, 'a'), 'a', 'Agent');
+  return { id, projectId, ...draft, createdAt: updatedAt, updatedAt };
 }
 
 describe('project knowledge map', () => {
@@ -46,6 +51,25 @@ describe('project knowledge map', () => {
     expect(map.groups[0]?.card.id).toBe('a');
     expect(map.groups[0]?.sessions.map((item) => item.id)).toEqual(['real']);
     expect(map.groups[1]?.sessions).toEqual([]);
+  });
+
+  it('links only an existing visible run to its newest same-project Memory note', () => {
+    const map = projectKnowledgeMapPage({ project, cards: [card('a')], sessions: [session('run-a', 'a'), session('run-b', 'a')] });
+    const newest = runNote('newest', 'run-a', 'p', '2026-01-05T00:00:00Z');
+    const notes = [runNote('older', 'run-a'), newest, runNote('missing', 'not-visible'),
+      runNote('foreign', 'run-b', 'other'), { ...runNote('plain', 'run-b'), tags: [] }];
+    const matched = visibleKnowledgeSessionNotes(map.groups, notes, project.id);
+    expect(matched.links.map(({ note, sessionId }) => [note.id, sessionId])).toEqual([['newest', 'run-a']]);
+    expect(matched.hidden).toBe(1);
+    const flow = knowledgeMapFlow(map.groups, [], '', null, 'work', '', 'network', matched.links);
+    expect(flow.nodes.filter((node) => node.id.startsWith('note:')).map((node) => node.id)).toEqual(['note:newest']);
+    expect(flow.edges).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'conversation:run-a', target: 'note:newest' })]));
+    expect(knowledgeMapRelationships('note:newest', flow.edges)).toEqual([
+      { id: 'conversation:run-a', group: 'Memory-Notizen', reason: 'Dieser Lauf wird im Notizkopf genannt' },
+    ]);
+    expect(knowledgeMapRelationships('conversation:run-a', flow.edges)).toEqual(expect.arrayContaining([
+      { id: 'note:newest', group: 'Memory-Notizen', reason: 'Notiz nennt diesen Lauf als Quelle' },
+    ]));
   });
 
   it('pages a bounded, stable view and reports omitted runs without inventing links', () => {

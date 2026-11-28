@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { StudioStore } from './store';
 import type { CardPriority } from '../shared/types';
+import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPriority, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
@@ -13,6 +14,8 @@ import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 4_096;
+const PRESENCE_TTL_MS = 15_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
   displayName: string; projectId: string; cardId: string };
 
@@ -55,12 +58,14 @@ async function body(request: IncomingMessage, maxLength = MAX_BODY): Promise<Rec
 export class TeamCoordinatorHttp {
   private server: Server | null = null;
   private readonly subscribers = new Set<DraftSubscriber>();
+  private readonly presence = new Map<string, TeamPresenceMember & { lastSeen: number; projectId: string }>();
   private heartbeat: NodeJS.Timeout | null = null;
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
 
   constructor(private readonly store: StudioStore,
-    private readonly startAgent?: (cardId: string, agentId: string) => { id: string }) {}
+    private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
+    private readonly now: () => number = Date.now) {}
 
   async start(preferredPort = 0, host = LOOPBACK): Promise<string> {
     if (this.server) throw new Error('Team coordinator is already running.');
@@ -86,6 +91,7 @@ export class TeamCoordinatorHttp {
     this.heartbeat = null;
     for (const subscriber of this.subscribers) subscriber.response.end();
     this.subscribers.clear();
+    this.presence.clear();
     this.address = null;
     const server = this.server;
     this.server = null;
@@ -158,6 +164,27 @@ export class TeamCoordinatorHttp {
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
       if (request.method === 'GET' && projectMembers) {
         return reply(response, 200, { members: listTeamProjectMembers(this.store.db, actorCredential, projectMembers[1]!) });
+      }
+      const projectPresence = /^\/v1\/projects\/([0-9a-f-]{36})\/presence$/.exec(path);
+      if (projectPresence && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = projectPresence[1]!;
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        if (request.method === 'POST') {
+          const value = await body(request);
+          if (typeof value.clientId !== 'string' || !UUID.test(value.clientId) ||
+            !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view)) {
+            return reply(response, 400, { error: 'Invalid team presence view' });
+          }
+          const key = `${projectId}:${actor.id}:${value.clientId}`;
+          if (value.view === null) this.presence.delete(key);
+          else {
+            this.expirePresence();
+            if (!this.presence.has(key) && this.presence.size >= 100) return reply(response, 429, { error: 'Too many live team viewers' });
+            this.presence.set(key, { projectId, memberId: actor.id, displayName: actor.displayName,
+              view: value.view as TeamPresenceView, observedAt: new Date(this.now()).toISOString(), lastSeen: this.now() });
+          }
+        }
+        return reply(response, 200, { members: this.projectPresence(projectId, actorCredential) });
       }
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
       if (request.method === 'GET' && board) {
@@ -280,6 +307,7 @@ export class TeamCoordinatorHttp {
   }
 
   private refreshPresence(): void {
+    this.expirePresence();
     const targets = new Set([...this.subscribers].map((item) => `${item.projectId}:${item.cardId}`));
     for (const target of targets) {
       const [projectId, cardId] = target.split(':') as [string, string];
@@ -288,6 +316,24 @@ export class TeamCoordinatorHttp {
         { memberId: item.memberId, displayName: item.displayName }])).values()];
       for (const subscriber of subscribers) this.send(subscriber, 'presence', { members });
     }
+  }
+
+  private expirePresence(): void {
+    const cutoff = this.now() - PRESENCE_TTL_MS;
+    for (const [key, item] of this.presence) if (item.lastSeen < cutoff) this.presence.delete(key);
+  }
+
+  private projectPresence(projectId: string, credential: string): TeamPresenceMember[] {
+    this.expirePresence();
+    const visible = new Set(listTeamProjectMembers(this.store.db, credential, projectId).map((member) => member.id));
+    const latest = new Map<string, TeamPresenceMember & { lastSeen: number }>();
+    for (const item of this.presence.values()) {
+      if (item.projectId !== projectId || !visible.has(item.memberId)) continue;
+      if (!latest.has(item.memberId) || latest.get(item.memberId)!.lastSeen <= item.lastSeen) latest.set(item.memberId, item);
+    }
+    return [...latest.values()]
+      .map(({ memberId, displayName, view, observedAt }) => ({ memberId, displayName, view, observedAt }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.memberId.localeCompare(b.memberId));
   }
 
   private broadcastDraft(projectId: string, cardId: string, revision: number): void {

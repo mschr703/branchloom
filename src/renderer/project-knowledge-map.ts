@@ -1,5 +1,6 @@
-import type { Card, CardContextReference, ProjectSnapshot, Session } from '../shared/types';
+import type { Card, CardContextReference, MemoryNote, ProjectSnapshot, Session } from '../shared/types';
 import type { ProjectMemoryMapSources } from '../shared/project-memory-index';
+import { sourceSessionIdFromNote } from './activity-transcript';
 
 export interface KnowledgeMapGroup {
   card: Card;
@@ -21,6 +22,26 @@ export interface KnowledgeMapPage {
 const CARDS_PER_PAGE = 4;
 const SESSIONS_PER_CARD = 2;
 const REFERENCES_PER_CARD = 2;
+
+/** A copied run note names an existing visible run; the note text itself is not verified output. */
+export function visibleKnowledgeSessionNotes(groups: readonly KnowledgeMapGroup[], notes: readonly MemoryNote[], projectId: string): {
+  links: Array<{ note: MemoryNote; sessionId: string }>;
+  hidden: number;
+} {
+  const visibleRuns = new Set(groups.flatMap((group) => group.sessions.map((session) => session.id)));
+  const links: Array<{ note: MemoryNote; sessionId: string }> = [];
+  const shownRuns = new Set<string>();
+  let hidden = 0;
+  for (const note of [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))) {
+    if (note.projectId !== projectId) continue;
+    const sessionId = sourceSessionIdFromNote(note);
+    if (!sessionId || !visibleRuns.has(sessionId)) continue;
+    if (shownRuns.has(sessionId)) { hidden++; continue; }
+    links.push({ note, sessionId });
+    shownRuns.add(sessionId);
+  }
+  return { links, hidden };
+}
 
 /** Prefer indexed files that a visible task explicitly uses; other files remain discoverable. */
 export function visibleKnowledgeCodeFiles(sources: ProjectMemoryMapSources | null, references: readonly CardContextReference[], query = '', limit = 8): ProjectMemoryMapSources['codeFiles'] {

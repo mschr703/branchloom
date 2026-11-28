@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Search } from 'lucide-react';
-import type { Card, CardContextReference, ProjectSnapshot, Session } from '../../shared/types';
+import type { Card, CardContextReference, MemoryNote, ProjectSnapshot, Session } from '../../shared/types';
 import type { ProjectMemoryHit, ProjectMemoryMapSources, ProjectMemorySourceDetail } from '../../shared/project-memory-index';
-import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles } from '../project-knowledge-map';
+import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles, visibleKnowledgeSessionNotes } from '../project-knowledge-map';
 import { defaultKnowledgeFocus, initialKnowledgeNetworkViewport, knowledgeNeighborhood, layoutKnowledgeNetwork } from '../knowledge-network-layout';
 import '@xyflow/react/dist/style.css';
 import './project-knowledge-map.css';
@@ -14,10 +14,11 @@ interface Props {
   reveal?: (ProjectMemoryHit & { token: number }) | null;
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  onOpenNote?: (noteId: string) => void;
 }
 
-function nodeLabel(kind: 'task' | 'conversation' | 'file' | 'folder' | 'commit' | 'code', title: string, detail: string) {
-  const label = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei' }[kind];
+function nodeLabel(kind: 'task' | 'conversation' | 'file' | 'folder' | 'commit' | 'code' | 'note', title: string, detail: string) {
+  const label = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' }[kind];
   return <div className="knowledge-map-node-label"><span>{label}</span><strong title={title}>{title}</strong><small>{detail}</small></div>;
 }
 
@@ -26,7 +27,7 @@ const referenceNodeId = (reference: CardContextReference) => `source:${reference
 export type KnowledgeMapLayer = 'all' | 'work' | 'code';
 export type KnowledgeMapArrangement = 'network' | 'structure';
 
-export type KnowledgeMapRelationship = { id: string; group: 'Agentenläufe' | 'Kartenkontext' | 'Git-Quellen'; reason: string };
+export type KnowledgeMapRelationship = { id: string; group: 'Agentenläufe' | 'Kartenkontext' | 'Git-Quellen' | 'Memory-Notizen'; reason: string };
 
 /** Describe only edges that the map has built from a saved run, attachment, or indexed Git source. */
 export function knowledgeMapRelationships(selectedId: string, edges: Pick<Edge, 'source' | 'target'>[]): KnowledgeMapRelationship[] {
@@ -37,21 +38,25 @@ export function knowledgeMapRelationships(selectedId: string, edges: Pick<Edge, 
     const taskRun = edge.source.startsWith('task:') && edge.target.startsWith('conversation:');
     const taskSource = edge.source.startsWith('task:') && edge.target.startsWith('source:');
     const commitSource = edge.source.startsWith('commit:') && edge.target.startsWith('source:file:');
+    const runNote = edge.source.startsWith('conversation:') && edge.target.startsWith('note:');
     if (taskRun) related.set(id, { id, group: 'Agentenläufe', reason: selectedId === edge.source ? 'Gespeicherter Lauf dieser Aufgabe' : 'Dieser Aufgabe zugeordnet' });
     if (taskSource) related.set(id, { id, group: 'Kartenkontext', reason: selectedId === edge.source ? 'Explizit an die Karte geheftet' : 'Als Kontext an diese Karte geheftet' });
     if (commitSource) related.set(id, { id, group: 'Git-Quellen', reason: selectedId === edge.source ? 'Aus diesem Git-Stand indexiert' : 'Datei aus diesem Git-Stand indexiert' });
+    if (runNote) related.set(id, { id, group: 'Memory-Notizen', reason: selectedId === edge.source ? 'Notiz nennt diesen Lauf als Quelle' : 'Dieser Lauf wird im Notizkopf genannt' });
   }
   return [...related.values()].sort((a, b) => a.group.localeCompare(b.group, 'de') || a.id.localeCompare(b.id));
 }
 
 export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPage>['groups'], agents: ProjectSnapshot['agents'], selectedId: string,
-  sources: ProjectMemoryMapSources | null = null, layer: KnowledgeMapLayer = 'all', fileQuery = '', arrangement: KnowledgeMapArrangement = 'structure'): { nodes: Node[]; edges: Edge[]; shownCodeFiles: ProjectMemoryMapSources['codeFiles'] } {
+  sources: ProjectMemoryMapSources | null = null, layer: KnowledgeMapLayer = 'all', fileQuery = '', arrangement: KnowledgeMapArrangement = 'structure',
+  sessionNotes: ReadonlyArray<{ note: MemoryNote; sessionId: string }> = []): { nodes: Node[]; edges: Edge[]; shownCodeFiles: ProjectMemoryMapSources['codeFiles'] } {
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const seenSources = new Set<string>();
   const sourceCounts = new Map<string, number>();
   const sourceAnchors = new Map<string, { taskCenters: number[]; rowY: number }>();
+  const noteByRun = new Map(sessionNotes.map((entry) => [entry.sessionId, entry.note]));
   for (const group of groups) for (const reference of group.references) {
     const id = referenceNodeId(reference);
     sourceCounts.set(id, (sourceCounts.get(id) ?? 0) + 1);
@@ -68,16 +73,23 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
       nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agentName, new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE')) },
         type: 'default', draggable: false, className: `knowledge-map-node conversation${selectedId === runId ? ' selected' : ''}` });
       edges.push({ id: `${taskId}-${runId}`, source: taskId, target: runId, type: 'smoothstep', className: 'knowledge-map-link' });
+      const note = noteByRun.get(session.id);
+      if (note) {
+        const noteId = `note:${note.id}`;
+        nodes.push({ id: noteId, position: { x: x + runIndex * 238, y: y + 180 }, data: { label: nodeLabel('note', note.title, 'Verweis im gespeicherten Notizkopf') },
+          type: 'default', draggable: false, className: `knowledge-map-node note${selectedId === noteId ? ' selected' : ''}` });
+        edges.push({ id: `${runId}-${noteId}`, source: runId, target: noteId, type: 'smoothstep', className: 'knowledge-map-link note' });
+      }
     }
     for (const [referenceIndex, reference] of group.references.entries()) {
       const sourceId = referenceNodeId(reference);
-      const anchor = sourceAnchors.get(sourceId) ?? { taskCenters: [], rowY: y + 224 };
+      const anchor = sourceAnchors.get(sourceId) ?? { taskCenters: [], rowY: y + 252 };
       anchor.taskCenters.push(x + 251);
-      anchor.rowY = Math.max(anchor.rowY, y + 224);
+      anchor.rowY = Math.max(anchor.rowY, y + 252);
       sourceAnchors.set(sourceId, anchor);
       if (!seenSources.has(sourceId)) {
         seenSources.add(sourceId);
-        nodes.push({ id: sourceId, position: { x: x + referenceIndex * 238, y: y + 224 },
+        nodes.push({ id: sourceId, position: { x: x + referenceIndex * 238, y: y + 252 },
           data: { label: nodeLabel(reference.kind as 'file' | 'folder', reference.target,
             reference.available ? `${sourceCounts.get(sourceId)} ${sourceCounts.get(sourceId) === 1 ? 'Aufgabe' : 'Aufgaben'} verknüpft` : 'Quelle derzeit nicht verfügbar') },
           type: 'default', draggable: false, className: `knowledge-map-node source${!reference.available ? ' unavailable' : ''}${selectedId === sourceId ? ' selected' : ''}` });
@@ -134,7 +146,7 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
   return { nodes, edges, shownCodeFiles };
 }
 
-export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCard, onOpenSession }: Props) {
+export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCard, onOpenSession, onOpenNote }: Props) {
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === 'undefined' ? 1440 : window.innerWidth);
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState('');
@@ -211,6 +223,8 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   }, [referenceKey]);
   const references = referenceState?.key === referenceKey ? referenceState.references : [];
   const map = useMemo(() => projectKnowledgeMapPage(snapshot, page, references), [snapshot, page, references]);
+  const sessionNotes = useMemo(() => visibleKnowledgeSessionNotes(map.groups, snapshot.notes, snapshot.project.id),
+    [map.groups, snapshot.notes, snapshot.project.id]);
   useEffect(() => {
     let active = true;
     setIndexed(null); setIndexLoading(true); setIndexError('');
@@ -220,8 +234,8 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
       .finally(() => { if (active) setIndexLoading(false); });
     return () => { active = false; };
   }, [snapshot.project.id, indexRevision]);
-  const { nodes: allNodes, edges: allEdges, shownCodeFiles } = useMemo(() => knowledgeMapFlow(map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement),
-    [map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement]);
+  const { nodes: allNodes, edges: allEdges, shownCodeFiles } = useMemo(() => knowledgeMapFlow(map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links),
+    [map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links]);
   const focusRoot = allNodes.some((node) => node.id === selectedId) ? selectedId
     : defaultKnowledgeFocus(allNodes, allEdges, layer === 'code' ? 'commit:' : 'task:');
   const neighborhood = useMemo(() => knowledgeNeighborhood(allNodes.map((node) => ({ id: node.id,
@@ -252,14 +266,16 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   const selectedCard = inspectedId.startsWith('task:') ? map.groups.find((group) => group.card.id === inspectedId.slice(5))?.card : null;
   const selectedRun = inspectedId.startsWith('conversation:') ? map.groups.flatMap((group) => group.sessions.map((session) => ({ session, card: group.card })))
     .find((item) => item.session.id === inspectedId.slice('conversation:'.length)) : null;
+  const selectedNote = inspectedId.startsWith('note:') ? sessionNotes.links.find((entry) => entry.note.id === inspectedId.slice(5))?.note ?? null : null;
   const selectedSources = inspectedId.startsWith('source:') ? map.groups.flatMap((group) => group.references.map((reference) => ({ reference, card: group.card })))
     .filter((item) => referenceNodeId(item.reference) === inspectedId) : [];
   const selectedCode = inspectedId.startsWith('source:file:') ? indexed?.codeFiles.find((file) => `source:file:${file.path}` === inspectedId) ?? null : null;
   const selectedCommit = inspectedId.startsWith('commit:') && indexed?.headCommit?.sourceId === inspectedId.slice(7) ? indexed.headCommit : null;
   const selected: { kind: 'task'; card: Card } | { kind: 'conversation'; card: Card; session: Session }
+    | { kind: 'note'; note: MemoryNote }
     | { kind: 'source'; links: typeof selectedSources; code: typeof selectedCode }
     | { kind: 'commit'; commit: NonNullable<typeof selectedCommit> } | null = selectedCard
-    ? { kind: 'task', card: selectedCard } : selectedRun ? { kind: 'conversation', ...selectedRun }
+    ? { kind: 'task', card: selectedCard } : selectedRun ? { kind: 'conversation', ...selectedRun } : selectedNote ? { kind: 'note', note: selectedNote }
       : selectedSources.length || selectedCode ? { kind: 'source', links: selectedSources, code: selectedCode }
         : selectedCommit ? { kind: 'commit', commit: selectedCommit } : null;
 
@@ -289,6 +305,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   }
 
   const listItems = allNodes.map((node) => {
+    if (node.id.startsWith('note:')) return { id: node.id, group: 'Memory-Notizen', title: sessionNotes.links.find((entry) => entry.note.id === node.id.slice(5))?.note.title ?? node.id };
     if (node.id.startsWith('task:')) return { id: node.id, group: 'Aufgaben', title: map.groups.find((group) => group.card.id === node.id.slice(5))?.card.title ?? node.id };
     if (node.id.startsWith('conversation:')) {
       const related = map.groups.flatMap((group) => group.sessions.map((session) => ({ session, card: group.card })))
@@ -301,7 +318,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     return { id: node.id, group: 'Dateien & Ordner', title: node.id.slice('source:folder:'.length) };
   });
   const visibleListItems = listItems.filter((item) => item.title.toLocaleLowerCase().includes(listQuery.trim().toLocaleLowerCase()));
-  const listGroups = ['Aufgaben', 'Agentenläufe', 'Git-Quellen', 'Dateien & Ordner'] as const;
+  const listGroups = ['Aufgaben', 'Agentenläufe', 'Memory-Notizen', 'Git-Quellen', 'Dateien & Ordner'] as const;
   const relatedItems = selected ? knowledgeMapRelationships(inspectedId, allEdges)
     .map((relationship) => ({ ...relationship, item: listItems.find((item) => item.id === relationship.id) }))
     .filter((entry): entry is typeof entry & { item: (typeof listItems)[number] } => Boolean(entry.item)) : [];
@@ -316,7 +333,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   }
 
   return <div className="knowledge-map-view">
-    <div className="knowledge-map-summary"><details><summary>Was zeigen die Linien?</summary><p>Wähle eine Quelle, um ihre direkten Verbindungen zu sehen. Linien belegen Kartenbezüge oder Dateien im indexierten Git-Stand, keine Themenähnlichkeit.</p></details><span>{map.totalCards} {map.totalCards === 1 ? 'Aufgabe' : 'Aufgaben'} · {map.totalSessions} {map.totalSessions === 1 ? 'Lauf' : 'Läufe'}{indexed?.gitRef ? ` · ${indexed.totalCodeFiles} ${indexed.totalCodeFiles === 1 ? 'indexierte Datei' : 'indexierte Dateien'}` : ''}</span></div>
+    <div className="knowledge-map-summary"><details><summary>Was zeigen die Linien?</summary><p>Wähle eine Quelle, um ihre direkten Verbindungen zu sehen. Linien belegen Kartenbezüge, Dateien im indexierten Git-Stand oder einen im Notizkopf genannten Lauf. Sie zeigen keine Themenähnlichkeit.</p></details><span>{map.totalCards} {map.totalCards === 1 ? 'Aufgabe' : 'Aufgaben'} · {map.totalSessions} {map.totalSessions === 1 ? 'Lauf' : 'Läufe'}{sessionNotes.links.length ? ` · ${sessionNotes.links.length} ${sessionNotes.links.length === 1 ? 'Laufnotiz' : 'Laufnotizen'}` : ''}{indexed?.gitRef ? ` · ${indexed.totalCodeFiles} ${indexed.totalCodeFiles === 1 ? 'indexierte Datei' : 'indexierte Dateien'}` : ''}</span></div>
     <div className="knowledge-map-toolbar"><div className="knowledge-map-layers" role="group" aria-label="Beziehungen filtern">
       <button type="button" aria-pressed={layer === 'all'} onClick={() => { setLayer('all'); setSelectedId(''); setSelectionHistory([]); }}>Alle</button>
       <button type="button" aria-pressed={layer === 'work'} onClick={() => { setLayer('work'); setSelectedId(''); setSelectionHistory([]); }}>Arbeit</button>
@@ -325,16 +342,18 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     {arrangement === 'network' && allEdges.length > 0 ? <div className="knowledge-map-scope"><div role="group" aria-label="Netzumfang"><button type="button" aria-pressed={networkScope === 'focus'} onClick={() => setNetworkScope('focus')}>Umgebung</button><button type="button" aria-pressed={networkScope === 'all'} onClick={() => setNetworkScope('all')}>Gesamtbild</button></div>{networkScope === 'focus' ? <label>Verbindungen <select aria-label="Verbindungstiefe" value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)}><option value={1}>1 Schritt</option><option value={2}>2 Schritte</option></select></label> : null}<span>{nodes.length}/{allNodes.length} Quellen im Ausschnitt</span></div> : null}
     {referenceState?.key !== referenceKey ? <p className="knowledge-map-source-status" role="status">Dateibezüge werden gelesen…</p> : referenceState.failed ? <p className="knowledge-map-source-status" role="status">{referenceState.failed} Kartenbezüge konnten nicht gelesen werden; die Karte ist unvollständig.</p> : null}
     {indexLoading ? <p className="knowledge-map-source-status" role="status">Git-Quellen werden gelesen…</p> : null}
+    {sessionNotes.hidden ? <p className="knowledge-map-source-status">{sessionNotes.hidden} weitere Laufnotiz{sessionNotes.hidden === 1 ? '' : 'en'} in diesem Ausschnitt ausgeblendet; pro Lauf erscheint die neueste.</p> : null}
     {indexError ? <p className="knowledge-map-source-status error" role="alert">Git-Quellen konnten nicht gelesen werden: {indexError}</p> : null}
     {revealMessage ? <p className="knowledge-map-source-status" role="status">{revealMessage}</p> : null}
     {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
-      <div className="knowledge-map-canvas" role="region" aria-label="Beziehungskarte aus Aufgaben, Agentenläufen und Git-Quellen">
+      <div className="knowledge-map-canvas" role="region" aria-label="Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen">
         <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={arrangement === 'structure' || (focusedNetwork && focusDepth === 1 && nodes.length <= 5 && viewportWidth > 860)} fitViewOptions={{ padding: .14, maxZoom: 1.1 }}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {
             if (node.id.startsWith('task:')) onOpenCard?.(node.id.slice(5));
             else if (node.id.startsWith('conversation:')) onOpenSession?.(node.id.slice('conversation:'.length));
+            else if (node.id.startsWith('note:')) onOpenNote?.(node.id.slice(5));
             else if (node.id.startsWith('source:')) {
               const linkedCard = map.groups.find((group) => group.references.some((reference) => referenceNodeId(reference) === node.id))?.card;
               if (linkedCard) onOpenCard?.(linkedCard.id);
@@ -349,7 +368,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
         {selected ? selected.kind === 'source' ? <><span>{selected.code ? 'Indexierte Datei' : selected.links[0]?.reference.kind === 'file' ? 'Kontextdatei' : 'Kontextordner'}</span><h3>{selected.code?.path ?? selected.links[0]?.reference.target}</h3>
           {selected.links.length ? <p>{selected.links[0]!.reference.available ? 'Als Kontext an eine Aufgabe geheftet.' : 'Gespeicherter Kartenbezug; die Arbeitsdatei ist derzeit nicht verfügbar.'} Verknüpft am {new Date(selected.links[0]!.reference.addedAt).toLocaleString('de-DE')}.</p> : null}
           {selected.code ? <><p>Indexierter Git-Stand {indexed?.gitRef?.slice(0, 12)}. Arbeitsdateien können inzwischen anders aussehen.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Quellausschnitt wird geladen…'}</p>}</> : null}
-        </> : selected.kind === 'commit' ? <><span>Git-Stand</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>Commit vom {new Date(selected.commit.updatedAt).toLocaleString('de-DE')}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Committext wird geladen…'}</p>}</> : <><span>{selected.kind === 'task' ? 'Aufgabe' : 'Agentenlauf'}</span><h3>{selected.kind === 'task' ? selected.card.title : snapshot.agents.find((agent) => agent.id === selected.session.agentId)?.name ?? 'Agentenlauf'}</h3>
+        </> : selected.kind === 'commit' ? <><span>Git-Stand</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>Commit vom {new Date(selected.commit.updatedAt).toLocaleString('de-DE')}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Committext wird geladen…'}</p>}</> : selected.kind === 'note' ? <><span>Memory-Notiz</span><h3>{selected.note.title}</h3><p>Diese gespeicherte Notiz nennt im Kopf einen vorhandenen Agentenlauf dieses Projekts. Ihr Text kann seit der Übernahme bearbeitet worden sein und ist kein geprüfter Laufbericht.</p><small>Bearbeitet am {new Date(selected.note.updatedAt).toLocaleString('de-DE')}</small>{onOpenNote ? <button className="secondary-button" type="button" onClick={() => onOpenNote(selected.note.id)}>Notiz öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}</> : <><span>{selected.kind === 'task' ? 'Aufgabe' : 'Agentenlauf'}</span><h3>{selected.kind === 'task' ? selected.card.title : snapshot.agents.find((agent) => agent.id === selected.session.agentId)?.name ?? 'Agentenlauf'}</h3>
           <p>{selected.kind === 'task' ? selected.card.description || 'Keine Beschreibung gespeichert.' : `Gehört zu „${selected.card.title}“. Beendet am ${new Date(selected.session.endedAt ?? selected.session.startedAt).toLocaleString('de-DE')}. Zustand: ${selected.session.state}.`}</p>
           {(selected.kind === 'task' ? onOpenCard : onOpenSession) ? <button className="secondary-button" type="button" onClick={() => selected.kind === 'task' ? onOpenCard?.(selected.card.id) : onOpenSession?.(selected.session.id)}>Quelle öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}
         </> : <><span>Beziehungen</span><h3>Quelle auswählen</h3><p>Wähle einen Knoten oder nutze die Quellenliste. Doppelklick öffnet Aufgaben und Agentenläufe.</p></>}
@@ -361,7 +380,8 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
               <ArrowRight size={13} aria-hidden="true" />
             </button>
             {id.startsWith('task:') && onOpenCard ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenCard(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button>
-              : id.startsWith('conversation:') && onOpenSession ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenSession(id.slice('conversation:'.length))}><ArrowUpRight size={14} aria-hidden="true" /></button> : null}
+              : id.startsWith('conversation:') && onOpenSession ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenSession(id.slice('conversation:'.length))}><ArrowUpRight size={14} aria-hidden="true" /></button>
+                : id.startsWith('note:') && onOpenNote ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenNote(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button> : null}
           </li>)}</ul> : <p>Für diese Quelle ist in diesem Ausschnitt keine Beziehung gespeichert.</p>}
           <button type="button" className="knowledge-map-clear" onClick={() => { setSelectedId(''); setSelectionHistory([]); if (focusedNetwork) setNetworkScope('all'); }}>{focusedNetwork ? 'Gesamtbild zeigen' : 'Auswahl aufheben'}</button>
         </div> : null}

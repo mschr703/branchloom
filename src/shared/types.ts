@@ -143,6 +143,8 @@ export interface StudioAPI {
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
+  teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
+  setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
   changeTeamMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
@@ -379,6 +381,10 @@ export interface StudioAPI {
   acceptReviewedPlan(input: { planId: string; fingerprint: string }): Promise<Workflow>;
   discussTaskDraft(input: { projectId: string; turns: DraftTurn[] }): Promise<TaskDraftReply>;
   discussProject(input: ProjectChatInput): Promise<ProjectChatReply>;
+  listProjectChatThreads(projectId: string): Promise<import('./project-chat').ProjectChatThreadSummary[]>;
+  getProjectChatThread(input: import('./project-chat').ProjectChatThreadInput): Promise<import('./project-chat').ProjectChatThread>;
+  saveProjectChatThread(input: import('./project-chat').SaveProjectChatThreadInput): Promise<import('./project-chat').ProjectChatThread>;
+  deleteProjectChatThread(input: import('./project-chat').ProjectChatThreadInput): Promise<void>;
   acceptWorkflowProposal(input: { projectId: string; proposal: WorkflowProposal }): Promise<Workflow>;
   previewTrelloImport(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;
   acceptTrelloImport(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; json: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;

@@ -3,10 +3,13 @@ import type { SavedTeamConnection } from '../../main/team-connection-store';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamRole } from '../../main/team-workspace';
+import type { TeamPresenceMember } from '../../shared/team-presence';
+import { viewName } from './WorkspaceNavigation';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
+import { TeamPresenceReporter } from './TeamPresenceReporter';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -138,6 +141,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
   const [cardId, setCardId] = useState('');
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
+  const [presence, setPresence] = useState<TeamPresenceMember[]>([]);
+  const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
 
   useEffect(() => {
     let active = true;
@@ -200,8 +205,30 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
     return () => { active = false; clearInterval(timer); };
   }, [workspaceId, remoteProjectId, connections, refreshToken]);
 
+  useEffect(() => {
+    if (!workspaceId || !remoteProjectId) { setPresence([]); setPresenceState('loading'); return; }
+    let active = true;
+    let pending = false;
+    setPresence([]); setPresenceState('loading');
+    const load = async () => {
+      if (pending || !active || document.hidden) return;
+      pending = true;
+      try {
+        const members = await window.studio.teamProjectPresence({ workspaceId, projectId: remoteProjectId });
+        if (active) { setPresence(members); setPresenceState('live'); }
+      } catch { if (active) { setPresence([]); setPresenceState('unavailable'); } }
+      finally { pending = false; }
+    };
+    void load();
+    const timer = setInterval(() => { void load(); }, 4_000);
+    const onVisibility = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [workspaceId, remoteProjectId]);
+
   const selectedCard = board?.cards.find((card) => card.id === cardId);
   return <div className="team-workspace-page standard-page">
+    <TeamPresenceReporter projectId={remoteProjectId || null} workspaceId={workspaceId || null} view="team" />
     <header className="team-workspace-header"><div><h2>Team</h2><p>Mitglieder, Projektrechte und gemeinsame Entwürfe.</p></div>
       {connections.length ? <button type="button" className="secondary-button" onClick={() => { if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }}>Einladen &amp; Rechte</button> : null}</header>
     {connections.length ? <div className="team-workspace-content">
@@ -213,6 +240,14 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
       {workspace ? <TeamMemberOverview hosted={hosted} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} /> : null}
+      {workspace && remoteProjectId ? <section className="team-live-location" aria-label="Zuletzt gemeldete Projektansichten">
+        <h3>Zuletzt gemeldete Ansichten</h3>
+        {presenceState === 'live' ? presence.length ? <ul>{presence.map((member) => <li key={member.memberId}>
+          <span className="team-member-avatar" aria-hidden="true">{memberMonogram(member.displayName)}</span>
+          <strong>{member.displayName}</strong><span>{viewName(member.view, 'de')}</span>
+        </li>)}</ul> : <p>Keine Ansicht wurde in den letzten 15 Sekunden gemeldet.</p>
+          : <p>{presenceState === 'unavailable' ? 'Live-Anwesenheit ist derzeit nicht erreichbar.' : 'Live-Anwesenheit wird geladen…'}</p>}
+      </section> : null}
       {board ? <div className="team-workspace-board-layout"><div className="team-workspace-board" aria-label={`Gemeinsame Arbeit ${board.projectName}`}>
         <div className="team-workspace-board-heading"><div><h3>Gemeinsame Arbeit</h3><p>Dieselben Karten wie im Projekt-Board. Hier öffnest du einen gemeinsamen Entwurf.</p></div><span>{board.cards.length}{board.truncated ? '+' : ''} Karten · Stand {new Date(board.observedAt).toLocaleTimeString('de-DE')}</span></div>
         <div className="team-workspace-columns">{board.columns.filter((column) => board.cards.some((card) => card.columnId === column.id)).map((column) => <section key={column.id} aria-label={`Spalte ${column.name}`}>

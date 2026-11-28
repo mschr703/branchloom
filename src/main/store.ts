@@ -12,6 +12,7 @@ import { validateWorkflowProposal } from './workflow-proposal';
 import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
 import { installProjectMemoryIndex } from './project-memory-index';
+import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
 import { installApiContracts } from './api-contract';
@@ -218,6 +219,7 @@ export class StudioStore {
     installWireframeComponents(this.db);
     installSessionSearch(this.db);
     installProjectMemoryIndex(this.db);
+    installProjectChatHistory(this.db);
     installSessionRecovery(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);

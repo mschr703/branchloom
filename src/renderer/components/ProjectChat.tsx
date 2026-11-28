@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CornerDownLeft, Send } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
-import type { ProjectChatReply, ProjectChatSuggestion } from '../../shared/project-chat';
+import type { ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { parseQueueDeadline } from '../../shared/queue-deadline';
@@ -18,7 +18,7 @@ interface Props {
 }
 
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
-interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null }
+interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean }
 
 export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, onSaveCanvas, onQueueCommand }: Props) {
   const projectId = snapshot.project.id;
@@ -32,10 +32,16 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threads, setThreads] = useState<ProjectChatThreadSummary[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingNavigation, setPendingNavigation] = useState<{ kind: 'new' } | { kind: 'open'; id: string } | null>(null);
+  const [historyNote, setHistoryNote] = useState('');
   const savingCanvas = useRef<number | null>(null);
   const projectEpoch = useRef(0);
   const messageField = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
@@ -44,12 +50,72 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
 
   useLayoutEffect(() => {
     projectEpoch.current++;
+    const epoch = projectEpoch.current;
     savingCanvas.current = null;
     setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
+    setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
+    if (historyAvailable) {
+      setBusy(true);
+      void (async () => {
+        try {
+          const available = await window.studio.listProjectChatThreads(projectId);
+          const latest = available[0] ? await window.studio.getProjectChatThread({ projectId, id: available[0].id }) : null;
+          if (epoch !== projectEpoch.current) return;
+          setThreads(available);
+          if (latest) { setThreadId(latest.id); setTurns(latest.turns.map((turn) => ({ ...turn, restored: true }))); setHistoryNote('Gespeicherter Verlauf'); }
+        } catch (reason) {
+          if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
+        } finally { if (epoch === projectEpoch.current) setBusy(false); }
+      })();
+    }
     return () => { projectEpoch.current++; };
   }, [projectId]);
   useEffect(() => { if (turns.length && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [turns]);
+
+  function newConversation() {
+    projectEpoch.current++;
+    setThreadId(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
+    setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
+    setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('Neues Gespräch · nach der ersten Antwort lokal gespeichert');
+  }
+
+  function navigateConversation(target: { kind: 'new' } | { kind: 'open'; id: string }) {
+    if (busy) return;
+    if (draft && draftEdited && !saved) { setPendingNavigation(target); return; }
+    if (target.kind === 'new') newConversation();
+    else void openConversation(target.id);
+  }
+
+  async function openConversation(id: string) {
+    if (!historyAvailable || id === threadId) return;
+    const epoch = ++projectEpoch.current;
+    setBusy(true); setError(''); setConfirmDelete(false);
+    try {
+      const loaded = await window.studio.getProjectChatThread({ projectId, id });
+      if (epoch !== projectEpoch.current) return;
+      setThreadId(loaded.id); setTurns(loaded.turns.map((turn) => ({ ...turn, restored: true }))); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
+      setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote('Gespeicherter Verlauf');
+    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
+  }
+
+  async function deleteConversation() {
+    if (!historyAvailable || !threadId || !confirmDelete) return;
+    const epoch = ++projectEpoch.current;
+    setBusy(true); setError('');
+    try {
+      await window.studio.deleteProjectChatThread({ projectId, id: threadId });
+      const available = await window.studio.listProjectChatThreads(projectId);
+      const latest = available[0] ? await window.studio.getProjectChatThread({ projectId, id: available[0].id }) : null;
+      if (epoch !== projectEpoch.current) return;
+      setThreads(available); setThreadId(latest?.id ?? null); setTurns(latest?.turns.map((turn) => ({ ...turn, restored: true })) ?? []);
+      setMessage(''); setReply(null); setDraft(null); setDraftReply(null); setDraftEdited(false);
+      setPendingSuggestion(null); setSaved(false); setConfirmDelete(false); setPendingNavigation(null);
+      setHistoryNote(latest ? 'Gespeicherter Verlauf' : 'Kein gespeicherter Verlauf');
+    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
+  }
 
   async function ask(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,22 +128,40 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
       return;
     }
+    if (turns.length >= 200) { setError('Dieses Gespräch ist voll. Starte ein neues Gespräch.'); return; }
     const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
-    while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
+    while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
     setBusy(true); setError('');
     try {
       const answer = await window.studio.discussProject({ projectId,
         turns: next.map(({ role, text }) => ({ role, text })) });
       if (epoch !== projectEpoch.current) return;
-      setTurns([...next, { role: 'assistant', text: answer.answer, sources: answer.sources,
-        indexedAt: answer.index.indexedAt }]);
+      const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
+        { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt }];
+      setTurns(completed);
       setReply(answer);
       if (answer.suggestion) {
         if (draft && draftEdited && !saved) setPendingSuggestion({ draft: answer.suggestion, reply: answer });
         else { setDraft(answer.suggestion); setDraftReply(answer); setDraftEdited(false); setPendingSuggestion(null); setSaved(false); }
       }
       setMessage('');
+      if (historyAvailable) {
+        try {
+          const stored = await window.studio.saveProjectChatThread({ projectId, id: threadId, turns: completed });
+          if (epoch !== projectEpoch.current) return;
+          setThreadId(stored.id);
+          const available = await window.studio.listProjectChatThreads(projectId);
+          if (epoch !== projectEpoch.current) return;
+          setThreads(available);
+          setHistoryNote('Lokal gespeichert');
+        } catch (reason) {
+          if (epoch === projectEpoch.current) {
+            setHistoryNote('Verlauf nur in dieser Sitzung');
+            setError(`Antwort sichtbar, Verlauf nicht gespeichert: ${reason instanceof Error ? reason.message : String(reason)}`);
+          }
+        }
+      }
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -121,7 +205,24 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
   return <section className="project-chat" aria-label="Projektgespräch">
     <header className="project-chat-heading">
       <div><h2>Projektgespräch</h2><p>Fragen und Entwürfe aus gespeicherten Projektquellen.</p></div>
-      <span className="project-chat-project" title={snapshot.project.name}>Projekt <strong>{snapshot.project.name}</strong></span>
+      <div className="project-chat-heading-actions">
+        <span className="project-chat-project" title={snapshot.project.name}>Projekt <strong>{snapshot.project.name}</strong></span>
+        {historyAvailable ? <div className="project-chat-history-controls">
+          <label>Verlauf <select aria-label="Gespräch öffnen" value={threadId ?? ''} disabled={busy} onChange={(event) => navigateConversation(event.target.value ? { kind: 'open', id: event.target.value } : { kind: 'new' })}>
+            <option value="">Neues Gespräch</option>
+            {threads.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select></label>
+          <button type="button" disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}>Neu</button>
+          {threadId ? <button type="button" disabled={busy} onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? 'Löschen bestätigen' : 'Löschen'}</button> : null}
+          {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>Abbrechen</button> : null}
+        </div> : null}
+        {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>Dein bearbeiteter Entwurf ist noch nicht übernommen.</span><button type="button" onClick={() => {
+          const target = pendingNavigation; setPendingNavigation(null);
+          if (target.kind === 'new') newConversation(); else void openConversation(target.id);
+        }}>Entwurf verwerfen und wechseln</button><button type="button" onClick={() => setPendingNavigation(null)}>Zurück</button></div> : null}
+        {historyNote ? <small className="project-chat-history-note" role="status">{historyNote}</small> : null}
+        {threads.length === 50 ? <small className="project-chat-history-note">Es werden die 50 zuletzt bearbeiteten Gespräche gezeigt.</small> : null}
+      </div>
     </header>
     <div className="project-chat-layout">
       <div className="project-chat-main">
@@ -132,7 +233,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
               <code title="Quellen-ID">{hit.sourceId}</code>
-            </li>)}</ul>{turn.indexedAt ? <small>Index vom {new Date(turn.indexedAt).toLocaleString('de-DE')}</small> : null}</details> : null}
+            </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `Index vom ${new Date(turn.indexedAt).toLocaleString('de-DE')} · ` : ''}{turn.restored ? 'Gespeicherter Verweis, nicht neu geprüft' : 'Quellenstand der Antwort'}</small> : null}</details> : null}
           </article>) : <div className="project-chat-empty">
             <p>Was möchtest du über dieses Projekt wissen?</p>
             <div className="project-chat-prompts" aria-label="Beispielfragen">

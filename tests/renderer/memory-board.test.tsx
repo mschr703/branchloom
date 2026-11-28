@@ -100,7 +100,7 @@ describe('memory workspace', () => {
       workflows: [], notes: [],
     };
     const html = renderToStaticMarkup(createElement(MemoryView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(html).toContain('Beziehungskarte aus Aufgaben, Agentenläufen und Git-Quellen');
+    expect(html).toContain('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen');
     expect(html).toContain('1 Aufgabe · 1 Lauf');
     expect(html).toContain('Quellen als Liste');
     expect(html).toContain('without-note-graph');
