@@ -12,3 +12,8 @@
 .remote-team-card-detail>header small{color:var(--muted);font-size:11px}.remote-team-card-detail>header h3{margin:5px 0 0;font-size:18px;line-height:1.3}
 .remote-team-card-detail .team-card-draft textarea{min-height:220px}
 @media(max-width:650px){.remote-team-card-detail{width:100vw;padding:15px}}
+.remote-member-worker{margin-top:24px;padding-top:18px;border-top:1px solid var(--border);font-size:13px}
+.remote-member-worker-heading{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.remote-member-worker-heading strong{font-size:14px}.remote-member-worker-heading span,.remote-member-worker p,.remote-member-worker-checkout span{color:var(--muted)}
+.remote-member-worker-checkout,.remote-member-worker-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}.remote-member-worker-checkout span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remote-member-worker-agent{display:grid;gap:5px}.remote-member-worker-agent select{width:100%;min-height:36px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
+.remote-member-worker-output{max-height:180px;overflow:auto;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}

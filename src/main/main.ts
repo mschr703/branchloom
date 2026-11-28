@@ -21,6 +21,8 @@ import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { TeamRemoteClient } from './team-remote-client';
+import { TeamMemberDevice, localMemberWorktreePath } from './team-member-device';
+import { runTeamMemberWorker } from './team-member-worker';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
@@ -218,6 +220,8 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-join-attempt')), fetch,
     new TeamDraftOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-draft-outbox')));
+  const teamMemberDevice = new TeamMemberDevice(db.db);
+  const memberWorkerControllers = new Map<string, AbortController>();
   teamLocalService = new TeamLocalService(db, teamConnections);
   apiContractHttp = new ApiContractHttp(db);
   const trello = new TrelloConnection(app.getPath('userData'), safeStorage);
@@ -259,6 +263,10 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
+  bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
+    teamLocalService!.memberRunForCard(input.projectId, input.cardId));
+  bind('resolveHostedTeamMemberRun', (input: Parameters<StudioAPI['resolveHostedTeamMemberRun']>[0]) =>
+    teamLocalService!.resolveMemberRun(input.projectId, input.runId, input.reason));
   bind('createLocalTeamWorkspace', (input: Parameters<StudioAPI['createLocalTeamWorkspace']>[0]) => teamLocalService!.create(input));
   bind('ownedTeamWorkspaces', () => teamLocalService!.ownedWorkspaces());
   bind('addProjectToTeamWorkspace', (input: Parameters<StudioAPI['addProjectToTeamWorkspace']>[0]) => teamLocalService!.addProject(input.projectId, input.workspaceId));
@@ -281,6 +289,52 @@ function installIpc(): void {
   bind('setTeamProjectPresence', (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => teamRemoteClient.setProjectPresence(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
   bind('teamBoard', (input: Parameters<StudioAPI['teamBoard']>[0]) => teamRemoteClient.board(input));
+  bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
+    teamMemberDevice.checkout(input.workspaceId, input.projectId));
+  bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
+    const workspace = await teamRemoteClient.workspace(input.workspaceId);
+    if (!workspace.projects.some((project) => project.id === input.projectId)) throw new Error('Team project is unavailable.');
+    if (!window || window.isDestroyed()) throw new Error('The folder picker is unavailable.');
+    const choice = await dialog.showOpenDialog(window, { title: 'Lokalen Git-Checkout für Teamprojekt wählen',
+      properties: ['openDirectory'] });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    return teamMemberDevice.setCheckout(input.workspaceId, input.projectId, choice.filePaths[0]);
+  });
+  bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
+    teamRemoteClient.memberRunForCard(input));
+  bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
+    const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
+    if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
+    const checkoutPath = teamMemberDevice.checkout(input.workspaceId, input.projectId);
+    if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
+    const agent = db.agent(input.agentId);
+    if (!agent.enabled) throw new Error('This local agent is disabled.');
+    const controller = new AbortController();
+    memberWorkerControllers.set(key, controller);
+    try {
+      return await runTeamMemberWorker({ remote: teamRemoteClient, ...input,
+        deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
+        worktreeBase: db.worktreeBase, agent, signal: controller.signal,
+        onEvent: (event) => {
+          if (window && !window.isDestroyed()) window.webContents.send('studio:team-member-worker-event',
+            { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, ...event });
+        },
+      });
+    } finally { memberWorkerControllers.delete(key); }
+  });
+  bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
+    const controller = memberWorkerControllers.get(`${input.workspaceId}:${input.projectId}:${input.cardId}`);
+    if (!controller) return false;
+    controller.abort();
+    return true;
+  });
+  bind('openTeamMemberWorktree', async (input: Parameters<StudioAPI['openTeamMemberWorktree']>[0]) => {
+    const path = localMemberWorktreePath(db.worktreeBase, input.projectId, input.runId);
+    if (!path) return null;
+    const error = await shell.openPath(path);
+    if (error) throw new Error(`Could not open local member worktree: ${error}`);
+    return path;
+  });
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));

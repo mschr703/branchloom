@@ -28,6 +28,7 @@ import { ConflictRadarNotice } from './ConflictRadarNotice';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { CardTeamDraftSection } from './CardTeamDraftSection';
+import { CardMemberRunSection } from './CardMemberRunSection';
 import { ManualRevisionPanel } from './ManualRevisionPanel';
 import { DevAccountPanel } from './DevAccountPanel';
 import { startConflictRadarRefresh } from '../conflict-radar-schedule';
@@ -275,6 +276,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
       <div className="drawer-content">
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title} />
+        <CardMemberRunSection projectId={card.projectId} cardId={card.id} />
         <form className="stacked-form" onSubmit={(event) => void saveCard(event)}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
           <label>Titel<input value={title} required maxLength={160} onChange={(event) => setTitle(event.target.value)} /></label>
           <label>Beschreibung<textarea rows={5} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Ziel, Kontext und gewünschtes Ergebnis…" /></label>

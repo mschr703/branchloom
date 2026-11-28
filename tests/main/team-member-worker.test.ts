@@ -1,0 +1,104 @@
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import type { TeamMemberRun } from '../../src/main/team-workspace';
+import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-worker-')); roots.push(root);
+  const checkoutPath = join(root, 'checkout');
+  const worktreeBase = join(root, 'worktrees');
+  mkdirSync(checkoutPath);
+  const git = (args: string[]) => {
+    const result = spawnSync('git', args, { cwd: checkoutPath, encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) throw new Error(String(result.stderr));
+    return result.stdout.trim();
+  };
+  git(['init', '-q']);
+  git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '--allow-empty', '-qm', 'base']);
+  const script = join(root, 'synthetic-agent.cjs');
+  writeFileSync(script, `const fs = require('node:fs'); fs.mkdirSync('src',{recursive:true}); fs.writeFileSync('src/member.txt','done'); process.stdout.write('local only');`);
+  const input = { workspaceId: randomUUID(), projectId: randomUUID(), cardId: randomUUID(),
+    expectedRevision: 0, mutationId: randomUUID(), deviceId: randomUUID(), checkoutPath, worktreeBase,
+    agent: { id: randomUUID(), name: 'Synthetic local agent', kind: 'custom' as const,
+      command: process.execPath, args: [script, '{prompt}'], model: null, enabled: true } };
+  const run: TeamMemberRun = { id: randomUUID(), workspaceId: input.workspaceId, projectId: input.projectId,
+    cardId: input.cardId, actorId: randomUUID(), deviceId: input.deviceId, mutationId: input.mutationId,
+    cardRevision: 0, baseCommit: git(['rev-parse', 'HEAD']), cardTitle: 'Build a view',
+    cardBrief: 'Use sample data.', state: 'reserved', createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(), updatedAt: new Date().toISOString(),
+    exitCode: null, changedPaths: [] };
+  const calls: string[] = [];
+  let state = run;
+  const remote: TeamMemberRunRemote = {
+    async reserveMemberRun() { calls.push('reserve'); return { run: state, repeated: false }; },
+    async claimMemberRun() { calls.push('claim'); state = { ...state, state: 'dispatching' }; return { run: state, claimed: true }; },
+    async reportMemberRun(report) { calls.push(report.state); state = { ...state, state: report.state,
+      exitCode: report.exitCode ?? null, changedPaths: report.changedPaths ?? [] }; return state; },
+    async cancelMemberRun() { calls.push('cancel'); state = { ...state, state: 'cancelled' }; return state; },
+  };
+  return { root, input, run, calls, remote };
+}
+
+it('runs a local CLI in its own verified worktree and sends only bounded relative paths to the host', async () => {
+  const f = fixture();
+  const output: string[] = [];
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote,
+    onEvent: (event) => { if (event.type === 'output') output.push(event.data); } });
+  expect(result).toMatchObject({ runId: f.run.id, state: 'succeeded', exitCode: 0,
+    changedPaths: ['src/member.txt'], reportConfirmed: true });
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(true);
+  expect(f.calls).toEqual(['reserve', 'claim', 'running', 'succeeded']);
+  expect(output.join('')).toContain('local only');
+});
+
+it('cancels before claim when the member checkout does not match the host Git base', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async reserveMemberRun() {
+    f.calls.push('reserve'); return { run: { ...f.run, baseCommit: '0'.repeat(40) }, repeated: false };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('different Git HEAD');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
+it('never launches a second process when the claim is already consumed', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async claimMemberRun() {
+    f.calls.push('claim'); return { run: { ...f.run, state: 'dispatching' as const }, claimed: false };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('claim is uncertain');
+  expect(f.calls).toContain('claim');
+  expect(f.calls).not.toContain('running');
+  expect(existsSync(join(f.input.worktreeBase, f.input.projectId, f.run.id, 'src', 'member.txt'))).toBe(false);
+});
+
+it('does not reserve when stopped before start and does not accept a worktree inside the checkout', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  controller.abort();
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, signal: controller.signal }))
+    .rejects.toThrow('stopped before reservation');
+  expect(f.calls).toEqual([]);
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote,
+    worktreeBase: join(f.input.checkoutPath, 'worktrees') })).rejects.toThrow('outside the selected checkout');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+});
+
+it('keeps a completed local result explicit when final coordinator reporting fails', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    if (input.state === 'succeeded') throw new Error('network lost');
+    return f.remote.reportMemberRun(input);
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote });
+  expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(true);
+  expect(f.calls).toEqual(['reserve', 'claim', 'running']);
+});

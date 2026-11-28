@@ -53,7 +53,7 @@ it('resumes a lost invitation reply with the same credential and recognizes late
     expect(await resumed.pendingJoin()).toEqual({ coordinatorUrl, displayName: 'Colleague' });
     const joined = await resumed.resumeJoin();
     expect(joined.workspaceId).toBe(owner.workspaceId);
-    expect((await resumed.workspace(joined.workspaceId)).projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false }]);
+    expect((await resumed.workspace(joined.workspaceId)).projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false, canStartAgent: false }]);
     expect(await resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id })).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: owner.owner.id, displayName: 'Owner', role: 'owner', projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }),
       expect.objectContaining({ id: joined.memberId, displayName: 'Colleague', role: 'editor', projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }),

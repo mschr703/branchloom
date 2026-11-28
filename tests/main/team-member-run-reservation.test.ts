@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { SessionRunner } from '../../src/main/cli';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
+  moveTeamCard, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardPriority,
+  revokeTeamMember, claimTeamMemberRun, reportTeamMemberRun, resolveTeamMemberRun } from '../../src/main/team-workspace';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-worker-reservation-')); roots.push(root);
+  const git = (args: string[]) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) throw new Error(String(result.stderr));
+    return result.stdout.trim();
+  };
+  git(['init', '-q']);
+  git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '--allow-empty', '-qm', 'base']);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic project', path: root });
+  const column = store.snapshot(project.id).columns[0]!;
+  const card = store.createCard({ projectId: project.id, columnId: column.id, title: 'Build a view', description: 'Use sample data.' });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+  const member = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret, 'Member');
+  const request = { credential: member.credential, projectId: project.id, cardId: card.id,
+    deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID() };
+  return { root, store, project, card, owner, member, request, git };
+}
+
+it('reserves one card on an authorized member device, persists it, and never duplicates a retry', () => {
+  const f = fixture();
+  try {
+    expect(() => reserveTeamMemberRun(f.store, f.request)).toThrow('not permitted');
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const first = reserveTeamMemberRun(f.store, f.request);
+    expect(first).toMatchObject({ repeated: false, run: { actorId: f.member.member.id,
+      deviceId: f.request.deviceId, cardId: f.card.id, cardBrief: 'Use sample data.', state: 'reserved',
+      baseCommit: f.git(['rev-parse', 'HEAD']) } });
+    expect(reserveTeamMemberRun(f.store, f.request)).toMatchObject({ repeated: true, run: { id: first.run.id } });
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, deviceId: randomUUID() })).toThrow('Mutation ID');
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() })).toThrow('reserved');
+    expect(() => new SessionRunner(f.store, () => undefined, () => undefined).start({ cardId: f.card.id })).toThrow('reserved');
+    expect(() => moveTeamCard(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, columnId: f.store.snapshot(f.project.id).columns[1]!.id,
+      expectedRevision: 0, mutationId: randomUUID() })).toThrow('reserved');
+    expect(() => setTeamCardPriority(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() })).toThrow('reserved');
+    f.store.close();
+    const reopened = new StudioStore(join(f.root, 'studio.sqlite'));
+    try { expect(reserveTeamMemberRun(reopened, f.request).run.id).toBe(first.run.id); }
+    finally { reopened.close(); }
+  } finally { try { f.store.close(); } catch { /* Already closed above. */ } }
+});
+
+it('rejects wrong project, stale card and revoked member before reserving a worker', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, projectId: randomUUID() })).toThrow('not permitted');
+    f.store.updateCard({ id: f.card.id, title: 'Changed task' });
+    expect(() => reserveTeamMemberRun(f.store, f.request)).toThrow('Card changed');
+    revokeTeamMember(f.store.db, f.owner.credential, f.member.member.id);
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, expectedRevision: 1 })).toThrow('unavailable');
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_member_runs').get() as { count: number }).count).toBe(0);
+  } finally { f.store.close(); }
+});
+
+it('expires only an unclaimed reservation and releases its host/card slot', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const started = new Date('2026-01-01T00:00:00.000Z');
+    const first = reserveTeamMemberRun(f.store, f.request, started);
+    const second = reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() },
+      new Date('2026-01-01T00:11:00.000Z'));
+    expect(second.run.id).not.toBe(first.run.id);
+    expect((f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').get(first.run.id) as { state: string }).state)
+      .toBe('expired');
+  } finally { f.store.close(); }
+});
+
+it('requires an audited owner decision before releasing an uncertain claimed member run', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    expect(claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId }).claimed).toBe(true);
+    reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId, state: 'running' });
+    const resolution = { projectId: f.project.id, runId: run.id,
+      reason: 'Member confirmed the local process ended after network loss.' };
+    expect(() => resolveTeamMemberRun(f.store, { ...resolution, credential: f.member.credential }))
+      .toThrow('not permitted');
+    expect(() => resolveTeamMemberRun(f.store, { ...resolution, credential: f.owner.credential, reason: 'stopped' }))
+      .toThrow('Describe how');
+    expect(resolveTeamMemberRun(f.store, { ...resolution, credential: f.owner.credential }).state).toBe('failed');
+    expect((f.store.db.prepare('SELECT reason FROM team_member_run_resolutions WHERE run_id = ?')
+      .get(run.id) as { reason: string }).reason).toBe(resolution.reason);
+    expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId, state: 'succeeded' })).toThrow('state changed');
+    expect(setTeamCardPriority(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
+  } finally { f.store.close(); }
+});
+
+it('exposes an authenticated member-run protocol without leaking the task brief to other viewers', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const base = await coordinator.start();
+    const request = (url: string, credential: string, payload?: object) => fetch(`${base}${url}`, {
+      method: payload ? 'POST' : 'GET', headers: { Authorization: `Bearer ${credential}`,
+        ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    const cardPath = `/v1/projects/${f.project.id}/cards/${f.card.id}/member-runs`;
+    const status = await request(cardPath, f.owner.credential);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ run: null });
+    const reservation = await request(cardPath, f.member.credential, {
+      deviceId: f.request.deviceId, expectedRevision: 0, mutationId: f.request.mutationId,
+    });
+    expect(reservation.status).toBe(201);
+    const reserved = await reservation.json() as { run: { id: string; cardBrief: string } };
+    expect(reserved.run.cardBrief).toBe('Use sample data.');
+    const visible = await request(cardPath, f.owner.credential);
+    expect(JSON.stringify(await visible.json())).not.toContain('Use sample data.');
+    expect((await request(cardPath, f.member.credential, {
+      deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID(),
+    })).status).toBe(423);
+    const actionPath = `/v1/projects/${f.project.id}/member-runs/${reserved.run.id}`;
+    expect((await request(`${actionPath}/claim`, f.owner.credential, { deviceId: f.request.deviceId })).status).toBe(400);
+    const claimed = await request(`${actionPath}/claim`, f.member.credential, { deviceId: f.request.deviceId });
+    expect(claimed.status).toBe(200);
+    expect((await claimed.json() as { claimed: boolean }).claimed).toBe(true);
+    const running = await request(`${actionPath}/report`, f.member.credential,
+      { deviceId: f.request.deviceId, state: 'running' });
+    expect(running.status).toBe(200);
+    const completed = await request(`${actionPath}/report`, f.member.credential,
+      { deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0, changedPaths: ['src/view.ts'] });
+    expect(completed.status).toBe(200);
+    expect((await completed.json() as { run: { state: string; changedPaths: string[] } }).run)
+      .toMatchObject({ state: 'succeeded', changedPaths: ['src/view.ts'] });
+  } finally { await coordinator.close(); f.store.close(); }
+});

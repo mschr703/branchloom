@@ -21,6 +21,7 @@ import { captureRunGit, recordSessionLaunch, recordSessionPromptWrite, recordSes
 import { currentTaskRevisionContext, recordTaskRevisionInLaunch } from './task-revisions';
 import type { PromptDelivery, RunSource } from '../shared/session-evidence';
 import { assertSafeModelContext } from './sensitive-content';
+import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
 
@@ -243,6 +244,7 @@ export class SessionRunner {
   start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
     const card = this.store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+    assertNoTeamMemberRun(this.store.db, card.id);
     assertCardWireframeReady(this.store, card.id);
     const project = this.store.project(card.projectId);
     const column = this.store.column(card.columnId);

@@ -1,0 +1,45 @@
+import { useEffect, useState } from 'react';
+import type { TeamMemberRun } from '../../main/team-workspace';
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Host-side recovery stays visible on the canonical card and requires a deliberate owner decision. */
+export function CardMemberRunSection({ projectId, cardId }: { projectId: string; cardId: string }) {
+  const [run, setRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
+  const [reason, setReason] = useState('');
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void window.studio.hostedTeamMemberRunForCard({ projectId, cardId })
+        .then((value) => { if (active) setRun(value); })
+        .catch(() => { if (active) setRun(null); });
+    };
+    refresh();
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [projectId, cardId]);
+
+  if (!run) return null;
+  const uncertain = run.state === 'dispatching' || run.state === 'running';
+  return <details className="card-detail-group"><summary>Agent auf Mitgliedergerät · {run.state}</summary>
+    <div className="card-detail-group-content">
+      <p>Dieser Lauf wurde für ein Teammitglied reserviert. Der Host zeigt Status und relative Pfade, aber keine lokalen Logs oder Zugangsdaten.</p>
+      {run.changedPaths.length ? <p>Geänderte Pfade: {run.changedPaths.join(', ')}</p> : null}
+      {uncertain ? <><p>Falls die Verbindung ausfiel: Vor dem Freigeben beim Mitglied prüfen, ob der lokale Prozess wirklich beendet ist. Branchloom stoppt den fremden Prozess nicht.</p>
+        <label>Prüfung dokumentieren<textarea value={reason} onChange={(event) => setReason(event.currentTarget.value)}
+          placeholder="Wie wurde das Ende des Agentenlaufs geprüft?" maxLength={500} rows={2} /></label>
+        <label><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.currentTarget.checked)} /> Ich habe bestätigt, dass der Mitgliederprozess beendet ist.</label>
+        <button type="button" className="secondary-button" disabled={busy || !checked || reason.trim().length < 20}
+          onClick={async () => {
+            setBusy(true); setError('');
+            try { setRun(await window.studio.resolveHostedTeamMemberRun({ projectId, runId: run.id, reason })); }
+            catch (cause) { setError(message(cause)); }
+            finally { setBusy(false); }
+          }}>Karte nach Prüfung freigeben</button></> : null}
+      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    </div></details>;
+}

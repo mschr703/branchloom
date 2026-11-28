@@ -1,0 +1,214 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import type { AgentPreset } from '../shared/types';
+import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { assertSafeModelContext } from './sensitive-content';
+import type { TeamMemberRun } from './team-workspace';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH = /^[0-9a-f]{40,64}$/i;
+
+type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
+
+/** The coordinator transport is injectable so the worker cannot access stored team credentials. */
+export interface TeamMemberRunRemote {
+  reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number;
+    mutationId: string }): Promise<{ run: TeamMemberRun; repeated: boolean }>;
+  claimMemberRun(input: WorkerTarget): Promise<{ run: TeamMemberRun; claimed: boolean }>;
+  reportMemberRun(input: WorkerTarget & { state: 'running' | 'succeeded' | 'failed';
+    exitCode?: number | null; changedPaths?: string[] }): Promise<TeamMemberRun>;
+  cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
+}
+
+export interface TeamMemberWorkerInput {
+  remote: TeamMemberRunRemote;
+  workspaceId: string; projectId: string; cardId: string; expectedRevision: number;
+  mutationId: string; deviceId: string;
+  /** Explicitly selected on this member's device. Never sent to the coordinator. */
+  checkoutPath: string;
+  /** Local app-data worktree parent. Never sent to the coordinator. */
+  worktreeBase: string;
+  agent: AgentPreset;
+  onEvent?: (event: { type: 'state' | 'output'; data: string }) => void;
+  signal?: AbortSignal;
+}
+
+export interface TeamMemberWorkerResult {
+  runId: string; state: 'succeeded' | 'failed'; exitCode: number | null;
+  worktreePath: string; changedPaths: string[]; reportConfirmed: boolean;
+}
+
+function git(cwd: string, args: string[]): string {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  if (result.error || result.status !== 0) throw new Error('Local Git command failed. Inspect the selected checkout.');
+  return result.stdout.trim();
+}
+
+function canonical(path: string): string {
+  return process.platform === 'win32' ? path.toLowerCase() : path;
+}
+
+function within(parent: string, child: string): boolean {
+  const part = relative(parent, child);
+  return part === '' || part !== '..' && !part.startsWith('../') && !part.startsWith('..\\') && !isAbsolute(part);
+}
+
+function checkoutRoot(path: string): string {
+  if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) {
+    throw new Error('Choose an existing local Git checkout.');
+  }
+  const selected = realpathSync.native(path);
+  const root = realpathSync.native(git(selected, ['rev-parse', '--show-toplevel']));
+  if (canonical(selected) !== canonical(root)) throw new Error('Choose the Git checkout root, not a subfolder.');
+  return root;
+}
+
+function changedPaths(path: string): string[] {
+  const changed = git(path, ['diff', '--name-only', '-z', 'HEAD']).split('\0').filter(Boolean);
+  const untracked = git(path, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+  const safe = new Set<string>();
+  for (const raw of [...changed, ...untracked]) {
+    const name = raw.replaceAll('\\', '/');
+    if (!name || name.length > 300 || name.startsWith('/') || /^[a-z]:/i.test(name) ||
+      name.split('/').some((part) => !part || part === '.' || part === '..') ||
+      name.split('/').some((part) => /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|credentials(?:\..*)?)$/i.test(part))) continue;
+    safe.add(name);
+    if (safe.size >= 100) break;
+  }
+  return [...safe];
+}
+
+function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
+  if (!run || !UUID.test(run.id) || run.workspaceId !== input.workspaceId || run.projectId !== input.projectId ||
+    run.cardId !== input.cardId || run.deviceId !== input.deviceId || run.mutationId !== input.mutationId ||
+    run.cardRevision !== input.expectedRevision || !HASH.test(run.baseCommit) ||
+    typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
+    typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000) {
+    throw new Error('Coordinator returned an invalid member run.');
+  }
+}
+
+function localProcess(input: { executable: string; args: string[]; cwd: string;
+  onEvent?: TeamMemberWorkerInput['onEvent']; onSpawn?: () => void; signal?: AbortSignal }): Promise<number | null> {
+  return new Promise((resolveResult, reject) => {
+    if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0',
+      BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
+      BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
+      BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
+    let child: ReturnType<typeof spawn>;
+    try { child = spawn(input.executable, input.args, { cwd: input.cwd, env, shell: false,
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (error) { reject(error); return; }
+    let emitted = 0;
+    const output = (chunk: Buffer) => {
+      const remaining = 256 * 1024 - emitted;
+      if (remaining <= 0) return;
+      const data = chunk.toString('utf8').slice(0, Math.min(4_096, remaining));
+      emitted += data.length;
+      try { input.onEvent?.({ type: 'output', data }); }
+      catch { /* A local view cannot change the process outcome. */ }
+    };
+    child.stdout?.on('data', output);
+    child.stderr?.on('data', output);
+    child.once('spawn', () => input.onSpawn?.());
+    const stop = () => child.kill();
+    input.signal?.addEventListener('abort', stop, { once: true });
+    child.once('error', (error) => { input.signal?.removeEventListener('abort', stop); reject(error); });
+    child.once('close', (code) => { input.signal?.removeEventListener('abort', stop); resolveResult(code); });
+  });
+}
+
+/** One deliberate run on a member's machine. An uncertain claim is never retried into a second process. */
+export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise<TeamMemberWorkerResult> {
+  if (!input || ![input.workspaceId, input.projectId, input.cardId, input.mutationId, input.deviceId]
+    .every((value) => typeof value === 'string' && UUID.test(value)) ||
+    !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+    !input.agent?.enabled) throw new Error('Invalid member worker request.');
+  if (input.signal?.aborted) throw new Error('Member run was stopped before reservation.');
+  const launcher = resolveAgentLauncher(input.agent.command);
+  if (!launcher) throw new Error('The selected local agent CLI is unavailable.');
+  if (input.agent.kind === 'custom' && !input.agent.args.some((arg) => arg.includes('{prompt}'))) {
+    throw new Error('The custom local agent must accept the task prompt explicitly.');
+  }
+  const root = checkoutRoot(input.checkoutPath);
+  const reserve = await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
+    cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
+    mutationId: input.mutationId });
+  confirmedRun(reserve.run, input);
+  const run = reserve.run;
+  const target = { workspaceId: input.workspaceId, projectId: input.projectId,
+    runId: run.id, deviceId: input.deviceId };
+  const emit = (type: 'state' | 'output', data: string) => {
+    try { input.onEvent?.({ type, data }); }
+    catch { /* A local view cannot change the durable run. */ }
+  };
+  let claimed = false;
+  try {
+    if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
+    if (run.state !== 'reserved') throw new Error('This member run has already been claimed or completed.');
+    const head = git(root, ['rev-parse', '--verify', 'HEAD']);
+    if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
+    assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
+      { field: 'Team card brief', text: run.cardBrief }]);
+    const prompt = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}`;
+    if (prompt.length > 30_000) throw new Error('Member task prompt is too long.');
+    if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
+    mkdirSync(input.worktreeBase, { recursive: true });
+    const base = realpathSync.native(input.worktreeBase);
+    if (within(root, base) || within(base, root)) throw new Error('Member worktree directory must be outside the selected checkout.');
+    const parent = resolve(base, input.projectId);
+    mkdirSync(parent, { recursive: true });
+    if (!within(base, realpathSync.native(parent))) throw new Error('Member worktree directory was redirected.');
+    const path = join(parent, run.id);
+    if (existsSync(path)) throw new Error('A local worktree already exists for this run. Review it before any new start.');
+    const branch = `branchloom/member-${run.id}`;
+    git(root, ['worktree', 'add', '-b', branch, path, run.baseCommit]);
+    if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
+    if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
+    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, input.agent),
+      ...buildAgentArgs(input.agent, prompt, 'one-shot', undefined, undefined, 'workspace')];
+    // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
+    const response = await input.remote.claimMemberRun(target);
+    if (!response.claimed || response.run.id !== run.id || response.run.state !== 'dispatching') {
+      throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');
+    }
+    claimed = true;
+    emit('state', 'Local agent starting in an isolated worktree.');
+    let processResult: number | null;
+    let runningReport: Promise<void> = Promise.resolve();
+    try {
+      processResult = await localProcess({ executable: launcher.executable, args, cwd: path,
+        onEvent: input.onEvent, signal: input.signal, onSpawn: () => {
+          runningReport = Promise.resolve().then(() => input.remote.reportMemberRun({ ...target, state: 'running' })).then((reported) => {
+            if (reported.id !== run.id || reported.state !== 'running')
+              emit('state', 'Coordinator did not confirm the running state.');
+          }, () => { emit('state', 'Coordinator is unavailable; the local process continues.'); });
+        } });
+    } catch {
+      processResult = null;
+    }
+    await runningReport;
+    let paths: string[] = [];
+    try { paths = changedPaths(path); }
+    catch { processResult = null; }
+    const state = processResult === 0 && !input.signal?.aborted ? 'succeeded' : 'failed';
+    let reportConfirmed = false;
+    try {
+      const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths });
+      reportConfirmed = reported.id === run.id && reported.state === state;
+    } catch { /* The local result remains available to inspect. */ }
+    if (!reportConfirmed) emit('state', 'Final result is local; coordinator confirmation is unavailable.');
+    emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
+    return { runId: run.id, state, exitCode: processResult, worktreePath: path,
+      changedPaths: paths, reportConfirmed };
+  } catch (error) {
+    if (!claimed) {
+      try { await input.remote.cancelMemberRun(target); }
+      catch { /* The coordinator may be unreachable or the claim may be uncertain. */ }
+    }
+    throw error;
+  }
+}
