@@ -220,6 +220,8 @@ try {
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Owner') &&
     document.querySelector('.team-live-location')?.textContent.includes('Member') &&
     document.querySelector('.team-live-location')?.textContent.includes('Board')`), 'two-client project view locations', 15_000);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('button[aria-label="Team · Aktuell hier: Owner"] .nav-presence'))`),
+    'owner location in member navigation', 15_000);
 
   await typeDraft(owner.page, 'Owner idea. ');
   await waitForText(member.page, 'Owner idea.');

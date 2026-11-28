@@ -18,6 +18,13 @@ const PRESENCE_TTL_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
   displayName: string; projectId: string; cardId: string };
+type PresenceRecord = TeamPresenceMember & { lastSeen: number; projectId: string; listenerId: string };
+
+/** In-memory state shared by the listeners of one local host, never persisted or exported. */
+export class TeamCoordinatorLiveState {
+  readonly subscribers = new Set<DraftSubscriber>();
+  readonly presence = new Map<string, PresenceRecord>();
+}
 
 /** Keep this boundary independent of the UI and caller-selected transport. */
 export function checkedTeamCoordinatorBindHost(host: string, activeTailnetAddress: string | null): string {
@@ -58,14 +65,14 @@ async function body(request: IncomingMessage, maxLength = MAX_BODY): Promise<Rec
 export class TeamCoordinatorHttp {
   private server: Server | null = null;
   private readonly subscribers = new Set<DraftSubscriber>();
-  private readonly presence = new Map<string, TeamPresenceMember & { lastSeen: number; projectId: string }>();
   private heartbeat: NodeJS.Timeout | null = null;
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
 
   constructor(private readonly store: StudioStore,
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
-    private readonly now: () => number = Date.now) {}
+    private readonly now: () => number = Date.now,
+    private readonly liveState = new TeamCoordinatorLiveState()) {}
 
   async start(preferredPort = 0, host = LOOPBACK): Promise<string> {
     if (this.server) throw new Error('Team coordinator is already running.');
@@ -89,9 +96,15 @@ export class TeamCoordinatorHttp {
   async close(): Promise<void> {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
-    for (const subscriber of this.subscribers) subscriber.response.end();
+    for (const subscriber of this.subscribers) {
+      this.liveState.subscribers.delete(subscriber);
+      subscriber.response.end();
+    }
     this.subscribers.clear();
-    this.presence.clear();
+    for (const [key, item] of this.liveState.presence) {
+      if (item.listenerId === this.instance) this.liveState.presence.delete(key);
+    }
+    this.refreshPresence();
     this.address = null;
     const server = this.server;
     this.server = null;
@@ -127,7 +140,7 @@ export class TeamCoordinatorHttp {
       const memberRevoke = /^\/v1\/workspace\/members\/([0-9a-f-]{36})\/revoke$/.exec(path);
       if (request.method === 'POST' && memberRevoke) {
         revokeTeamMember(this.store.db, actorCredential, memberRevoke[1]!);
-        for (const subscriber of this.subscribers) {
+        for (const subscriber of this.liveState.subscribers) {
           if (subscriber.memberId === memberRevoke[1]) subscriber.response.end();
         }
         return reply(response, 200, { revoked: true });
@@ -175,12 +188,12 @@ export class TeamCoordinatorHttp {
             !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view)) {
             return reply(response, 400, { error: 'Invalid team presence view' });
           }
-          const key = `${projectId}:${actor.id}:${value.clientId}`;
-          if (value.view === null) this.presence.delete(key);
+          const key = `${this.instance}:${projectId}:${actor.id}:${value.clientId}`;
+          if (value.view === null) this.liveState.presence.delete(key);
           else {
             this.expirePresence();
-            if (!this.presence.has(key) && this.presence.size >= 100) return reply(response, 429, { error: 'Too many live team viewers' });
-            this.presence.set(key, { projectId, memberId: actor.id, displayName: actor.displayName,
+            if (!this.liveState.presence.has(key) && this.liveState.presence.size >= 100) return reply(response, 429, { error: 'Too many live team viewers' });
+            this.liveState.presence.set(key, { projectId, listenerId: this.instance, memberId: actor.id, displayName: actor.displayName,
               view: value.view as TeamPresenceView, observedAt: new Date(this.now()).toISOString(), lastSeen: this.now() });
           }
         }
@@ -203,14 +216,19 @@ export class TeamCoordinatorHttp {
       if (draftEvents && request.method === 'GET') {
         readTeamCardDraft(this.store.db, { credential: actorCredential,
           projectId: draftEvents[1]!, cardId: draftEvents[2]! });
-        if (this.subscribers.size >= 100) return reply(response, 429, { error: 'Too many open team draft streams' });
+        if (this.liveState.subscribers.size >= 100) return reply(response, 429, { error: 'Too many open team draft streams' });
         const actor = authenticateTeamMember(this.store.db, actorCredential);
         const subscriber: DraftSubscriber = { response, credential: actorCredential, memberId: actor.id,
           displayName: actor.displayName, projectId: draftEvents[1]!, cardId: draftEvents[2]! };
         response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
         this.subscribers.add(subscriber);
-        response.on('close', () => { this.subscribers.delete(subscriber); this.refreshPresence(); });
+        this.liveState.subscribers.add(subscriber);
+        response.on('close', () => {
+          this.subscribers.delete(subscriber);
+          this.liveState.subscribers.delete(subscriber);
+          this.refreshPresence();
+        });
         this.refreshPresence();
         return;
       }
@@ -292,7 +310,7 @@ export class TeamCoordinatorHttp {
   }
 
   private matching(projectId: string, cardId: string): DraftSubscriber[] {
-    return [...this.subscribers].filter((subscriber) => subscriber.projectId === projectId && subscriber.cardId === cardId);
+    return [...this.liveState.subscribers].filter((subscriber) => subscriber.projectId === projectId && subscriber.cardId === cardId);
   }
 
   private authorized(subscriber: DraftSubscriber): boolean {
@@ -308,7 +326,7 @@ export class TeamCoordinatorHttp {
 
   private refreshPresence(): void {
     this.expirePresence();
-    const targets = new Set([...this.subscribers].map((item) => `${item.projectId}:${item.cardId}`));
+    const targets = new Set([...this.liveState.subscribers].map((item) => `${item.projectId}:${item.cardId}`));
     for (const target of targets) {
       const [projectId, cardId] = target.split(':') as [string, string];
       const subscribers = this.matching(projectId, cardId).filter((item) => this.authorized(item));
@@ -320,14 +338,14 @@ export class TeamCoordinatorHttp {
 
   private expirePresence(): void {
     const cutoff = this.now() - PRESENCE_TTL_MS;
-    for (const [key, item] of this.presence) if (item.lastSeen < cutoff) this.presence.delete(key);
+    for (const [key, item] of this.liveState.presence) if (item.lastSeen < cutoff) this.liveState.presence.delete(key);
   }
 
   private projectPresence(projectId: string, credential: string): TeamPresenceMember[] {
     this.expirePresence();
     const visible = new Set(listTeamProjectMembers(this.store.db, credential, projectId).map((member) => member.id));
     const latest = new Map<string, TeamPresenceMember & { lastSeen: number }>();
-    for (const item of this.presence.values()) {
+    for (const item of this.liveState.presence.values()) {
       if (item.projectId !== projectId || !visible.has(item.memberId)) continue;
       if (!latest.has(item.memberId) || latest.get(item.memberId)!.lastSeen <= item.lastSeen) latest.set(item.memberId, item);
     }

@@ -1,6 +1,6 @@
 import type { StudioStore } from './store';
 import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection } from './team-connection-store';
-import { TeamCoordinatorHttp } from './team-coordinator-http';
+import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
@@ -32,6 +32,7 @@ export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | 
 
 /** Loopback is always the default; tailnet hosting requires a separate explicit action. */
 export class TeamLocalService {
+  private readonly liveState = new TeamCoordinatorLiveState();
   private coordinator: TeamCoordinatorHttp | null = null;
   private agentStarter: ((cardId: string, agentId: string) => { id: string }) | null = null;
   private url: string | null = null;
@@ -164,7 +165,7 @@ export class TeamLocalService {
     if (this.tailnetUrl) return { enabled: true, coordinatorUrl: this.tailnetUrl };
     if (!this.tailnetStarting) this.tailnetStarting = (async () => {
       const address = await this.tailnetAddress();
-      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined);
+      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined, Date.now, this.liveState);
       const port = Number(new URL(hosted.coordinatorUrl).port);
       const url = await coordinator.start(port, address);
       this.tailnetCoordinator = coordinator;
@@ -243,7 +244,7 @@ export class TeamLocalService {
       const saved = (await this.connections.list()).find((item) => item.role === 'owner' &&
         item.coordinatorUrl.startsWith('http://127.0.0.1:'));
       const port = saved ? Number(new URL(saved.coordinatorUrl).port) : 0;
-      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined);
+      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined, Date.now, this.liveState);
       const url = await coordinator.start(port);
       this.coordinator = coordinator;
       this.url = url;

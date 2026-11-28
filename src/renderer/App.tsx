@@ -25,11 +25,12 @@ import { currentLanguage, languageText, persistLanguage, type LanguageKey, type 
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { GlobalInboxItem } from '../shared/global-inbox';
+import type { TeamPresenceMember } from '../shared/team-presence';
 import { ProjectConflictBanner } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
 import { ProjectChatHost } from './components/ProjectChatHost';
-import { projectNavigationStatus, viewName, WorkspaceNavigation, views, type View } from './components/WorkspaceNavigation';
+import { NavigationPresenceBadge, navigationPresenceLabel, projectNavigationStatus, viewName, WorkspaceNavigation, views, type View } from './components/WorkspaceNavigation';
 import { startConflictRadarRefresh } from './conflict-radar-schedule';
 import { savePreparedChatCanvasNode } from './project-chat-canvas';
 import './theme.css';
@@ -55,6 +56,7 @@ export function App() {
   const activeRemoteBoard = useRef(remoteBoard);
   activeRemoteBoard.current = remoteBoard;
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [navigationPresence, setNavigationPresence] = useState<{ projectId: string; members: TeamPresenceMember[] } | null>(null);
   const snapshotRequest = useRef(0);
   const [view, setView] = useState<View>('board');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('app');
@@ -62,6 +64,50 @@ export function App() {
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
   const activeProjectId = useRef(projectId);
   activeProjectId.current = projectId;
+  const navigationProjectId = projectId ?? remoteBoard?.projectId ?? null;
+  const navigationWorkspaceId = remoteBoard?.workspaceId ?? null;
+  const teamSelectsOwnProject = view === 'team';
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    let identity: { workspaceId: string; memberId: string } | null = null;
+    setNavigationPresence(null);
+    if (!navigationProjectId || teamSelectsOwnProject) return;
+    const refreshPresence = async () => {
+      if (!active || pending || document.hidden) return;
+      pending = true;
+      try {
+        if (!identity) {
+          if (navigationWorkspaceId) {
+            const joined = await window.studio.teamWorkspace(navigationWorkspaceId);
+            identity = { workspaceId: navigationWorkspaceId, memberId: joined.member.id };
+          } else {
+            const hosted = await window.studio.hostedTeamProject(navigationProjectId);
+            const owner = hosted?.members.find((member) => member.role === 'owner' && !member.revokedAt);
+            if (!hosted || !owner) { if (active) setNavigationPresence(null); return; }
+            identity = { workspaceId: hosted.workspaceId, memberId: owner.id };
+          }
+        }
+        const members = await window.studio.teamProjectPresence({ workspaceId: identity.workspaceId, projectId: navigationProjectId });
+        if (active) {
+          const others = members.filter((member) => member.memberId !== identity!.memberId);
+          setNavigationPresence((current) => current?.projectId === navigationProjectId &&
+            current.members.length === others.length && others.every((member, index) =>
+              member.memberId === current.members[index]?.memberId && member.displayName === current.members[index]?.displayName &&
+              member.view === current.members[index]?.view)
+            ? current : { projectId: navigationProjectId, members: others });
+        }
+      } catch {
+        identity = null;
+        if (active) setNavigationPresence(null);
+      } finally { pending = false; }
+    };
+    const onVisibility = () => { if (document.hidden) setNavigationPresence(null); else void refreshPresence(); };
+    void refreshPresence();
+    const timer = setInterval(() => { void refreshPresence(); }, 4_000);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [navigationProjectId, navigationWorkspaceId, teamSelectsOwnProject]);
   useEffect(() => { setWhiteboardOpenNodeId(null); }, [projectId]);
   const [designCardId, setDesignCardId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -368,6 +414,8 @@ export function App() {
   const ui = (key: LanguageKey) => languageText(language, key);
   const decisionStatus = decisionNavigationStatus(snapshot, projectId, decisionIndicator);
   const currentProjectName = projectId ? projects.find((project) => project.id === projectId)?.name ?? ui('project') : null;
+  // Team can display a different project selected inside TeamWorkspaceView.
+  const teammates = view !== 'team' && navigationPresence?.projectId === navigationProjectId ? navigationPresence.members : [];
 
   return <div className="app-shell">
     <TeamPresenceReporter projectId={view === 'team' ? null : projectId ?? remoteBoard?.projectId ?? null}
@@ -388,7 +436,16 @@ export function App() {
       <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => { setPendingGlobalItem(null); setProjectId(event.target.value || null); }}>
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select>
-      {projectId ? <WorkspaceNavigation activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(snapshot, projectId)} /> : remoteBoard ? <nav className="side-nav" aria-label="Gemeinsames Projekt"><button className={view === 'board' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => setView('board')}>Board</button><button className={view === 'team' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => setView('team')}>Team</button></nav> : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
+      {projectId ? <WorkspaceNavigation activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(snapshot, projectId)} teammates={teammates} /> : remoteBoard ? <nav className="side-nav" aria-label="Gemeinsames Projekt">
+        {(['board', 'team'] as const).map((destination) => {
+          const name = destination === 'board' ? 'Board' : 'Team';
+          const viewers = navigationPresenceLabel(teammates, destination, language);
+          return <button key={destination} className={view === destination ? 'nav-item active' : 'nav-item'} type="button"
+            aria-current={view === destination ? 'page' : undefined} aria-label={viewers ? `${name} · ${viewers}` : name}
+            title={viewers ? `${name} · ${viewers}` : name} onClick={() => setView(destination)}>
+            <span className="nav-label">{name}</span><NavigationPresenceBadge teammates={teammates} view={destination} />
+          </button>;
+        })}</nav> : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
     </aside>
 
     <main className="main-area">
