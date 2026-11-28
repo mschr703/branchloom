@@ -85,6 +85,15 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Chat canvas smoke auswählen'), 'project choice');
     choice.click();
+    const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation after reload');
+    chatNav.click();
+    await wait(() => document.querySelector('.project-chat-transcript')?.textContent?.includes('The saved source is task:'), 'saved conversation after reload');
+    const threads = await window.studio.listProjectChatThreads(projectId);
+    if (threads.length !== 1) throw new Error('The saved project conversation was not listed after reload.');
+    const savedChat = await window.studio.getProjectChatThread({ projectId, id: threads[0].id });
+    if (savedChat.turns.length !== 2 || savedChat.turns[1].sources[0]?.snippet !== '')
+      throw new Error('Conversation history lost its answer or retained raw source excerpts.');
     const whiteboardNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'Whiteboard navigation');
     whiteboardNav.click();

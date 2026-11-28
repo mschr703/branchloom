@@ -205,6 +205,8 @@ try {
   await navigateTeam(member.page);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
     'member shared board entry');
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Member') &&
+    document.querySelector('.team-live-location')?.textContent.includes('Team')`), 'guest team-page location', 15_000);
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
@@ -215,6 +217,9 @@ try {
     'shared card editor on member main board');
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('Member') &&
     document.querySelector('.team-card-presence')?.textContent.includes('Owner')`), 'two-client live presence', 15_000);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Owner') &&
+    document.querySelector('.team-live-location')?.textContent.includes('Member') &&
+    document.querySelector('.team-live-location')?.textContent.includes('Board')`), 'two-client project view locations', 15_000);
 
   await typeDraft(owner.page, 'Owner idea. ');
   await waitForText(member.page, 'Owner idea.');

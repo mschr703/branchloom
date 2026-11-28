@@ -30,6 +30,7 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   const [vaultSelection, setVaultSelection] = useState<Set<string>>(new Set());
   const [vaultPending, setVaultPending] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const notesAreaRef = useRef<HTMLDivElement | null>(null);
   const notes = useMemo(() => [...snapshot.notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [snapshot.notes]);
   const selected = notes.find((note) => note.id === selectedId) ?? null;
   const sourceSessionId = selected ? sourceSessionIdFromNote(selected) : null;
@@ -39,6 +40,11 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   const tags = useMemo(() => [...new Set(notes.flatMap((note) => note.tags))].sort((a, b) => a.localeCompare(b, 'de-DE')), [notes]);
 
   function selectNote(id: string) { setNavigation((old) => openMemoryNote(old, id)); setGraphMode('focus'); }
+  function openNoteFromMap(id: string) {
+    if (!notes.some((note) => note.id === id)) return;
+    setQuery(''); setActiveTag(''); selectNote(id);
+    notesAreaRef.current?.scrollIntoView?.({ block: 'start' });
+  }
 
   useLayoutEffect(() => {
     setNavigation(emptyNoteNavigation());
@@ -166,8 +172,8 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   }
 
   return <div className="standard-page memory-page">
-    <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
-    <div className="view-header">
+    <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} />
+    <div className="view-header" ref={notesAreaRef}>
       <div><h2>Eigene Notizen</h2><p>Halte eigene Entscheidungen und Kontext fest. Verweise mit <code>[[Notiztitel]]</code> sind optional.</p></div>
       <div className="memory-header-actions">
         <details className="memory-transfer"><summary>Import &amp; Export</summary><div>

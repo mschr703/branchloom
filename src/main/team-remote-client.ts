@@ -9,6 +9,7 @@ import type { TeamCardDraft } from './team-card-draft';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { CardPriority } from '../shared/types';
+import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
@@ -95,6 +96,22 @@ function checkedBoard(value: unknown): CollaborativeTeamBoard {
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     queueState: item.queueState as TeamBoardSnapshot['queueState'], truncated: item.truncated };
+}
+
+function checkedPresence(value: unknown): TeamPresenceMember[] {
+  const body = record(value);
+  if (!Array.isArray(body?.members) || body.members.length > 100) throw new Error('Coordinator returned invalid team presence.');
+  const ids = new Set<string>();
+  return body.members.map((raw) => {
+    const item = record(raw);
+    if (!item || typeof item.memberId !== 'string' || !UUID.test(item.memberId) || ids.has(item.memberId) ||
+      typeof item.displayName !== 'string' || !item.displayName.trim() || item.displayName.length > 80 ||
+      !isTeamPresenceView(item.view) || typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt))) {
+      throw new Error('Coordinator returned invalid team presence.');
+    }
+    ids.add(item.memberId);
+    return { memberId: item.memberId, displayName: item.displayName, view: item.view, observedAt: item.observedAt };
+  });
 }
 
 async function limitedJson(response: Response): Promise<unknown> {
@@ -202,6 +219,17 @@ export class TeamRemoteClient {
   async board(input: { workspaceId: string; projectId: string }): Promise<CollaborativeTeamBoard> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
+  }
+
+  async projectPresence(input: { workspaceId: string; projectId: string }): Promise<TeamPresenceMember[]> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
+    return checkedPresence(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/presence`));
+  }
+
+  async setProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: TeamPresenceView | null }): Promise<TeamPresenceMember[]> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.clientId) || input.view !== null && !isTeamPresenceView(input.view)) throw new Error('Invalid team presence.');
+    return checkedPresence(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/presence`,
+      { clientId: input.clientId, view: input.view }));
   }
 
   async projectMembers(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMember[]> {
