@@ -11,7 +11,7 @@ interface LegacyEncryptor {
 
 const KEY_MARK = Buffer.from('BLTEAMKEY1\0');
 const DATA_MARK = Buffer.from('BLTEAMDATA1\0');
-export type TeamSecretPurpose = 'team-connections' | 'team-join-attempt' | 'team-draft-outbox';
+export type TeamSecretPurpose = 'team-connections' | 'team-join-attempt' | 'team-draft-outbox' | 'team-member-report-outbox';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -72,7 +72,7 @@ async function windowsProtect(mode: 'protect' | 'unprotect', input: Buffer): Pro
 /**
  * Windows safeStorage keeps its first key in Chromium's Local State, which may
  * not be written before a crash. This team-only adapter persists a DPAPI-sealed
- * random key first, then uses authenticated encryption for the three team files.
+ * random key first, then uses authenticated encryption for each team data file.
  * Old Electron safeStorage ciphertext remains readable and is migrated on read.
  */
 export class TeamSecretStorage {

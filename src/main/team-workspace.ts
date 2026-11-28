@@ -275,7 +275,14 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     throw new Error('Invalid team member run report.');
   return store.db.transaction(() => {
     const row = ownedMemberRun(store.db, input);
-    if (row.state === input.state) return memberRun(row);
+    if (store.db.prepare('SELECT 1 FROM team_member_run_resolutions WHERE run_id = ?').get(row.id))
+      throw new Error('Owner resolved this uncertain member run. Review before reporting again.');
+    if (row.state === input.state) {
+      if (input.state !== 'running' && (row.exit_code !== (input.exitCode ?? null) ||
+        row.changed_paths_json !== JSON.stringify(input.changedPaths ?? [])))
+        throw new Error('Member run already has a different terminal report.');
+      return memberRun(row);
+    }
     if (input.state === 'running' && row.state !== 'dispatching' ||
       input.state !== 'running' && !['dispatching', 'running'].includes(row.state))
       throw new Error('Team member run state changed. Reload before reporting.');

@@ -18,6 +18,8 @@ import { TeamBoardHttp } from './team-board-http';
 import { TeamConnectionStore } from './team-connection-store';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
+import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
+import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { TeamRemoteClient } from './team-remote-client';
@@ -221,6 +223,26 @@ function installIpc(): void {
     new TeamDraftOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-draft-outbox')));
   const teamMemberDevice = new TeamMemberDevice(db.db);
+  const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
+    new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
+  let memberReportRecoveryActive = false;
+  const replayPendingMemberReports = async (): Promise<void> => {
+    if (memberReportRecoveryActive) return;
+    memberReportRecoveryActive = true;
+    try {
+      const deviceId = teamMemberDevice.deviceId();
+      const reports = await memberReportOutbox.list();
+      const projects = new Map(reports.filter((report) => report.deviceId === deviceId)
+        .map((report) => [`${report.workspaceId}:${report.projectId}`, report]));
+      for (const report of projects.values()) await recoverTeamMemberReports({
+        workspaceId: report.workspaceId, projectId: report.projectId, deviceId,
+        connections: teamConnections, outbox: memberReportOutbox, remote: teamRemoteClient,
+      });
+    } catch { /* Keep protected reports for a later retry or manual inspection. */ }
+    finally { memberReportRecoveryActive = false; }
+  };
+  setTimeout(() => { void replayPendingMemberReports(); }, 1_000).unref();
+  setInterval(() => { void replayPendingMemberReports(); }, 30_000).unref();
   const memberWorkerControllers = new Map<string, AbortController>();
   teamLocalService = new TeamLocalService(db, teamConnections);
   apiContractHttp = new ApiContractHttp(db);
@@ -290,7 +312,11 @@ function installIpc(): void {
   bind('teamProjectPresence', (input: Parameters<StudioAPI['teamProjectPresence']>[0]) => teamRemoteClient.projectPresence(input));
   bind('setTeamProjectPresence', (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => teamRemoteClient.setProjectPresence(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
-  bind('teamBoard', (input: Parameters<StudioAPI['teamBoard']>[0]) => teamRemoteClient.board(input));
+  bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {
+    const board = await teamRemoteClient.board(input);
+    void replayPendingMemberReports();
+    return board;
+  });
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     teamMemberDevice.checkout(input.workspaceId, input.projectId));
   bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
@@ -304,6 +330,17 @@ function installIpc(): void {
   });
   bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
     teamRemoteClient.memberRunForCard(input));
+  bind('pendingTeamMemberReportForCard', async (input: Parameters<StudioAPI['pendingTeamMemberReportForCard']>[0]) => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (![input.workspaceId, input.projectId, input.cardId].every((value) => uuid.test(value)))
+      throw new Error('Invalid pending member report target.');
+    const connection = await teamConnections.get(input.workspaceId);
+    if (!connection) return null;
+    const reports = await memberReportOutbox.list({ workspaceId: input.workspaceId,
+      projectId: input.projectId, actorId: connection.memberId, deviceId: teamMemberDevice.deviceId() });
+    const report = reports.find((item) => item.cardId === input.cardId);
+    return report ? { runId: report.runId, state: report.state } : null;
+  });
   bind('teamMemberRunCollisions', (input: Parameters<StudioAPI['teamMemberRunCollisions']>[0]) =>
     teamRemoteClient.memberRunCollisions(input));
   bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
@@ -318,7 +355,7 @@ function installIpc(): void {
     try {
       return await runTeamMemberWorker({ remote: teamRemoteClient, ...input,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
-        worktreeBase: db.worktreeBase, agent, signal: controller.signal,
+        worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
         onEvent: (event) => {
           if (window && !window.isDestroyed()) window.webContents.send('studio:team-member-worker-event',
             { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, ...event });

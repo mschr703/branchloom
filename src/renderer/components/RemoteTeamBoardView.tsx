@@ -24,6 +24,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
+  const [pendingReport, setPendingReport] = useState<{ runId: string; state: 'succeeded' | 'failed' } | null>(null);
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [workerBusy, setWorkerBusy] = useState(false);
@@ -40,16 +41,17 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setCollisionAssessment(null); setMemberNames({}); setWorkerOutput(''); setWorkerError('');
+    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setWorkerOutput(''); setWorkerError('');
     const load = async () => {
       try {
-        const [checkout, available, run, members] = await Promise.all([
+        const [checkout, available, run, members, pending] = await Promise.all([
           window.studio.teamMemberCheckout({ workspaceId, projectId }), window.studio.agents(),
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
           window.studio.teamProjectMembers({ workspaceId, projectId }).catch(() => []),
+          window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
         ]);
         if (!live) return;
-        setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
+        setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run); setPendingReport(pending);
         setMemberNames(Object.fromEntries(members.map((member) => [member.id, member.displayName])));
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
@@ -66,11 +68,13 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       if (event.type === 'output') setWorkerOutput((previous) => `${previous}${event.data}`.slice(-12_000));
       else setNotice(event.data);
     });
-    const timer = setInterval(() => { if (!document.hidden) void window.studio.teamMemberRunForCard({ workspaceId,
-      projectId, cardId: selectedId }).then(async (run) => {
+    const timer = setInterval(() => { if (!document.hidden) void Promise.all([
+      window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
+      window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
+    ]).then(async ([run, pending]) => {
         const assessment = run ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
           runId: run.id }).catch(() => null) : null;
-        if (live) { setMemberRun(run); setCollisionAssessment(assessment); }
+        if (live) { setMemberRun(run); setPendingReport(pending); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); unsubscribe(); };
   }, [workspaceId, projectId, selectedId]);
@@ -143,6 +147,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {memberRun ? <TeamMemberRunSummary run={memberRun} actorName={memberNames[memberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
+      {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? 'Der lokale Agentenlauf ist beendet.' : 'Der lokale Agentenlauf ist fehlgeschlagen oder wurde gestoppt.'} Der Abschlussbericht für Lauf #{pendingReport.runId.slice(0, 8)} wartet auf Bestätigung. Nach einer Wiederverbindung wird nur dieser Bericht erneut gesendet.</p> : null}
       {rights.canManageTask ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
@@ -163,6 +168,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
               expectedRevision: selected.revision, agentId: selectedAgentId });
             setNotice(`Lokaler Agent beendet: ${result.state}. Ergebnis im Worktree prüfen.`);
             setMemberRun(await window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selected.id }));
+            setPendingReport(await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id }));
           } catch (reason) { setWorkerError(errorText(reason)); }
           finally { setWorkerBusy(false); }
         }}>Agent starten</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>Stoppen</button> : null}

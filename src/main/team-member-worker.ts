@@ -5,6 +5,7 @@ import type { AgentPreset } from '../shared/types';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { assertSafeModelContext } from './sensitive-content';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
+import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { TeamMemberRun } from './team-workspace';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,6 +25,8 @@ export interface TeamMemberRunRemote {
 
 export interface TeamMemberWorkerInput {
   remote: TeamMemberRunRemote;
+  /** Optional local protected store for terminal-report-only recovery. */
+  reportOutbox?: Pick<TeamMemberReportOutboxStore, 'enqueue' | 'acknowledge'>;
   workspaceId: string; projectId: string; cardId: string; expectedRevision: number;
   mutationId: string; deviceId: string;
   /** Explicitly selected on this member's device. Never sent to the coordinator. */
@@ -212,17 +215,37 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
     const state = processResult === 0 && !input.signal?.aborted ? 'succeeded' : 'failed';
+    const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
+      projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
+      deviceId: run.deviceId, state, exitCode: processResult, changedPaths: paths };
+    if (input.reportOutbox) {
+      try { await input.reportOutbox.enqueue(terminalReport); }
+      catch {
+        emit('state', 'Final report could not be stored locally. The coordinator run remains uncertain.');
+        return { runId: run.id, state, exitCode: processResult, worktreePath: path,
+          changedPaths: paths, reportConfirmed: false };
+      }
+    }
     let reportConfirmed = false;
     try {
       const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths });
-      reportConfirmed = reported.id === run.id && reported.state === state;
+      reportConfirmed = reported.id === run.id && reported.workspaceId === run.workspaceId &&
+        reported.projectId === run.projectId && reported.cardId === run.cardId &&
+        reported.actorId === run.actorId && reported.deviceId === run.deviceId &&
+        reported.state === state && reported.exitCode === processResult &&
+        Array.isArray(reported.changedPaths) && reported.changedPaths.length === paths.length &&
+        reported.changedPaths.every((path, index) => path === paths[index]);
     } catch { /* The local result remains available to inspect. */ }
+    if (reportConfirmed && input.reportOutbox) {
+      try { await input.reportOutbox.acknowledge(terminalReport); }
+      catch { emit('state', 'Coordinator confirmed the result, but the local retry record remains pending.'); }
+    }
     if (!reportConfirmed) emit('state', 'Final result is local; coordinator confirmation is unavailable.');
     emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
     return { runId: run.id, state, exitCode: processResult, worktreePath: path,
       changedPaths: paths, reportConfirmed };
   } catch (error) {
-    if (!claimed) {
+    if (!claimed && run.state === 'reserved') {
       try { await input.remote.cancelMemberRun(target); }
       catch { /* The coordinator may be unreachable or the claim may be uncertain. */ }
     }
