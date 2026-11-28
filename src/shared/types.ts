@@ -155,6 +155,7 @@ export interface StudioAPI {
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
+  previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<{ runId: string; state: 'succeeded' | 'failed' } | null>;
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string;
