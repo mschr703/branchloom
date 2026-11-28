@@ -27,7 +27,7 @@ export interface TeamMemberResultPreview {
 function git(cwd: string, args: string[], allowNonzero = false): { status: number; output: string } {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
     cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 1024 * 1024,
-    windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
   });
   if (result.error || result.status === null || (!allowNonzero && result.status !== 0)) {
     throw new Error('Could not inspect the local member result.');
