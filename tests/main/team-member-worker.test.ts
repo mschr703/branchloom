@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -102,3 +102,36 @@ it('keeps a completed local result explicit when final coordinator reporting fai
   expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(true);
   expect(f.calls).toEqual(['reserve', 'claim', 'running']);
 });
+
+it.skipIf(process.platform !== 'win32')('stops the member CLI and its child process before reporting a terminal state', async () => {
+  const f = fixture();
+  const childPidFile = join(f.root, 'child.pid');
+  const script = join(f.root, 'synthetic-agent.cjs');
+  writeFileSync(script, `const { spawn } = require('node:child_process');
+    const fs = require('node:fs');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
+    setInterval(() => {}, 1000);`);
+  const controller = new AbortController();
+  let childPid = 0;
+  let parentPid = 0;
+  try {
+    const pending = runTeamMemberWorker({ ...f.input, remote: f.remote, signal: controller.signal });
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(existsSync(childPidFile)).toBe(true);
+    ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    expect(parentPid).toBeGreaterThan(0);
+    expect(childPid).toBeGreaterThan(0);
+    controller.abort();
+    const result = await pending;
+    expect(result.state).toBe('failed');
+    expect(result.reportConfirmed).toBe(true);
+    expect(f.calls).toEqual(['reserve', 'claim', 'running', 'failed']);
+    expect(() => process.kill(childPid, 0)).toThrow();
+  } finally {
+    controller.abort();
+    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
+    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
+  }
+}, 15_000);

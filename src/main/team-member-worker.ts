@@ -1,9 +1,10 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { AgentPreset } from '../shared/types';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { assertSafeModelContext } from './sensitive-content';
+import { collectTeamMemberChangedPaths } from './team-member-changes';
 import type { TeamMemberRun } from './team-workspace';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -65,21 +66,6 @@ function checkoutRoot(path: string): string {
   return root;
 }
 
-function changedPaths(path: string): string[] {
-  const changed = git(path, ['diff', '--name-only', '-z', 'HEAD']).split('\0').filter(Boolean);
-  const untracked = git(path, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
-  const safe = new Set<string>();
-  for (const raw of [...changed, ...untracked]) {
-    const name = raw.replaceAll('\\', '/');
-    if (!name || name.length > 300 || name.startsWith('/') || /^[a-z]:/i.test(name) ||
-      name.split('/').some((part) => !part || part === '.' || part === '..') ||
-      name.split('/').some((part) => /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|credentials(?:\..*)?)$/i.test(part))) continue;
-    safe.add(name);
-    if (safe.size >= 100) break;
-  }
-  return [...safe];
-}
-
 function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
   if (!run || !UUID.test(run.id) || run.workspaceId !== input.workspaceId || run.projectId !== input.projectId ||
     run.cardId !== input.cardId || run.deviceId !== input.deviceId || run.mutationId !== input.mutationId ||
@@ -88,6 +74,24 @@ function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
     typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000) {
     throw new Error('Coordinator returned an invalid member run.');
   }
+}
+
+class ProcessStopUnconfirmedError extends Error {
+  constructor() {
+    super('The local agent process tree could not be confirmed stopped. Inspect it before resolving the member run.');
+  }
+}
+
+function stopLocalProcessTree(pid: number): Promise<void> {
+  if (process.platform !== 'win32') {
+    try { process.kill(-pid, 'SIGKILL'); return Promise.resolve(); }
+    catch { return Promise.reject(new ProcessStopUnconfirmedError()); }
+  }
+  return new Promise((resolveStop, rejectStop) => {
+    execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+      timeout: 8_000, windowsHide: true, maxBuffer: 64_000,
+    }, (error) => error ? rejectStop(new ProcessStopUnconfirmedError()) : resolveStop());
+  });
 }
 
 function localProcess(input: { executable: string; args: string[]; cwd: string;
@@ -100,7 +104,7 @@ function localProcess(input: { executable: string; args: string[]; cwd: string;
       BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
     let child: ReturnType<typeof spawn>;
     try { child = spawn(input.executable, input.args, { cwd: input.cwd, env, shell: false,
-      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+      detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { reject(error); return; }
     let emitted = 0;
     const output = (chunk: Buffer) => {
@@ -114,10 +118,22 @@ function localProcess(input: { executable: string; args: string[]; cwd: string;
     child.stdout?.on('data', output);
     child.stderr?.on('data', output);
     child.once('spawn', () => input.onSpawn?.());
-    const stop = () => child.kill();
+    let stopResult: Promise<void> | null = null;
+    const stop = () => {
+      if (stopResult) return;
+      stopResult = child.pid ? stopLocalProcessTree(child.pid) : Promise.reject(new ProcessStopUnconfirmedError());
+      // A child can close before the tree-stop command finishes. A failed stop must also
+      // settle this run when the child stays alive and never emits close.
+      void stopResult.catch(reject);
+    };
     input.signal?.addEventListener('abort', stop, { once: true });
+    if (input.signal?.aborted) stop();
     child.once('error', (error) => { input.signal?.removeEventListener('abort', stop); reject(error); });
-    child.once('close', (code) => { input.signal?.removeEventListener('abort', stop); resolveResult(code); });
+    child.once('close', (code) => {
+      input.signal?.removeEventListener('abort', stop);
+      if (stopResult) void stopResult.then(() => resolveResult(code), reject);
+      else resolveResult(code);
+    });
   });
 }
 
@@ -187,12 +203,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
               emit('state', 'Coordinator did not confirm the running state.');
           }, () => { emit('state', 'Coordinator is unavailable; the local process continues.'); });
         } });
-    } catch {
+    } catch (error) {
+      if (error instanceof ProcessStopUnconfirmedError) throw error;
       processResult = null;
     }
     await runningReport;
     let paths: string[] = [];
-    try { paths = changedPaths(path); }
+    try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
     const state = processResult === 0 && !input.signal?.aborted ? 'succeeded' : 'failed';
     let reportConfirmed = false;

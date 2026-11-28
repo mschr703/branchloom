@@ -7,6 +7,7 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
   hostedTeamMemberRunForCard: (input) => invoke('hostedTeamMemberRunForCard', input),
+  hostedTeamMemberRunCollisions: (input) => invoke('hostedTeamMemberRunCollisions', input),
   resolveHostedTeamMemberRun: (input) => invoke('resolveHostedTeamMemberRun', input),
   createLocalTeamWorkspace: (input) => invoke('createLocalTeamWorkspace', input),
   ownedTeamWorkspaces: () => invoke('ownedTeamWorkspaces'),
@@ -33,6 +34,7 @@ const studio: StudioAPI = {
   teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
   teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),
+  teamMemberRunCollisions: (input) => invoke('teamMemberRunCollisions', input),
   startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),
   stopTeamMemberAgent: (input) => invoke('stopTeamMemberAgent', input),
   openTeamMemberWorktree: (input) => invoke('openTeamMemberWorktree', input),

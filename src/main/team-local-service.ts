@@ -3,6 +3,7 @@ import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
+import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   resolveTeamMemberRun, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
   type TeamCapability, type TeamMember, type TeamMemberRun, type TeamRole } from './team-workspace';
@@ -102,6 +103,13 @@ export class TeamLocalService {
     if (!hosted) return null;
     const owner = await this.ownerConnection(hosted.workspaceId);
     return teamMemberRunForCard(this.store.db, owner.credential, projectId, cardId);
+  }
+
+  async memberRunCollisions(projectId: string, runId: string): Promise<TeamMemberCollisionAssessment> {
+    const hosted = await this.hostedProject(projectId);
+    if (!hosted) throw new Error('This project has no team workspace.');
+    const owner = await this.ownerConnection(hosted.workspaceId);
+    return assessTeamMemberRunCollisions(this.store.db, { credential: owner.credential, projectId, runId });
   }
 
   async resolveMemberRun(projectId: string, runId: string, reason: string): Promise<Omit<TeamMemberRun, 'cardBrief'>> {

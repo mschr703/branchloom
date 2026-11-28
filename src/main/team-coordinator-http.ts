@@ -10,6 +10,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, teamMemberRunForCard,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
+import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 
@@ -235,6 +236,12 @@ export class TeamCoordinatorHttp {
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
         return reply(response, result.repeated ? 200 : 201, result);
+      }
+      const memberRunCollisions = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/collisions$/.exec(path);
+      if (memberRunCollisions && request.method === 'GET') {
+        return reply(response, 200, assessTeamMemberRunCollisions(this.store.db, {
+          credential: actorCredential, projectId: memberRunCollisions[1]!, runId: memberRunCollisions[2]!,
+        }));
       }
       const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
       if (memberRunAction && request.method === 'POST') {

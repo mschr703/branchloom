@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -36,7 +36,7 @@ it('opens only a worktree under the local app-data base', () => {
   const base = join(root, 'worktrees'); const project = randomUUID(); const run = randomUUID();
   const path = join(base, project, run);
   mkdirSync(path, { recursive: true });
-  expect(localMemberWorktreePath(base, project, run)).toBe(path);
+  expect(localMemberWorktreePath(base, project, run)).toBe(realpathSync.native(path));
   expect(localMemberWorktreePath(base, project, randomUUID())).toBeNull();
   expect(() => localMemberWorktreePath(base, '../outside', run)).toThrow('Invalid');
 });

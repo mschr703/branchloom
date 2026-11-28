@@ -49,7 +49,7 @@ import { installAgentQuestions } from './agent-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
-import { installTeamWorkspaces } from './team-workspace';
+import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installBugReplay } from './bug-replay';
 import { installQaCoverage } from './qa-coverage';
 import { installQaFixCards } from './qa-fix-card';
@@ -667,6 +667,7 @@ export class StudioStore {
   updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null }): Card {
     const old = this.card(input.id);
     if (old.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+    assertNoTeamMemberRun(this.db, old.id);
     if (input.wireframeRequired !== undefined && typeof input.wireframeRequired !== 'boolean') throw new Error('Ungültige Wireframe-Einstellung.');
     if (input.wireframeRequired !== undefined && input.wireframeRequired !== old.wireframeRequired &&
       this.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(input.id)) throw new Error('Laufenden Agenten zuerst stoppen, bevor die Wireframe-Einstellung geändert wird.');
@@ -686,6 +687,7 @@ export class StudioStore {
       const old = this.card(input.id);
       if (old.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
       if (Boolean(old.completedAt) === input.completed) return old;
+      assertNoTeamMemberRun(this.db, old.id);
       const stamp = now();
       const completedAt = input.completed ? stamp : null;
       this.db.prepare('UPDATE cards SET completed_at = ?, updated_at = ? WHERE id = ?').run(completedAt, stamp, input.id);
@@ -702,6 +704,7 @@ export class StudioStore {
   moveCard(input: { id: string; columnId: string }): Card {
     const old = this.card(input.id);
     if (old.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+    assertNoTeamMemberRun(this.db, old.id);
     const destination = this.column(input.columnId);
     if (destination.projectId !== old.projectId) throw new Error('Cannot move a card to another project');
     const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
@@ -721,6 +724,7 @@ export class StudioStore {
       const cards = input.cardIds.map((id) => this.card(id));
       if (cards.some((item) => item.projectId !== input.projectId)) throw new Error('Karte gehört zu einem anderen Projekt.');
       if (cards.some((item) => item.archivedAt)) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+      for (const item of cards) assertNoTeamMemberRun(this.db, item.id);
       const selected = new Set(input.cardIds);
       const runningSessions = this.db.prepare("SELECT card_id FROM sessions WHERE project_id = ? AND state = 'running'").all(input.projectId) as Array<{ card_id: string }>;
       if (runningSessions.some((row) => selected.has(row.card_id))) throw new Error('Laufende Agentensitzung zuerst stoppen.');
@@ -768,6 +772,7 @@ export class StudioStore {
     const old = this.card(input.id);
     if (Boolean(old.archivedAt) === input.archived) return old;
     if (input.archived) {
+      assertNoTeamMemberRun(this.db, old.id);
       if (this.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
       const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;
       if (running.some((row) => parseArray<string>(row.card_ids_json).includes(old.id))) throw new Error('Laufenden Workflow mit dieser Karte zuerst pausieren.');
