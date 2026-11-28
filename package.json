@@ -31,6 +31,7 @@
     "smoke:team-secret-migration": "npm run build:main && node scripts/smoke-team-secret-migration.cjs",
     "smoke:team-review-tailnet": "npm run build:main && node scripts/run-team-review-smoke.cjs --tailnet",
     "smoke:team-tailnet": "npm run build:main && node scripts/smoke-team-tailnet.mjs",
+    "smoke:team-lan-https": "npm run build:main && node scripts/smoke-team-lan-https.mjs",
     "smoke:package": "node scripts/smoke-electron.mjs --package",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run",
