@@ -64,6 +64,7 @@ export function changelogMarkdown(changelog: ProjectChangelog): string {
     `- ${overview.head.length} sichtbare Commits im Projekt-HEAD${changelog.moreAvailable ? ' (begrenzt)' : ''}.`,
     ...(changelog.scope === 'saved-worktrees' ? [`- ${overview.worktreeOnly.length} sichtbare Commits nur in geprüften Karten-Worktrees (${overview.cards.length} Karten).`] : []),
     `- ${changelog.qaTotal} gespeicherte lokale Browser-QA-Berichte und ${changelog.reviewTotal} Diff-Review-Kommentare im Zeitraum; keine Commit-Freigaben.`,
+    `- ${changelog.agentRunTotal} gespeicherte Agentenläufe im Zeitraum oder aktuell laufend; ein beendeter Lauf ist keine Lieferung.`,
     '',
     '## Karten-Übernahmen',
     ...(changelog.integrationReceipts.length ? changelog.integrationReceipts.map((receipt) =>
@@ -74,7 +75,7 @@ export function changelogMarkdown(changelog: ProjectChangelog): string {
     '## Zeitlicher Verlauf',
     ...(digest.days.length ? digest.days.flatMap((day) => [
       `### ${markdownText(day.day)}`,
-      ...day.entries.map((entry) => `- ${markdownText(entry.at)} · ${entry.kind === 'head' ? 'Projekt-HEAD' : entry.kind === 'worktree' ? 'Karten-Branch' : entry.kind === 'qa' ? 'Browser-QA' : entry.kind === 'review' ? 'Diff-Review' : 'Karten-Übernahme'} · ${markdownText(entry.title)} — ${markdownText(entry.detail)} (${markdownText(entry.source)}${entry.authorName ? `; Git-Autor: ${markdownText(entry.authorName)}` : ''})`),
+      ...day.entries.map((entry) => `- ${markdownText(entry.at)} · ${entry.kind === 'head' ? 'Projekt-HEAD' : entry.kind === 'worktree' ? 'Karten-Branch' : entry.kind === 'qa' ? 'Browser-QA' : entry.kind === 'review' ? 'Diff-Review' : entry.kind === 'run' ? 'Agentenlauf' : 'Karten-Übernahme'} · ${markdownText(entry.title)} — ${markdownText(entry.detail)} (${markdownText(entry.source)}${entry.authorName ? `; Git-Autor: ${markdownText(entry.authorName)}` : ''})`),
     ]) : ['Keine Änderungen oder lokalen Prüfspuren in den gewählten Quellen.']),
     ...(digest.hidden ? [`${digest.hidden} weitere Einträge nicht einzeln aufgeführt.`] : []),
     '',
@@ -102,6 +103,11 @@ export function changelogMarkdown(changelog: ProjectChangelog): string {
     for (const item of changelog.reviewActivity) lines.push(`- ${markdownText(item.cardTitle)}: ${item.count} Kommentar${item.count === 1 ? '' : 'e'} (zuletzt ${item.lastAt}).`);
     if (changelog.reviewTotal > changelog.reviewActivity.reduce((sum, item) => sum + item.count, 0)) lines.push('- Weitere Kommentare auf anderen Karten nicht aufgeführt.');
   }
+  if (changelog.agentRuns.length) {
+    lines.push('', '## Agentenläufe');
+    for (const run of changelog.agentRuns) lines.push(`- ${markdownText(run.cardTitle)}: ${markdownText(run.agentName)}, ${run.state}${run.exitCode === null ? '' : `, Exit ${run.exitCode}`}, ${run.origin}; Start ${run.startedAt}${run.endedAt ? `, Ende ${run.endedAt}` : ''}; Sitzung ${run.id}.`);
+    if (changelog.agentRunTotal > changelog.agentRuns.length) lines.push(`- ${changelog.agentRunTotal - changelog.agentRuns.length} weitere Läufe nicht einzeln aufgeführt.`);
+  }
   lines.push('', 'QA beobachtet eine lokale Vorschau, deren ausgelieferter Code nicht an einen Commit gebunden ist. Diff-Kommentare sind keine Freigabe. Ein gespeicherter Integrations-Test-/Reviewbeleg gilt nur für die oben ausdrücklich als passend markierte Quell-/Ziel-/Kartenrevision.');
   return lines.join('\n') + '\n';
 }
@@ -118,7 +124,8 @@ function byLocalDay(commits: ChangelogCommit[]): Array<{ day: string; commits: C
 }
 
 function eventSource(entry: DigestEntry, onOpenCard?: (cardId: string) => void,
-  onOpenQaReport?: (cardId: string, reportId: string) => void) {
+  onOpenQaReport?: (cardId: string, reportId: string) => void, onOpenSession?: (sessionId: string) => void) {
+  if (entry.sessionId && onOpenSession) return <button type="button" className="changelog-event-source" onClick={() => onOpenSession(entry.sessionId!)}>Sitzung öffnen <ArrowUpRight size={13} aria-hidden="true" /></button>;
   if (entry.qaReportId && entry.cardId && onOpenQaReport) return <button type="button" className="changelog-event-source" onClick={() => onOpenQaReport(entry.cardId!, entry.qaReportId!)}>QA-Bericht öffnen <ArrowUpRight size={13} aria-hidden="true" /></button>;
   if (entry.cardId && onOpenCard) return <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId!)}>Karte öffnen <ArrowUpRight size={13} aria-hidden="true" /></button>;
   if (entry.commitHash) return <button type="button" className="changelog-event-source" onClick={() => {
@@ -130,11 +137,11 @@ function eventSource(entry: DigestEntry, onOpenCard?: (cardId: string) => void,
   return null;
 }
 
-export function ChangelogReport({ result, onOpenCard, onOpenQaReport, eventFilter = 'all', gitAuthor = '' }: { result: ProjectChangelog;
-  onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void;
-  eventFilter?: ChangelogEventFilter; gitAuthor?: string }) {
+export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSession, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+  onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void;
+  eventFilter?: ChangelogEventFilter; gitAuthor?: string; agentName?: string }) {
   const overview = changelogOverview(result);
-  const digest = changelogDigest(result, 18, { kind: eventFilter, gitAuthor });
+  const digest = changelogDigest(result, 18, { kind: eventFilter, gitAuthor, agentName });
   const headCount = overview.head.length;
   const worktreeCount = overview.worktreeOnly.length;
   return <div className="changelog-report">
@@ -152,11 +159,15 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, eventFilte
       {result.qaObservations.length ? <ol>{result.qaObservations.slice(0, 6).map((qa) => <li key={qa.id}><span className={`changelog-check-status changelog-qa-${qa.status}`}>{qaStatus[qa.status]}</span><button type="button" className="changelog-source-link" disabled={!onOpenQaReport} onClick={() => onOpenQaReport?.(qa.cardId, qa.id)}>{qa.cardTitle}<ArrowUpRight size={14} aria-hidden="true" /></button><small><time dateTime={qa.endedAt}>{displayTime(qa.endedAt)}</time> · {checkoutStatus[qa.checkoutState]}</small></li>)}</ol> : <p className="changelog-empty">Keine gespeicherte Browser-QA im Zeitraum.</p>}
       {result.reviewActivity.length ? <div className="changelog-review-line"><strong>Diff-Kommentare</strong>{result.reviewActivity.slice(0, 5).map((review) => <button key={review.cardId} type="button" className="changelog-source-link" disabled={!onOpenCard} onClick={() => onOpenCard?.(review.cardId)}>{review.cardTitle} · {review.count}<ArrowUpRight size={14} aria-hidden="true" /></button>)}</div> : null}
     </section>
+    <section className="changelog-runs" aria-label="Gespeicherte Agentenläufe"><header><h3>Woran Agenten gearbeitet haben</h3><p>Gespeicherte Sitzungen mit Kartenzuordnung und echtem Prozessausgang. Ein beendeter Lauf ist noch keine übernommene Änderung.</p></header>
+      {result.agentRuns.length ? <ol>{result.agentRuns.slice(0, 6).map((run) => <li key={run.id}><span className={`changelog-run-state changelog-run-${run.state}`}>{run.state === 'running' ? 'Läuft' : run.state === 'exited' && run.exitCode === 0 ? 'Beendet' : run.state === 'stopped' ? 'Gestoppt' : 'Fehlgeschlagen'}</span><div><button type="button" className="changelog-source-link" disabled={!onOpenSession} onClick={() => onOpenSession?.(run.id)}>{run.cardTitle}<ArrowUpRight size={14} aria-hidden="true" /></button><small>{run.agentName} · {run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Lauf'} · {run.state === 'running' ? 'Start ' : 'Ende '}<time dateTime={run.endedAt ?? run.startedAt}>{displayTime(run.endedAt ?? run.startedAt)}</time>{run.exitCode === null ? '' : ` · Exit ${run.exitCode}`}</small></div></li>)}</ol> : <p className="changelog-empty">Keine Agentenläufe im Zeitraum oder aktuell laufend.</p>}
+      {result.agentRunTotal > 6 ? <p className="changelog-limit">{result.agentRunTotal - 6} weitere Läufe im Zeitraum. Die chronologische Ansicht ist auf 18 Ereignisse begrenzt; alle gespeicherten Sitzungen liegen in Aktivität.</p> : null}
+    </section>
     <section className="changelog-digest" aria-label="Zeitlicher Projektüberblick">
-      <header><h3>{result.period === 'day' ? 'Die letzten 24 Stunden' : 'Die letzten sieben Tage'}</h3><p>{headCount} {headCount === 1 ? 'Commit' : 'Commits'} im Projekt-HEAD{result.scope === 'saved-worktrees' ? ` · ${worktreeCount} nur in Karten-Worktrees` : ''} · {result.qaTotal} lokale Browser-QA · {result.reviewTotal} Diff-Kommentare</p>{gitAuthor ? <p>Git-Autor: {gitAuthor}. QA, Reviews und Übernahmen haben hier keine belegte Personenzuordnung und erscheinen bei diesem Filter nicht.</p> : null}</header>
-      {digest.days.length ? <ol className="changelog-timeline">{digest.days.map((day) => <li key={day.day} className="changelog-day"><h4>{day.day}</h4><ol>{day.entries.map((entry) => <li key={entry.id} className={`changelog-event changelog-event-${entry.kind}${entry.status ? ` changelog-event-${entry.status}` : ''}`}><time dateTime={entry.at}>{new Date(entry.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><div><span className="changelog-event-kind">{entry.kind === 'head' ? 'Projekt-HEAD' : entry.kind === 'worktree' ? 'Karten-Branch' : entry.kind === 'qa' ? 'Browser-QA' : entry.kind === 'review' ? 'Diff-Review' : 'Karten-Übernahme'}</span><strong>{entry.title}</strong><p>{entry.detail}</p><small>{entry.source}{entry.authorName ? ` · Git-Autor: ${entry.authorName}` : ''}</small>{eventSource(entry, onOpenCard, onOpenQaReport)}</div></li>)}</ol></li>)}</ol> : <p className="changelog-empty">{eventFilter !== 'all' || gitAuthor ? 'Für diesen Filter gibt es im gewählten Zeitraum keine belegten Ereignisse.' : result.state === 'no-repository' ? 'Der Projektordner ist kein Git-Repository.' : result.state === 'no-commits' ? 'Dieses Git-Repository hat noch keinen Commit.' : 'Für diesen Zeitraum liegen in den gewählten Quellen keine Änderungen oder lokalen Prüfspuren vor.'}</p>}
+      <header><h3>{result.period === 'day' ? 'Die letzten 24 Stunden' : 'Die letzten sieben Tage'}</h3><p>{headCount} {headCount === 1 ? 'Commit' : 'Commits'} im Projekt-HEAD{result.scope === 'saved-worktrees' ? ` · ${worktreeCount} nur in Karten-Worktrees` : ''} · {result.agentRunTotal} Agentenläufe · {result.qaTotal} lokale Browser-QA · {result.reviewTotal} Diff-Kommentare</p>{gitAuthor ? <p>Git-Autor: {gitAuthor}. Agentenläufe, QA, Reviews und Übernahmen haben hier keine belegte Personenzuordnung und erscheinen bei diesem Filter nicht.</p> : null}{agentName ? <p>Agentenprofil: {agentName}. Der Name ist keine belegte Teammitglied-Zuordnung; andere Ereignisse erscheinen bei diesem Filter nicht.</p> : null}</header>
+      {digest.days.length ? <ol className="changelog-timeline">{digest.days.map((day) => <li key={day.day} className="changelog-day"><h4>{day.day}</h4><ol>{day.entries.map((entry) => <li key={entry.id} className={`changelog-event changelog-event-${entry.kind}${entry.status ? ` changelog-event-${entry.status}` : ''}`}><time dateTime={entry.at}>{new Date(entry.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><div><span className="changelog-event-kind">{entry.kind === 'head' ? 'Projekt-HEAD' : entry.kind === 'worktree' ? 'Karten-Branch' : entry.kind === 'qa' ? 'Browser-QA' : entry.kind === 'review' ? 'Diff-Review' : entry.kind === 'run' ? 'Agentenlauf' : 'Karten-Übernahme'}</span><strong>{entry.title}</strong><p>{entry.detail}</p><small>{entry.source}{entry.authorName ? ` · Git-Autor: ${entry.authorName}` : ''}</small>{eventSource(entry, onOpenCard, onOpenQaReport, onOpenSession)}</div></li>)}</ol></li>)}</ol> : <p className="changelog-empty">{eventFilter !== 'all' || gitAuthor || agentName ? 'Für diesen Filter gibt es im gewählten Zeitraum keine belegten Ereignisse.' : result.state === 'no-repository' ? 'Der Projektordner ist kein Git-Repository.' : result.state === 'no-commits' ? 'Dieses Git-Repository hat noch keinen Commit.' : 'Für diesen Zeitraum liegen in den gewählten Quellen keine Änderungen oder lokalen Prüfspuren vor.'}</p>}
       {digest.hidden ? <p className="changelog-limit">{digest.hidden} weitere Einträge sind in diesem Überblick nicht einzeln aufgeführt.</p> : null}
-      {result.qaTotal > result.qaObservations.length || result.reviewTotal > result.reviewActivity.reduce((sum, item) => sum + item.count, 0) ? <p className="changelog-limit">Weitere QA- oder Review-Einträge liegen außerhalb der begrenzten Detailabfrage.</p> : null}
+      {result.qaTotal > result.qaObservations.length || result.reviewTotal > result.reviewActivity.reduce((sum, item) => sum + item.count, 0) || result.agentRunTotal > result.agentRuns.length ? <p className="changelog-limit">Weitere Sitzungen, QA- oder Review-Einträge liegen außerhalb der begrenzten Detailabfrage.</p> : null}
     </section>
     {result.state === 'no-repository' && digest.days.length ? <p className="changelog-empty">Der Projektordner ist kein Git-Repository.</p>
       : result.state === 'no-commits' && digest.days.length ? <p className="changelog-empty">Dieses Git-Repository hat noch keinen Commit.</p>
@@ -167,19 +178,22 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, eventFilte
   </div>;
 }
 
-export function ChangelogView({ projectId, onOpenCard, onOpenQaReport }: { projectId: string;
-  onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void }) {
+export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
+  onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const [period, setPeriod] = useState<ChangelogPeriod>('week');
   const [scope, setScope] = useState<ChangelogScope>('head');
   const [eventFilter, setEventFilter] = useState<ChangelogEventFilter>('all');
   const [gitAuthor, setGitAuthor] = useState('');
+  const [agentName, setAgentName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<ProjectChangelog | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const gitAuthors = [...new Set(result?.commits.map((commit) => commit.authorName).filter((name): name is string => Boolean(name)) ?? [])].sort((a, b) => a.localeCompare(b));
+  const agentNames = [...new Set(result?.agentRuns.map((run) => run.agentName) ?? [])].sort((a, b) => a.localeCompare(b));
   const effectiveAuthor = gitAuthors.includes(gitAuthor) ? gitAuthor : '';
+  const effectiveAgent = agentNames.includes(agentName) ? agentName : '';
 
   useEffect(() => {
     let live = true;
@@ -198,15 +212,16 @@ export function ChangelogView({ projectId, onOpenCard, onOpenQaReport }: { proje
   }
 
   return <section className="standard-page changelog-page" aria-label="Changelog">
-    <div className="view-header"><div><h2>Changelog</h2><p>Was im Projekt-HEAD ankam, woran Karten-Branches arbeiten und welche lokalen Prüfspuren vorliegen.</p></div></div>
+    <div className="view-header"><div><h2>Changelog</h2><p>Übernommene Karten, Agentenläufe und lokale Prüfspuren mit ihren jeweiligen Quellen.</p></div></div>
     <div className="changelog-controls">
       <label>Zeitraum<select value={period} onChange={(event) => setPeriod(event.target.value as ChangelogPeriod)}><option value="day">Letzte 24 Stunden</option><option value="week">Letzte 7 Tage</option></select></label>
       <label>Quellen<select value={scope} onChange={(event) => setScope(event.target.value as ChangelogScope)}><option value="head">Nur Projekt-HEAD</option><option value="saved-worktrees">Projekt-HEAD + Karten-Worktrees</option></select></label>
-      <label>Verlauf · Ereignisse<select value={eventFilter} onChange={(event) => setEventFilter(event.target.value as ChangelogEventFilter)}><option value="all">Alle Ereignisse</option><option value="code">Git-Commits</option><option value="integration">Karten-Übernahmen</option><option value="qa">Browser-QA</option><option value="review">Diff-Reviews</option></select></label>
-      {gitAuthors.length ? <label>Verlauf · Git-Autor<select value={effectiveAuthor} onChange={(event) => setGitAuthor(event.target.value)}><option value="">Alle Git-Autoren</option>{gitAuthors.map((author) => <option key={author} value={author}>{author}</option>)}</select></label> : null}
+      <label>Verlauf · Ereignisse<select value={eventFilter} onChange={(event) => { const kind = event.target.value as ChangelogEventFilter; setEventFilter(kind); if (kind !== 'run') setAgentName(''); if (kind !== 'code') setGitAuthor(''); }}><option value="all">Alle Ereignisse</option><option value="run">Agentenläufe</option><option value="code">Git-Commits</option><option value="integration">Karten-Übernahmen</option><option value="qa">Browser-QA</option><option value="review">Diff-Reviews</option></select></label>
+      {agentNames.length ? <label>Verlauf · Agent<select value={effectiveAgent} onChange={(event) => { setAgentName(event.target.value); if (event.target.value) { setGitAuthor(''); setEventFilter('run'); } }}><option value="">Alle Agenten</option>{agentNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label> : null}
+      {gitAuthors.length ? <label>Verlauf · Git-Autor<select value={effectiveAuthor} onChange={(event) => { setGitAuthor(event.target.value); if (event.target.value) { setAgentName(''); setEventFilter('code'); } }}><option value="">Alle Git-Autoren</option>{gitAuthors.map((author) => <option key={author} value={author}>{author}</option>)}</select></label> : null}
       <button type="button" className="secondary-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}><RefreshCw size={15} aria-hidden="true" /> Aktualisieren</button>
       <button type="button" className="secondary-button" onClick={() => void copy()} disabled={!result || loading}><Clipboard size={15} aria-hidden="true" /> {copied ? 'Gesamter Bericht kopiert' : 'Gesamten Bericht kopieren'}</button>
     </div>
-    {loading ? <p role="status">Git-Historie wird gelesen…</p> : error ? <p className="changelog-error" role="alert">{error}</p> : result ? <ChangelogReport result={result} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} eventFilter={eventFilter} gitAuthor={effectiveAuthor} /> : null}
+    {loading ? <p role="status">Projektverlauf wird gelesen…</p> : error ? <p className="changelog-error" role="alert">{error}</p> : result ? <ChangelogReport result={result} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : null}
   </section>;
 }

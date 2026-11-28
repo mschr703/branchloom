@@ -93,6 +93,11 @@
 .wb-discussion li small, .wb-discussion > small, .wb-discussion-answer small { color: var(--muted); font-size: 11px; }
 .wb-discussion-answer { display: grid; gap: 7px; padding-left: 9px; border-left: 2px solid var(--accent); }
 .wb-discussion-answer p { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-cited-sources { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.wb-cited-sources button { border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }
+.wb-cited-sources button:hover, .wb-cited-sources button.is-focused { border-color: var(--accent); color: var(--accent); }
+.wb-view .react-flow__node-default.wb-node.wb-node-discussion-focus { outline: 2px solid var(--accent); outline-offset: 5px; }
+.wb-view .react-flow__edge.wb-edge-selection .react-flow__edge-path { stroke: var(--accent); stroke-width: 2px; }
 .wb-discussion-answer details { font-size: 12px; }
 .wb-discussion-answer summary { cursor: pointer; }
 .wb-discussion-answer li span { color: var(--muted); overflow-wrap: anywhere; }

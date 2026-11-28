@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MemoryNote, ProjectSnapshot } from '../../src/shared/types';
-import { backlinks, graphScope, layoutFocusedNotes, layoutNetworkNotes, layoutNotes, linkedIdsForBody, noteEdges } from '../../src/renderer/memory-graph';
+import { backlinks, DEFAULT_GRAPH_VIEWPORT, graphScope, layoutFocusedNotes, layoutNetworkNotes, layoutNotes, linkedIdsForBody, noteEdges, panGraphViewport, zoomGraphViewport } from '../../src/renderer/memory-graph';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { MemoryView } from '../../src/renderer/components/MemoryView';
 
@@ -54,6 +54,15 @@ describe('memory graph', () => {
     expect(layoutNetworkNotes(notes, noteEdges(notes))).toEqual(first);
     expect(first.every((item) => Number.isFinite(item.x) && Number.isFinite(item.y) && item.x >= 45 && item.x <= 595 && item.y >= 45 && item.y <= 355)).toBe(true);
   });
+
+  it('keeps graph zoom anchored, bounds panning, and can restore the fitted view', () => {
+    const zoomed = zoomGraphViewport({ ...DEFAULT_GRAPH_VIEWPORT }, .5, .25, .75);
+    expect(zoomed).toEqual({ x: 80, y: 150, width: 320, height: 200 });
+    expect(panGraphViewport(zoomed, 1000, -1000)).toEqual({ x: 560, y: -150, width: 320, height: 200 });
+    expect(zoomGraphViewport(zoomed, .01).width).toBe(160);
+    expect(zoomGraphViewport(zoomed, 100).width).toBe(960);
+    expect(DEFAULT_GRAPH_VIEWPORT).toEqual({ x: 0, y: 0, width: 640, height: 400 });
+  });
 });
 
 describe('memory workspace', () => {
@@ -73,6 +82,9 @@ describe('memory workspace', () => {
     expect(html.indexOf('class="graph-panel"')).toBeLessThan(html.indexOf('class="memory-main"'));
     expect(html).toContain('aria-label="Graphansicht"');
     expect(html).toContain('aria-label="Notiz Alpha öffnen"');
+    expect(html).toContain('aria-label="Notizgraph vergrößern"');
+    expect(html).toContain('aria-label="Notizgraph verkleinern"');
+    expect(html).toContain('aria-label="Notizgraph einpassen"');
     expect(html).toContain('tabindex="0"');
     expect(html).toContain('1 Verweise');
     expect(html).toContain('<details class="memory-transfer"><summary>Import &amp; Export</summary>');

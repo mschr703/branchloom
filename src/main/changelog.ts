@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
+import type { ChangelogAgentRun, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
 import { worktreeRepositoryKey } from './git-worktree';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
@@ -14,9 +14,13 @@ const WORKTREE_BUDGET_MS = 30_000;
 const MAX_QA_OBSERVATIONS = 20;
 const MAX_REVIEW_CARDS = 10;
 const MAX_INTEGRATIONS = 10;
+const MAX_AGENT_RUNS = 20;
 
 type QaRow = { id: string; card_id: string; card_title: string; ended_at: string; status: ChangelogQaObservation['status']; git_evidence_json: string };
 type ReviewRow = { card_id: string; card_title: string; count: number; last_at: string };
+type AgentRunRow = { id: string; card_id: string; card_title: string; agent_name: string;
+  origin: ChangelogAgentRun['origin'] | null; state: ChangelogAgentRun['state']; exit_code: number | null;
+  started_at: string; ended_at: string | null };
 type IntegrationRow = {
   card_id: string; card_title: string; updated_at: string; integrated_head: string | null;
   target_branch: string; approval_mode: 'manual' | 'automatic' | null; repository_key: string;
@@ -39,7 +43,7 @@ function checkoutObservation(value: string): Pick<ChangelogQaObservation, 'check
   } catch { return { checkoutState: 'not-recorded', checkoutHead: null }; }
 }
 
-function localEvidence(store: StudioStore, projectId: string, since: string, until: string): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal'> {
+function localEvidence(store: StudioStore, projectId: string, since: string, until: string): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal' | 'agentRuns' | 'agentRunTotal'> {
   const qaFilter = `FROM card_qa_reports q JOIN cards c ON c.id = q.card_id
     WHERE c.project_id = ? AND q.project_id = ? AND q.ended_at >= ? AND q.ended_at <= ? AND q.status IN ('passed','failed','error')`;
   const qaArgs = [projectId, projectId, since, until];
@@ -55,7 +59,21 @@ function localEvidence(store: StudioStore, projectId: string, since: string, unt
   const reviewRows = store.db.prepare(`SELECT r.card_id, c.title AS card_title, COUNT(*) AS count, MAX(r.created_at) AS last_at ${reviewFilter}
     GROUP BY r.card_id ORDER BY last_at DESC, r.card_id LIMIT ${MAX_REVIEW_CARDS}`).all(...reviewArgs) as ReviewRow[];
   const reviewActivity = reviewRows.map((row) => ({ cardId: row.card_id, cardTitle: oneLine(row.card_title), count: row.count, lastAt: row.last_at }));
-  return { qaObservations, qaTotal, reviewActivity, reviewTotal };
+  const runFilter = `FROM sessions s JOIN cards c ON c.id = s.card_id JOIN agents a ON a.id = s.agent_id
+    LEFT JOIN session_usage_origins u ON u.session_id = s.id
+    WHERE s.project_id = ? AND c.project_id = ? AND s.started_at <= ?
+      AND (s.state = 'running' OR COALESCE(s.ended_at, s.started_at) >= ?)
+      AND COALESCE(s.ended_at, s.started_at) <= ?`;
+  const runArgs = [projectId, projectId, until, since, until];
+  const agentRunTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${runFilter}`).get(...runArgs) as { count: number }).count;
+  const runRows = store.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, a.name AS agent_name,
+    u.origin, s.state, s.exit_code, s.started_at, s.ended_at ${runFilter}
+    ORDER BY (s.state = 'running') DESC, COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ${MAX_AGENT_RUNS}`).all(...runArgs) as AgentRunRow[];
+  const agentRuns = runRows.map((row): ChangelogAgentRun => ({ id: row.id, cardId: row.card_id,
+    cardTitle: oneLine(row.card_title), agentName: oneLine(row.agent_name),
+    origin: row.origin === 'workflow' || row.origin === 'queue' ? row.origin : 'direct',
+    state: row.state, exitCode: row.exit_code, startedAt: row.started_at, endedAt: row.ended_at }));
+  return { qaObservations, qaTotal, reviewActivity, reviewTotal, agentRuns, agentRunTotal };
 }
 
 function integrationEvidence(store: StudioStore, projectId: string, since: string, until: string):

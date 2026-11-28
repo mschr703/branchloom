@@ -2,21 +2,23 @@ import type { ChangelogCommit, ProjectChangelog } from '../shared/changelog';
 
 export type DigestEntry = {
   id: string;
-  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration';
+  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run';
   at: string;
   title: string;
   detail: string;
   source: string;
   authorName?: string;
+  agentName?: string;
   cardId?: string;
   qaReportId?: string;
+  sessionId?: string;
   commitHash?: string;
   status?: 'passed' | 'failed' | 'error';
 };
 
 export type DigestDay = { day: string; entries: DigestEntry[] };
 export type ChangelogDigest = { days: DigestDay[]; hidden: number; visible: number };
-export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review';
+export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run';
 
 function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']): boolean {
   return scope === 'head' || commit.sources?.some((source) => source.kind === 'project-head') === true;
@@ -24,7 +26,7 @@ function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']
 
 /** A chronology of recorded sources, not an inferred story of completed work. */
 export function changelogDigest(result: ProjectChangelog, limit = 18,
-  filter: { kind?: ChangelogEventFilter; gitAuthor?: string } = {}): ChangelogDigest {
+  filter: { kind?: ChangelogEventFilter; gitAuthor?: string; agentName?: string } = {}): ChangelogDigest {
   if (!Number.isInteger(limit) || limit < 1) throw new Error('Digest limit must be a positive integer.');
   const entries: DigestEntry[] = result.commits.map((commit) => {
     const head = inProjectHead(commit, result.scope);
@@ -46,6 +48,16 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
     detail: `${review.count} Diff-Kommentar${review.count === 1 ? '' : 'e'} · keine Freigabe`, source: 'Gespeicherte Review-Aktivität',
     cardId: review.cardId,
   });
+  for (const run of result.agentRuns) entries.push({
+    id: `run:${run.id}`, kind: 'run', at: run.state === 'running' ? result.checkedAt : run.endedAt ?? run.startedAt,
+    title: run.cardTitle,
+    detail: run.state === 'running' ? `${run.agentName} arbeitet noch`
+      : run.state === 'exited' && run.exitCode === 0 ? `${run.agentName} hat den Lauf beendet (Exit 0)`
+        : run.state === 'stopped' ? `${run.agentName} wurde gestoppt`
+          : `${run.agentName} endete ohne erfolgreichen Exit${run.exitCode === null ? '' : ` (Exit ${run.exitCode})`}`,
+    source: run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Kartenlauf',
+    cardId: run.cardId, sessionId: run.id, agentName: run.agentName,
+  });
   for (const receipt of result.integrationReceipts) entries.push({
     id: `integration:${receipt.cardId}:${receipt.integratedAt}`, kind: 'integration', at: receipt.integratedAt,
     title: receipt.cardTitle,
@@ -57,6 +69,7 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
   });
   const selected = entries.filter((entry) => {
     if (filter.gitAuthor && (entry.kind !== 'head' && entry.kind !== 'worktree' || entry.authorName !== filter.gitAuthor)) return false;
+    if (filter.agentName && (entry.kind !== 'run' || entry.agentName !== filter.agentName)) return false;
     if (!filter.kind || filter.kind === 'all') return true;
     return filter.kind === 'code' ? entry.kind === 'head' || entry.kind === 'worktree' : entry.kind === filter.kind;
   });

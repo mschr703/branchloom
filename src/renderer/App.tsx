@@ -418,7 +418,7 @@ export function App() {
         {view === 'ideas' ? <IdeasView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onOpenCard={(id) => navigateToEntity('card', id)} onNavigate={setView} language={language} /> : null}
         {view === 'activity' ? <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote} /> : null}
         {view === 'changelog' ? <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id}
-          onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} /> : null}
+          onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} /> : null}
         {view === 'workflows' ? <WorkflowView snapshot={snapshot} mutate={mutate} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} /> : null}
         {view === 'decisions' ? <DecisionInbox snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); setView('workflows'); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} /> : null}
         {view === 'whiteboard' ? <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
@@ -432,10 +432,13 @@ export function App() {
       </div>}
       {snapshot?.project.id === projectId ? <ProjectChatHost page={view === 'chat'} open={chatDockOpen} onClose={() => setChatDockOpen(false)}>
         <Suspense fallback={<div className="content-message" role="status">Projektgespräch wird geladen…</div>}><ProjectChat key={snapshot.project.id} snapshot={snapshot} onOpenCard={(id) => { setChatDockOpen(false); navigateToEntity('card', id); }} onOpenSession={(id) => { setChatDockOpen(false); void openSessionFromMemory(id); }} onQueueCommand={(text) => { setQueueCommand((old) => ({ text, token: (old?.token ?? 0) + 1 })); setChatDockOpen(false); setView('workflows'); setQueueNavigationToken((value) => value + 1); }} onSaveTask={async (title, description) => {
+          const sourceProjectId = snapshot.project.id;
           const column = snapshot.columns.find((item) => item.name.trim().toLocaleLowerCase() === 'to do') ?? snapshot.columns[0];
           if (!column) throw new Error('Dieses Projekt hat keine Boardspalte.');
-          const card = await window.studio.createCard({ projectId: snapshot.project.id, columnId: column.id, title, description });
+          const card = await window.studio.createCard({ projectId: sourceProjectId, columnId: column.id, title, description });
+          if (activeProjectId.current !== sourceProjectId) return;
           await refresh();
+          if (activeProjectId.current !== sourceProjectId) return;
           setChatDockOpen(false);
           navigateToEntity('card', card.id);
         }} onSaveCanvas={async (title, description) => {

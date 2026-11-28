@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CornerDownLeft, Send } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -18,26 +18,37 @@ interface Props {
 }
 
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
+interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null }
 
 export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, onSaveCanvas, onQueueCommand }: Props) {
   const projectId = snapshot.project.id;
-  const [turns, setTurns] = useState<DraftTurn[]>([]);
+  const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
   const [draft, setDraft] = useState<ProjectChatSuggestion | null>(null);
+  const [draftReply, setDraftReply] = useState<ProjectChatReply | null>(null);
+  const [draftEdited, setDraftEdited] = useState(false);
+  const [pendingSuggestion, setPendingSuggestion] = useState<{ draft: ProjectChatSuggestion; reply: ProjectChatReply } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const savingCanvas = useRef(false);
+  const savingCanvas = useRef<number | null>(null);
+  const projectEpoch = useRef(0);
   const messageField = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
-    try { prepareChatCanvasNode(projectId, reply, draft); }
+    try { prepareChatCanvasNode(projectId, draftReply, draft); }
     catch (reason) { canvasProblem = reason instanceof Error ? reason.message : String(reason); }
   }
 
-  useEffect(() => { setTurns([]); setMessage(''); setReply(null); setDraft(null); setError(''); setSaved(false); }, [projectId]);
+  useLayoutEffect(() => {
+    projectEpoch.current++;
+    savingCanvas.current = null;
+    setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
+    setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
+    return () => { projectEpoch.current++; };
+  }, [projectId]);
   useEffect(() => { if (turns.length && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [turns]);
 
   async function ask(event: React.FormEvent<HTMLFormElement>) {
@@ -51,36 +62,50 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
       return;
     }
-    const next = [...turns.slice(-10), { role: 'user' as const, text: message.trim() }];
+    const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
-    setBusy(true); setError(''); setSaved(false);
+    const epoch = projectEpoch.current;
+    setBusy(true); setError('');
     try {
-      const answer = await window.studio.discussProject({ projectId, turns: next });
-      setTurns([...next, { role: 'assistant', text: answer.answer }]);
-      setReply(answer); setDraft(answer.suggestion); setMessage('');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+      const answer = await window.studio.discussProject({ projectId,
+        turns: next.map(({ role, text }) => ({ role, text })) });
+      if (epoch !== projectEpoch.current) return;
+      setTurns([...next, { role: 'assistant', text: answer.answer, sources: answer.sources,
+        indexedAt: answer.index.indexedAt }]);
+      setReply(answer);
+      if (answer.suggestion) {
+        if (draft && draftEdited && !saved) setPendingSuggestion({ draft: answer.suggestion, reply: answer });
+        else { setDraft(answer.suggestion); setDraftReply(answer); setDraftEdited(false); setPendingSuggestion(null); setSaved(false); }
+      }
+      setMessage('');
+    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function saveTask() {
     if (!onSaveTask || !draft || draft.kind !== 'task' || !draft.title.trim() || !draft.body.trim() || busy) return;
     setBusy(true); setError('');
-    try { await onSaveTask(draft.title.trim(), draft.body.trim()); setSaved(true); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+    const steps = draft.steps.map((step) => step.trim()).filter(Boolean);
+    const description = [draft.body.trim(), steps.length ? `Schritte:\n${steps.map((step) => `- ${step}`).join('\n')}` : '']
+      .filter(Boolean).join('\n\n');
+    const epoch = projectEpoch.current;
+    try { await onSaveTask(draft.title.trim(), description); if (epoch === projectEpoch.current) setSaved(true); }
+    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function saveCanvas() {
-    if (!onSaveCanvas || busy || saved || savingCanvas.current) return;
+    if (!onSaveCanvas || busy || saved || savingCanvas.current !== null) return;
     setError('');
     let prepared;
-    try { prepared = prepareChatCanvasNode(projectId, reply, draft); }
+    try { prepared = prepareChatCanvasNode(projectId, draftReply, draft); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return; }
-    savingCanvas.current = true;
+    const epoch = projectEpoch.current;
+    savingCanvas.current = epoch;
     setBusy(true);
-    try { await onSaveCanvas(prepared.title, prepared.description); setSaved(true); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { savingCanvas.current = false; setBusy(false); }
+    try { await onSaveCanvas(prepared.title, prepared.description); if (epoch === projectEpoch.current) setSaved(true); }
+    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (savingCanvas.current === epoch) savingCanvas.current = null; if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   function openSource(hit: ProjectMemoryHit) {
@@ -101,7 +126,14 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
     <div className="project-chat-layout">
       <div className="project-chat-main">
         <div ref={transcript} className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? 'Du' : 'Projektagent'}</small><p>{turn.text}</p></article>) : <div className="project-chat-empty">
+          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? 'Du' : 'Projektagent'}</small><p>{turn.text}</p>
+            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? 'Quelle' : 'Quellen'} zu dieser Antwort</summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
+              {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
+                ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
+                : <span>{kindName[hit.kind]} · {hit.title}</span>}
+              <code title="Quellen-ID">{hit.sourceId}</code>
+            </li>)}</ul>{turn.indexedAt ? <small>Index vom {new Date(turn.indexedAt).toLocaleString('de-DE')}</small> : null}</details> : null}
+          </article>) : <div className="project-chat-empty">
             <p>Was möchtest du über dieses Projekt wissen?</p>
             <div className="project-chat-prompts" aria-label="Beispielfragen">
               <button type="button" onClick={() => suggestQuestion('Welche offenen Karten brauchen meine Entscheidung?')}>Offene Entscheidungen</button>
@@ -124,13 +156,17 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
       <aside className="project-chat-evidence" aria-label="Belege und Vorschlag">
         {draft ? <div className="project-chat-draft">
           <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? 'Kartenvorschlag' : 'Canvas-Skizze'}</h3><span>Entwurf</span></div>
+          {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>Neuer Vorschlag: <strong>{pendingSuggestion.draft.title}</strong>. Dein bearbeiteter Entwurf bleibt erhalten.</p><div><button type="button" className="text-button" onClick={() => {
+            setDraft(pendingSuggestion.draft); setDraftReply(pendingSuggestion.reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
+          }}>Neue Fassung übernehmen</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>Verwerfen</button></div></div> : null}
           <p>Bearbeiten und anschließend bewusst übernehmen.</p>
+          {draftReply?.sources.length ? <p className="project-chat-draft-origin">Aus der Antwort mit {draftReply.sources.map((source) => `${source.kind}:${source.sourceId}`).join(', ')}</p> : null}
           <label>Titel<input value={draft.title} disabled={busy} maxLength={draft.kind === 'canvas' ? 120 : 160}
-            onChange={(event) => { setDraft({ ...draft, title: event.target.value }); setSaved(false); }} /></label>
+            onChange={(event) => { setDraft({ ...draft, title: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
           <label>Beschreibung<textarea rows={5} maxLength={8_000} disabled={busy} value={draft.body}
-            onChange={(event) => { setDraft({ ...draft, body: event.target.value }); setSaved(false); }} /></label>
+            onChange={(event) => { setDraft({ ...draft, body: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
           <label>Schritte<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
-            onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, 8) }); setSaved(false); }} /></label>
+            onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, 8) }); setDraftEdited(true); setSaved(false); }} /></label>
           {draft.kind === 'task' && onSaveTask ? <button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim() || !draft.body.trim()} onClick={() => void saveTask()}>{saved ? 'Karte erstellt' : 'Karte bewusst erstellen'}</button> : null}
           {draft.kind === 'canvas' && onSaveCanvas ? <>
             <p className="project-chat-canvas-note">Eine Box im Whiteboard speichern. Angezeigte Gesprächsbelege und deren Indexzeit werden als Text übernommen; sie bestätigen Änderungen am Entwurf nicht automatisch.</p>
@@ -139,7 +175,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onSaveTask, o
           </> : null}
         </div> : null}
         <div className="project-chat-sources">
-          <div className="project-chat-evidence-head"><h3>Quellen{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `Index vom ${new Date(reply.index.indexedAt).toLocaleString('de-DE')}` : 'Noch kein Indexstand'}</small></div>
+          <div className="project-chat-evidence-head"><h3>Quellen zur letzten Antwort{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `Index vom ${new Date(reply.index.indexedAt).toLocaleString('de-DE')}` : 'Noch kein Indexstand'}</small></div>
           {reply?.index.warning ? <p className="project-chat-warning">{reply.index.warning}</p> : null}
           {reply?.sources.length ? <ol>{reply.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}><span>{kindName[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString('de-DE')}{hit.gitRef ? ` · ${hit.gitRef.slice(0, 8)}` : ''}</span><code className="project-chat-source-id">{hit.kind}:{hit.sourceId}</code><strong>{hit.title}</strong><p>{hit.snippet}</p>{(hit.kind === 'task' && onOpenCard || hit.kind === 'conversation' && onOpenSession) ? <button type="button" className="text-button" onClick={() => openSource(hit)}>Quelle öffnen <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</li>)}</ol> : <p className="project-chat-muted">Nach einer Antwort stehen hier die tatsächlich verwendeten lokalen Quellen.</p>}
         </div>

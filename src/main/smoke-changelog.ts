@@ -26,6 +26,11 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   const landed = commit(repo, 'landed\n');
   const project = store.createProject({ name: 'Changelog Smoke', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Changelog evidence card' });
+  const agent = store.saveAgent({ name: 'Synthetic changelog CLI', kind: 'custom', command: process.execPath,
+    args: [], model: null, enabled: true });
+  const session = store.createSession({ cardId: card.id, agentId: agent.id });
+  store.appendOutput(session.id, 'SYNTHETIC_CHANGELOG_RUN');
+  store.finishSession(session.id, 'exited', 0);
   const fingerprint = 'f'.repeat(64);
   const now = new Date().toISOString();
   const item = store.db.prepare(`INSERT INTO integration_items
@@ -42,6 +47,7 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   const first = await projectChangelog(store, project.id, 'week');
   if (first.integrationReceipts[0]?.headPresence !== 'present' || !first.integrationReceipts[0]?.review?.matchesSnapshot
     || !first.integrationReceipts[0]?.test?.matchesSnapshot) throw new Error('Saved receipt was not bound to the current Git HEAD and matching checks.');
+  if (first.agentRunTotal !== 1 || first.agentRuns[0]?.id !== session.id) throw new Error('Saved agent session is missing from the changelog.');
 
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await window.webContents.executeJavaScript(`(async () => {
@@ -65,7 +71,14 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     if (!deliveries.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !deliveries.textContent.includes('Diff: für diesen Stand geprüft')
       || !deliveries.textContent.includes('test:smoke: passed, Exit 0')) throw new Error('Changelog lost current or matching evidence.');
-    deliveries.querySelector('button.changelog-source-link')?.click();
+    const runLink = document.querySelector('.changelog-runs button.changelog-source-link');
+    if (!runLink) throw new Error('Saved run was not linked in the Changelog.');
+    runLink.click();
+    await wait(() => document.querySelector('.activity-transcript-output')?.textContent?.includes('SYNTHETIC_CHANGELOG_RUN'), 'linked saved session');
+    nav.click();
+    const reopened = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
+      ? document.querySelector('.changelog-deliveries') : null, 'reopened Changelog');
+    reopened.querySelector('button.changelog-source-link')?.click();
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Changelog evidence card'), 'linked card');
     return true;
   })()`);

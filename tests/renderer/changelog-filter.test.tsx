@@ -15,7 +15,10 @@ const report: ProjectChangelog = {
   moreAvailable: false, issues: [], checkedWorktrees: 0,
   qaObservations: [{ id: 'qa-1', cardId: 'card-1', cardTitle: 'Browser check', endedAt: '2026-01-03T11:00:00Z',
     status: 'passed', checkoutState: 'clean', checkoutHead: 'a'.repeat(40) }], qaTotal: 1,
-  reviewActivity: [], reviewTotal: 0, integrationReceipts: [], integrationTotal: 0,
+  reviewActivity: [], reviewTotal: 0,
+  agentRuns: [{ id: 'run-1', cardId: 'card-1', cardTitle: 'Agent card', agentName: 'Codex', origin: 'queue',
+    state: 'exited', exitCode: 0, startedAt: '2026-01-03T11:15:00Z', endedAt: '2026-01-03T11:30:00Z' }], agentRunTotal: 1,
+  integrationReceipts: [], integrationTotal: 0,
 };
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -25,16 +28,27 @@ describe('changelog filters', () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const projectChangelog = vi.fn().mockResolvedValue(report);
+    const onOpenSession = vi.fn();
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     Object.defineProperty(window, 'studio', { configurable: true, value: { projectChangelog } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<ChangelogView projectId="synthetic" />); });
+      await act(async () => { root.render(<ChangelogView projectId="synthetic" onOpenSession={onOpenSession} />); });
       expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Browser check');
+      expect(host.querySelector('.changelog-runs')?.textContent).toContain('Agent card');
       const controls = [...host.querySelectorAll<HTMLSelectElement>('.changelog-controls select')];
       const events = controls[2]!;
-      const authors = controls[3]!;
+      const agents = controls[3]!;
+      const authors = controls[4]!;
+      await act(async () => { events.value = 'run'; events.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Agent card');
+      expect(host.querySelector('.changelog-timeline')?.textContent).not.toContain('Browser check');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.changelog-event-run .changelog-event-source')?.click(); });
+      expect(onOpenSession).toHaveBeenCalledWith('run-1');
+      await act(async () => { agents.value = 'Codex'; agents.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Agent card');
+      expect(host.querySelector('.changelog-timeline')?.textContent).not.toContain('Alex commit');
       await act(async () => { events.value = 'code'; events.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(host.querySelector('.changelog-timeline')?.textContent).not.toContain('Browser check');
       await act(async () => { authors.value = 'Alex Git'; authors.dispatchEvent(new Event('change', { bubbles: true })); });

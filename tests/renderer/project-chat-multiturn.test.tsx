@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import type { ProjectChatReply } from '../../src/shared/project-chat';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+const snapshot = { project: { id: 'project-1', name: 'Synthetic project', path: '/synthetic', createdAt: '' },
+  columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+
+function answer(cardId: string, kind: 'task' | 'canvas'): ProjectChatReply {
+  return { answer: `Answer from ${cardId}`,
+    sources: [{ kind: 'task', sourceId: cardId, title: `Source ${cardId}`, snippet: 'Synthetic evidence.',
+      updatedAt: '2026-11-28T10:00:00.000Z', gitRef: null, path: null, cardId, sessionId: null }],
+    index: { projectId: 'project-1', state: 'ready', indexedAt: '2026-11-28T10:01:00.000Z', gitRef: null,
+      counts: { task: 1, conversation: 0, commit: 0, code: 0 }, codeFilesSeen: 0, codeFilesIndexed: 0, warning: null },
+    suggestion: { kind, title: `Draft ${cardId}`, body: 'Synthetic draft body.', steps: [] } };
+}
+
+function setValue(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+it('keeps each answer linked to its own evidence and preserves an edited draft until explicit replacement', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const discussProject = vi.fn().mockResolvedValueOnce(answer('first-card', 'task'))
+    .mockResolvedValueOnce(answer('second-card', 'task'));
+  const onOpenCard = vi.fn();
+  const onSaveTask = vi.fn(async (_title: string, _description: string) => undefined);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} onOpenCard={onOpenCard} onSaveTask={onSaveTask} />); });
+    const question = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    await act(async () => { setValue(question, 'First question'); });
+    await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    const draftTitle = mount.querySelector<HTMLInputElement>('.project-chat-draft input')!;
+    await act(async () => { setValue(draftTitle, 'My edited draft'); });
+    await act(async () => { setValue(question, 'Second question'); });
+    await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+
+    expect(discussProject).toHaveBeenCalledTimes(2);
+    expect(discussProject.mock.calls[1]![0].turns).toEqual([
+      { role: 'user', text: 'First question' }, { role: 'assistant', text: 'Answer from first-card' },
+      { role: 'user', text: 'Second question' },
+    ]);
+    expect(draftTitle.value).toBe('My edited draft');
+    expect(mount.textContent).toContain('Neuer Vorschlag: Draft second-card');
+    const sourceGroups = mount.querySelectorAll<HTMLDetailsElement>('.project-chat-turn-sources');
+    expect(sourceGroups).toHaveLength(2);
+    expect(sourceGroups[0]!.textContent).toContain('Source first-card');
+    expect(sourceGroups[0]!.textContent).not.toContain('Source second-card');
+    expect(sourceGroups[1]!.textContent).toContain('Source second-card');
+    await act(async () => { sourceGroups[0]!.querySelector('button')!.click(); });
+    expect(onOpenCard).toHaveBeenCalledWith('first-card');
+    await act(async () => { [...mount.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Neue Fassung übernehmen')!.click(); });
+    expect(draftTitle.value).toBe('Draft second-card');
+    expect(mount.textContent).not.toContain('Dein bearbeiteter Entwurf bleibt erhalten');
+    expect(mount.querySelector('.project-chat-draft-origin')?.textContent).toContain('task:second-card');
+    await act(async () => { setValue(mount.querySelectorAll<HTMLTextAreaElement>('.project-chat-draft textarea')[1]!, 'Check UI\nReview access'); });
+    await act(async () => { [...mount.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Karte bewusst erstellen')!.click(); });
+    expect(onSaveTask).toHaveBeenCalledWith('Draft second-card', 'Synthetic draft body.\n\nSchritte:\n- Check UI\n- Review access');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    mount.remove();
+  }
+});
+
+it('saves a retained canvas with the evidence from its original answer', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const discussProject = vi.fn().mockResolvedValueOnce(answer('first-card', 'canvas'))
+    .mockResolvedValueOnce(answer('second-card', 'canvas'));
+  const onSaveCanvas = vi.fn(async () => undefined);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} onSaveCanvas={onSaveCanvas} />); });
+    const question = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    await act(async () => { setValue(question, 'First plan'); });
+    await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { setValue(mount.querySelector<HTMLInputElement>('.project-chat-draft input')!, 'Edited first canvas'); });
+    await act(async () => { setValue(question, 'Another plan'); });
+    await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { [...mount.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Im Whiteboard speichern')!.click(); });
+    expect(onSaveCanvas).toHaveBeenCalledOnce();
+    expect(onSaveCanvas.mock.calls[0]![0]).toBe('Edited first canvas');
+    expect(onSaveCanvas.mock.calls[0]![1]).toContain('task:first-card');
+    expect(onSaveCanvas.mock.calls[0]![1]).not.toContain('task:second-card');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    mount.remove();
+  }
+});

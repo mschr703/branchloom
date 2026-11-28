@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { discussProject } from '../../src/main/project-chat';
+import { discussProject, projectChatSources } from '../../src/main/project-chat';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
 const roots: string[] = [];
@@ -81,6 +81,37 @@ describe('project conversation', () => {
     const answer = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'Secret roadmap?' }] }, async () => { throw new Error('must not run'); });
     expect(answer.sources).toEqual([]);
     expect(answer.answer).toContain('no indexed project sources');
+    store.close();
+  });
+
+  it('finds earlier project evidence for a referential follow-up without carrying it into a new topic', async () => {
+    const { store, project } = fixture(false);
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    for (let index = 0; index < 12; index++) {
+      store.createCard({ projectId: project.id, columnId, title: `Unrelated item ${index}`, description: 'More work is needed.' });
+    }
+    const preview = store.createCard({ projectId: project.id, columnId, title: 'Preview accessibility', description: 'The preview needs keyboard focus testing before release.' });
+    const billing = store.createCard({ projectId: project.id, columnId, title: 'Billing export', description: 'The invoice export still needs a CSV test.' });
+    const earlier = 'What is the preview accessibility status?';
+    const followUp = await projectChatSources(store, project.id, 'Why is that needed?', [earlier]);
+    expect(followUp.sources.some((source) => source.sourceId === preview.id)).toBe(true);
+    expect(followUp.sources.some((source) => source.sourceId === billing.id)).toBe(false);
+
+    const reply = await discussProject(store, { projectId: project.id, turns: [
+      { role: 'user', text: earlier },
+      { role: 'assistant', text: 'Keyboard focus testing is open.' },
+      { role: 'user', text: 'Why is that needed?' },
+    ] }, async (call) => {
+      const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
+      expect(supplied.map((source) => source.id)).toContain(`task:${preview.id}`);
+      expect(supplied.map((source) => source.id)).not.toContain(`task:${billing.id}`);
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The preview needs keyboard focus testing before release.', citedSourceIds: [`task:${preview.id}`], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+    });
+    expect(reply.sources.map((source) => source.sourceId)).toContain(preview.id);
+
+    const newTopic = await projectChatSources(store, project.id, 'What is the billing export status?', [earlier]);
+    expect(newTopic.sources.some((source) => source.sourceId === billing.id)).toBe(true);
+    expect(newTopic.sources.some((source) => source.sourceId === preview.id)).toBe(false);
     store.close();
   });
 

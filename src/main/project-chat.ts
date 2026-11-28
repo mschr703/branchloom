@@ -25,18 +25,33 @@ const schema = {
 
 const sourceKey = (hit: ProjectMemoryHit): string => `${hit.kind}:${hit.sourceId}`;
 
-/** Search the local index with bounded terms, then include recent sources as explicit fallback. */
-export async function projectChatSources(store: StudioStore, projectId: string, question: string) {
+/** Search the local index with bounded terms. Referential follow-ups can reuse recent user questions, never model claims. */
+export async function projectChatSources(store: StudioStore, projectId: string, question: string, previousUserQuestions: readonly string[] = []) {
   const index = await refreshProjectMemoryIndex(store, projectId);
-  const terms = [...new Set((question.match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+  const termsFor = (text: string) => [...new Set((text.match(/[\p{L}\p{N}]{4,}/gu) ?? [])
     .filter((term) => !/^(?:welche|welcher|welches|bitte|kannst|können|wurde|haben|diese|dieser|what|which|where|about|please|project|projekt|heute|status)$/i.test(term)))]
     .sort((a, b) => b.length - a.length).slice(0, 4);
+  const terms = termsFor(question);
   const found = new Map<string, ProjectMemoryHit>();
-  for (const term of terms) {
-    for (const hit of searchProjectMemoryIndex(store, { projectId, query: term }).hits) found.set(sourceKey(hit), hit);
+  const addTerms = (searchTerms: readonly string[]) => {
+    for (const term of searchTerms) {
+      let added = 0;
+      for (const hit of searchProjectMemoryIndex(store, { projectId, query: term }).hits) {
+        const key = sourceKey(hit);
+        if (found.has(key)) continue;
+        found.set(key, hit);
+        if (++added >= 2 || found.size >= 8) break;
+      }
+      if (found.size >= 8) break;
+    }
+  };
+  const referential = /(?:^|\W)(?:das|dies|diese|dieser|diesen|davon|dazu|darüber|warum|wieso|weshalb|that|this|it|those|them|why)(?=\W|$)/iu.test(question);
+  if (referential) for (const previous of previousUserQuestions.slice(-2).reverse()) {
+    addTerms(termsFor(previous));
     if (found.size >= 8) break;
   }
-  if (!terms.length || /(?:status|stand|fertig|offen|project|projekt|overview|überblick|next|nächste)/i.test(question)) {
+  addTerms(terms);
+  if (!found.size && (!terms.length || /(?:status|stand|fertig|offen|project|projekt|overview|überblick|next|nächste)/i.test(question))) {
     for (const hit of searchProjectMemoryIndex(store, { projectId, query: '' }).hits) {
       if (found.size >= 8) break;
       found.set(sourceKey(hit), hit);
@@ -78,7 +93,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const turns = validateDraftTurns(input.turns);
   if (turns.at(-1)?.role !== 'user') throw new Error('The last project turn must be from the user');
   const project = store.project(input.projectId);
-  const { index, sources } = await projectChatSources(store, input.projectId, turns.at(-1)!.text);
+  const previousUserQuestions = turns.slice(0, -1).filter((turn) => turn.role === 'user').map((turn) => turn.text);
+  const { index, sources } = await projectChatSources(store, input.projectId, turns.at(-1)!.text, previousUserQuestions);
   if (!sources.length) {
     const hasIndexedSources = Object.values(index.counts).some((count) => count > 0);
     return { answer: hasIndexedSources

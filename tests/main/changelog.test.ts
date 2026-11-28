@@ -36,6 +36,38 @@ function commit(repository: string, index: number, subject: string, date: string
 }
 
 describe('project changelog', () => {
+  it('shows recorded card sessions in the right project and period without treating exit as integration', async () => {
+    const { repository, store, project } = fixture();
+    try {
+      commit(repository, 1, 'Initial code', '2026-01-03T09:00:00+00:00');
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Visible work' });
+      const otherRoot = join(repository, 'other-sessions'); mkdirSync(otherRoot);
+      const other = store.createProject({ name: 'Other', path: otherRoot });
+      const otherCard = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Private other work' });
+      const agent = store.saveAgent({ name: 'Synthetic CLI', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
+      const current = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.db.prepare("UPDATE sessions SET state = 'exited', started_at = ?, ended_at = ?, exit_code = 0 WHERE id = ?")
+        .run('2026-01-03T09:30:00.000Z', '2026-01-03T10:30:00.000Z', current.id);
+      const older = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.db.prepare("UPDATE sessions SET state = 'failed', started_at = ?, ended_at = ?, exit_code = 1 WHERE id = ?")
+        .run('2025-12-01T09:30:00.000Z', '2025-12-01T10:30:00.000Z', older.id);
+      const stillRunning = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?')
+        .run('2025-12-01T08:00:00.000Z', stillRunning.id);
+      const outside = store.createSession({ cardId: otherCard.id, agentId: agent.id });
+      store.db.prepare("UPDATE sessions SET state = 'exited', started_at = ?, ended_at = ?, exit_code = 0 WHERE id = ?")
+        .run('2026-01-03T09:30:00.000Z', '2026-01-03T10:30:00.000Z', outside.id);
+      const result = await projectChangelog(store, project.id, 'day', new Date('2026-01-03T12:00:00Z'));
+      expect(result.agentRunTotal).toBe(2);
+      expect(result.agentRuns).toEqual([
+        { id: stillRunning.id, cardId: card.id, cardTitle: 'Visible work', agentName: 'Synthetic CLI',
+          origin: 'direct', state: 'running', exitCode: null, startedAt: '2025-12-01T08:00:00.000Z', endedAt: null },
+        { id: current.id, cardId: card.id, cardTitle: 'Visible work', agentName: 'Synthetic CLI',
+          origin: 'direct', state: 'exited', exitCode: 0, startedAt: '2026-01-03T09:30:00.000Z', endedAt: '2026-01-03T10:30:00.000Z' },
+      ]);
+      expect(result.integrationReceipts).toEqual([]);
+    } finally { store.close(); }
+  });
   it('reads only reachable HEAD commits in the selected rolling period with exact Git evidence', async () => {
     const { repository, store, project } = fixture();
     try {
