@@ -1,0 +1,24 @@
+.team-member-result-preview{margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:13px}
+.team-member-result-preview-entry{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.team-member-result-preview-entry strong{font-size:14px}
+.team-member-result-preview-entry p{margin:4px 0 0;color:var(--muted);line-height:1.4}
+.team-member-result-preview-entry button{flex:none}
+.team-member-result-preview-details{margin-top:12px;padding:12px 0 0;border-top:1px solid var(--border)}
+.team-member-result-preview-meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:0 0 14px}
+.team-member-result-preview-meta dt{margin-bottom:3px;color:var(--muted);font-size:12px}
+.team-member-result-preview-meta dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.team-member-result-preview code{font-size:12px;overflow-wrap:anywhere}
+.team-member-result-preview-list{margin:12px 0}
+.team-member-result-preview-list h4{display:flex;align-items:baseline;gap:6px;margin:0 0 7px;font-size:13px}
+.team-member-result-preview-list h4 span{color:var(--muted);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
+.team-member-result-preview-list ol,.team-member-result-preview-list ul,.team-member-result-preview-blockers ul{margin:0;padding-left:20px}
+.team-member-result-preview-list li{margin:4px 0;overflow-wrap:anywhere;line-height:1.4}
+.team-member-result-preview-list ol li{display:flex;gap:10px;margin-left:-20px}
+.team-member-result-preview-list ol code{flex:none;color:var(--muted)}
+.team-member-result-preview-list p,.team-member-result-preview-list small{color:var(--muted)}
+.team-member-result-preview-blockers{border-left:2px solid var(--danger,#b95137);padding:2px 0 2px 11px}
+.team-member-result-preview-blockers strong{font-size:13px}
+.team-member-result-preview-check{margin:12px 0;color:var(--muted)}
+.team-member-result-preview-boundary{margin:15px 0 0;color:var(--muted);font-size:12px}
+.team-member-result-preview button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:430px){.team-member-result-preview-entry{align-items:flex-start;flex-direction:column}.team-member-result-preview-meta{grid-template-columns:1fr}}

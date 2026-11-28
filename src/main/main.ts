@@ -24,6 +24,7 @@ import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice, localMemberWorktreePath } from './team-member-device';
+import { previewOwnTeamMemberResult } from './team-member-result-preview';
 import { runTeamMemberWorker } from './team-member-worker';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
@@ -330,6 +331,14 @@ function installIpc(): void {
   });
   bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
     teamRemoteClient.memberRunForCard(input));
+  bind('previewTeamMemberResult', async (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) => {
+    if (!input || typeof input !== 'object') throw new Error('Invalid member result preview target.');
+    const connection = await teamConnections.get(input.workspaceId);
+    if (!connection) throw new Error('This team connection is unavailable.');
+    return previewOwnTeamMemberResult({ ...input, memberId: connection.memberId,
+      deviceId: teamMemberDevice.deviceId(), worktreeBase: db.worktreeBase,
+      readRun: (target) => teamRemoteClient.memberRunForCard(target) });
+  });
   bind('pendingTeamMemberReportForCard', async (input: Parameters<StudioAPI['pendingTeamMemberReportForCard']>[0]) => {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (![input.workspaceId, input.projectId, input.cardId].every((value) => uuid.test(value)))

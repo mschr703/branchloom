@@ -34,6 +34,7 @@ const studio: StudioAPI = {
   teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
   teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),
+  previewTeamMemberResult: (input) => invoke('previewTeamMemberResult', input),
   pendingTeamMemberReportForCard: (input) => invoke('pendingTeamMemberReportForCard', input),
   teamMemberRunCollisions: (input) => invoke('teamMemberRunCollisions', input),
   startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),
