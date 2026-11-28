@@ -449,20 +449,22 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       const discard = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.trim() === 'Verwerfen');
       if (inputs.length === 2 && Number(inputs[0].value) > 320 && Number(inputs[1].value) > 160 && accept && !accept.disabled && discard) {
         discard.click();
+        let lastRendered = null;
         for (let followup = 0; followup < 40; followup++) {
           const restored = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
           if (restored[0]?.value === '320' && restored[1]?.value === '160'
             && ![...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen'))) {
             const box = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]')?.getBoundingClientRect();
-            if (!box || Math.abs(box.width - ${resizeHandle.width}) > 2 || Math.abs(box.height - ${resizeHandle.height}) > 2)
-              throw new Error('Discarding resize did not restore rendered node dimensions: ' + JSON.stringify({ current: box && [box.width, box.height], before: [${resizeHandle.width}, ${resizeHandle.height}] }));
-            return true;
+            lastRendered = box && [box.width, box.height];
+            if (box && Math.abs(box.width - ${resizeHandle.width}) <= 2 && Math.abs(box.height - ${resizeHandle.height}) <= 2)
+              return true;
           }
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         throw new Error('Discarding direct resize did not restore saved geometry: ' + JSON.stringify({
           values: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
-          pending: [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen')) }));
+          pending: [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen')),
+          rendered: lastRendered, before: [${resizeHandle.width}, ${resizeHandle.height}] }));
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
