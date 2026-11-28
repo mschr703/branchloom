@@ -28,6 +28,14 @@
 .nav-count { margin-left: auto; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .nav-running-indicator { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: #7180a1; }
 :root[data-theme='dark'] .nav-running-indicator { background: #afc0e0; }
+.nav-item { position: relative; }
+.nav-presence { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nav-item:has(.nav-running-indicator) .nav-presence { margin-left: 3px; }
+.nav-presence-face { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding-inline: 2px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); font-size: 9px; font-weight: 650; line-height: 1; }
+.nav-presence-more { margin-left: 2px; font-size: 10px; line-height: 1; }
+.nav-other .nav-presence { position: absolute; right: 2px; bottom: 1px; margin: 0; }
+.nav-other .nav-presence-face { min-width: 18px; height: 18px; font-size: 9px; }
+.nav-other .nav-presence-more { font-size: 10px; }
 .nav-other .nav-count { position: absolute; top: 2px; right: 4px; margin: 0; }
 .sidebar-status { flex: none; display: grid; gap: 3px; padding: 9px 5px 2px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .sidebar-status strong { color: var(--text); font-weight: 650; }
@@ -65,6 +73,9 @@
   .nav-other-title { display: none; }
   .side-nav .nav-item, .side-nav .nav-item:not(.active) { flex: none; width: 40px; height: 40px; min-height: 40px; padding: 7px; }
   .side-nav .nav-label, .side-nav .nav-count { display: none; }
+  .side-nav .nav-presence { position: absolute; top: 1px; right: 1px; bottom: auto; margin: 0; }
+  .side-nav .nav-presence-face { min-width: 7px; width: 7px; height: 7px; padding: 0; border: 0; background: var(--muted); color: transparent; font-size: 0; }
+  .side-nav .nav-presence-more { display: none; }
   .side-nav .nav-item svg { flex: none; }
   .sidebar-status { display: none; }
   .topbar-title h1 { font-size: 17px; }

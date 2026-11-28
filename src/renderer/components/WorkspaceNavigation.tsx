@@ -1,5 +1,6 @@
 import { Activity, ArrowUpRight, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, GitCommitHorizontal, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
+import type { TeamPresenceMember, TeamPresenceView } from '../../shared/team-presence';
 import type { LanguagePreference } from '../language';
 
 export type View = 'board' | 'ideas' | 'chat' | 'activity' | 'workflows' | 'calendar' | 'team' | 'decisions' | 'whiteboard' | 'memory' | 'milestones' | 'agents' | 'terminal' | 'browser' | 'design' | 'changelog' | 'settings';
@@ -51,6 +52,26 @@ interface Props {
   onView: (view: View) => void;
   onOpenCard?: (cardId: string) => void;
   status?: ProjectNavigationStatus | null;
+  teammates?: TeamPresenceMember[];
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/u).filter(Boolean);
+  return (parts.length > 1 ? `${parts[0]![0]}${parts.at(-1)![0]}` : (parts[0] ?? '?').slice(0, 2)).toLocaleUpperCase();
+}
+
+export function NavigationPresenceBadge({ teammates, view }: { teammates: TeamPresenceMember[]; view: TeamPresenceView }) {
+  const viewers = teammates.filter((member) => member.view === view);
+  if (!viewers.length) return null;
+  return <span className="nav-presence" aria-hidden="true">
+    {viewers.slice(0, 1).map((member) => <span className="nav-presence-face" key={member.memberId}>{initials(member.displayName)}</span>)}
+    {viewers.length > 1 ? <span className="nav-presence-more">+{viewers.length - 1}</span> : null}
+  </span>;
+}
+
+export function navigationPresenceLabel(teammates: TeamPresenceMember[], view: TeamPresenceView, language: LanguagePreference): string {
+  const names = teammates.filter((member) => member.view === view).map((member) => member.displayName);
+  return names.length ? `${language === 'en' ? 'Viewing: ' : 'Aktuell hier: '}${names.join(', ')}` : '';
 }
 
 export interface ProjectNavigationStatus { activeCards: number; runningSessions: number; firstRunning?: { cardId: string; cardTitle: string; agentName: string } }
@@ -68,16 +89,21 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
 }
 
 /** Project context stays above this compact, fully labelled navigation. */
-export function WorkspaceNavigation({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, onOpenCard, status }: Props) {
+export function WorkspaceNavigation({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, onOpenCard, status, teammates = [] }: Props) {
   const item = ({ id, icon: Icon }: typeof views[number]) => {
     const name = viewName(id, language);
     const runningOnBoard = id === 'board' && Boolean(status?.runningSessions);
+    const viewers = navigationPresenceLabel(teammates, id, language);
+    const baseLabel = id === 'decisions' && decisionCount === null ? `${name}: ${language === 'en' ? 'checking open items' : 'offene Einträge werden geprüft'}`
+      : id === 'decisions' && decisionCount ? `${name}: ${decisionHasMore ? language === 'en' ? 'at least ' : 'mindestens ' : ''}${decisionCount} ${language === 'en' ? 'open' : 'offen'}`
+      : runningOnBoard ? `${name}: ${status!.runningSessions} ${language === 'en' ? 'active agent runs' : 'aktive Agentenläufe'}` : name;
     return (
     <button key={id} type="button" className={activeView === id ? 'nav-item active' : 'nav-item'}
       onClick={() => onView(id)} aria-current={activeView === id ? 'page' : undefined}
-      aria-label={id === 'decisions' && decisionCount === null ? `${name}: ${language === 'en' ? 'checking open items' : 'offene Einträge werden geprüft'}` : id === 'decisions' && decisionCount ? `${name}: ${decisionHasMore ? language === 'en' ? 'at least ' : 'mindestens ' : ''}${decisionCount} ${language === 'en' ? 'open' : 'offen'}` : runningOnBoard ? `${name}: ${status!.runningSessions} ${language === 'en' ? 'active agent runs' : 'aktive Agentenläufe'}` : name} title={name}>
+      aria-label={viewers ? `${baseLabel} · ${viewers}` : baseLabel} title={viewers ? `${name} · ${viewers}` : name}>
       <Icon size={18} aria-hidden="true" /><span className="nav-label">{name}</span>
       {runningOnBoard ? <span className="nav-running-indicator" aria-hidden="true" /> : null}
+      <NavigationPresenceBadge teammates={teammates} view={id} />
       {id === 'decisions' && decisionCount === null ? <span className="nav-count" aria-hidden="true">…</span> : null}
       {id === 'decisions' && Boolean(decisionCount) ? <span className="nav-count" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''}</span> : null}
     </button>);

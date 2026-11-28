@@ -66,4 +66,22 @@ describe('compact workspace navigation', () => {
     expect(html).toContain('Synthetic task');
     expect(html).not.toContain('70%');
   });
+
+  it('shows only reported teammate viewing locations with names available to assistive technology', () => {
+    const teammates = [
+      { memberId: 'a', displayName: 'Ava Chen', view: 'board' as const, observedAt: '2026-11-28T12:00:00.000Z' },
+      { memberId: 'b', displayName: 'Ben Wu', view: 'board' as const, observedAt: '2026-11-28T12:00:00.000Z' },
+      { memberId: 'c', displayName: 'Mia Ko', view: 'workflows' as const, observedAt: '2026-11-28T12:00:00.000Z' },
+    ];
+    const html = renderToStaticMarkup(createElement(WorkspaceNavigation, { activeView: 'board', decisionCount: 0,
+      onView: () => undefined, teammates }));
+    expect(html).toContain('aria-label="Board · Aktuell hier: Ava Chen, Ben Wu"');
+    expect(html).toContain('aria-label="Workflows · Aktuell hier: Mia Ko"');
+    expect(html).toContain('class="nav-presence-face">AC</span>');
+    expect(html).toContain('class="nav-presence-more">+1</span>');
+    expect(html).not.toContain('Bearbeitet');
+    const empty = renderToStaticMarkup(createElement(WorkspaceNavigation, { activeView: 'board', decisionCount: 0,
+      onView: () => undefined }));
+    expect(empty).not.toContain('nav-presence-face');
+  });
 });

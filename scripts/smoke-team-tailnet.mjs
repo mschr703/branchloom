@@ -33,13 +33,36 @@ function secureStorage() {
   };
 }
 
+function eventReader(reader) {
+  let buffered = '';
+  return async (name) => {
+    while (true) {
+      const boundary = buffered.indexOf('\n\n');
+      if (boundary >= 0) {
+        const frame = buffered.slice(0, boundary);
+        buffered = buffered.slice(boundary + 2);
+        if (/^event: (.+)$/m.exec(frame)?.[1] !== name) continue;
+        const data = /^data: (.+)$/m.exec(frame)?.[1];
+        assert.ok(data, `Missing ${name} event data`);
+        return JSON.parse(data);
+      }
+      const chunk = await reader.read();
+      assert.equal(chunk.done, false, `Stream ended before ${name}`);
+      buffered += new TextDecoder().decode(chunk.value);
+    }
+  };
+}
+
 const root = mkdtempSync(join(tmpdir(), 'branchloom-team-tailnet-smoke-'));
 if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Unexpected smoke directory.');
 const ownerRoot = join(root, 'owner');
 const guestRoot = join(root, 'guest');
 mkdirSync(ownerRoot); mkdirSync(guestRoot);
 const store = new StudioStore(join(ownerRoot, 'studio.sqlite'));
-const host = new TeamLocalService(store, new TeamConnectionStore(ownerRoot, secureStorage()));
+const ownerConnections = new TeamConnectionStore(ownerRoot, secureStorage());
+const guestConnections = new TeamConnectionStore(guestRoot, secureStorage());
+const host = new TeamLocalService(store, ownerConnections);
+const streams = [new AbortController(), new AbortController()];
 let step = 'setup';
 
 try {
@@ -54,35 +77,78 @@ try {
   step = 'invitation and join';
   const invite = await host.invite(project.id, 'editor', 'tailnet');
   assert.equal(invite.coordinatorUrl, status.coordinatorUrl);
-  const guest = new TeamRemoteClient(new TeamConnectionStore(guestRoot, secureStorage()),
+  const guest = new TeamRemoteClient(guestConnections,
     new TeamJoinAttemptStore(guestRoot, secureStorage()));
   const joined = await guest.beginJoin({ coordinatorUrl: invite.coordinatorUrl,
     inviteSecret: invite.inviteSecret, displayName: 'Synthetic guest' });
+  const ownerCredential = (await ownerConnections.get(workspace.workspaceId))?.credential;
+  const guestCredential = (await guestConnections.get(workspace.workspaceId))?.credential;
+  assert.ok(ownerCredential && guestCredential);
+  const ownerHeaders = { Authorization: `Bearer ${ownerCredential}` };
+  const guestHeaders = { Authorization: `Bearer ${guestCredential}` };
   step = 'authorized reads';
   const board = await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id });
   assert.ok(board.cards.some((item) => item.id === card.id && item.title === card.title));
   const initial = await guest.cardDraft({ workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id });
   assert.equal(initial.revision, 0);
+  step = 'cross-listener viewing presence';
+  const presenceUrl = `${workspace.coordinatorUrl}/v1/projects/${project.id}/presence`;
+  const ownerPresence = await fetch(presenceUrl, { method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId: randomUUID(), view: 'board' }),
+  });
+  assert.equal(ownerPresence.status, 200);
+  const guestPresence = await guest.setProjectPresence({ workspaceId: workspace.workspaceId,
+    projectId: project.id, clientId: randomUUID(), view: 'workflows' });
+  assert.ok(guestPresence.some((member) => member.memberId === workspace.members.find((item) => item.role === 'owner')?.id && member.view === 'board'));
+  const ownerVisible = await fetch(presenceUrl, { headers: ownerHeaders });
+  assert.equal(ownerVisible.status, 200);
+  assert.ok((await ownerVisible.json()).members.some((member) => member.memberId === joined.memberId && member.view === 'workflows'));
+  step = 'cross-listener event streams';
+  const draftEvents = (base) => `${base}/v1/projects/${project.id}/cards/${card.id}/draft/events`;
+  const ownerStream = await fetch(draftEvents(workspace.coordinatorUrl), {
+    headers: ownerHeaders, signal: AbortSignal.any([streams[0].signal, AbortSignal.timeout(8_000)]),
+  });
+  assert.equal(ownerStream.status, 200);
+  const nextOwner = eventReader(ownerStream.body.getReader());
+  assert.equal((await nextOwner('presence')).members.length, 1);
+  const guestStream = await fetch(draftEvents(status.coordinatorUrl), {
+    headers: guestHeaders, signal: AbortSignal.any([streams[1].signal, AbortSignal.timeout(8_000)]),
+  });
+  assert.equal(guestStream.status, 200);
+  const nextGuest = eventReader(guestStream.body.getReader());
+  assert.equal((await nextGuest('presence')).members.length, 2);
   step = 'shared draft update';
   const document = new Y.Doc();
   document.getText('body').insert(0, 'Synthetic team note');
   await guest.updateCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
     cardId: card.id, mutationId: randomUUID(), update: Buffer.from(Y.encodeStateAsUpdate(document)).toString('base64') });
+  assert.equal((await nextOwner('draft')).revision, 1);
   const saved = await guest.cardDraft({ workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id });
   assert.equal(saved.revision, 1);
   const readBack = new Y.Doc();
   Y.applyUpdate(readBack, Buffer.from(saved.update, 'base64'));
   assert.equal(readBack.getText('body').toString(), 'Synthetic team note');
   document.destroy(); readBack.destroy();
+  step = 'cross-listener card event';
+  const priority = await fetch(`${workspace.coordinatorUrl}/v1/projects/${project.id}/cards/${card.id}/priority`, {
+    method: 'POST', headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mutationId: randomUUID(), expectedRevision: 0, priority: 'high' }),
+  });
+  assert.equal(priority.status, 200);
+  assert.equal((await nextGuest('card')).revision, 1);
+  assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).cards.find((item) => item.id === card.id)?.priority, 'high');
+  streams.forEach((stream) => stream.abort());
   step = 'revocation';
   await host.revoke(project.id, joined.memberId);
   await assert.rejects(guest.board({ workspaceId: workspace.workspaceId, projectId: project.id }));
   await assert.rejects(guest.cardDraft({ workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id }));
-  process.stdout.write('Team tailnet smoke passed: join, board, shared draft, revocation.\n');
+  process.stdout.write('Team tailnet smoke passed: join, cross-listener presence and live events, board, shared draft, revocation.\n');
 } catch {
   process.stderr.write(`Team tailnet smoke failed at ${step}.\n`);
   process.exitCode = 1;
 } finally {
+  streams.forEach((stream) => stream.abort());
   try { await host.close(); }
   finally {
     store.close();
