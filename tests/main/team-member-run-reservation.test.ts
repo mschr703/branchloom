@@ -87,6 +87,22 @@ it('expires only an unclaimed reservation and releases its host/card slot', () =
   } finally { f.store.close(); }
 });
 
+it('keeps an active member card visible and stationary in the owner board', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const destination = f.store.snapshot(f.project.id).columns[1]!;
+    reserveTeamMemberRun(f.store, f.request);
+    expect(() => f.store.updateCard({ id: f.card.id, title: 'Changed while running' })).toThrow('reserved');
+    expect(() => f.store.setCardCompleted({ id: f.card.id, completed: true })).toThrow('reserved');
+    expect(() => f.store.moveCard({ id: f.card.id, columnId: destination.id })).toThrow('reserved');
+    expect(() => f.store.bulkUpdateCards({ projectId: f.project.id, cardIds: [f.card.id], action: 'move', columnId: destination.id })).toThrow('reserved');
+    expect(() => f.store.bulkUpdateCards({ projectId: f.project.id, cardIds: [f.card.id], action: 'archive' })).toThrow('reserved');
+    expect(() => f.store.setCardArchived({ id: f.card.id, archived: true })).toThrow('reserved');
+    expect(f.store.card(f.card.id)).toMatchObject({ columnId: f.card.columnId, archivedAt: null });
+  } finally { f.store.close(); }
+});
+
 it('requires an audited owner decision before releasing an uncertain claimed member run', () => {
   const f = fixture();
   try {

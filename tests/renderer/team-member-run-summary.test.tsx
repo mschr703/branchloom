@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it } from 'vitest';
+import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamMemberCollisionAssessment } from '../../src/main/team-member-collisions';
+import { TeamMemberRunSummary } from '../../src/renderer/components/TeamMemberRunSummary';
+
+const uuid = (tail: string) => `00000000-0000-4000-8000-${tail}`;
+const run: Omit<TeamMemberRun, 'cardBrief'> = {
+  id: uuid('000000000001'), workspaceId: uuid('000000000002'), projectId: uuid('000000000003'),
+  cardId: uuid('000000000004'), actorId: uuid('000000000005'), deviceId: uuid('000000000006'),
+  mutationId: uuid('000000000007'), cardRevision: 0, baseCommit: 'a'.repeat(40),
+  cardTitle: 'Synthetic task', state: 'succeeded', createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+  exitCode: 0, changedPaths: ['src/view.ts'],
+};
+
+it('names only exact reported path overlaps and labels the comparison as incomplete evidence', async () => {
+  const assessment: TeamMemberCollisionAssessment = { runId: run.id, source: 'member-reported-paths',
+    state: 'reported', comparedRuns: 1, incomplete: true,
+    matches: [{ runId: uuid('000000000008'), cardId: uuid('000000000009'), paths: ['src/view.ts'] }] };
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} actorName="Ada" collisionAssessment={assessment} />); });
+    const note = host.querySelector('[aria-label="Mögliche Dateikollision"]')!;
+    expect(note.textContent).toContain('src/view.ts');
+    expect(note.textContent).toContain('Karte #000000');
+    expect(note.textContent).toContain('Diff-Review');
+    expect(note.textContent).toContain('Weitere Läufe konnten nicht verglichen werden');
+    expect(note.textContent).not.toContain('konfliktfrei');
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ ...assessment,
+      runId: uuid('000000000010') }} />); });
+    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not treat an incomplete empty comparison as proof of no collision', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ runId: run.id,
+      source: 'member-reported-paths', state: 'pending', comparedRuns: 0, incomplete: true, matches: [] }} />); });
+    expect(host.textContent).toContain('Pfadvergleich ist noch unvollständig');
+    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

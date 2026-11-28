@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamMemberRun } from '../../main/team-workspace';
+import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import type { AgentPreset } from '../../shared/types';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
+import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import './remote-team-board.css';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -22,6 +24,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
+  const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [workerBusy, setWorkerBusy] = useState(false);
   const [workerOutput, setWorkerOutput] = useState('');
   const [workerError, setWorkerError] = useState('');
@@ -36,15 +40,22 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setWorkerOutput(''); setWorkerError('');
+    setMemberRun(null); setCollisionAssessment(null); setMemberNames({}); setWorkerOutput(''); setWorkerError('');
     const load = async () => {
       try {
-        const [checkout, available, run] = await Promise.all([
+        const [checkout, available, run, members] = await Promise.all([
           window.studio.teamMemberCheckout({ workspaceId, projectId }), window.studio.agents(),
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
+          window.studio.teamProjectMembers({ workspaceId, projectId }).catch(() => []),
         ]);
         if (!live) return;
         setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
+        setMemberNames(Object.fromEntries(members.map((member) => [member.id, member.displayName])));
+        if (run) {
+          const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
+            .catch(() => null);
+          if (live) setCollisionAssessment(assessment);
+        }
         setSelectedAgentId((current) => available.some((agent) => agent.id === current && agent.enabled) ? current :
           available.find((agent) => agent.enabled)?.id ?? '');
       } catch (reason) { if (live) setWorkerError(errorText(reason)); }
@@ -56,7 +67,11 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       else setNotice(event.data);
     });
     const timer = setInterval(() => { if (!document.hidden) void window.studio.teamMemberRunForCard({ workspaceId,
-      projectId, cardId: selectedId }).then((run) => { if (live) setMemberRun(run); }).catch(() => undefined); }, 3_000);
+      projectId, cardId: selectedId }).then(async (run) => {
+        const assessment = run ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
+          runId: run.id }).catch(() => null) : null;
+        if (live) { setMemberRun(run); setCollisionAssessment(assessment); }
+      }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); unsubscribe(); };
   }, [workspaceId, projectId, selectedId]);
 
@@ -127,11 +142,12 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
+      {memberRun ? <TeamMemberRunSummary run={memberRun} actorName={memberNames[memberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {rights.canManageTask ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
-          <span>{memberRun ? `${memberRun.state} · ${memberRun.changedPaths.length} geänderte Pfade` : 'Noch kein Mitgliederlauf'}</span></div>
+          <span>{memberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
         <p>Dein eigener CLI-Agent arbeitet in einem separaten Git-Worktree. Der Projekt-Checkout bleibt auf diesem Gerät.</p>
         <div className="remote-member-worker-checkout"><span title={checkoutPath ?? undefined}>{checkoutPath ? `Checkout: ${checkoutPath.split(/[\\/]/).at(-1)}` : 'Kein Checkout gewählt'}</span>
           <button type="button" className="text-button" disabled={workerBusy} onClick={async () => {

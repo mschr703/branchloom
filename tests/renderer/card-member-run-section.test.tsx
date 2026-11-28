@@ -17,9 +17,11 @@ it('shows an uncertain member run and requires an explicit checked owner reason 
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
     exitCode: null, changedPaths: [] };
   const hostedTeamMemberRunForCard = vi.fn().mockResolvedValue(run);
+  const hostedTeamMemberRunCollisions = vi.fn().mockResolvedValue({ runId, source: 'member-reported-paths',
+    state: 'pending', comparedRuns: 0, incomplete: true, matches: [] });
   const resolveHostedTeamMemberRun = vi.fn().mockResolvedValue({ ...run, state: 'failed' });
   Object.defineProperty(window, 'studio', { configurable: true,
-    value: { hostedTeamMemberRunForCard, resolveHostedTeamMemberRun } });
+    value: { hostedTeamMemberRunForCard, hostedTeamMemberRunCollisions, resolveHostedTeamMemberRun } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -27,6 +29,8 @@ it('shows an uncertain member run and requires an explicit checked owner reason 
     await act(async () => { root.render(<CardMemberRunSection projectId={projectId} cardId={cardId} />); });
     const details = host.querySelector('details')!;
     expect(details.textContent).toContain('Agent auf Mitgliedergerät');
+    expect(hostedTeamMemberRunCollisions).toHaveBeenCalledWith({ projectId, runId });
+    expect(details.textContent).toContain('Pfadvergleich ist noch unvollständig');
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
     const button = host.querySelector<HTMLButtonElement>('button')!;
     expect(button.disabled).toBe(true);
@@ -41,6 +45,6 @@ it('shows an uncertain member run and requires an explicit checked owner reason 
     await act(async () => { button.click(); });
     expect(resolveHostedTeamMemberRun).toHaveBeenCalledWith({ projectId, runId,
       reason: 'Member confirmed the local process ended safely.' });
-    expect(host.textContent).toContain('failed');
+    expect(host.textContent).toContain('Lauf fehlgeschlagen');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

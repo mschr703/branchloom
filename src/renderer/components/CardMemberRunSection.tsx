@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { TeamMemberRun } from '../../main/team-workspace';
+import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
+import { TeamMemberRunSummary, teamMemberRunStateLabel } from './TeamMemberRunSummary';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Host-side recovery stays visible on the canonical card and requires a deliberate owner decision. */
 export function CardMemberRunSection({ projectId, cardId }: { projectId: string; cardId: string }) {
   const [run, setRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
+  const [collisions, setCollisions] = useState<TeamMemberCollisionAssessment | null>(null);
   const [reason, setReason] = useState('');
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -23,12 +26,25 @@ export function CardMemberRunSection({ projectId, cardId }: { projectId: string;
     return () => { active = false; clearInterval(timer); };
   }, [projectId, cardId]);
 
+  useEffect(() => {
+    if (!run) { setCollisions(null); return; }
+    let active = true;
+    setCollisions(null);
+    const refresh = () => {
+      void window.studio.hostedTeamMemberRunCollisions({ projectId, runId: run.id })
+        .then((value) => { if (active) setCollisions(value); })
+        .catch(() => { if (active) setCollisions(null); });
+    };
+    refresh();
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [projectId, run?.id]);
+
   if (!run) return null;
   const uncertain = run.state === 'dispatching' || run.state === 'running';
-  return <details className="card-detail-group"><summary>Agent auf Mitgliedergerät · {run.state}</summary>
+  return <details className="card-detail-group"><summary>Agent auf Mitgliedergerät · {teamMemberRunStateLabel(run.state)}</summary>
     <div className="card-detail-group-content">
-      <p>Dieser Lauf wurde für ein Teammitglied reserviert. Der Host zeigt Status und relative Pfade, aber keine lokalen Logs oder Zugangsdaten.</p>
-      {run.changedPaths.length ? <p>Geänderte Pfade: {run.changedPaths.join(', ')}</p> : null}
+      <TeamMemberRunSummary run={run} collisionAssessment={collisions} />
       {uncertain ? <><p>Falls die Verbindung ausfiel: Vor dem Freigeben beim Mitglied prüfen, ob der lokale Prozess wirklich beendet ist. Branchloom stoppt den fremden Prozess nicht.</p>
         <label>Prüfung dokumentieren<textarea value={reason} onChange={(event) => setReason(event.currentTarget.value)}
           placeholder="Wie wurde das Ende des Agentenlaufs geprüft?" maxLength={500} rows={2} /></label>

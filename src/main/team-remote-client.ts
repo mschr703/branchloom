@@ -5,6 +5,7 @@ import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
+import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamCardDraft } from './team-card-draft';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
@@ -146,6 +147,35 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
   return visible as unknown as Omit<TeamMemberRun, 'cardBrief'>;
 }
 
+function checkedMemberCollisions(value: unknown, runId: string): TeamMemberCollisionAssessment {
+  const item = record(value);
+  if (!item || item.runId !== runId || item.source !== 'member-reported-paths' ||
+    !['pending', 'reported'].includes(String(item.state)) ||
+    !Number.isSafeInteger(item.comparedRuns) || Number(item.comparedRuns) < 0 || Number(item.comparedRuns) > 500 ||
+    typeof item.incomplete !== 'boolean' || !Array.isArray(item.matches) || item.matches.length > 30) {
+    throw new Error('Coordinator returned an invalid member collision assessment.');
+  }
+  const seen = new Set<string>();
+  const matches = item.matches.map((value: unknown) => {
+    const match = record(value);
+    if (!match || typeof match.runId !== 'string' || !UUID.test(match.runId) ||
+      match.runId === runId || seen.has(match.runId) || typeof match.cardId !== 'string' ||
+      !UUID.test(match.cardId) || !Array.isArray(match.paths) ||
+      match.paths.length < 1 || match.paths.length > 20 ||
+      match.paths.some((path: unknown) => typeof path !== 'string' || !path || path.length > 300 ||
+        path.startsWith('/') || path.startsWith('\\') || /^[a-z]:/i.test(path) ||
+        /[\x00-\x1f\x7f]/.test(path) || path.split(/[\\/]/).some((part) => !part || part === '.' || part === '..')) ||
+      new Set(match.paths).size !== match.paths.length)
+      throw new Error('Coordinator returned an invalid member collision assessment.');
+    seen.add(match.runId);
+    return { runId: match.runId, cardId: match.cardId, paths: match.paths as string[] };
+  });
+  if (item.state === 'pending' && (matches.length || item.comparedRuns !== 0 || !item.incomplete))
+    throw new Error('Coordinator returned an invalid member collision assessment.');
+  return { runId, source: 'member-reported-paths', state: item.state as 'pending' | 'reported',
+    comparedRuns: item.comparedRuns as number, incomplete: item.incomplete, matches };
+}
+
 async function limitedJson(response: Response): Promise<unknown> {
   if (!response.body) throw new Error('Coordinator returned no response.');
   const reader = response.body.getReader();
@@ -271,6 +301,13 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
     if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
     return value.run === null ? null : checkedMemberRun(value.run, input.projectId, false);
+  }
+
+  async memberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }):
+    Promise<TeamMemberCollisionAssessment> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.runId)) throw new Error('Invalid member collision target.');
+    return checkedMemberCollisions(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/collisions`), input.runId);
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }):

@@ -265,6 +265,8 @@ function installIpc(): void {
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
   bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
     teamLocalService!.memberRunForCard(input.projectId, input.cardId));
+  bind('hostedTeamMemberRunCollisions', (input: Parameters<StudioAPI['hostedTeamMemberRunCollisions']>[0]) =>
+    teamLocalService!.memberRunCollisions(input.projectId, input.runId));
   bind('resolveHostedTeamMemberRun', (input: Parameters<StudioAPI['resolveHostedTeamMemberRun']>[0]) =>
     teamLocalService!.resolveMemberRun(input.projectId, input.runId, input.reason));
   bind('createLocalTeamWorkspace', (input: Parameters<StudioAPI['createLocalTeamWorkspace']>[0]) => teamLocalService!.create(input));
@@ -302,6 +304,8 @@ function installIpc(): void {
   });
   bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
     teamRemoteClient.memberRunForCard(input));
+  bind('teamMemberRunCollisions', (input: Parameters<StudioAPI['teamMemberRunCollisions']>[0]) =>
+    teamRemoteClient.memberRunCollisions(input));
   bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');

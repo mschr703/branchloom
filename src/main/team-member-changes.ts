@@ -1,0 +1,41 @@
+import { spawnSync } from 'node:child_process';
+
+const HASH = /^[0-9a-f]{40,64}$/i;
+
+function git(cwd: string, args: string[]): string {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  if (result.error || result.status !== 0) throw new Error('Could not inspect local member changes.');
+  return result.stdout;
+}
+
+function shareablePath(raw: string): string | null {
+  const path = raw.replaceAll('\\', '/');
+  if (!path || path.length > 300 || path.startsWith('/') || /^[a-z]:/i.test(path) ||
+    path.split('/').some((part) => !part || part === '.' || part === '..') ||
+    path.split('/').some((part) => /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|credentials(?:\..*)?)$/i.test(part))) return null;
+  return path;
+}
+
+/**
+ * Report bounded path names from committed, staged, unstaged and untracked work.
+ * File contents and absolute checkout paths never leave this device.
+ */
+export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: string): string[] {
+  if (!HASH.test(baseCommit)) throw new Error('Invalid member run Git base.');
+  let initial: string;
+  try { initial = git(worktreePath, ['rev-parse', '--verify', `${baseCommit}^{commit}`]).trim(); }
+  catch { throw new Error('Member run Git base is unavailable locally.'); }
+  if (initial !== baseCommit) throw new Error('Member run Git base is unavailable locally.');
+  // --no-renames reports both sides of a rename, which matters for overlap warnings.
+  const tracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'diff', '--no-ext-diff', '--no-textconv',
+    '--no-renames', '--name-only', '-z', baseCommit, '--']);
+  const untracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--exclude-standard', '-z']);
+  const paths = new Set<string>();
+  for (const raw of [...tracked.split('\0'), ...untracked.split('\0')]) {
+    const path = shareablePath(raw);
+    if (path) paths.add(path);
+    if (paths.size >= 100) break;
+  }
+  return [...paths];
+}

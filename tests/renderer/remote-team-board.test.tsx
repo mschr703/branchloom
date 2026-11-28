@@ -33,9 +33,13 @@ function setup(canManageTask: boolean, canStartAgent = false) {
   const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
     exitCode: 0, changedPaths: ['src/view.ts'], worktreePath: 'synthetic', reportConfirmed: true });
   const teamMemberRunForCard = vi.fn().mockResolvedValue(null);
+  const teamMemberRunCollisions = vi.fn().mockResolvedValue(null);
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
-    teamMemberRunForCard, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
+    teamProjectMembers: vi.fn().mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
+      role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
+      canManageTask: false, canStartAgent: true }]),
+    teamMemberRunForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
       kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
     onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), startTeamMemberAgent,
     chooseTeamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
@@ -43,7 +47,8 @@ function setup(canManageTask: boolean, canStartAgent = false) {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, startTeamMemberAgent,
+  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, startTeamMemberAgent, teamMemberRunForCard,
+    teamMemberRunCollisions,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -80,6 +85,36 @@ it('labels an active member-owned run on the shared board without inventing prog
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     expect(view.host.textContent).toContain('Ada · Agent arbeitet');
     expect(view.host.textContent).toContain('1 Agent aktiv');
+  } finally { await view.cleanup(); }
+});
+
+it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
+  const view = setup(false);
+  const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,
+    actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    exitCode: 0, changedPaths: ['src/sign-in.tsx', 'src/sign-in.test.tsx'] };
+  view.teamMemberRunForCard.mockResolvedValue(run);
+  view.teamMemberRunCollisions.mockResolvedValue({ runId: run.id, source: 'member-reported-paths',
+    state: 'reported', comparedRuns: 1, incomplete: false,
+    matches: [{ runId: uuid('000000000094'), cardId: uuid('000000000093'), paths: ['src/sign-in.tsx'] }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Lauf beendet');
+    expect(view.host.textContent).toContain('Ada · Gerät');
+    expect(view.host.textContent).toContain('2 gemeldete Dateien ansehen');
+    expect(view.host.textContent).toContain('nicht übernommen oder geprüft');
+    expect(view.host.textContent).toContain('Mögliche Dateikollision');
+    expect(view.teamMemberRunCollisions).toHaveBeenCalledWith({ workspaceId, projectId, runId: run.id });
+    expect(view.host.querySelector('[aria-label="Eigener Agent"]')).toBeNull();
+    expect(view.host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
+    expect(view.host.querySelector('button.primary-button')).toBeNull();
+    const paths = view.host.querySelector<HTMLDetailsElement>('.team-member-run-paths')!;
+    await act(async () => { paths.open = true; paths.dispatchEvent(new Event('toggle')); });
+    expect(paths.textContent).toContain('src/sign-in.tsx');
+    expect(paths.textContent).toContain('src/sign-in.test.tsx');
   } finally { await view.cleanup(); }
 });
 
