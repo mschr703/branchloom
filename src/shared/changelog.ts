@@ -38,6 +38,19 @@ export interface ChangelogReviewActivity {
   lastAt: string;
 }
 
+/** Recorded CLI session outcome. This does not imply the card was delivered or its output reviewed. */
+export interface ChangelogAgentRun {
+  id: string;
+  cardId: string;
+  cardTitle: string;
+  agentName: string;
+  origin: 'direct' | 'workflow' | 'queue';
+  state: 'running' | 'exited' | 'failed' | 'stopped';
+  exitCode: number | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
 /** A durable integration receipt; Git presence is checked again for the displayed HEAD. */
 export interface ChangelogIntegrationReceipt {
   cardId: string;
@@ -68,6 +81,8 @@ export interface ProjectChangelog {
   qaTotal: number;
   reviewActivity: ChangelogReviewActivity[];
   reviewTotal: number;
+  agentRuns: ChangelogAgentRun[];
+  agentRunTotal: number;
   integrationReceipts: ChangelogIntegrationReceipt[];
   integrationTotal: number;
 }

@@ -53,7 +53,7 @@ Branchloom is an early Windows preview. Settings offers four persistent themes a
 
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 
-The Workflow planner can use current board card titles as context. You can send feedback to its read-only Codex planner, edit the proposed cards and route, and review each saved version before explicitly adding it to the board. The Changelog combines source-backed commits, integrations, QA, and reviews; its Git-author filter does not identify Branchloom team members.
+The Workflow planner can use current board card titles as context. You can send feedback to its read-only Codex planner, edit the proposed cards and route, and review each saved version before explicitly adding it to the board. The Changelog combines recorded agent runs, integrations, QA, reviews, and source-backed commits. A run links to its saved session; a successful CLI exit alone does not mean its changes were integrated. Its Git-author filter does not identify Branchloom team members.
 
 The Project terminal is a manually started shell in the selected project or saved card worktree. It is separate from agent sessions and shows its working directory before you start it.
 

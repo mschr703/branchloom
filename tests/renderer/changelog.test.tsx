@@ -9,14 +9,28 @@ const result: ProjectChangelog = {
   projectId: 'synthetic', period: 'day', since: '2026-01-02T12:00:00.000Z', until: '2026-01-03T12:00:00.000Z',
   checkedAt: '2026-01-03T12:00:00.000Z', state: 'ready', head: 'a'.repeat(40), moreAvailable: false,
   scope: 'head', issues: [], checkedWorktrees: 0,
-  qaObservations: [], qaTotal: 0, reviewActivity: [], reviewTotal: 0, integrationReceipts: [], integrationTotal: 0,
+  qaObservations: [], qaTotal: 0, reviewActivity: [], reviewTotal: 0, agentRuns: [], agentRunTotal: 0, integrationReceipts: [], integrationTotal: 0,
   commits: [{ hash: 'a'.repeat(40), committedAt: '2026-01-03T10:00:00Z', subject: 'Fix <script>unsafe</script>' }],
 };
 
 describe('changelog presentation', () => {
+  it('presents saved run outcomes as session links and keeps a completed process distinct from delivery', () => {
+    const report: ProjectChangelog = { ...result, agentRunTotal: 1, agentRuns: [{ id: 'run-1', cardId: 'card-1',
+      cardTitle: 'Login flow', agentName: 'Codex', origin: 'workflow', state: 'exited', exitCode: 0,
+      startedAt: '2026-01-03T10:00:00Z', endedAt: '2026-01-03T11:00:00Z' }] };
+    const html = renderToStaticMarkup(createElement(ChangelogReport, { result: report, onOpenSession: () => {} }));
+    expect(html).toContain('Woran Agenten gearbeitet haben');
+    expect(html).toContain('Sitzung öffnen');
+    expect(html).toContain('Ein beendeter Lauf ist noch keine übernommene Änderung');
+    expect(changelogDigest(report, 18, { kind: 'run' }).days[0]?.entries.map((entry) => entry.sessionId)).toEqual(['run-1']);
+    const stillRunning: ProjectChangelog = { ...report, agentRuns: [{ ...report.agentRuns[0]!, state: 'running',
+      startedAt: '2025-12-01T08:00:00Z', endedAt: null, exitCode: null }] };
+    expect(changelogDigest(stillRunning, 18, { kind: 'run' }).days[0]?.entries[0]?.at).toBe(report.checkedAt);
+    expect(changelogMarkdown(report)).toContain('## Agentenläufe');
+  });
   it('renders a labelled period control and refresh without fabricated commit data during loading', () => {
     const html = renderToStaticMarkup(createElement(ChangelogView, { projectId: 'synthetic' }));
-    expect(html).toContain('Git-Historie wird gelesen');
+    expect(html).toContain('Projektverlauf wird gelesen');
     expect(html).toContain('Letzte 24 Stunden');
     expect(html).toContain('Projekt-HEAD + Karten-Worktrees');
     expect(html).toContain('Gesamten Bericht kopieren');
@@ -79,7 +93,7 @@ describe('changelog presentation', () => {
     expect(digest.visible).toBe(1);
     expect(digest.hidden).toBe(2);
     const html = renderToStaticMarkup(createElement(ChangelogReport, { result: report }));
-    expect(html).toContain('Weitere QA- oder Review-Einträge liegen außerhalb');
+    expect(html).toContain('Weitere Sitzungen, QA- oder Review-Einträge liegen außerhalb');
     expect(html).toContain('QA beobachtet eine lokale Vorschau');
     expect(html).not.toContain('freigegeben');
   });

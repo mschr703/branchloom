@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, BrainCircuit, Download, Eye, Link2, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, BrainCircuit, Download, Eye, Link2, Pencil, Plus, RotateCcw, Search, Trash2, Upload, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MemoryNote, MemoryVaultImportPreview, ProjectSnapshot } from '../../shared/types';
-import { backlinks, graphScope, layoutFocusedNotes, layoutNetworkNotes, linkedIdsForBody, noteEdges, type GraphScope } from '../memory-graph';
+import { backlinks, DEFAULT_GRAPH_VIEWPORT, graphScope, layoutFocusedNotes, layoutNetworkNotes, linkedIdsForBody, noteEdges, panGraphViewport, zoomGraphViewport, type GraphScope, type GraphViewport } from '../memory-graph';
 import { MemoryMarkdown, memoryMarkdownFileName, parseMemoryMarkdownFile, serializeMemoryNote } from '../memory-markdown';
 import { emptyNoteNavigation, filterMemoryNotes, nextMemoryNote, openMemoryNote, previousMemoryNote } from '../memory-navigation';
 import { sourceSessionIdFromNote } from '../activity-transcript';
@@ -229,12 +229,60 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   </div>;
 }
 
-function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope; selectedId: string | null; onSelect: (id: string) => void }) {
+export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope; selectedId: string | null; onSelect: (id: string) => void }) {
+  const [viewport, setViewport] = useState<GraphViewport>({ ...DEFAULT_GRAPH_VIEWPORT });
+  const [dragging, setDragging] = useState(false);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drag = useRef<{ pointerId: number; clientX: number; clientY: number; viewport: GraphViewport; scale: number } | null>(null);
+  useEffect(() => { setViewport({ ...DEFAULT_GRAPH_VIEWPORT }); drag.current = null; setDragging(false); }, [scope.focused, selectedId]);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    // A non-passive native listener prevents the whole page scrolling while the graph is zoomed.
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      setViewport((current) => {
+        const scale = Math.min(rect.width / current.width, rect.height / current.height);
+        if (!Number.isFinite(scale) || scale <= 0) return current;
+        const contentWidth = current.width * scale;
+        const contentHeight = current.height * scale;
+        const anchorX = Math.max(0, Math.min(1, (event.clientX - rect.left - (rect.width - contentWidth) / 2) / contentWidth));
+        const anchorY = Math.max(0, Math.min(1, (event.clientY - rect.top - (rect.height - contentHeight) / 2) / contentHeight));
+        return zoomGraphViewport(current, event.deltaY > 0 ? 1.16 : 1 / 1.16, anchorX, anchorY);
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, [scope.notes.length > 0]);
   const nodes = scope.focused ? layoutFocusedNotes(scope.notes) : layoutNetworkNotes(scope.notes, scope.edges);
   const positions = new Map(nodes.map((node) => [node.id, node]));
   if (nodes.length === 0) return <div className="graph-empty">Sobald Notizen vorhanden sind, erscheinen sie hier als verknüpfbarer Graph.</div>;
-  return <svg className={nodes.length > 12 ? 'memory-graph dense' : 'memory-graph'} viewBox="0 0 640 400" role="group" aria-label={`Wissensgraph mit ${nodes.length} Notizen und ${scope.edges.length} Verweisen`}>
+  return <div className="memory-graph-wrap">
+    <div className="memory-graph-controls" role="group" aria-label="Notizgraph steuern">
+      <button type="button" aria-label="Notizgraph vergrößern" title="Vergrößern" onClick={() => setViewport((current) => zoomGraphViewport(current, 1 / 1.25))}><ZoomIn size={15} /></button>
+      <button type="button" aria-label="Notizgraph verkleinern" title="Verkleinern" onClick={() => setViewport((current) => zoomGraphViewport(current, 1.25))}><ZoomOut size={15} /></button>
+      <button type="button" aria-label="Notizgraph einpassen" title="Einpassen" onClick={() => setViewport({ ...DEFAULT_GRAPH_VIEWPORT })}><RotateCcw size={14} /></button>
+    </div>
+    <svg ref={svgRef} className={`${nodes.length > 12 ? 'memory-graph dense' : 'memory-graph'}${dragging ? ' dragging' : ''}`} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="group" aria-label={`Wissensgraph mit ${nodes.length} Notizen und ${scope.edges.length} Verweisen. Freie Fläche ziehen oder Mausrad zum Erkunden.`}
+      onPointerDown={(event) => {
+        if (event.target !== event.currentTarget || event.button !== 0) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const scale = Math.min(rect.width / viewport.width, rect.height / viewport.height);
+        if (!Number.isFinite(scale) || scale <= 0) return;
+        drag.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, viewport, scale };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDragging(true);
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (!start || start.pointerId !== event.pointerId) return;
+        setViewport(panGraphViewport(start.viewport, (start.clientX - event.clientX) / start.scale, (start.clientY - event.clientY) / start.scale));
+      }}
+      onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) { drag.current = null; setDragging(false); event.currentTarget.releasePointerCapture(event.pointerId); } }}
+      onPointerCancel={() => { drag.current = null; setDragging(false); }}>
     {scope.edges.map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="graph-edge" />; })}
     {nodes.map((node) => <g key={node.id} className={selectedId === node.id ? 'graph-node selected' : 'graph-node'} role="button" tabIndex={0} aria-label={`Notiz ${node.title} öffnen`} onClick={() => onSelect(node.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node.id); } }}><title>{node.title}</title><circle cx={node.x} cy={node.y} r={selectedId === node.id ? 19 : 15} /><text x={node.x} y={node.y + 34} textAnchor="middle">{node.title.length > 16 ? `${node.title.slice(0, 15)}…` : node.title}</text></g>)}
-  </svg>;
+    </svg>
+  </div>;
 }

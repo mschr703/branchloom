@@ -5,6 +5,29 @@ export interface GraphEdge { from: string; to: string }
 
 export interface GraphScope { notes: MemoryNote[]; edges: GraphEdge[]; hiddenCount: number; focused: boolean }
 
+export interface GraphViewport { x: number; y: number; width: number; height: number }
+export const DEFAULT_GRAPH_VIEWPORT: Readonly<GraphViewport> = { x: 0, y: 0, width: 640, height: 400 };
+
+/** Zoom around a point in the visible area, keeping a portion of the original graph reachable. */
+export function zoomGraphViewport(viewport: GraphViewport, factor: number, anchorX = .5, anchorY = .5): GraphViewport {
+  const width = Math.max(160, Math.min(960, viewport.width * factor));
+  const height = width * DEFAULT_GRAPH_VIEWPORT.height / DEFAULT_GRAPH_VIEWPORT.width;
+  return panGraphViewport({
+    x: viewport.x + (viewport.width - width) * anchorX,
+    y: viewport.y + (viewport.height - height) * anchorY,
+    width,
+    height,
+  }, 0, 0);
+}
+
+export function panGraphViewport(viewport: GraphViewport, dx: number, dy: number): GraphViewport {
+  return {
+    ...viewport,
+    x: Math.max(80 - viewport.width, Math.min(DEFAULT_GRAPH_VIEWPORT.width - 80, viewport.x + dx)),
+    y: Math.max(50 - viewport.height, Math.min(DEFAULT_GRAPH_VIEWPORT.height - 50, viewport.y + dy)),
+  };
+}
+
 /** Show only stored notes and real references. The focused scope never invents a link. */
 export function graphScope(notes: readonly MemoryNote[], selectedId: string | null, mode: 'focus' | 'all'): GraphScope {
   const allEdges = noteEdges(notes);

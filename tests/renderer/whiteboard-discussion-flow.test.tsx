@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
+import type { ProjectSnapshot, WhiteboardNode } from '../../src/shared/types';
+
+vi.mock('@xyflow/react', async () => {
+  const React = await import('react');
+  return {
+    Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
+    MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
+    useNodesState: (initial: unknown[]) => {
+      const [nodes, setNodes] = React.useState(initial);
+      return [nodes, setNodes, () => undefined];
+    },
+    ReactFlow: ({ children, nodes, edges, onInit, onSelectionChange, selectionOnDrag }: {
+      children: React.ReactNode; nodes: Array<{ id: string; selected?: boolean; className?: string }>;
+      edges: Array<{ id: string; className?: string }>; onInit: (api: unknown) => void;
+      onSelectionChange: (value: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
+    }) => {
+      React.useEffect(() => { onInit({ fitView: () => Promise.resolve(true), screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
+      return <div className="fake-flow">{selectionOnDrag ? <button type="button" onClick={() => onSelectionChange({ nodes: nodes.filter((node) => node.id !== 'whiteboard-unsaved-draft').slice(0, 2) })}>Rechteck um zwei Boxen</button> : null}{nodes.map((node) => <div key={node.id} data-node-id={node.id} data-selected={node.selected ?? false} className={node.className} />)}{edges.map((edge) => <div key={edge.id} data-edge-id={edge.id} className={edge.className} />)}{children}</div>;
+    },
+    NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null, ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
+
+import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
+
+const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', title: id, description: '', x, y: 80,
+  width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
+
+describe('Whiteboard selected-area discussion', () => {
+  it('keeps the AI proposal as an editable note until the user explicitly saves it', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const createWhiteboardNode = vi.fn().mockResolvedValue(node('created', 800));
+    const discussWhiteboardSelection = vi.fn().mockResolvedValue({ answer: 'These two boxes need a review note.', citedNodeIds: ['a'], citedProjectSourceIds: [],
+      sources: [{ id: 'a', title: 'a' }, { id: 'b', title: 'b' }], projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [node('a', 100), node('b', 420)], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
+      whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { button('Bereich wählen')!.click(); });
+      await act(async () => { button('Rechteck um zwei Boxen')!.click(); });
+      expect(host.textContent).toContain('Ausgewählte Quellen · 2');
+      expect(host.querySelector('[data-node-id="a"]')?.getAttribute('data-selected')).toBe('true');
+      expect(host.querySelector('[data-node-id="b"]')?.getAttribute('data-selected')).toBe('true');
+      expect(host.querySelector('[data-edge-id="a-b"]')?.classList.contains('wb-edge-selection')).toBe(true);
+      await act(async () => { button('Diesen Bereich erklären')!.click(); });
+      expect(discussWhiteboardSelection).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', nodeIds: ['a', 'b'], draft: null }));
+      expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('a');
+      await act(async () => { (host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]') as HTMLButtonElement).click(); });
+      expect(host.querySelector('[data-node-id="a"]')?.classList.contains('wb-node-discussion-focus')).toBe(true);
+      await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
+      expect(host.textContent).toContain('Neue Box · Entwurf');
+      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[maxlength="120"]')?.value).toBe('Review the connection');
+      expect(createWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { button('Box übernehmen')!.click(); });
+      expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', shape: 'note', title: 'Review the connection', description: 'Check the handoff.' }));
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+});

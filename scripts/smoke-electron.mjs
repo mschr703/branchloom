@@ -71,7 +71,7 @@ child.on('exit', (code) => {
       : g02 ? `${packaged ? 'Paket' : 'Quellbuild'}: G02-Kartenklick, Diff-Prüfung, npm-Testbeleg, bestätigter Fast-Forward und divergierter zweiter Worktree erfolgreich.`
       : g02Auto ? `${packaged ? 'Paket' : 'Quellbuild'}: G02 automatic policy, current review/test evidence, project pause, background fast-forward and restart receipt passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
-      : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog receipt, current Git ancestry, review/test snapshot and visible card link passed.`
+      : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog integration receipt, Git ancestry, review/test snapshot, card link and saved-session link passed.`
       : whiteboard ? `${packaged ? 'Paket' : 'Quellbuild'}: saved Whiteboard, tracked-source preview, keyboard evidence and unchanged board passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: visible project chat, explicit canvas save, selected Whiteboard node and persisted reload passed.`
       : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned priority and column controls, offline draft replay without duplication, coordinator reconnect and retained owner credential passed.`
