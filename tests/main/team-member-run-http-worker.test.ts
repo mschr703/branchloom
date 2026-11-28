@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
+import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
 import { StudioStore } from '../../src/main/store';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   setTeamCapabilityGrant, setTeamCardPriority } from '../../src/main/team-workspace';
@@ -15,6 +17,13 @@ function git(cwd: string, args: string[]): string {
   if (result.status !== 0) throw new Error(String(result.stderr));
   return result.stdout.trim();
 }
+
+const syntheticSecureStore = {
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (value: string) => Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`),
+  decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value.toString().slice(7), 'base64').toString(),
+    shouldReEncrypt: false }),
+};
 
 it('runs a member-owned CLI through the real coordinator from a separate checkout', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-http-worker-'));
@@ -126,15 +135,29 @@ it('does not repeat a local CLI after a lost claim or final-report response', as
     expect(existsSync(launchMarker)).toBe(false);
 
     const lostReport = workerInput(secondCard.id);
+    const reportOutbox = new TeamMemberReportOutboxStore(root, syntheticSecureStore);
     const finalResponseLost: TeamMemberRunRemote = { ...realRemote, async reportMemberRun(input) {
-      if (input.state === 'succeeded') throw new Error('Synthetic final report unavailable');
+      if (input.state === 'succeeded') {
+        await realRemote.reportMemberRun(input);
+        throw new Error('Synthetic final response lost after coordinator commit');
+      }
       return realRemote.reportMemberRun(input);
     } };
-    const local = await runTeamMemberWorker({ ...lostReport, remote: finalResponseLost });
+    const local = await runTeamMemberWorker({ ...lostReport, remote: finalResponseLost,
+      reportOutbox });
     expect(local).toMatchObject({ state: 'succeeded', reportConfirmed: false });
     expect(readFileSync(launchMarker, 'utf8')).toBe('x');
     const reportStatus = (await call(`/v1/projects/${project.id}/cards/${secondCard.id}/member-runs`)).run;
-    expect(reportStatus).toMatchObject({ id: local.runId, state: 'running' });
+    expect(reportStatus).toMatchObject({ id: local.runId, state: 'succeeded' });
+    expect(await reportOutbox.list()).toMatchObject([{ runId: local.runId, state: 'succeeded' }]);
+    const replay = await recoverTeamMemberReports({ workspaceId: owner.workspaceId,
+      projectId: project.id, deviceId: lostReport.deviceId,
+      connections: { get: async () => ({ workspaceId: owner.workspaceId,
+        memberId: member.member.id, displayName: 'Member', role: 'developer',
+        coordinatorUrl: base, credential: member.credential }) },
+      outbox: reportOutbox, remote: realRemote });
+    expect(replay).toEqual({ attempted: 1, confirmed: 1, retained: 0 });
+    expect(await reportOutbox.list()).toEqual([]);
     await expect(runTeamMemberWorker(lostReport)).rejects.toThrow('already been claimed');
     expect(readFileSync(launchMarker, 'utf8')).toBe('x');
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }

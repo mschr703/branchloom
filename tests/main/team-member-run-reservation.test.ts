@@ -122,7 +122,9 @@ it('requires an audited owner decision before releasing an uncertain claimed mem
     expect((f.store.db.prepare('SELECT reason FROM team_member_run_resolutions WHERE run_id = ?')
       .get(run.id) as { reason: string }).reason).toBe(resolution.reason);
     expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
-      runId: run.id, deviceId: f.request.deviceId, state: 'succeeded' })).toThrow('state changed');
+      runId: run.id, deviceId: f.request.deviceId, state: 'succeeded' })).toThrow('Owner resolved');
+    expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId, state: 'failed' })).toThrow('Owner resolved');
     expect(setTeamCardPriority(f.store, { credential: f.owner.credential, projectId: f.project.id,
       cardId: f.card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
   } finally { f.store.close(); }
@@ -167,5 +169,11 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     expect(completed.status).toBe(200);
     expect((await completed.json() as { run: { state: string; changedPaths: string[] } }).run)
       .toMatchObject({ state: 'succeeded', changedPaths: ['src/view.ts'] });
+    expect((await request(`${actionPath}/report`, f.member.credential,
+      { deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0,
+        changedPaths: ['src/view.ts'] })).status).toBe(200);
+    expect((await request(`${actionPath}/report`, f.member.credential,
+      { deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0,
+        changedPaths: ['src/other.ts'] })).status).toBe(400);
   } finally { await coordinator.close(); f.store.close(); }
 });

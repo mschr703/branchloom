@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -101,6 +102,54 @@ it('keeps a completed local result explicit when final coordinator reporting fai
   expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
   expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(true);
   expect(f.calls).toEqual(['reserve', 'claim', 'running']);
+});
+
+it('stores an unconfirmed terminal report locally and never relaunches its CLI on retry', async () => {
+  const f = fixture();
+  const secure = { isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value: string) => Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`),
+    decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value.toString().slice(7), 'base64').toString(),
+      shouldReEncrypt: false }) };
+  const outbox = new TeamMemberReportOutboxStore(f.root, secure);
+  const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    if (input.state === 'succeeded') throw new Error('Synthetic response lost');
+    return f.remote.reportMemberRun(input);
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote, reportOutbox: outbox });
+  expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
+  expect(await new TeamMemberReportOutboxStore(f.root, secure).list()).toEqual([{
+    workspaceId: f.run.workspaceId, projectId: f.run.projectId, cardId: f.run.cardId,
+    runId: f.run.id, actorId: f.run.actorId, deviceId: f.run.deviceId, state: 'succeeded',
+    exitCode: 0, changedPaths: ['src/member.txt'],
+  }]);
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, reportOutbox: outbox }))
+    .rejects.toThrow('already been claimed');
+  expect(f.calls).toEqual(['reserve', 'claim', 'running', 'reserve']);
+});
+
+it('does not send an unpersisted terminal report when protected storage fails', async () => {
+  const f = fixture();
+  const reportOutbox = { enqueue: async () => { throw new Error('storage unavailable'); },
+    acknowledge: async () => undefined };
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, reportOutbox });
+  expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
+  expect(f.calls).toEqual(['reserve', 'claim', 'running']);
+});
+
+it('keeps a pending report when the coordinator returns the same state with different evidence', async () => {
+  const f = fixture();
+  const secure = { isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value: string) => Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`),
+    decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value.toString().slice(7), 'base64').toString(),
+      shouldReEncrypt: false }) };
+  const outbox = new TeamMemberReportOutboxStore(f.root, secure);
+  const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    const reported = await f.remote.reportMemberRun(input);
+    return input.state === 'succeeded' ? { ...reported, changedPaths: [] } : reported;
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote, reportOutbox: outbox });
+  expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
+  expect((await outbox.list()).map((item) => item.runId)).toEqual([f.run.id]);
 });
 
 it.skipIf(process.platform !== 'win32')('stops the member CLI and its child process before reporting a terminal state', async () => {
