@@ -4,7 +4,7 @@ import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole } from './team-workspace';
-import type { TeamAgentLaunch } from './team-workspace';
+import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamCardDraft } from './team-card-draft';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
@@ -17,7 +17,8 @@ const MAX_RESPONSE = 768 * 1024;
 const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
-  cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number }>;
+  cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number;
+    memberRun: { actorName: string; state: 'reserved' | 'dispatching' | 'running' } | null }>;
 }
 
 export interface TeamProjectMember {
@@ -90,9 +91,17 @@ function checkedBoard(value: unknown): CollaborativeTeamBoard {
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0) {
       throw new Error('Coordinator returned an invalid team board.');
     }
+    const run = card.memberRun === undefined || card.memberRun === null ? null : record(card.memberRun);
+    if (card.memberRun !== undefined && card.memberRun !== null && (!run ||
+      typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
+      !['reserved', 'dispatching', 'running'].includes(String(run.state)))) {
+      throw new Error('Coordinator returned an invalid team board.');
+    }
     return { id: card.id, columnId: card.columnId, title: card.title,
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
-      runningSince: card.runningSince as string | null, revision: card.revision };
+      runningSince: card.runningSince as string | null, revision: card.revision,
+      memberRun: run ? { actorName: run.actorName as string,
+        state: run.state as 'reserved' | 'dispatching' | 'running' } : null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     queueState: item.queueState as TeamBoardSnapshot['queueState'], truncated: item.truncated };
@@ -112,6 +121,29 @@ function checkedPresence(value: unknown): TeamPresenceMember[] {
     ids.add(item.memberId);
     return { memberId: item.memberId, displayName: item.displayName, view: item.view, observedAt: item.observedAt };
   });
+}
+
+function checkedMemberRun(value: unknown, projectId: string, includeBrief: true): TeamMemberRun;
+function checkedMemberRun(value: unknown, projectId: string, includeBrief: false): Omit<TeamMemberRun, 'cardBrief'>;
+function checkedMemberRun(value: unknown, projectId: string, includeBrief: boolean): TeamMemberRun | Omit<TeamMemberRun, 'cardBrief'> {
+  const item = record(value);
+  if (!item || item.projectId !== projectId ||
+    !['id', 'workspaceId', 'cardId', 'actorId', 'deviceId', 'mutationId'].every((key) =>
+      typeof item[key] === 'string' && UUID.test(item[key] as string)) ||
+    !Number.isSafeInteger(item.cardRevision) || Number(item.cardRevision) < 0 ||
+    typeof item.baseCommit !== 'string' || !/^[0-9a-f]{40,64}$/i.test(item.baseCommit) ||
+    typeof item.cardTitle !== 'string' || item.cardTitle.length > 200 ||
+    includeBrief && (typeof item.cardBrief !== 'string' || item.cardBrief.length > 100_000) ||
+    !['reserved', 'dispatching', 'running', 'succeeded', 'failed', 'cancelled', 'expired'].includes(String(item.state)) ||
+    !['createdAt', 'expiresAt', 'updatedAt'].every((key) => typeof item[key] === 'string' && !Number.isNaN(Date.parse(item[key] as string))) ||
+    item.exitCode !== null && (!Number.isSafeInteger(item.exitCode) || Number(item.exitCode) < 0 || Number(item.exitCode) > 255) ||
+    !Array.isArray(item.changedPaths) || item.changedPaths.length > 100 ||
+    item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
+    throw new Error('Coordinator returned an invalid team member run.');
+  }
+  if (includeBrief) return item as unknown as TeamMemberRun;
+  const { cardBrief: _ignored, ...visible } = item;
+  return visible as unknown as Omit<TeamMemberRun, 'cardBrief'>;
 }
 
 async function limitedJson(response: Response): Promise<unknown> {
@@ -183,7 +215,7 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean }> }> {
+  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean }> }> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -201,11 +233,11 @@ export class TeamRemoteClient {
       const project = record(item);
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
-        typeof project.canManageTask !== 'boolean') {
+        typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean') {
         throw new Error('Coordinator returned an invalid project.');
       }
       return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
-        canManageTask: project.canManageTask };
+        canManageTask: project.canManageTask, canStartAgent: project.canStartAgent };
     });
     return { member, projects };
   }
@@ -219,6 +251,53 @@ export class TeamRemoteClient {
   async board(input: { workspaceId: string; projectId: string }): Promise<CollaborativeTeamBoard> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
+  }
+
+  async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string;
+    expectedRevision: number; mutationId: string }): Promise<{ run: TeamMemberRun; repeated: boolean }> {
+    if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
+      { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId }));
+    if (!value || typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid member run reservation.');
+    return { run: checkedMemberRun(value.run, input.projectId, true), repeated: value.repeated };
+  }
+
+  async memberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }):
+    Promise<Omit<TeamMemberRun, 'cardBrief'> | null> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId)) throw new Error('Invalid member run target.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
+    if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
+    return value.run === null ? null : checkedMemberRun(value.run, input.projectId, false);
+  }
+
+  async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }):
+    Promise<{ run: TeamMemberRun; claimed: boolean }> {
+    if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId }));
+    if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
+    return { run: checkedMemberRun(value.run, input.projectId, true), claimed: value.claimed };
+  }
+
+  async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
+    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[] }): Promise<TeamMemberRun> {
+    if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run report.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, {
+        deviceId: input.deviceId, state: input.state, exitCode: input.exitCode ?? null,
+        changedPaths: input.changedPaths ?? [],
+      }));
+    return checkedMemberRun(value?.run, input.projectId, true);
+  }
+
+  async cancelMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }): Promise<TeamMemberRun> {
+    if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run cancellation.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, { deviceId: input.deviceId }));
+    return checkedMemberRun(value?.run, input.projectId, true);
   }
 
   async projectPresence(input: { workspaceId: string; projectId: string }): Promise<TeamPresenceMember[]> {

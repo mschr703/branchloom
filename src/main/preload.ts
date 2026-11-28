@@ -6,6 +6,8 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
+  hostedTeamMemberRunForCard: (input) => invoke('hostedTeamMemberRunForCard', input),
+  resolveHostedTeamMemberRun: (input) => invoke('resolveHostedTeamMemberRun', input),
   createLocalTeamWorkspace: (input) => invoke('createLocalTeamWorkspace', input),
   ownedTeamWorkspaces: () => invoke('ownedTeamWorkspaces'),
   addProjectToTeamWorkspace: (input) => invoke('addProjectToTeamWorkspace', input),
@@ -28,6 +30,17 @@ const studio: StudioAPI = {
   setTeamProjectPresence: (input) => invoke('setTeamProjectPresence', input),
   changeTeamMemberRole: (input) => invoke('changeTeamMemberRole', input),
   teamBoard: (input) => invoke('teamBoard', input),
+  teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
+  chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
+  teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),
+  startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),
+  stopTeamMemberAgent: (input) => invoke('stopTeamMemberAgent', input),
+  openTeamMemberWorktree: (input) => invoke('openTeamMemberWorktree', input),
+  onTeamMemberWorkerEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]): void => callback(payload);
+    ipcRenderer.on('studio:team-member-worker-event', listener);
+    return () => ipcRenderer.removeListener('studio:team-member-worker-event', listener);
+  },
   setTeamCardPriority: (input) => invoke('setTeamCardPriority', input),
   moveTeamCard: (input) => invoke('moveTeamCard', input),
   teamCardDraft: (input) => invoke('teamCardDraft', input),

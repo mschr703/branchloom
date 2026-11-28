@@ -1,0 +1,62 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import type Database from 'better-sqlite3';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Member checkout paths and the worker identity remain in this device's local database. */
+export class TeamMemberDevice {
+  constructor(private readonly db: Database.Database) {
+    db.exec(`CREATE TABLE IF NOT EXISTS team_member_device (
+      id INTEGER PRIMARY KEY CHECK(id = 1), device_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS team_member_checkouts (
+      workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, checkout_path TEXT NOT NULL,
+      PRIMARY KEY(workspace_id, project_id)
+    );`);
+  }
+
+  deviceId(): string {
+    const existing = this.db.prepare('SELECT device_id AS id FROM team_member_device WHERE id = 1')
+      .get() as { id: string } | undefined;
+    if (existing) return existing.id;
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO team_member_device (id, device_id) VALUES (1, ?)').run(id);
+    return id;
+  }
+
+  checkout(workspaceId: string, projectId: string): string | null {
+    this.checkIds(workspaceId, projectId);
+    const row = this.db.prepare('SELECT checkout_path AS path FROM team_member_checkouts WHERE workspace_id = ? AND project_id = ?')
+      .get(workspaceId, projectId) as { path: string } | undefined;
+    return row?.path ?? null;
+  }
+
+  setCheckout(workspaceId: string, projectId: string, path: string): string {
+    this.checkIds(workspaceId, projectId);
+    if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) throw new Error('Choose an absolute local checkout path.');
+    const normalized = resolve(path);
+    this.db.prepare(`INSERT INTO team_member_checkouts (workspace_id, project_id, checkout_path)
+      VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
+      .run(workspaceId, projectId, normalized);
+    return normalized;
+  }
+
+  private checkIds(workspaceId: string, projectId: string): void {
+    if (!UUID.test(workspaceId) || !UUID.test(projectId)) throw new Error('Invalid team checkout target.');
+  }
+}
+
+/** Reopen only a worktree under this device's app-data root, never a host-supplied path. */
+export function localMemberWorktreePath(worktreeBase: string, projectId: string, runId: string): string | null {
+  if (!UUID.test(projectId) || !UUID.test(runId) || !isAbsolute(worktreeBase)) throw new Error('Invalid local member worktree.');
+  const parent = resolve(worktreeBase);
+  const candidate = join(parent, projectId, runId);
+  if (!existsSync(candidate)) return null;
+  const root = realpathSync.native(parent);
+  const actual = realpathSync.native(candidate);
+  const child = relative(root, actual);
+  if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Member worktree escaped the local app-data root.');
+  return actual;
+}

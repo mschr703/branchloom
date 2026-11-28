@@ -125,6 +125,8 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 
 export interface StudioAPI {
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
+  hostedTeamMemberRunForCard(input: { projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
+  resolveHostedTeamMemberRun(input: { projectId: string; runId: string; reason: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'>>;
   createLocalTeamWorkspace(input: { projectId: string; workspaceName: string; ownerName: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   ownedTeamWorkspaces(): Promise<import('../main/team-local-service').OwnedTeamWorkspace[]>;
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
@@ -141,7 +143,7 @@ export interface StudioAPI {
   joinTeam(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
@@ -149,6 +151,15 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
   teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
+  chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
+  teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
+  startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string;
+    expectedRevision: number; agentId: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+  stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
+  openTeamMemberWorktree(input: { projectId: string; runId: string }): Promise<string | null>;
+  onTeamMemberWorkerEvent(callback: (event: { workspaceId: string; projectId: string; cardId: string;
+    type: 'state' | 'output'; data: string }) => void): () => void;
   setTeamCardPriority(input: { workspaceId: string; projectId: string; cardId: string; priority: CardPriority;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; revision: number; priority: CardPriority; repeated: boolean }>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string;

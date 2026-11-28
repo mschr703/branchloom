@@ -4,7 +4,8 @@ import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinato
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
-  setTeamCapabilityGrant, setTeamProjectAccess, type TeamCapability, type TeamMember, type TeamRole } from './team-workspace';
+  resolveTeamMemberRun, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
+  type TeamCapability, type TeamMember, type TeamMemberRun, type TeamRole } from './team-workspace';
 
 export interface HostedTeamMember extends TeamMember {
   roleRevision: number;
@@ -94,6 +95,22 @@ export class TeamLocalService {
       projectAccess: access.get(member.id) ?? null, extraCapabilities: grants.get(member.id) ?? [] }));
     return { workspaceId: row.id, name: row.name, projectId, coordinatorUrl,
       defaultMemberAccess: projectDefault?.access ?? 'edit', members };
+  }
+
+  async memberRunForCard(projectId: string, cardId: string): Promise<Omit<TeamMemberRun, 'cardBrief'> | null> {
+    const hosted = await this.hostedProject(projectId);
+    if (!hosted) return null;
+    const owner = await this.ownerConnection(hosted.workspaceId);
+    return teamMemberRunForCard(this.store.db, owner.credential, projectId, cardId);
+  }
+
+  async resolveMemberRun(projectId: string, runId: string, reason: string): Promise<Omit<TeamMemberRun, 'cardBrief'>> {
+    const hosted = await this.hostedProject(projectId);
+    if (!hosted) throw new Error('This project has no team workspace.');
+    const owner = await this.ownerConnection(hosted.workspaceId);
+    const { cardBrief: _privateBrief, ...visible } = resolveTeamMemberRun(this.store,
+      { credential: owner.credential, projectId, runId, reason });
+    return visible;
   }
 
   async ownedWorkspaces(): Promise<OwnedTeamWorkspace[]> {

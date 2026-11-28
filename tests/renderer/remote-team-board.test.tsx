@@ -25,16 +25,25 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-function setup(canManageTask: boolean) {
+function setup(canManageTask: boolean, canStartAgent = false) {
   const teamBoard = vi.fn().mockResolvedValue(board);
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { displayName: 'Sam', role: 'viewer' },
-    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask }] });
+    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
-  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority } });
+  const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
+    exitCode: 0, changedPaths: ['src/view.ts'], worktreePath: 'synthetic', reportConfirmed: true });
+  const teamMemberRunForCard = vi.fn().mockResolvedValue(null);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority,
+    teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
+    teamMemberRunForCard, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
+      kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
+    onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), startTeamMemberAgent,
+    chooseTeamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
+    stopTeamMemberAgent: vi.fn().mockResolvedValue(true) } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority,
+  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, startTeamMemberAgent,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -48,6 +57,29 @@ it('opens the canonical remote board but does not expose task controls to a read
     expect(view.host.textContent).toContain('Read-only shared draft');
     expect(view.host.querySelector('select[aria-label="Teamkarten-Priorität"]')).toBeNull();
     expect(view.host.querySelector('select[aria-label="Teamkarten-Spalte"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
+  const view = setup(false, true);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Auf meinem Gerät ausführen');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+      expectedRevision: 0, agentId: uuid('000000000098') });
+  } finally { await view.cleanup(); }
+});
+
+it('labels an active member-owned run on the shared board without inventing progress', async () => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
+    memberRun: { actorName: 'Ada', state: 'running' } }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.host.textContent).toContain('Ada · Agent arbeitet');
+    expect(view.host.textContent).toContain('1 Agent aktiv');
   } finally { await view.cleanup(); }
 });
 

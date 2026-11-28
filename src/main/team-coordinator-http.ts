@@ -7,6 +7,7 @@ import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } fr
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPriority, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, teamMemberRunForCard,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
@@ -167,11 +168,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: actor, projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
+          let canStartAgent = true;
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'edit_draft'); }
           catch { canEditDraft = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'manage_task'); }
           catch { canManageTask = false; }
-          return { ...project, canEditDraft, canManageTask };
+          try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'start_agent'); }
+          catch { canStartAgent = false; }
+          return { ...project, canEditDraft, canManageTask, canStartAgent };
         }) });
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
@@ -207,9 +211,42 @@ export class TeamCoordinatorHttp {
           const rows = this.store.db.prepare(`SELECT id, content_revision FROM cards WHERE project_id = ? AND archived_at IS NULL
             ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number }>;
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
-          return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0 })) };
+          const active = this.store.db.prepare(`SELECT run.card_id AS cardId, member.display_name AS actorName, run.state
+            FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
+            WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
+              AND (run.state != 'reserved' OR run.expires_at > ?)`)
+            .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ cardId: string; actorName: string;
+              state: 'reserved' | 'dispatching' | 'running' }>;
+          const memberRuns = new Map(active.map((item) => [item.cardId,
+            { actorName: item.actorName, state: item.state }]));
+          return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+            memberRun: memberRuns.get(card.id) ?? null })) };
         })();
         return reply(response, 200, view);
+      }
+      const memberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-runs$/.exec(path);
+      if (memberRuns && request.method === 'GET') {
+        return reply(response, 200, { run: teamMemberRunForCard(this.store.db, actorCredential,
+          memberRuns[1]!, memberRuns[2]!) });
+      }
+      if (memberRuns && request.method === 'POST') {
+        const value = await body(request);
+        const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
+          projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
+        return reply(response, result.repeated ? 200 : 201, result);
+      }
+      const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
+      if (memberRunAction && request.method === 'POST') {
+        const value = await body(request);
+        const input = { credential: actorCredential, projectId: memberRunAction[1]!,
+          runId: memberRunAction[2]!, deviceId: value.deviceId as string };
+        if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, input));
+        if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
+        return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
+          state: value.state as 'running' | 'succeeded' | 'failed',
+          exitCode: value.exitCode as number | null | undefined,
+          changedPaths: value.changedPaths as string[] | undefined }) });
       }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);
       const draftEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft\/events$/.exec(path);
@@ -286,6 +323,12 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
+      } else if (message.includes('reserved this card') ||
+        message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
+        reply(response, 423, { error: message });
+      } else if (message === 'Host Git base changed. Reserve again after review.' ||
+        message === 'Team member run state changed. Reload before reporting.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Team agent worker is unavailable.') {
         reply(response, 503, { error: message });
       } else if (message === 'Unauthorized' || message === 'Team credential is unavailable.') {
@@ -295,6 +338,8 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
         message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role')) {
+        reply(response, 400, { error: 'Invalid team command' });
+      } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else {
         reply(response, 400, { error: 'Team command was not accepted' });

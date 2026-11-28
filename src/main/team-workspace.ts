@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
@@ -32,6 +33,14 @@ export interface TeamAgentLaunch {
   state: 'pending' | 'dispatching' | 'started' | 'failed';
   agentId: string;
   sessionId: string | null;
+}
+
+export interface TeamMemberRun {
+  id: string; workspaceId: string; projectId: string; cardId: string; actorId: string; deviceId: string;
+  mutationId: string; cardRevision: number; baseCommit: string; cardTitle: string; cardBrief: string;
+  state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+  createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
+  changedPaths: string[];
 }
 
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
@@ -106,6 +115,25 @@ export function installTeamWorkspaces(db: Database.Database): void {
     session_id TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, mutation_id)
   );
+  CREATE TABLE IF NOT EXISTS team_member_runs (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id), device_id TEXT NOT NULL,
+    mutation_id TEXT NOT NULL, card_revision INTEGER NOT NULL, base_commit TEXT NOT NULL,
+    card_title TEXT NOT NULL, card_brief TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('reserved','dispatching','running','succeeded','failed','cancelled','expired')),
+    created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    exit_code INTEGER, changed_paths_json TEXT NOT NULL DEFAULT '[]',
+    UNIQUE(workspace_id, mutation_id)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_runs_active_card ON team_member_runs(card_id)
+    WHERE state IN ('reserved','dispatching','running');
+  CREATE TABLE IF NOT EXISTS team_member_run_resolutions (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id), reason TEXT NOT NULL,
+    resolved_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS team_card_drafts (
     card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -135,6 +163,172 @@ export function installTeamWorkspaces(db: Database.Database): void {
   }
 }
 
+type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
+  actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string;
+  card_title: string; card_brief: string; state: TeamMemberRun['state']; created_at: string;
+  expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string };
+
+function memberRun(row: TeamMemberRunRow): TeamMemberRun {
+  return { id: row.id, workspaceId: row.workspace_id, projectId: row.project_id, cardId: row.card_id,
+    actorId: row.actor_id, deviceId: row.device_id, mutationId: row.mutation_id,
+    cardRevision: row.card_revision, baseCommit: row.base_commit, cardTitle: row.card_title,
+    cardBrief: row.card_brief, state: row.state, createdAt: row.created_at, expiresAt: row.expires_at,
+    updatedAt: row.updated_at, exitCode: row.exit_code, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
+}
+
+function expireMemberReservations(db: Database.Database, now: string): void {
+  db.prepare("UPDATE team_member_runs SET state = 'expired', updated_at = ? WHERE state = 'reserved' AND expires_at <= ?")
+    .run(now, now);
+}
+
+/** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
+export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
+  cardId: string; deviceId: string; expectedRevision: number; mutationId: string }, now = new Date()):
+  { run: TeamMemberRun; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
+    !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team member run request.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
+    const timestamp = now.toISOString();
+    expireMemberReservations(store.db, timestamp);
+    const previous = store.db.prepare('SELECT * FROM team_member_runs WHERE workspace_id = ? AND mutation_id = ?')
+      .get(actor.workspaceId, input.mutationId) as TeamMemberRunRow | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
+        previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another action.');
+      return { run: memberRun(previous), repeated: true };
+    }
+    const card = store.card(input.cardId);
+    if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
+    if (revision.revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
+    if (store.projectQueue(input.projectId).state === 'running' ||
+      store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(card.id) ||
+      store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running','paused') AND card_ids_json LIKE ? LIMIT 1")
+        .get(input.projectId, `%\"${card.id}\"%`) ||
+      store.db.prepare("SELECT 1 FROM team_agent_launches WHERE card_id = ? AND state IN ('pending','dispatching')").get(card.id))
+      throw new Error('Team card is active. Pause the queue and finish its run before starting another agent.');
+    if (store.db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(card.id))
+      throw new Error('Another team member has reserved this card.');
+    const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
+      encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const baseCommit = git.status === 0 ? git.stdout.trim() : '';
+    if (!/^[0-9a-f]{40,64}$/i.test(baseCommit)) throw new Error('Host project has no readable Git HEAD.');
+    const id = randomUUID();
+    const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+    store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
+      mutation_id, card_revision, base_commit, card_title, card_brief, state, created_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
+      input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
+      baseCommit, card.title, card.description, timestamp, expiresAt, timestamp);
+    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false };
+  }).immediate();
+}
+
+export function assertNoTeamMemberRun(db: Database.Database, cardId: string): void {
+  expireMemberReservations(db, new Date().toISOString());
+  if (db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(cardId))
+    throw new Error('A team member has reserved this card for a run on their device.');
+}
+
+function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string }): TeamMemberRunRow {
+  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent');
+  const row = db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')
+    .get(input.runId, input.projectId) as TeamMemberRunRow | undefined;
+  if (!row || row.actor_id !== actor.id || row.workspace_id !== actor.workspaceId || row.device_id !== input.deviceId)
+    throw new Error('Team member run is unavailable.');
+  return row;
+}
+
+/** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
+export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
+  runId: string; deviceId: string }): { run: TeamMemberRun; claimed: boolean } {
+  return store.db.transaction(() => {
+    expireMemberReservations(store.db, new Date().toISOString());
+    const row = ownedMemberRun(store.db, input);
+    if (row.state !== 'reserved') return { run: memberRun(row), claimed: false };
+    const current = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+      .get(row.card_id) as { revision: number } | undefined;
+    if (!current || current.revision !== row.card_revision) throw new Error('Card changed. Reload before applying this team action.');
+    const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
+      encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    if (git.status !== 0 || git.stdout.trim() !== row.base_commit) throw new Error('Host Git base changed. Reserve again after review.');
+    const now = new Date().toISOString();
+    store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")
+      .run(now, row.id);
+    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), claimed: true };
+  }).immediate();
+}
+
+/** Only the owning member/device reports a bounded outcome; raw CLI output never reaches the coordinator. */
+export function reportTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
+  runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
+  exitCode?: number | null; changedPaths?: string[] }): TeamMemberRun {
+  if (!['running', 'succeeded', 'failed'].includes(input.state) ||
+    (input.exitCode !== undefined && input.exitCode !== null && (!Number.isSafeInteger(input.exitCode) || input.exitCode < 0 || input.exitCode > 255)) ||
+    (input.changedPaths !== undefined && (!Array.isArray(input.changedPaths) || input.changedPaths.length > 100 ||
+      input.changedPaths.some((path) => typeof path !== 'string' || !path || path.length > 300 ||
+        path.startsWith('/') || path.startsWith('\\') || /^[a-z]:/i.test(path) ||
+        path.split(/[\\/]/).some((part) => part === '..' || part === '.' || !part)))))
+    throw new Error('Invalid team member run report.');
+  return store.db.transaction(() => {
+    const row = ownedMemberRun(store.db, input);
+    if (row.state === input.state) return memberRun(row);
+    if (input.state === 'running' && row.state !== 'dispatching' ||
+      input.state !== 'running' && !['dispatching', 'running'].includes(row.state))
+      throw new Error('Team member run state changed. Reload before reporting.');
+    const paths = input.changedPaths ?? [];
+    store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
+      .run(input.state, new Date().toISOString(), input.exitCode ?? null, JSON.stringify(paths), row.id);
+    return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+  }).immediate();
+}
+
+export function cancelTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
+  runId: string; deviceId: string }): TeamMemberRun {
+  return store.db.transaction(() => {
+    const row = ownedMemberRun(store.db, input);
+    if (row.state === 'cancelled') return memberRun(row);
+    if (row.state !== 'reserved') throw new Error('A claimed run needs an explicit worker stop or owner review.');
+    store.db.prepare("UPDATE team_member_runs SET state = 'cancelled', updated_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), row.id);
+    return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+  }).immediate();
+}
+
+export function teamMemberRunForCard(db: Database.Database, credential: string, projectId: string,
+  cardId: string): Omit<TeamMemberRun, 'cardBrief'> | null {
+  requireTeamProjectCapability(db, credential, projectId, 'read');
+  expireMemberReservations(db, new Date().toISOString());
+  const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC LIMIT 1')
+    .get(projectId, cardId) as TeamMemberRunRow | undefined;
+  if (!row) return null;
+  const { cardBrief: _privateBrief, ...visible } = memberRun(row);
+  return visible;
+}
+
+/** Recovery from an uncertain claimed run is a named owner decision, not a timeout or automatic replay. */
+export function resolveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
+  runId: string; reason: string }): TeamMemberRun {
+  if (!input || typeof input.reason !== 'string' || input.reason.trim().length < 20 ||
+    input.reason.trim().length > 500) throw new Error('Describe how the member process was checked before releasing the card.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    if (actor.role !== 'owner') throw new Error('Only the team owner may resolve an uncertain member run.');
+    const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')
+      .get(input.runId, input.projectId) as TeamMemberRunRow | undefined;
+    if (!row || row.workspace_id !== actor.workspaceId) throw new Error('Team member run is unavailable.');
+    if (!['dispatching', 'running'].includes(row.state)) throw new Error('Only an uncertain claimed run can be resolved.');
+    const now = new Date().toISOString();
+    store.db.prepare("UPDATE team_member_runs SET state = 'failed', updated_at = ? WHERE id = ?").run(now, row.id);
+    store.db.prepare(`INSERT INTO team_member_run_resolutions (run_id, actor_id, reason, resolved_at)
+      VALUES (?, ?, ?, ?)`).run(row.id, actor.id, input.reason.trim(), now);
+    return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+  }).immediate();
+}
+
 /** A revisioned business command. Free-form collaborative text uses a separate document path. */
 export function setTeamCardPriority(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; priority: CardPriority;
@@ -156,6 +350,7 @@ export function setTeamCardPriority(store: StudioStore, input: {
     }
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    assertNoTeamMemberRun(store.db, card.id);
     const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     store.updateCard({ id: card.id, priority: input.priority });
@@ -213,6 +408,7 @@ export function moveTeamCard(store: StudioStore, input: {
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     const column = store.column(input.columnId);
     if (column.projectId !== input.projectId) throw new Error('Team column is unavailable.');
+    assertNoTeamMemberRun(store.db, card.id);
     if (column.autoStart) {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
       if (!column.agentId || !input.agentStarterAvailable) throw new Error('Team agent worker is unavailable.');
