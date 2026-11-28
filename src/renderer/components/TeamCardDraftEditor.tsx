@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
+import './team-workspace-view.css';
 
 type PendingUpdate = { mutationId: string; update: string };
 type PresentMember = { memberId: string; displayName: string };

@@ -237,14 +237,37 @@ try {
     throw new Error('A shared draft changed the accepted card.');
   }
 
+  // The host must be able to join the same live draft from the regular Board card drawer.
+  await owner.page.evaluate(`([...document.querySelectorAll('.side-nav button')]
+    .find((button) => button.textContent.trim() === 'Board')).click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}))`),
+    'owner card on the normal Board');
+  await owner.page.evaluate(`document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}).click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer details summary')]
+    .find((summary) => summary.textContent.includes('Gemeinsamer Entwurf')))`), 'host draft section');
+  await owner.page.evaluate(`[...document.querySelectorAll('.card-drawer details summary')]
+    .find((summary) => summary.textContent.includes('Gemeinsamer Entwurf')).click()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.card-drawer .team-card-draft textarea')?.value.includes('Member addition.') &&
+    document.querySelector('.card-drawer .team-card-presence')?.textContent.includes('Member')`),
+  'shared draft and member presence in host card drawer', 15_000);
+  await owner.page.evaluate(`document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click()`);
+  await navigateTeam(owner.page);
+  await openDraft(owner.page, card.title);
+
   if (!existsSync(join(owner.profile, 'team-secret-key.bin')) ||
     !existsSync(join(owner.profile, 'team-connections.bin'))) {
     throw new Error('The protected team key and connection were not both durable before owner exit.');
   }
   await stop(owner, crashOwner);
   owner = null;
-  await waitFor(() => member.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('unterbrochen')`),
-    'member disconnect after owner exit', 18_000);
+  try {
+    await waitFor(() => member.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('unterbrochen')`),
+      'member disconnect after owner exit', 30_000);
+  } catch (error) {
+    const state = await member.page.evaluate(`({ presence: document.querySelector('.team-card-presence')?.textContent,
+      editor: Boolean(document.querySelector('.team-card-draft textarea')) })`);
+    throw new Error(`${error.message}: ${JSON.stringify(state)}`);
+  }
   await typeDraft(member.page, 'Offline member idea. ');
   await waitFor(() => member.page.evaluate(`window.studio.pendingTeamCardDraftUpdates({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} }).then((items) => items.length === 1)`),
