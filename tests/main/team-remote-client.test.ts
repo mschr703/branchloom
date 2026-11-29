@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
 import { createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
@@ -62,7 +62,9 @@ it('resumes a lost invitation reply with the same credential and recognizes late
     expect(await resumed.pendingJoin()).toBeNull();
     revokeTeamMember(store.db, owner.credential, joined.memberId);
     await expect(resumed.workspace(joined.workspaceId)).rejects.toThrow('revoked');
-    await expect(resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id })).rejects.toThrow('revoked');
+    await expect(resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id }))
+      .rejects.toMatchObject({ name: 'TeamRemoteAccessDeniedError', status: 401,
+        message: expect.stringContaining('revoked') });
   } finally {
     await server.close();
     store.close();
@@ -91,8 +93,11 @@ it('merges two authenticated clients on one card draft and reconnects after host
     const secondJoined = await second.beginJoin({ coordinatorUrl: secondInvite.coordinatorUrl, inviteSecret: secondInvite.inviteSecret, displayName: 'Sam' });
     expect((await second.board({ workspaceId: workspace.workspaceId, projectId: project.id })).cards)
       .toEqual(expect.arrayContaining([expect.objectContaining({ id: card.id, title: 'Plan the first release', revision: 0 })]));
-    await expect(first.setCardPriority({ workspaceId: workspace.workspaceId, projectId: project.id,
-      cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() })).rejects.toThrow('not permitted');
+    const forbiddenAction = await first.setCardPriority({ workspaceId: workspace.workspaceId, projectId: project.id,
+      cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).catch((error: unknown) => error);
+    expect(forbiddenAction).toBeInstanceOf(TeamRemoteAccessDeniedError);
+    expect(forbiddenAction).toMatchObject({ status: 403,
+      message: expect.stringContaining('not permitted') });
     const ownerClient = new TeamRemoteClient(hostConnections, new TeamJoinAttemptStore(hostRoot, secure));
     const roleMutation = randomUUID();
     expect(await ownerClient.changeMemberRole({ workspaceId: workspace.workspaceId, memberId: firstJoined.memberId,

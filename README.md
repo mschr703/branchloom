@@ -55,6 +55,8 @@ In the source checkout after v0.1.8, a project admin can assign a real team memb
 
 The current source also refreshes a member-run report while the member's local CLI process exists. Board and Team views mark a running report **uncertain** after a missed reporting window; they do not infer that the process finished or free the card for a second run. The coordinator sees a bounded state report, not the member's CLI output. [Team behavior and limits](docs/TEAM_SYNC.md).
 
+If the coordinator explicitly denies a member's running report after access is revoked, the member's cooperative worker requests a local process-tree stop. A network outage leaves the process running; neither case automatically starts it again. [Team behavior and limits](docs/TEAM_SYNC.md).
+
 For new one-shot Codex JSONL runs, the current source keeps a bounded raw terminal excerpt in local SQLite, separate from the readable session transcript. Open **Activity → Codex raw events** on a selected session to fetch it, then explicitly export it if needed. The excerpt can contain prompts and tool data; older text may be truncated. It is never included in the team coordinator's board data. [Session behavior and limits](docs/SESSION_RESUME.md).
 
 The v0.1.8 **Teamgespräch** area lets project members exchange saved messages in the shared Team workspace. Readers can follow the discussion; members with draft rights can post. It is a human conversation and does not call an AI agent or approve work. The host currently shows the latest 100 messages; [team behavior and limits](docs/TEAM_SYNC.md).

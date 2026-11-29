@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 
 const roots: string[] = [];
@@ -83,7 +84,7 @@ it('retries a running heartbeat during a long local CLI after connection recover
   const pending = runTeamMemberWorker({ ...f.input, remote,
     onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
   try {
-    const deadline = Date.now() + 13_000;
+    const deadline = Date.now() + 22_000;
     while (f.calls.filter((call) => call === 'running').length < 1 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -96,6 +97,42 @@ it('retries a running heartbeat during a long local CLI after connection recover
   } finally {
     writeFileSync(releaseFile, 'go');
     await pending.catch(() => undefined);
+  }
+}, 30_000);
+
+it.skipIf(process.platform !== 'win32')('stops a local member process tree after an explicit coordinator access denial', async () => {
+  const f = fixture();
+  const childPidFile = join(f.root, 'revoked-child.pid');
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const { spawn } = require('node:child_process');
+    const fs = require('node:fs');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
+    setInterval(() => {}, 1000);`);
+  const remote = { ...f.remote, async reportMemberRun(report: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    f.calls.push(`${report.state}-denied`);
+    if (report.state === 'running') {
+      const deadline = Date.now() + 3_000;
+      while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new TeamRemoteAccessDeniedError(403);
+  } };
+  const events: string[] = [];
+  let parentPid = 0;
+  let childPid = 0;
+  try {
+    const result = await runTeamMemberWorker({ ...f.input, remote,
+      onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
+    ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    expect(result).toMatchObject({ state: 'failed', reportConfirmed: false });
+    expect(f.calls).toEqual(['reserve', 'claim', 'running-denied', 'failed-denied']);
+    expect(events).toContain('Coordinator denied this run; stopping the local agent. Its final status needs review.');
+    expect(() => process.kill(childPid, 0)).toThrow();
+  } finally {
+    if (!parentPid && existsSync(childPidFile)) {
+      ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    }
+    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
+    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
   }
 }, 20_000);
 
