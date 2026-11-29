@@ -29,6 +29,15 @@ const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
 
+/** An authenticated coordinator response, distinct from an unavailable transport. */
+export class TeamRemoteAccessDeniedError extends Error {
+  constructor(readonly status: 401 | 403) {
+    super(status === 401 ? 'Team access was revoked or is unavailable.'
+      : 'Team action is not permitted for this project.');
+    this.name = 'TeamRemoteAccessDeniedError';
+  }
+}
+
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
@@ -1042,8 +1051,7 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
-    if (response.status === 401) throw new Error('Team access was revoked or is unavailable.');
-    if (response.status === 403) throw new Error('Team action is not permitted for this project.');
+    if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))

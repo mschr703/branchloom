@@ -5,6 +5,7 @@ import type { AgentPreset } from '../shared/types';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { assertSafeModelContext } from './sensitive-content';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
+import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { TeamMemberRun } from './team-workspace';
 
@@ -209,6 +210,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     let childAlive = false;
     let reportRejected = false;
     let coordinatorOffline = false;
+    const accessStop = new AbortController();
+    const localSignal = input.signal ? AbortSignal.any([input.signal, accessStop.signal]) : accessStop.signal;
     const sendRunningReport = () => {
       if (!childAlive || reportRejected || runningReport) return;
       runningReport = Promise.resolve().then(() => input.remote.reportMemberRun({ ...target, state: 'running' }))
@@ -226,6 +229,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
             if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
             coordinatorOffline = true;
+          } else if (error instanceof TeamRemoteAccessDeniedError) {
+            reportRejected = true;
+            emit('state', 'Coordinator denied this run; stopping the local agent. Its final status needs review.');
+            accessStop.abort();
           } else {
             reportRejected = true;
             emit('state', 'Coordinator rejected this member run update. Review its status.');
@@ -234,7 +241,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     };
     try {
       processResult = await localProcess({ executable: launcher.executable, args, cwd: path,
-        onEvent: input.onEvent, signal: input.signal, onSpawn: () => {
+        onEvent: input.onEvent, signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();
           heartbeat = setInterval(sendRunningReport, RUN_HEARTBEAT_MS);
@@ -251,7 +258,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     let paths: string[] = [];
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
-    const state = processResult === 0 && !input.signal?.aborted ? 'succeeded' : 'failed';
+    const state = processResult === 0 && !localSignal.aborted ? 'succeeded' : 'failed';
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
       deviceId: run.deviceId, state, exitCode: processResult, changedPaths: paths };
