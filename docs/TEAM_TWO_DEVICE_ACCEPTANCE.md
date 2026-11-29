@@ -40,6 +40,10 @@ This first S03h slice requires a source build containing the request and decisio
 
 Mark every result **not tried** until two real devices and two authenticated people have completed it. The local synthetic HTTP and Electron tests do not establish that this path works through another device's firewall or after a long outage.
 
+## Optional human Teamgespräch check (source preview)
+
+Use a source build containing **Team → Teamgespräch** on both devices. An editor sends a harmless message; the owner should see it in the same project after the next refresh, reply, and see the editor's answer. Switch between Team subtabs with text still in the composer and confirm that the unsent text is preserved. Send with an interrupted response and inspect the visible history before retrying the same message ID; there must be one saved message. A viewer may read but not post. Revoke the editor's project access while its chat is hidden, then open it again: the old transcript must not flash before a new authorized read, and the new read must fail. Repeat with a second team project to check isolation. This check is **not tried** until two physical devices complete it. The composer is not a durable offline outbox across app restart; do not use a real private conversation for this preview.
+
 ## Record the result
 
 For each step, mark **passed**, **failed** or **not tried**. For a failure, record the step, approximate time, app version on each computer, connection mode, visible error text, and whether one or both devices were affected. A screenshot is useful after removing invitation codes and personal project data. Do not share member credentials or local profile files.

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { RefreshCw, Send } from 'lucide-react';
+import type { TeamProjectMessage } from '../../shared/team-project-discussion';
+import './team-project-discussion.css';
+
+const MAX_BODY = 2_000;
+const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
+
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return words.length > 1 ? `${words[0]![0]}${words.at(-1)![0]}`.toLocaleUpperCase() : (words[0] ?? '?').slice(0, 2).toLocaleUpperCase();
+}
+
+type PendingSend = { mutationId: string; body: string };
+
+/** A human conversation in one authenticated team project. AI Project Chat is separate. */
+export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, active }: {
+  workspaceId: string; projectId: string; memberId: string; canPost: boolean; active: boolean;
+}) {
+  const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
+  const [body, setBody] = useState('');
+  const [pending, setPending] = useState<PendingSend | null>(null);
+  const [discardConfirm, setDiscardConfirm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [readError, setReadError] = useState('');
+  const generation = useRef(0);
+  const fetchSequence = useRef(0);
+  const pendingRef = useRef<PendingSend | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const nearBottom = useRef(true);
+  const polling = useRef(false);
+
+  const load = useCallback(async () => {
+    const scope = generation.current;
+    const sequence = ++fetchSequence.current;
+    try {
+      const next = await window.studio.listTeamProjectMessages({ workspaceId, projectId });
+      if (scope !== generation.current || sequence !== fetchSequence.current) return;
+      setMessages(next); setLoading(false); setReadError('');
+      const uncertain = pendingRef.current;
+      if (uncertain && next.some((message) => message.mutationId === uncertain.mutationId &&
+        message.authorId === memberId && message.body === uncertain.body)) {
+        pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
+        setNotice('Nachricht auf dem Team-Host bestätigt.');
+      }
+    } catch (reason) {
+      if (scope !== generation.current || sequence !== fetchSequence.current) return;
+      // A revoked project must not keep showing cached conversation text.
+      setMessages([]); setLoading(false); setReadError(`Teamgespräch nicht erreichbar: ${errorText(reason)}`);
+    }
+  }, [workspaceId, projectId, memberId]);
+
+  useLayoutEffect(() => {
+    generation.current += 1;
+    if (!active) return;
+    // Clear a cached transcript before paint when a hidden view is reopened;
+    // project access may have been revoked while this tab was inactive.
+    setMessages([]); setReadError('');
+    setLoading(true);
+    void load();
+    const timer = setInterval(() => {
+      if (document.hidden || polling.current) return;
+      polling.current = true;
+      void load().finally(() => { polling.current = false; });
+    }, 4_000);
+    return () => { generation.current += 1; clearInterval(timer); };
+  }, [active, load]);
+
+  useEffect(() => {
+    if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [messages]);
+
+  async function send(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canPost || busy) return;
+    const current = pendingRef.current;
+    const text = current?.body ?? body.trim();
+    if (!text || text.length > MAX_BODY) return;
+    const attempt = current ?? { mutationId: crypto.randomUUID(), body: text };
+    const scope = generation.current;
+    pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await window.studio.postTeamProjectMessage({ workspaceId, projectId,
+        mutationId: attempt.mutationId, body: attempt.body });
+      if (scope !== generation.current) return;
+      if (result.message.mutationId !== attempt.mutationId || result.message.projectId !== projectId ||
+        result.message.authorId !== memberId || result.message.body !== attempt.body)
+        throw new Error('Der Host bestätigte eine andere Nachricht.');
+      pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false);
+      setNotice('Nachricht gesendet.');
+      await load();
+    } catch (reason) {
+      if (scope === generation.current) setError(`${errorText(reason)} Die Nachricht bleibt hier. Prüfe den aktuellen Verlauf oder sende sie mit derselben ID erneut.`);
+    } finally { if (scope === generation.current) setBusy(false); }
+  }
+
+  const trimmed = body.trim();
+  return <section className="team-project-discussion" aria-label="Teamgespräch">
+    <header className="team-discussion-heading"><div><h3>Teamgespräch</h3>
+      <p>Nachrichten zwischen Projektmitgliedern. Das AI-Projektgespräch ist ein eigener Bereich.</p></div>
+      <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
+        aria-label="Teamgespräch aktualisieren"><RefreshCw size={16} aria-hidden="true" /></button></header>
+    {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
+    {loading ? <p className="team-discussion-empty" role="status">Nachrichten werden geladen…</p>
+      : !readError && messages.length === 0 ? <p className="team-discussion-empty">Noch kein Gespräch. Beginne mit einer Frage zum gemeinsamen Projekt.</p> : null}
+    {!loading && !readError && messages.length ? <ol className="team-discussion-messages" ref={listRef} aria-label="Nachrichten im Teamprojekt"
+      onScroll={(event) => { const list = event.currentTarget; nearBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48; }}>
+      {messages.map((message) => <li key={message.id} className={message.authorId === memberId ? 'is-own' : undefined}>
+        <span className="team-discussion-avatar" aria-hidden="true">{initials(message.authorName)}</span>
+        <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{message.authorId === memberId ? 'Du' : message.authorName}</strong>
+          <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+          <p>{message.body}</p></div></li>)}</ol> : null}
+    {messages.length >= 100 ? <p className="team-discussion-limit">Die neuesten 100 Nachrichten sind sichtbar.</p> : null}
+    {canPost ? <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
+      <label htmlFor="team-discussion-body">Nachricht an das Team</label>
+      <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
+        placeholder="Was sollen wir gemeinsam klären?" disabled={busy || Boolean(pending)}
+        onChange={(event) => { setBody(event.currentTarget.value); setError(''); setNotice(''); }}
+        onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void send(); } }} />
+      <div className="team-discussion-compose-actions"><span>{body.length} / {MAX_BODY} · Strg/⌘ + Enter</span>
+        <button type="submit" disabled={busy || Boolean(pending) || !trimmed || trimmed.length > MAX_BODY}>
+          <Send size={15} aria-hidden="true" />{busy ? 'Sendet…' : 'Senden'}</button></div>
+      {pending ? <div className="team-discussion-pending" role="status"><p>Die Antwort ist noch unklar. Diese Nachricht wurde nicht als gesendet markiert.</p>
+        <div><button type="button" disabled={busy} onClick={() => void load()}>Verlauf prüfen</button>
+          <button type="button" disabled={busy} onClick={() => void send()}>Dieselbe Nachricht erneut senden</button>
+          {discardConfirm ? <><button type="button" disabled={busy} className="team-discussion-discard" onClick={() => {
+            pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
+            setNotice('Nur der lokale Entwurf wurde verworfen. Eine bereits gesendete Nachricht bleibt auf dem Host.');
+          }}>Lokal endgültig verwerfen</button><button type="button" onClick={() => setDiscardConfirm(false)}>Abbrechen</button></>
+            : <button type="button" disabled={busy} onClick={() => setDiscardConfirm(true)}>Lokal verwerfen…</button>}</div></div> : null}
+      {error ? <p className="team-discussion-error" role="alert">{error}</p> : null}
+      {notice ? <p className="team-discussion-notice" role="status">{notice}</p> : null}
+    </form> : <p className="team-discussion-readonly">Du kannst dieses Gespräch lesen. Zum Schreiben brauchst du Entwurfsrechte im Projekt.</p>}
+  </section>;
+}

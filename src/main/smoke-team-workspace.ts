@@ -711,6 +711,61 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
+  // Human team discussion must flow through the visible composer and the same
+  // authenticated project that the second member reads and replies to.
+  const ownerMessage = 'Review the first team plan together.';
+  const guestMessage = 'Guest confirms the plan can be discussed here.';
+  const ownerPosted = await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const value = predicate(); if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Team discussion smoke timed out: ' + label);
+    };
+    const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
+      .find((button) => button.textContent === 'Teamgespräch'), 'discussion tab');
+    tab.click();
+    const compose = await wait(() => {
+      const area = document.querySelector('.team-project-discussion');
+      return area?.parentElement?.hidden ? null : area?.querySelector('textarea');
+    }, 'visible discussion composer');
+    if (!(compose instanceof HTMLTextAreaElement)) throw new Error('Team discussion composer is missing.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('Team discussion input setter is unavailable.');
+    setter.call(compose, ${JSON.stringify(ownerMessage)});
+    compose.dispatchEvent(new Event('input', { bubbles: true }));
+    const send = await wait(() => {
+      const button = document.querySelector('.team-discussion-compose button[type="submit"]');
+      return button instanceof HTMLButtonElement && !button.disabled ? button : null;
+    }, 'enabled discussion send');
+    send.click();
+    await wait(() => [...document.querySelectorAll('.team-discussion-messages li')]
+      .some((item) => item.textContent?.includes(${JSON.stringify(ownerMessage)})), 'owner message in discussion');
+    return true;
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (ownerPosted && typeof ownerPosted === 'object' && 'smokeError' in ownerPosted)
+    throw new Error(String(ownerPosted.smokeError));
+  const ownerSavedMessage = (await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id }))
+    .find((message) => message.body === ownerMessage);
+  if (!ownerSavedMessage || ownerSavedMessage.authorName !== 'Owner')
+    throw new Error('The visible owner message did not reach the joined member.');
+  const guestPosted = await guest.postProjectMessage({ workspaceId: result.workspaceId, projectId: project.id,
+    mutationId: randomUUID(), body: guestMessage });
+  if (guestPosted.repeated || guestPosted.message.authorId !== joined.memberId)
+    throw new Error('The joined member could not post its own team discussion message.');
+  const guestVisible = await window.webContents.executeJavaScript(`(async () => {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      if ([...document.querySelectorAll('.team-discussion-messages li')]
+        .some((item) => item.textContent?.includes(${JSON.stringify(guestMessage)}) &&
+          item.textContent?.includes('Guest'))) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Guest reply did not reach the visible owner transcript.');
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (guestVisible && typeof guestVisible === 'object' && 'smokeError' in guestVisible)
+    throw new Error(String(guestVisible.smokeError));
+  if (store.activeSessionForProject(project.id)) throw new Error('Human team discussion started an agent.');
   // The real renderer must expose a protected, unconfirmed Whiteboard edit after
   // its coordinator disappears, then retry it only when the member asks.
   const offlineWhiteboardMutationId = randomUUID();
@@ -798,6 +853,22 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   if ((await guest.whiteboard({ workspaceId: result.workspaceId, projectId: project.id })).nodes
     .filter((node) => node.title === offlineWhiteboardTitle).length !== 1)
     throw new Error('Manual Whiteboard retry did not create exactly one host node.');
+  const persistedDiscussion = await window.webContents.executeJavaScript(`(async () => {
+    const tab = [...document.querySelectorAll('.team-work-area-switch button')]
+      .find((button) => button.textContent === 'Teamgespräch');
+    if (!(tab instanceof HTMLButtonElement)) throw new Error('Team discussion tab disappeared after reload.');
+    tab.click();
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      const area = document.querySelector('.team-project-discussion');
+      const transcript = area?.querySelector('.team-discussion-messages');
+      if (!area?.parentElement?.hidden && transcript?.textContent?.includes(${JSON.stringify(ownerMessage)}) &&
+        transcript.textContent.includes(${JSON.stringify(guestMessage)})) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The two-member discussion was not restored after renderer reload.');
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (persistedDiscussion && typeof persistedDiscussion === 'object' && 'smokeError' in persistedDiscussion)
+    throw new Error(String(persistedDiscussion.smokeError));
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.secret)})`);
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');

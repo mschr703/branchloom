@@ -13,6 +13,7 @@ import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
+import { TeamProjectDiscussion } from './TeamProjectDiscussion';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -146,7 +147,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest }: 
   const [actionNotice, setActionNotice] = useState('');
   const [presence, setPresence] = useState<TeamPresenceMember[]>([]);
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
-  const [workArea, setWorkArea] = useState<'cards' | 'whiteboard'>('cards');
+  const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion'>('cards');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -255,7 +256,14 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest }: 
       {workspace && remoteProjectId ? <nav className="team-work-area-switch" aria-label="Gemeinsame Arbeit">
         <button type="button" aria-current={workArea === 'cards' ? 'page' : undefined} onClick={() => setWorkArea('cards')}>Karten</button>
         <button type="button" aria-current={workArea === 'whiteboard' ? 'page' : undefined} onClick={() => setWorkArea('whiteboard')}>Whiteboard</button>
+        <button type="button" aria-current={workArea === 'discussion' ? 'page' : undefined} onClick={() => setWorkArea('discussion')}>Teamgespräch</button>
       </nav> : null}
+      {workspace && remoteProjectId ? <div hidden={workArea !== 'discussion'}>
+        <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
+          memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}
+          canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
+          active={workArea === 'discussion'} />
+      </div> : null}
       {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}`}
         workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canEdit={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}

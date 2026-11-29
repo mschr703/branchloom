@@ -15,6 +15,7 @@ import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, decideTeamPlanRequest,
   listTeamPlanRequests, previewTeamWhiteboardPromotion, readTeamWhiteboard, submitTeamPlanRequest } from './team-whiteboard';
+import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import type { TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
@@ -328,7 +329,18 @@ export class TeamCoordinatorHttp {
       const whiteboardPromotionPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions\/preview$/.exec(path);
       const whiteboardPromotion = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions$/.exec(path);
       const planRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests$/.exec(path);
+      const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
       const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
+      if (projectMessages && request.method === 'GET') {
+        return reply(response, 200, { messages: listTeamProjectMessages(this.store,
+          { credential: actorCredential, projectId: projectMessages[1]! }) });
+      }
+      if (projectMessages && request.method === 'POST') {
+        const value = await body(request, 16 * 1024);
+        return reply(response, 200, postTeamProjectMessage(this.store, {
+          credential: actorCredential, projectId: projectMessages[1]!,
+          mutationId: value.mutationId as string, body: value.body }));
+      }
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,
           { credential: actorCredential, projectId: whiteboard[1]! }));
@@ -572,6 +584,10 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Team project message mutation already used for another command.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'Team project discussion is full.') {
+        reply(response, 429, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
@@ -594,7 +610,7 @@ export class TeamCoordinatorHttp {
         message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
         message.startsWith('Invalid Whiteboard promotion') ||
-        message.startsWith('Invalid team plan')) {
+        message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });

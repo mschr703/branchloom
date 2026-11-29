@@ -181,6 +181,10 @@ export interface StudioAPI {
   teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   listTeamPlanRequests(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
+  listTeamProjectMessages(input: { workspaceId: string; projectId: string }):
+    Promise<import('./team-project-discussion').TeamProjectMessage[]>;
+  postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string }):
+    Promise<import('./team-project-discussion').TeamProjectMessageResult>;
   submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
