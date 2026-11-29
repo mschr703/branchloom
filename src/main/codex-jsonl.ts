@@ -1,6 +1,7 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
 const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
+const MALFORMED_EVENT_MESSAGE = '[Codex meldete ein unlesbares JSONL-Ereignis.]\r\n';
 
 /** Decode the Codex CLI's JSONL event stream without trusting agent text as a thread identifier. */
 export class CodexJsonlOutput {
@@ -57,9 +58,12 @@ export class CodexJsonlOutput {
     // CLI diagnostics still pass through when the line is not an event.
     const normalized = line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
       .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').trimStart();
+    const bracketedDiagnostic = /^\[[A-Z][A-Z0-9 _-]{1,20}\](?:\s|$)/.test(normalized);
+    const looksStructured = normalized.startsWith('{') || normalized.startsWith('[') && !bracketedDiagnostic;
     try { event = JSON.parse(normalized); }
-    catch { return { display: `${line}\r\n`, threadId: null }; }
-    if (!event || typeof event !== 'object' || !('type' in event)) return { display: `${line}\r\n`, threadId: null };
+    catch { return { display: looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
+    if (!event || typeof event !== 'object' || !('type' in event))
+      return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
     if (record.type === 'thread.started' && typeof record.thread_id === 'string' && UUID.test(record.thread_id)) {
       if (this.threadId && this.threadId !== record.thread_id) return { display: '[Codex meldete eine weitere Gesprächs-ID; Zuordnung bleibt unverändert.]\r\n', threadId: null };

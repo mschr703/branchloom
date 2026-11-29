@@ -55,6 +55,24 @@ describe('Codex JSONL output', () => {
     expect(result.display).not.toContain('secret');
   });
 
+  it('does not expose malformed JSON-like events, but preserves plain CLI diagnostics', () => {
+    const output = new CodexJsonlOutput();
+    const malformed = output.feed('{"type":"item.updated","private":"secret"\n');
+    expect(malformed.display).toContain('unlesbares JSONL-Ereignis');
+    expect(malformed.display).not.toContain('secret');
+    expect(output.feed('["secret"]\n').display).not.toContain('secret');
+    expect(output.feed('"secret"\n').display).not.toContain('secret');
+    expect(output.feed('[WARN] Login expired\n').display).toContain('Login expired');
+    expect(output.feed('warning: CLI is temporarily offline\n').display).toContain('temporarily offline');
+  });
+
+  it('flushes an unfinished oversized event without displaying its later tail', () => {
+    const output = new CodexJsonlOutput();
+    output.feed('{"type":"item.updated","private":"' + 'secret'.repeat(11_000));
+    expect(output.flush()).toEqual({ display: '', threadId: null });
+    expect(output.feed('{"type":"turn.completed"}\n').display).toContain('Codex-Durchlauf beendet.');
+  });
+
   it('keeps readable Codex failures without dumping machine-only JSON', () => {
     const output = new CodexJsonlOutput();
     expect(output.feed('{"type":"turn.failed","error":{"message":"Model unavailable"},"private":"data"}\n').display)
