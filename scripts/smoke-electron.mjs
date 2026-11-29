@@ -48,8 +48,20 @@ const child = spawn(executable, args, {
 });
 let stdout = '';
 let stderr = '';
+let firstFailure = '';
 child.stdout.on('data', (chunk) => { stdout = (stdout + chunk.toString()).slice(-10000); });
-child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-10000); });
+child.stderr.on('data', (chunk) => {
+  const text = chunk.toString();
+  if (firstFailure) firstFailure = (firstFailure + text).slice(0, 6000);
+  else {
+    // Shutdown can produce many IPC errors after the original assertion. Keep
+    // that first failure even when it falls out of the bounded stderr tail.
+    const candidate = stderr.slice(-256) + text;
+    const marker = candidate.search(/STUDIO_SMOKE_[A-Z_]+_FAILED/);
+    if (marker >= 0) firstFailure = candidate.slice(marker, marker + 6000);
+  }
+  stderr = (stderr + text).slice(-10000);
+});
 let timedOut = false;
 const timeout = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
 child.on('error', (error) => {
@@ -83,7 +95,8 @@ child.on('exit', (code) => {
   } else {
     console.error(timedOut ? `Electron-Smoke nach ${timeoutMs / 1000} Sekunden ohne Abschluss-Signal abgebrochen.` : `Electron-Smoke fehlgeschlagen (Exit ${code ?? 'unbekannt'}).`);
     if (stdout.trim()) console.error(`Recent app stdout:\n${stdout.slice(-8000)}`);
-    if (stderr.trim()) console.error(`Recent app stderr:\n${stderr.slice(-8000)}`);
+    if (firstFailure.trim()) console.error(`First app failure:\n${firstFailure}`);
+    if (stderr.trim()) console.error(`Recent app stderr:\n${stderr.slice(firstFailure ? -4000 : -8000)}`);
     process.exitCode = 1;
   }
 });
