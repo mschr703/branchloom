@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, BrainCircuit, CircleAlert, CircleStop, Clock3, Columns3, Download, GitBranch, Search, X } from 'lucide-react';
-import type { ProjectSnapshot, Session } from '../../shared/types';
+import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types';
 import { activityItems, formatDuration, sessionDuration, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
 import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName } from '../activity-transcript';
 import { UsagePanel } from './UsagePanel';
@@ -22,6 +22,12 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const [externalSession, setExternalSession] = useState<Session | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionError, setSessionError] = useState('');
+  const [transcriptMode, setTranscriptMode] = useState<'readable' | 'raw'>('readable');
+  const [rawLog, setRawLog] = useState<SessionRawLog | null>(null);
+  const [rawLoading, setRawLoading] = useState(false);
+  const [rawError, setRawError] = useState('');
+  const [rawRequest, setRawRequest] = useState(0);
+  const [rawRequestTarget, setRawRequestTarget] = useState<string | null>(null);
   const [savingNote, setSavingNote] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const transcriptDialog = useRef<HTMLElement | null>(null);
@@ -30,6 +36,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const selectedInSnapshot = Boolean(selectedSessionId && snapshot.sessions.some((item) => item.id === selectedSessionId));
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => { setSelectedSessionId(null); setExternalSession(null); transcriptOpener.current = null; }, [snapshot.project.id]);
+  useEffect(() => { setTranscriptMode('readable'); setRawRequestTarget(null); setRawLog(null); setRawLoading(false); setRawError(''); }, [snapshot.project.id, selectedSessionId]);
   useEffect(() => {
     if (openSession) {
       // Deep links can arrive after their original view has unmounted. Return
@@ -92,6 +99,21 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const filtered = useMemo(() => rows.filter((item) => (status === 'all' || item.status === status) && `${item.title} ${item.subtitle} ${item.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [rows, status, query]);
   const shown = filtered.slice(0, 100);
   const selectedSession = snapshot.sessions.find((item) => item.id === selectedSessionId) ?? (externalSession?.id === selectedSessionId ? externalSession : null);
+  const rawEligible = Boolean(selectedSession && snapshot.agents.find((agent) => agent.id === selectedSession.agentId)?.kind === 'codex');
+  const selectedRawTarget = selectedSession ? `${snapshot.project.id}:${selectedSession.cardId}:${selectedSession.id}` : null;
+  const visibleRawLog = rawLog?.projectId === snapshot.project.id && rawLog?.cardId === selectedSession?.cardId && rawLog?.sessionId === selectedSession?.id ? rawLog : null;
+  useEffect(() => {
+    if (transcriptMode !== 'raw' || !selectedSession || !rawEligible || rawRequestTarget !== selectedRawTarget) return;
+    let active = true;
+    setRawLog(null);
+    setRawLoading(true);
+    setRawError('');
+    void window.studio.sessionRawLog({ projectId: snapshot.project.id, cardId: selectedSession.cardId, sessionId: selectedSession.id })
+      .then((value) => { if (active) setRawLog(value); })
+      .catch(() => { if (active) setRawError('Rohprotokoll konnte nicht geladen werden.'); })
+      .finally(() => { if (active) setRawLoading(false); });
+    return () => { active = false; };
+  }, [transcriptMode, selectedSession?.id, selectedSession?.cardId, snapshot.project.id, rawEligible, rawRequest, rawRequestTarget, selectedRawTarget]);
   const cardIdsWithRuns = new Set(snapshot.sessions.map((session) => session.cardId));
   const runningCount = snapshot.sessions.filter((session) => session.state === 'running').length + snapshot.workflows.filter((workflow) => workflow.state === 'running').length;
   const attentionCount = snapshot.sessions.filter((session) => session.state === 'failed' || (session.state === 'exited' && session.exitCode !== null && session.exitCode !== 0)).length + snapshot.workflows.filter((workflow) => workflow.state === 'paused' && ['approval', 'manual', 'review'].includes(workflow.pauseReason ?? '')).length;
@@ -106,6 +128,18 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = sessionTranscriptFileName(session.id);
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+
+  function exportRawLog(log: SessionRawLog) {
+    const blob = new Blob([log.text], { type: 'application/x-ndjson;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `branchloom-session-${log.sessionId}-raw.jsonl`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
@@ -150,8 +184,9 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       <section ref={transcriptDialog} className="dialog wide activity-transcript-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-transcript-title" tabIndex={-1} onKeyDown={keepFocusInTranscript}>
         <div className="dialog-heading"><div><small>GESPEICHERTER AGENTENLAUF</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? 'Entfernte Karte' : 'Agentenverlauf'}</h2></div><button className="icon-button" type="button" autoFocus aria-label="Verlauf schließen" onClick={closeTranscript}><X size={18} /></button></div>
         {selectedSession ? <div className="activity-transcript-meta"><span>Beginn: {dateTime(selectedSession.startedAt)}</span><span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'läuft'}</span><span>Dauer: {formatDuration(sessionDuration(selectedSession, now))}</span><span>Status: {selectedSession.state}</span><span>Exit-Code: {selectedSession.exitCode ?? 'nicht erfasst'}</span></div> : null}
-        <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>
-        <div className="dialog-actions">{selectedSession ? <button className="secondary-button" type="button" onClick={() => exportTranscript(selectedSession)}><Download size={15} /> Als Text speichern</button> : null}{selectedSession && onSaveSessionAsNote ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running'} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>
+        {selectedSession ? <div className="activity-transcript-switch" role="group" aria-label="Ausgabeansicht"><button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>Lesbare Ausgabe</button>{rawEligible ? <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>Codex-Rohereignisse</button> : null}</div> : null}
+        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">Lokales, dekodiertes PTY-Protokoll. Kann Prompts und Werkzeugdaten enthalten; Export nur über die Schaltfläche unten. {visibleRawLog?.truncatedCharacters ? `${visibleRawLog.truncatedCharacters.toLocaleString('de-DE')} ältere Zeichen wurden wegen der Speichergrenze entfernt.` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? 'Rohprotokoll wird geladen…' : rawError || visibleRawLog?.text || 'Für diesen Lauf ist kein Codex-JSONL gespeichert.'}</pre></> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>}
+        <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" onClick={() => exportTranscript(selectedSession)}><Download size={15} /> Als Text speichern</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>Aktualisieren</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> Rohprotokoll exportieren</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running'} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>
       </section>
     </div> : null}
   </div>;
