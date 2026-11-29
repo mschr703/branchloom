@@ -15,6 +15,7 @@ import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResu
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
+import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
@@ -67,6 +68,18 @@ function checkedTeamPlanRequest(value: unknown, projectId: string): TeamPlanRequ
     (item.cardId !== null && !UUID.test(String(item.cardId))))
     throw new Error('Coordinator returned an invalid team plan request.');
   return item as unknown as TeamPlanRequest;
+}
+
+function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProjectMessage {
+  const item = record(value);
+  if (!item || item.projectId !== projectId ||
+    ['id', 'mutationId', 'authorId'].some((key) => !UUID.test(String(item[key]))) ||
+    typeof item.authorName !== 'string' || !item.authorName.trim() || item.authorName.length > 80 ||
+    typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2_000 ||
+    typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
+    new Date(item.createdAt).toISOString() !== item.createdAt)
+    throw new Error('Coordinator returned an invalid team project message.');
+  return item as unknown as TeamProjectMessage;
 }
 
 function checkedMemberTransferManifest(value: unknown): MemberTransferManifest {
@@ -384,6 +397,34 @@ export class TeamRemoteClient {
     if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
       throw new Error('Coordinator returned invalid team plan requests.');
     return value.requests.map((request: unknown) => checkedTeamPlanRequest(request, input.projectId));
+  }
+
+  async listProjectMessages(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMessage[]> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team project message.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/messages`));
+    if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
+      throw new Error('Coordinator returned invalid team project messages.');
+    return value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
+  }
+
+  async postProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string;
+    body: string }): Promise<TeamProjectMessageResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) ||
+      typeof input.body !== 'string' || !input.body.trim() || input.body.length > 2_000)
+      throw new Error('Invalid team project message.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/messages`, {
+        mutationId: input.mutationId, body: input.body }, MAX_RESPONSE, connection.memberId));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team project message result.');
+    const message = checkedTeamProjectMessage(value.message, input.projectId);
+    if (message.mutationId !== input.mutationId || message.authorId !== connection.memberId ||
+      message.body !== input.body.trim())
+      throw new Error('Coordinator returned an unrelated team project message.');
+    return { message, repeated: value.repeated };
   }
 
   async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
@@ -922,7 +963,7 @@ export class TeamRemoteClient {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (expectedMemberId && connection.memberId !== expectedMemberId)
-      throw new Error('Team account changed before the Whiteboard change was sent.');
+      throw new Error('Team account changed before the request was sent.');
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {

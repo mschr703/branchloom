@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
+import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
+
+const workspaceId = 'workspace';
+const projectId = 'project';
+const memberId = 'member';
+const sample = (overrides: Partial<TeamProjectMessage> = {}): TeamProjectMessage => ({
+  id: 'message-1', projectId, mutationId: 'mutation-1', authorId: 'peer', authorName: 'Alex Morgan',
+  body: 'Let us review the plan together.', createdAt: '2026-11-29T05:00:00.000Z', ...overrides,
+});
+
+const previousStudio = window.studio;
+afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
+
+function mount(api: Record<string, unknown>, canPost = true) {
+  Object.defineProperty(window, 'studio', { configurable: true, value: api });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const view = (active = true, actorId = memberId) => <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
+    memberId={actorId} canPost={canPost} active={active} />;
+  return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
+}
+
+async function typeInto(textarea: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  await act(async () => { setter!.call(textarea, value); textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+}
+
+it('shows real project messages to a read-only member without a composer or AI claim', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([sample()]);
+  const view = mount({ listTeamProjectMessages }, false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Alex Morgan');
+    expect(view.host.textContent).toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Das AI-Projektgespräch ist ein eigener Bereich.');
+    expect(view.host.querySelector('textarea')).toBeNull();
+    expect(view.host.textContent).toContain('Zum Schreiben brauchst du Entwurfsrechte');
+    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId });
+  } finally { await view.unmount(); }
+});
+
+it('keeps an uncertain send visible across tab navigation and retries exactly the same message ID', async () => {
+  let saved: TeamProjectMessage[] = [];
+  const listTeamProjectMessages = vi.fn(async () => saved);
+  const postTeamProjectMessage = vi.fn()
+    .mockRejectedValueOnce(new Error('Coordinator unavailable'))
+    .mockImplementationOnce(async (input: { mutationId: string; body: string }) => {
+      const message = sample({ id: 'sent', mutationId: input.mutationId, authorId: memberId,
+        authorName: 'Me', body: input.body });
+      saved = [message];
+      return { message, repeated: true };
+    });
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage });
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const textarea = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await typeInto(textarea, '  Can we split this task?  ');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    expect(view.host.textContent).toContain('Die Antwort ist noch unklar.');
+    expect(view.host.textContent).not.toContain('Nachricht gesendet.');
+    expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
+    const original = postTeamProjectMessage.mock.calls[0]![0];
+    expect(original.body).toBe('Can we split this task?');
+
+    await act(async () => { view.root.render(view.view(false)); });
+    await act(async () => { view.root.render(view.view(true)); });
+    expect(view.host.textContent).toContain('Dieselbe Nachricht erneut senden');
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+      .find((button) => button.textContent?.includes('erneut senden'))!.click(); });
+    expect(postTeamProjectMessage).toHaveBeenCalledTimes(2);
+    expect(postTeamProjectMessage.mock.calls[1]![0]).toEqual(original);
+    expect(view.host.textContent).toContain('Can we split this task?');
+    expect(view.host.textContent).not.toContain('Die Antwort ist noch unklar.');
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
+  } finally { await view.unmount(); }
+});
+
+it('reconciles a lost reply from the host list without sending a second POST', async () => {
+  let saved: TeamProjectMessage[] = [];
+  const listTeamProjectMessages = vi.fn(async () => saved);
+  const postTeamProjectMessage = vi.fn(async (input: { mutationId: string; body: string }) => {
+    saved = [sample({ id: 'persisted', mutationId: input.mutationId, authorId: memberId,
+      authorName: 'Me', body: input.body })];
+    throw new Error('Response lost');
+  });
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage });
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await typeInto(view.host.querySelector('textarea')!, 'Review the wireframe.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    expect(view.host.textContent).toContain('Die Antwort ist noch unklar.');
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+      .find((button) => button.textContent?.includes('Verlauf prüfen'))!.click(); });
+    expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
+    expect(view.host.textContent).toContain('Nachricht auf dem Team-Host bestätigt.');
+    expect(view.host.textContent).toContain('Review the wireframe.');
+    expect(view.host.textContent).not.toContain('Die Antwort ist noch unklar.');
+  } finally { await view.unmount(); }
+});
+
+it('clears cached messages when the coordinator denies a later read', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()])
+    .mockRejectedValueOnce(new Error('Project access revoked'));
+  const view = mount({ listTeamProjectMessages }, false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Let us review the plan together.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Project access revoked');
+  } finally { await view.unmount(); }
+});
+
+it('hides a cached transcript before a reopened tab can verify access', async () => {
+  let rejectRead!: (error: Error) => void;
+  const delayed = new Promise<TeamProjectMessage[]>((_, reject) => { rejectRead = reject; });
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()]).mockReturnValueOnce(delayed);
+  const view = mount({ listTeamProjectMessages }, false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Let us review the plan together.');
+    await act(async () => { view.root.render(view.view(false)); });
+    await act(async () => { view.root.render(view.view(true)); });
+    expect(listTeamProjectMessages).toHaveBeenCalledTimes(2);
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Nachrichten werden geladen');
+    await act(async () => { rejectRead(new Error('Project access revoked')); });
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Project access revoked');
+  } finally { await view.unmount(); }
+});
+
+it('does not carry a previous account transcript into a new team identity', async () => {
+  let resolveRead!: (messages: TeamProjectMessage[]) => void;
+  const delayed = new Promise<TeamProjectMessage[]>((resolve) => { resolveRead = resolve; });
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()]).mockReturnValueOnce(delayed);
+  const view = mount({ listTeamProjectMessages }, false);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId)); });
+    expect(view.host.textContent).toContain('Let us review the plan together.');
+    await act(async () => { view.root.render(view.view(true, 'different-member')); });
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Nachrichten werden geladen');
+    await act(async () => { resolveRead([]); });
+    expect(view.host.textContent).toContain('Noch kein Gespräch');
+  } finally { await view.unmount(); }
+});
