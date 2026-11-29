@@ -23,7 +23,8 @@ import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
 import { TeamMemberResultSharing } from './team-member-result-sharing';
 import { TeamMemberTransferStore } from './team-member-transfer-store';
 import { importTeamMemberResultForReview } from './team-member-review-import';
-import { hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
+import { hostedMemberReceiptForReview, hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
+import { previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
@@ -304,6 +305,13 @@ function installIpc(): void {
       () => importTeamMemberResultForReview({ transferStore: memberTransferStore,
       transferId: input.transferId, hostCheckoutPath: db.project(input.projectId).path,
       appDataDirectory: userDataDirectory }), (path) => shell.openPath(path));
+  });
+  bind('previewHostedTeamMemberReviewDiff', async (input: Parameters<StudioAPI['previewHostedTeamMemberReviewDiff']>[0]) => {
+    const receipt = await hostedMemberReceiptForReview(input,
+      (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);
+    return previewImportedTeamMemberReviewDiff({ receipt,
+      hostCheckoutPath: db.project(input.projectId).path,
+      appDataDirectory: userDataDirectory });
   });
   bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
     teamLocalService!.memberRunForCard(input.projectId, input.cardId));
