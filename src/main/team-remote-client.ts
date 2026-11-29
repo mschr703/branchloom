@@ -9,7 +9,8 @@ import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
-import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
+import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
+  TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
@@ -79,6 +80,55 @@ function checkedTeamPlanRequest(value: unknown, projectId: string): TeamPlanRequ
     (item.cardId !== null && !UUID.test(String(item.cardId))))
     throw new Error('Coordinator returned an invalid team plan request.');
   return item as unknown as TeamPlanRequest;
+}
+
+function checkedPlanBundleInput(input: TeamPlanBundleInput): void {
+  if (!input || ['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId']
+    .some((key) => !UUID.test(String(input[key as keyof TeamPlanBundleInput]))) ||
+    input.sourceNodeId === input.targetNodeId ||
+    !['none', 'source-before-target', 'target-before-source'].includes(input.dependency))
+    throw new Error('Invalid team plan bundle.');
+}
+
+function checkedTeamPlanBundlePreview(value: unknown, projectId: string): TeamPlanBundlePreview {
+  const item = record(value);
+  const source = record(item?.source);
+  const target = record(item?.target);
+  const edge = record(item?.edge);
+  if (!item || item.projectId !== projectId) throw new Error('Coordinator returned an invalid team plan bundle.');
+  try { checkedPlanBundleInput(item as unknown as TeamPlanBundleInput); }
+  catch { throw new Error('Coordinator returned an invalid team plan bundle.'); }
+  if (!source || !target || !edge ||
+    source.nodeId !== item.sourceNodeId || target.nodeId !== item.targetNodeId ||
+    source.targetColumnId !== item.sourceColumnId || target.targetColumnId !== item.targetColumnId ||
+    edge.id !== item.edgeId || edge.sourceId !== item.sourceNodeId || edge.targetId !== item.targetNodeId ||
+    ![source.revision, target.revision, edge.revision].every((revision) =>
+      Number.isSafeInteger(revision) && Number(revision) >= 0) ||
+    [source.title, target.title].some((text) => typeof text !== 'string' || !text.trim() || text.length > 200) ||
+    [source.description, target.description, edge.label].some((text) =>
+      typeof text !== 'string' || text.length > 2_000) ||
+    typeof item.previewToken !== 'string' || !SHA256.test(item.previewToken))
+    throw new Error('Coordinator returned an invalid team plan bundle.');
+  return item as unknown as TeamPlanBundlePreview;
+}
+
+function checkedTeamPlanBundleRequest(value: unknown, projectId: string): TeamPlanBundleRequest {
+  const item = record(value);
+  if (!item || item.projectId !== projectId ||
+    !['id', 'requestMutationId', 'requesterId'].every((key) => UUID.test(String(item[key]))) ||
+    !['pending', 'approved', 'rejected'].includes(String(item.status)) ||
+    typeof item.requesterName !== 'string' || !item.requesterName.trim() || item.requesterName.length > 200 ||
+    typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
+    (item.decidedById !== null && !UUID.test(String(item.decidedById))) ||
+    (item.decidedByName !== null && (typeof item.decidedByName !== 'string' || item.decidedByName.length > 200)) ||
+    (item.decidedAt !== null && (typeof item.decidedAt !== 'string' || !Number.isFinite(Date.parse(item.decidedAt)))) ||
+    (item.reason !== null && (typeof item.reason !== 'string' || item.reason.length > 1_000)) ||
+    (item.sourceCardId !== null && !UUID.test(String(item.sourceCardId))) ||
+    (item.targetCardId !== null && !UUID.test(String(item.targetCardId))) ||
+    (item.status === 'approved' && (!item.sourceCardId || !item.targetCardId)))
+    throw new Error('Coordinator returned an invalid team plan bundle request.');
+  checkedTeamPlanBundlePreview(item.preview, projectId);
+  return item as unknown as TeamPlanBundleRequest;
 }
 
 function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProjectMessage {
@@ -426,6 +476,75 @@ export class TeamRemoteClient {
     if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
       throw new Error('Coordinator returned invalid team plan requests.');
     return value.requests.map((request: unknown) => checkedTeamPlanRequest(request, input.projectId));
+  }
+
+  async previewTeamPlanBundle(input: { workspaceId: string; projectId: string } & TeamPlanBundleInput):
+    Promise<TeamPlanBundlePreview> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team plan bundle.');
+    checkedPlanBundleInput(input);
+    const value = await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-bundles/preview`, { ...input });
+    const preview = checkedTeamPlanBundlePreview(value, input.projectId);
+    if (['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency']
+      .some((key) => preview[key as keyof TeamPlanBundleInput] !== input[key as keyof TeamPlanBundleInput]))
+      throw new Error('Coordinator returned an unrelated team plan bundle.');
+    return preview;
+  }
+
+  async listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<TeamPlanBundleRequest[]> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team plan bundle.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-bundles`));
+    if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
+      throw new Error('Coordinator returned invalid team plan bundles.');
+    return value.requests.map((request: unknown) => checkedTeamPlanBundleRequest(request, input.projectId));
+  }
+
+  async submitTeamPlanBundle(input: { workspaceId: string; projectId: string;
+    previewToken: string; mutationId: string } & TeamPlanBundleInput): Promise<TeamPlanBundleResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) || !SHA256.test(input.previewToken))
+      throw new Error('Invalid team plan bundle.');
+    checkedPlanBundleInput(input);
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-bundles`, { ...input }));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team plan bundle result.');
+    const request = checkedTeamPlanBundleRequest(value.request, input.projectId);
+    if (request.requestMutationId !== input.mutationId || request.preview.previewToken !== input.previewToken)
+      throw new Error('Coordinator returned an unrelated team plan bundle result.');
+    return { request, repeated: value.repeated };
+  }
+
+  async acceptTeamPlanBundle(input: { workspaceId: string; projectId: string;
+    previewToken: string; mutationId: string } & TeamPlanBundleInput): Promise<TeamPlanBundleResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) || !SHA256.test(input.previewToken))
+      throw new Error('Invalid team plan bundle.');
+    checkedPlanBundleInput(input);
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-bundles/accept`, { ...input }));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team plan bundle result.');
+    const request = checkedTeamPlanBundleRequest(value.request, input.projectId);
+    if (request.requestMutationId !== input.mutationId || request.preview.previewToken !== input.previewToken ||
+      request.status !== 'approved')
+      throw new Error('Coordinator returned an unrelated team plan bundle result.');
+    return { request, repeated: value.repeated };
+  }
+
+  async decideTeamPlanBundle(input: { workspaceId: string; projectId: string; requestId: string;
+    decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<TeamPlanBundleResult> {
+    if (![input.projectId, input.requestId, input.mutationId].every((id) => UUID.test(id)) ||
+      !['approve', 'reject'].includes(input.decision) || typeof input.reason !== 'string' ||
+      (input.decision === 'reject' && !input.reason.trim()) || input.reason.length > 1_000)
+      throw new Error('Invalid team plan bundle decision.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-bundles/${input.requestId}/decision`, input));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team plan bundle decision result.');
+    const request = checkedTeamPlanBundleRequest(value.request, input.projectId);
+    if (request.id !== input.requestId || request.status !== (input.decision === 'approve' ? 'approved' : 'rejected'))
+      throw new Error('Coordinator returned an unrelated team plan bundle decision.');
+    return { request, repeated: value.repeated };
   }
 
   async listProjectMessages(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMessage[]> {

@@ -70,6 +70,45 @@ export interface TeamPlanRequest {
 
 export interface TeamPlanRequestResult { request: TeamPlanRequest; repeated: boolean }
 
+export type TeamPlanBundleDependency = 'none' | 'source-before-target' | 'target-before-source';
+
+/** The line is visual until this explicit dependency choice is accepted. */
+export interface TeamPlanBundleInput {
+  sourceNodeId: string;
+  targetNodeId: string;
+  edgeId: string;
+  sourceColumnId: string;
+  targetColumnId: string;
+  dependency: TeamPlanBundleDependency;
+}
+
+export interface TeamPlanBundlePreview extends TeamPlanBundleInput {
+  projectId: string;
+  source: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string };
+  target: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string };
+  edge: { id: string; revision: number; sourceId: string; targetId: string; label: string };
+  previewToken: string;
+}
+
+export interface TeamPlanBundleRequest {
+  id: string;
+  requestMutationId: string;
+  projectId: string;
+  preview: TeamPlanBundlePreview;
+  requesterId: string;
+  requesterName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  decidedById: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  reason: string | null;
+  sourceCardId: string | null;
+  targetCardId: string | null;
+}
+
+export interface TeamPlanBundleResult { request: TeamPlanBundleRequest; repeated: boolean }
+
 export interface TeamWhiteboardSelectionMember {
   memberId: string;
   clientId: string;

@@ -194,6 +194,14 @@ export interface StudioAPI {
   teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   listTeamPlanRequests(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
+  previewTeamPlanBundle(input: { workspaceId: string; projectId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundlePreview>;
+  listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
+  submitTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
+    mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
+  acceptTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
+    mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
+  decideTeamPlanBundle(input: { workspaceId: string; projectId: string; requestId: string;
+    decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   listTeamProjectMessages(input: { workspaceId: string; projectId: string }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
   postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string }):
