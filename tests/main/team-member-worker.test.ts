@@ -59,6 +59,46 @@ it('runs a local CLI in its own verified worktree and sends only bounded relativ
   expect(output.join('')).toContain('local only');
 });
 
+it('retries a running heartbeat during a long local CLI after connection recovery without starting twice', async () => {
+  const f = fixture();
+  const releaseFile = join(f.root, 'release-agent');
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const fs = require('node:fs');
+    const releaseFile = ${JSON.stringify(releaseFile)};
+    const timer = setInterval(() => {
+      if (!fs.existsSync(releaseFile)) return;
+      fs.mkdirSync('src', { recursive: true });
+      fs.writeFileSync('src/member.txt', 'done');
+      clearInterval(timer);
+    }, 20);`);
+  let failedOnce = false;
+  const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    if (input.state === 'running' && !failedOnce) {
+      failedOnce = true;
+      f.calls.push('running-offline');
+      throw new Error('Coordinator is unavailable.');
+    }
+    return f.remote.reportMemberRun(input);
+  } };
+  const events: string[] = [];
+  const pending = runTeamMemberWorker({ ...f.input, remote,
+    onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
+  try {
+    const deadline = Date.now() + 13_000;
+    while (f.calls.filter((call) => call === 'running').length < 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running']);
+    writeFileSync(releaseFile, 'go');
+    const result = await pending;
+    expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true });
+    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running', 'succeeded']);
+    expect(events).toContain('Coordinator is unavailable; the local process continues.');
+  } finally {
+    writeFileSync(releaseFile, 'go');
+    await pending.catch(() => undefined);
+  }
+}, 20_000);
+
 it('cancels before claim when the member checkout does not match the host Git base', async () => {
   const f = fixture();
   const remote = { ...f.remote, async reserveMemberRun() {

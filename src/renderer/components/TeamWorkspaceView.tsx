@@ -4,6 +4,7 @@ import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamRole } from '../../main/team-workspace';
 import type { TeamPresenceMember } from '../../shared/team-presence';
+import { memberRunReportLabel } from '../member-run-freshness';
 import { viewName } from './WorkspaceNavigation';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
@@ -134,14 +135,14 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   </section>;
 }
 
-export function TeamWorkspaceCardRow({ card, members, selected, onSelect }: {
+export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSelect }: {
   card: CollaborativeTeamBoard['cards'][number]; members: TeamProjectMember[] | null;
-  selected: boolean; onSelect: () => void;
+  observedAt: string; selected: boolean; onSelect: () => void;
 }) {
   return <button type="button" className={selected ? 'team-workspace-card selected' : 'team-workspace-card'}
     onClick={onSelect} aria-pressed={selected}><span className="team-workspace-card-main"><strong>{card.title}</strong>
       <TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>
-    <small>{card.memberRun ? `${card.memberRun.actorName} · Lauf gemeldet` : card.runningSince ? 'Hostlauf gemeldet'
+    <small>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, observedAt)}` : card.runningSince ? 'Hostlauf gemeldet'
       : card.priority === 'none' ? 'Ohne Priorität' : card.priority}</small>
   </button>;
 }
@@ -340,7 +341,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         <div className="team-workspace-columns">{board.columns.filter((column) => board.cards.some((card) => card.columnId === column.id)).map((column) => <section key={column.id} aria-label={`Spalte ${column.name}`}>
           <h4>{column.name} <small>{board.cards.filter((card) => card.columnId === column.id).length}</small></h4>
           {board.cards.filter((card) => card.columnId === column.id).map((card) => <TeamWorkspaceCardRow key={card.id}
-            card={card} members={projectMembers} selected={cardId === card.id}
+            card={card} observedAt={isTransportOutage(error) ? '' : board.observedAt} members={projectMembers} selected={cardId === card.id}
             onSelect={() => { setCardId(card.id); setActionNotice(''); }} />)}
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>

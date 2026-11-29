@@ -13,7 +13,7 @@ const projectId = uuid('000000000001');
 const workspaceId = uuid('000000000002');
 const columnId = uuid('000000000003');
 const cardId = uuid('000000000004');
-const board = { projectName: 'Synthetic app', observedAt: new Date().toISOString(), queueState: 'off', truncated: false,
+const board = { projectName: 'Synthetic app', observedAt: '2026-11-29T10:30:30.000Z', queueState: 'off', truncated: false,
   columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
   cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null, revision: 0, assigneeMemberId: null }] };
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -121,6 +121,21 @@ it('labels an active member-owned run on the shared board without inventing prog
     expect(view.host.textContent).toContain('1 Agentenlauf gemeldet');
     expect(view.host.textContent).toContain('Agentenläufe im Team');
     expect(view.host.textContent).toContain('Laufend gemeldet');
+  } finally { await view.cleanup(); }
+});
+
+it('keeps a stale team run visible but removes the active card animation', async () => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, observedAt: '2026-11-29T10:31:00.000Z', cards: [{ ...board.cards[0],
+    memberRun: { runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada',
+      state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const card = view.host.querySelector('.task-card');
+    expect(card?.textContent).toContain('Ada · Zustand ungewiss · keine aktuelle Meldung');
+    expect(card?.classList.contains('is-running')).toBe(false);
+    expect(card?.getAttribute('data-run-state')).toBe('uncertain');
+    expect(view.host.querySelector('.team-member-activity-dock')?.textContent).toContain('Zustand ungewiss');
   } finally { await view.cleanup(); }
 });
 

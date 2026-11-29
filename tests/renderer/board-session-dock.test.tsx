@@ -84,7 +84,7 @@ it('keeps local output separate from owner-visible coordinator member reports', 
     await act(async () => { host.querySelectorAll<HTMLButtonElement>('.board-session-scope button')[2]!.click(); });
     expect(host.querySelector('.board-session-layout')).toBeNull();
     expect(host.textContent).toContain('Laufend gemeldet');
-    expect(host.textContent).toContain('keinen Live-Heartbeat');
+    expect(host.textContent).toContain('letzte Meldung');
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-member-row')!.click(); });
     expect(onOpenMemberCard).toHaveBeenCalledWith('card');
     expect(onOpenSession).not.toHaveBeenCalled();
@@ -104,6 +104,17 @@ it('keeps local output separate from owner-visible coordinator member reports', 
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     host.remove();
   }
+});
+
+it('shows an old owner-visible running report as uncertain while retaining its card action', () => {
+  const memberActivity: HostedTeamMemberActivity = { ownerMemberId: 'owner', observedAt: '2026-01-01T12:31:00.000Z',
+    truncated: false, runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member', actorName: 'Colleague',
+      state: 'running', updatedAt: startedAt }] };
+  const html = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} memberActivity={memberActivity}
+    onOpenSession={() => undefined} onOpenMemberCard={() => undefined} />);
+  expect(html).toContain('Zustand ungewiss · keine aktuelle Meldung');
+  expect(html).toContain('data-freshness="stale"');
+  expect(html).toContain('Review invitation flow');
 });
 
 it('filters real running sessions by agent and opens the selected exact run', async () => {

@@ -30,7 +30,7 @@ it('filters two same-named members by authenticated actor ID and opens the right
   const root = createRoot(host);
   const open = vi.fn();
   try {
-    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} ownMemberId={own} onOpenCard={open} />); });
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z" ownMemberId={own} onOpenCard={open} />); });
     expect(host.textContent).toContain('Own task');
     expect(host.textContent).toContain('Team task');
     expect(host.textContent).toContain('Laufend gemeldet');
@@ -53,10 +53,26 @@ it('does not enable ownership filters without a reliable local member ID', async
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} ownMemberId={null} onOpenCard={() => undefined} />); });
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z" ownMemberId={null} onOpenCard={() => undefined} />); });
     expect(host.textContent).toContain('Own task');
     expect(host.textContent).toContain('Team task');
     expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="Laufquelle"] button')].slice(1)
       .every((button) => button.disabled)).toBe(true);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('marks a stale running report uncertain without changing a reserved report', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:31:00.000Z"
+      ownMemberId={own} onOpenCard={() => undefined} />); });
+    const rows = host.querySelectorAll('.team-member-activity-row');
+    expect(rows[0]?.textContent).toContain('Zustand ungewiss · keine aktuelle Meldung');
+    expect(rows[0]?.getAttribute('aria-label')).toContain('Zustand ungewiss');
+    expect(rows[0]?.querySelector('[data-freshness]')?.getAttribute('data-freshness')).toBe('stale');
+    expect(rows[1]?.textContent).toContain('Start reserviert');
+    expect(rows[1]?.querySelector('[data-freshness]')?.getAttribute('data-freshness')).toBe('fresh');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

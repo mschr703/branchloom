@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, Terminal } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import './board-session-dock.css';
 import './team-member-activity-dock.css';
 
 type MemberCard = CollaborativeTeamBoard['cards'][number];
 type Scope = 'all' | 'mine' | 'team';
 
-const reportLabel = (state: NonNullable<MemberCard['memberRun']>['state']) =>
-  state === 'reserved' ? 'Start reserviert' : state === 'dispatching' ? 'Start wird gemeldet' : 'Laufend gemeldet';
-
-/** The coordinator reports state transitions, not a live CLI transcript or a progress estimate. */
-export function TeamMemberActivityDock({ cards, ownMemberId, onOpenCard }: {
-  cards: MemberCard[]; ownMemberId: string | null; onOpenCard: (cardId: string) => void;
+/** The coordinator reports run state, not a live CLI transcript or a progress estimate. */
+export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenCard }: {
+  cards: MemberCard[]; observedAt: string; ownMemberId: string | null; onOpenCard: (cardId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [scope, setScope] = useState<Scope>('all');
@@ -38,12 +36,15 @@ export function TeamMemberActivityDock({ cards, ownMemberId, onOpenCard }: {
       <div className="team-member-activity-list" aria-live="polite">
         {filtered.map((card) => {
           const run = card.memberRun!;
-          const reportedAt = new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+          const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
+            ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
+          const label = memberRunReportLabel(run.state, run.updatedAt, observedAt);
+          const freshness = memberRunFreshness(run.state, run.updatedAt, observedAt);
           return <button key={run.runId} type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
-            aria-label={`${card.title} öffnen, ${run.actorName}, ${reportLabel(run.state)}, zuletzt gemeldet ${reportedAt}`}>
-            <span className="team-member-activity-marker" aria-hidden="true" />
+            aria-label={`${card.title} öffnen, ${run.actorName}, ${label}, zuletzt gemeldet ${reportedAt}`}>
+            <span className="team-member-activity-marker" data-freshness={freshness} aria-hidden="true" />
             <span className="team-member-activity-work"><strong>{card.title}</strong><small>{run.actorName}</small></span>
-            <span className="team-member-activity-report"><span>{reportLabel(run.state)}</span>
+            <span className="team-member-activity-report"><span>{label}</span>
               <time dateTime={run.updatedAt}>Zuletzt {reportedAt}</time></span>
           </button>;
         })}
