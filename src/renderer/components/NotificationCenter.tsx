@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bell, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
+import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
@@ -10,6 +11,71 @@ import './notification-center.css';
 
 const STORAGE_KEY = 'branchloom:notification-seen:v1';
 const MAX_SEEN = 500;
+const TEAM_SEEN_KEY = 'branchloom:team-discussion-seen:v1';
+const TEAM_BASELINE_KEY = 'branchloom:team-discussion-baseline:v1';
+const MAX_TEAM_SEEN = 2_000;
+const MAX_TEAM_CONNECTIONS = 12;
+
+type TeamDiscussionNotice = { workspaceId: string; projectId: string;
+  memberId: string; message: TeamProjectMessage };
+type TeamDiscussionScope = { workspaceId: string; projectId: string; memberId: string };
+
+function teamScopeKey(item: TeamDiscussionScope): string {
+  return `${item.workspaceId}:${item.memberId}:${item.projectId}`;
+}
+
+export function teamNoticeFingerprint(item: TeamDiscussionNotice): string {
+  return `${item.workspaceId}:${item.memberId}:${item.projectId}:${item.message.id}`;
+}
+
+export function readSeenTeamMessages(storage: Pick<Storage, 'getItem'> | null): string[] {
+  try {
+    const value = JSON.parse(storage?.getItem(TEAM_SEEN_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(-MAX_TEAM_SEEN) : [];
+  } catch { return []; }
+}
+
+export function readTeamBaselines(storage: Pick<Storage, 'getItem'> | null): string[] {
+  try {
+    const value = JSON.parse(storage?.getItem(TEAM_BASELINE_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(-500) : [];
+  } catch { return []; }
+}
+
+function recordTeamBaselines(storage: Pick<Storage, 'setItem'> | null, current: string[], keys: string[]): string[] {
+  const next = [...new Set([...current, ...keys])].slice(-500);
+  try { storage?.setItem(TEAM_BASELINE_KEY, JSON.stringify(next)); } catch { /* Keep in memory for this session. */ }
+  return next;
+}
+
+function recordSeenTeamMessages(storage: Pick<Storage, 'setItem'> | null, current: string[], ids: string[]): string[] {
+  const next = [...new Set([...current, ...ids])].slice(-MAX_TEAM_SEEN);
+  try { storage?.setItem(TEAM_SEEN_KEY, JSON.stringify(next)); } catch { /* The current session still keeps read state. */ }
+  return next;
+}
+
+/** Only current authenticated project reads can create a notification row. */
+export async function loadTeamDiscussionNotices(projectId: string): Promise<{ items: TeamDiscussionNotice[]; scopes: TeamDiscussionScope[]; limited: boolean }> {
+  const connections = await window.studio.teamConnections();
+  const selected = connections.slice(0, MAX_TEAM_CONNECTIONS);
+  const settled = await Promise.allSettled(selected.map(async (connection) => {
+    const workspace = await window.studio.teamWorkspace(connection.workspaceId);
+    if (workspace.member.id !== connection.memberId) return null;
+    const project = workspace.projects.find((item) => item.id === projectId);
+    if (!project) return null;
+    const messages = await window.studio.listTeamProjectMessages({ workspaceId: connection.workspaceId, projectId });
+    return { scope: { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId },
+      items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId)
+      .map((message) => ({ workspaceId: connection.workspaceId, projectId,
+        memberId: connection.memberId, message })) };
+  }));
+  const successful = settled.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : []);
+  const items = successful.flatMap((value) => value.items);
+  items.sort((left, right) => right.message.createdAt.localeCompare(left.message.createdAt) ||
+    right.message.id.localeCompare(left.message.id));
+  return { items, scopes: successful.map((value) => value.scope),
+    limited: connections.length > MAX_TEAM_CONNECTIONS || settled.some((result) => result.status === 'rejected') };
+}
 
 function availableStorage(): Storage | null {
   try { return typeof window === 'undefined' ? null : window.localStorage; }
@@ -48,9 +114,11 @@ const kindLabel: Record<GlobalInboxItem['kind'], string> = {
   diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback',
 };
 
-export function NotificationCenter({ onOpenItem, onOpenInbox, language = 'de' }: {
+export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, activeProjectId, language = 'de' }: {
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
+  onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string }) => void;
+  activeProjectId?: string | null;
   language?: LanguagePreference;
 }) {
   const [open, setOpen] = useState(false);
@@ -58,9 +126,69 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, language = 'de' }:
   const [error, setError] = useState('');
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
   const [update, setUpdate] = useState<ReleaseUpdateState | null>(null);
+  const [teamNotices, setTeamNotices] = useState<TeamDiscussionNotice[]>([]);
+  const [teamLimited, setTeamLimited] = useState(false);
+  const [teamSeen, setTeamSeen] = useState(() => readSeenTeamMessages(availableStorage()));
+  const [teamBaselines, setTeamBaselines] = useState(() => readTeamBaselines(availableStorage()));
+  const teamBaselinesRef = useRef(teamBaselines);
+  teamBaselinesRef.current = teamBaselines;
+  const [teamError, setTeamError] = useState('');
+  const [teamOpening, setTeamOpening] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
+  const teamRefresh = useRef<(() => void) | null>(null);
+  const currentTeamProject = useRef(activeProjectId);
+  currentTeamProject.current = activeProjectId;
+
+  useEffect(() => {
+    if (!activeProjectId || !onOpenTeamDiscussion || typeof window.studio?.teamConnections !== 'function') {
+      setTeamNotices([]); setTeamLimited(false); setTeamError(''); return;
+    }
+    let alive = true;
+    let running = false;
+    let rerun = false;
+    let generation = 0;
+    const refresh = () => {
+      if (document.hidden) return;
+      if (running) { rerun = true; generation++; setTeamNotices([]); return; }
+      running = true;
+      const current = ++generation;
+      // Recheck access before keeping any cached team text or badge in the UI.
+      setTeamNotices([]); setTeamLimited(false); setTeamError('');
+      void loadTeamDiscussionNotices(activeProjectId).then((next) => {
+        if (alive && current === generation) {
+          const known = teamBaselinesRef.current;
+          const freshScopes = next.scopes.filter((scope) => !known.includes(teamScopeKey(scope)));
+          if (freshScopes.length) {
+            const ids = next.items.filter((item) => freshScopes.some((scope) => teamScopeKey(scope) === teamScopeKey(item)))
+              .map(teamNoticeFingerprint);
+            setTeamSeen((old) => recordSeenTeamMessages(availableStorage(), old, ids));
+            setTeamBaselines((old) => recordTeamBaselines(availableStorage(), old, freshScopes.map(teamScopeKey)));
+          }
+          setTeamNotices(next.items); setTeamLimited(next.limited);
+        }
+      }).catch(() => { if (alive && current === generation) setTeamError('Teamnachrichten konnten nicht geprüft werden.'); })
+        .finally(() => { running = false; if (rerun && alive) { rerun = false; refresh(); } });
+    };
+    teamRefresh.current = refresh;
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    const visibility = () => { if (document.hidden) { generation++; setTeamNotices([]); }
+      else refresh(); };
+    const read = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId: string; projectId: string; memberId: string; messageIds: string[] }>).detail;
+      if (!detail || detail.projectId !== activeProjectId || !Array.isArray(detail.messageIds)) return;
+      const ids = detail.messageIds.filter((id) => typeof id === 'string')
+        .map((id) => `${detail.workspaceId}:${detail.memberId}:${detail.projectId}:${id}`);
+      setTeamSeen((current) => recordSeenTeamMessages(availableStorage(), current, ids));
+    };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('branchloom:team-discussion-read', read);
+    return () => { alive = false; generation++; clearInterval(timer); teamRefresh.current = null;
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('branchloom:team-discussion-read', read); };
+  }, [activeProjectId, Boolean(onOpenTeamDiscussion)]);
 
   useEffect(() => {
     let alive = true;
@@ -100,18 +228,60 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, language = 'de' }:
 
   const unseen = unreadRecentCount(page, seen);
   const updateCount = hasActionableUpdate(update) ? 1 : 0;
-  const badge = unseen + updateCount;
+  const unreadTeam = teamNotices.filter((item) => item.projectId === activeProjectId &&
+    teamBaselines.includes(teamScopeKey(item)) &&
+    !teamSeen.includes(teamNoticeFingerprint(item)));
+  const badge = unseen + unreadTeam.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
 
   return <div className="notification-center" ref={root}>
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${badge} ${language === 'en' ? 'new' : 'neu'}` : ''}`}
-      aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((value) => !value)}>
+      aria-expanded={open} aria-haspopup="dialog" onClick={() => { if (!open) teamRefresh.current?.(); setOpen((value) => !value); }}>
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
       <header className="notification-heading"><h2>{label}</h2><button type="button" className="icon-button" aria-label={language === 'en' ? 'Close notifications' : 'Mitteilungen schließen'} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></header>
       {update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice /> : null}
+      {activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
+        <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>
+          {unreadTeam.length > 0 ? <span>{unreadTeam.length} {language === 'en' ? 'new' : 'neu'}</span> : null}</div>
+        {teamError ? <p className="notification-error" role="status">{teamError}</p> : null}
+        {unreadTeam.slice(0, 5).map((item) => <button key={teamNoticeFingerprint(item)} type="button" className="notification-item"
+          disabled={teamOpening === teamNoticeFingerprint(item)} onClick={() => {
+            const id = teamNoticeFingerprint(item);
+            setTeamOpening(id);
+            void Promise.all([window.studio.listTeamProjectMessages({ workspaceId: item.workspaceId, projectId: item.projectId }),
+              window.studio.teamConnections()])
+              .then(([messages, connections]) => {
+                if (currentTeamProject.current !== item.projectId) return;
+                if (!connections.some((connection) => connection.workspaceId === item.workspaceId &&
+                  connection.memberId === item.memberId)) {
+                  setTeamNotices((current) => current.filter((other) => other.workspaceId !== item.workspaceId));
+                  return;
+                }
+                if (!messages.some((message) => message.id === item.message.id &&
+                  message.projectId === item.projectId && message.authorId === item.message.authorId)) {
+                  setTeamNotices((current) => current.filter((other) => teamNoticeFingerprint(other) !== id));
+                  setTeamError('Diese Teamnachricht ist nicht mehr im aktuellen Verlauf.');
+                  return;
+                }
+                setTeamSeen((current) => recordSeenTeamMessages(availableStorage(), current,
+                teamNotices.filter((other) => other.workspaceId === item.workspaceId && other.projectId === item.projectId)
+                  .map(teamNoticeFingerprint)));
+                setOpen(false); onOpenTeamDiscussion({ workspaceId: item.workspaceId, projectId: item.projectId }); })
+              .catch(() => { setTeamNotices((current) => current.filter((other) => other.workspaceId !== item.workspaceId));
+                setTeamError('Teamzugriff konnte nicht bestätigt werden.'); })
+              .finally(() => setTeamOpening(''));
+          }}>
+          <span className="notification-item-meta"><span>{language === 'en' ? 'Team · current project' : 'Team · aktuelles Projekt'}</span><span className="notification-new">Neu</span></span>
+          <strong>{language === 'en' ? 'New team message' : 'Neue Teamnachricht'}</strong>
+          <span className="notification-item-detail">{language === 'en' ? 'Open the discussion' : 'Gespräch öffnen'}</span><ArrowRight size={14} aria-hidden="true" />
+        </button>)}
+        {unreadTeam.length > 5 || teamLimited ? <p className="notification-more">{teamLimited
+          ? (language === 'en' ? 'Some team connections could not be checked.' : 'Einige Teamverbindungen konnten nicht geprüft werden.')
+          : (language === 'en' ? 'More team messages are waiting in this project.' : 'Weitere Teamnachrichten warten in diesem Projekt.')}</p> : null}
+      </> : null}
       <div className="notification-list-heading"><strong>{language === 'en' ? 'Open work' : 'Offene Arbeit'}</strong>{unseen > 0 && page ? <button type="button" onClick={() => markSeen(page.items)}>{language === 'en' ? 'Mark recent as read' : 'Letzte als gelesen markieren'}</button> : null}</div>
       {error ? <p className="notification-error" role="alert">{error}</p> : null}
       {!page && !error ? <p className="notification-empty">{language === 'en' ? 'Loading…' : 'Lade Hinweise…'}</p> : null}

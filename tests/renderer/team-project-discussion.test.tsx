@@ -17,7 +17,10 @@ const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
 function mount(api: Record<string, unknown>, canPost = true) {
-  Object.defineProperty(window, 'studio', { configurable: true, value: api });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
+    discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined), ...api,
+  } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const view = (active = true, actorId = memberId) => <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
@@ -80,6 +83,37 @@ it('keeps an uncertain send visible across tab navigation and retries exactly th
   } finally { await view.unmount(); }
 });
 
+it('restores a sealed pending message after remount without sending it automatically', async () => {
+  let saved = [{ workspaceId, projectId, memberId, mutationId: 'queued-1', body: 'Saved after outage.' }];
+  const pendingTeamProjectMessages = vi.fn(async () => saved);
+  const listTeamProjectMessages = vi.fn(async () => []);
+  const discardTeamProjectMessage = vi.fn(async () => { saved = []; });
+  const postTeamProjectMessage = vi.fn(async (input: { mutationId: string; body: string }) => {
+    await discardTeamProjectMessage();
+    return { message: sample({ id: 'sent', mutationId: input.mutationId,
+      authorId: memberId, body: input.body }), repeated: true };
+  });
+  const api = { pendingTeamProjectMessages, listTeamProjectMessages,
+    discardTeamProjectMessage, postTeamProjectMessage };
+  const first = mount(api);
+  await act(async () => { first.root.render(first.view()); });
+  expect(first.host.textContent).toContain('Saved after outage.');
+  expect(first.host.textContent).toContain('Dieselbe Nachricht erneut senden');
+  expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  await first.unmount();
+  const second = mount(api);
+  try {
+    await act(async () => { second.root.render(second.view()); });
+    expect(second.host.textContent).toContain('Saved after outage.');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    await act(async () => { [...second.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+      .find((button) => button.textContent?.includes('erneut senden'))!.click(); });
+    expect(postTeamProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId,
+      mutationId: 'queued-1', body: 'Saved after outage.' });
+    expect(saved).toEqual([]);
+  } finally { await second.unmount(); }
+});
+
 it('reconciles a lost reply from the host list without sending a second POST', async () => {
   let saved: TeamProjectMessage[] = [];
   const listTeamProjectMessages = vi.fn(async () => saved);
@@ -113,6 +147,25 @@ it('clears cached messages when the coordinator denies a later read', async () =
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
     expect(view.host.textContent).not.toContain('Let us review the plan together.');
     expect(view.host.textContent).toContain('Project access revoked');
+  } finally { await view.unmount(); }
+});
+
+it('preserves local unsent text during a failed refresh but disables send until authorized again', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()])
+    .mockRejectedValueOnce(new Error('Coordinator disconnected')).mockResolvedValueOnce([sample()]);
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage });
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await typeInto(view.host.querySelector('textarea')!, 'Still editing this thought.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Still editing this thought.');
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')?.disabled).toBe(true);
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Still editing this thought.');
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')?.disabled).toBe(false);
   } finally { await view.unmount(); }
 });
 

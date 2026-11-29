@@ -14,6 +14,7 @@ import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResu
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
+import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import type { CardPriority } from '../shared/types';
@@ -240,7 +241,9 @@ function checkedMemberCollisions(value: unknown, runId: string): TeamMemberColli
   if (!item || item.runId !== runId || item.source !== 'member-reported-paths' ||
     !['pending', 'reported'].includes(String(item.state)) ||
     !Number.isSafeInteger(item.comparedRuns) || Number(item.comparedRuns) < 0 || Number(item.comparedRuns) > 500 ||
-    typeof item.incomplete !== 'boolean' || !Array.isArray(item.matches) || item.matches.length > 30) {
+    typeof item.incomplete !== 'boolean' ||
+    (item.differentBasePending !== undefined && typeof item.differentBasePending !== 'boolean') ||
+    !Array.isArray(item.matches) || item.matches.length > 30) {
     throw new Error('Coordinator returned an invalid member collision assessment.');
   }
   const seen = new Set<string>();
@@ -260,8 +263,11 @@ function checkedMemberCollisions(value: unknown, runId: string): TeamMemberColli
   });
   if (item.state === 'pending' && (matches.length || item.comparedRuns !== 0 || !item.incomplete))
     throw new Error('Coordinator returned an invalid member collision assessment.');
+  if (item.differentBasePending === true && !item.incomplete)
+    throw new Error('Coordinator returned an invalid member collision assessment.');
   return { runId, source: 'member-reported-paths', state: item.state as 'pending' | 'reported',
-    comparedRuns: item.comparedRuns as number, incomplete: item.incomplete, matches };
+    comparedRuns: item.comparedRuns as number, incomplete: item.incomplete,
+    differentBasePending: item.differentBasePending === true, matches };
 }
 
 async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise<unknown> {
@@ -285,11 +291,14 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 export class TeamRemoteClient {
   private readonly whiteboardSending = new Set<string>();
   private readonly whiteboardDiscarding = new Set<string>();
+  private readonly messageSending = new Set<string>();
+  private readonly messageDiscarding = new Set<string>();
   constructor(private readonly connections: TeamConnectionStore,
     private readonly attempts: TeamJoinAttemptStore, private readonly request: typeof fetch = fetch,
     private readonly outbox?: TeamDraftOutboxStore,
     private readonly checkTailnet: () => Promise<string> = activeTailnetIPv4,
-    private readonly whiteboardOutbox?: TeamWhiteboardOutboxStore) {}
+    private readonly whiteboardOutbox?: TeamWhiteboardOutboxStore,
+    private readonly messageOutbox?: TeamProjectMessageOutboxStore) {}
 
   private async guardedRequest(target: string, init: RequestInit): Promise<Response> {
     // A disconnected tailnet must not fall back to a plain route before sending a bearer token.
@@ -415,16 +424,46 @@ export class TeamRemoteClient {
       throw new Error('Invalid team project message.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/discussion/messages`, {
-        mutationId: input.mutationId, body: input.body }, MAX_RESPONSE, connection.memberId));
-    if (!value || typeof value.repeated !== 'boolean')
-      throw new Error('Coordinator returned an invalid team project message result.');
-    const message = checkedTeamProjectMessage(value.message, input.projectId);
-    if (message.mutationId !== input.mutationId || message.authorId !== connection.memberId ||
-      message.body !== input.body.trim())
-      throw new Error('Coordinator returned an unrelated team project message.');
-    return { message, repeated: value.repeated };
+    if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
+    if (this.messageSending.has(input.mutationId)) throw new Error('Team project message is already being sent.');
+    if (this.messageDiscarding.has(input.mutationId)) throw new Error('Team project message is being discarded.');
+    this.messageSending.add(input.mutationId);
+    try {
+      // In the installed app a failed seal blocks the network request entirely.
+      await this.messageOutbox.enqueue({ ...input, body: input.body.trim(), memberId: connection.memberId });
+      const value = record(await this.authenticated(input.workspaceId,
+        `/v1/projects/${input.projectId}/discussion/messages`, {
+          mutationId: input.mutationId, body: input.body }, MAX_RESPONSE, connection.memberId));
+      if (!value || typeof value.repeated !== 'boolean')
+        throw new Error('Coordinator returned an invalid team project message result.');
+      const message = checkedTeamProjectMessage(value.message, input.projectId);
+      if (message.mutationId !== input.mutationId || message.authorId !== connection.memberId ||
+        message.body !== input.body.trim())
+        throw new Error('Coordinator returned an unrelated team project message.');
+      await this.messageOutbox.discard({ ...input, memberId: connection.memberId });
+      return { message, repeated: value.repeated };
+    } finally { this.messageSending.delete(input.mutationId); }
+  }
+
+  async pendingProjectMessages(input: { workspaceId: string; projectId: string }): Promise<PendingTeamProjectMessage[]> {
+    if (!UUID.test(input.workspaceId) || !UUID.test(input.projectId))
+      throw new Error('Invalid team project message outbox target.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
+    return this.messageOutbox.list({ ...input, memberId: connection.memberId });
+  }
+
+  async discardProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void> {
+    if (this.messageSending.has(input.mutationId)) throw new Error('Team project message is still being sent.');
+    if (this.messageDiscarding.has(input.mutationId)) throw new Error('Team project message is already being discarded.');
+    this.messageDiscarding.add(input.mutationId);
+    try {
+      if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
+      const connection = await this.connections.get(input.workspaceId);
+      if (!connection) throw new Error('This team workspace is not saved on this device.');
+      await this.messageOutbox.discard({ ...input, memberId: connection.memberId });
+    } finally { this.messageDiscarding.delete(input.mutationId); }
   }
 
   async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;

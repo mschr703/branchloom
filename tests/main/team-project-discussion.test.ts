@@ -6,10 +6,17 @@ import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember } from '../../src/main/team-workspace';
+
+const secure = {
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (value: string) => Buffer.from(`sealed:${value}`),
+  decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
+};
 
 it('shares one persistent project discussion with idempotent posts and current project rights', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
@@ -25,9 +32,13 @@ it('shares one persistent project discussion with idempotent posts and current p
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
   let host = new TeamCoordinatorHttp(store);
   let base = '';
-  const client = (credential: string, memberId: string) => new TeamRemoteClient({
-    get: async () => ({ coordinatorUrl: base, credential, memberId }),
-  } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch);
+  const client = (credential: string, memberId: string) => {
+    const path = join(root, memberId); mkdirSync(path);
+    return new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl: base, credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch,
+    undefined, undefined, undefined, new TeamProjectMessageOutboxStore(path, secure));
+  };
   const author = client(editor.credential, editor.member.id);
   const admin = client(owner.credential, owner.owner.id);
   const observer = client(viewer.credential, viewer.member.id);
@@ -42,8 +53,12 @@ it('shares one persistent project discussion with idempotent posts and current p
     const repeated = await author.postProjectMessage(input);
     expect(repeated).toEqual({ message: first.message, repeated: true });
     await expect(author.postProjectMessage({ ...input, body: 'Different text' })).rejects.toThrow('changed');
+    await author.discardProjectMessage({ workspaceId: owner.workspaceId, projectId: project.id,
+      mutationId: input.mutationId });
     await expect(admin.postProjectMessage(input)).rejects.toThrow('changed');
     await expect(author.postProjectMessage({ ...input, projectId: second.id })).rejects.toThrow('changed');
+    await author.discardProjectMessage({ workspaceId: owner.workspaceId, projectId: second.id,
+      mutationId: input.mutationId });
     expect(await author.listProjectMessages({ workspaceId: owner.workspaceId, projectId: second.id })).toEqual([]);
     expect(await observer.listProjectMessages({ workspaceId: owner.workspaceId, projectId: project.id }))
       .toEqual([first.message]);
@@ -85,6 +100,8 @@ it('rejects empty, oversized and control-character messages before storing them'
 });
 
 it('does not send a queued message under a switched account or accept an unrelated receipt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-switch-'));
+  try {
   const workspaceId = randomUUID();
   const projectId = randomUUID();
   const mutationId = randomUUID();
@@ -94,7 +111,8 @@ it('does not send a queued message under a switched account or accept an unrelat
   const connections = { get: async () => ({ coordinatorUrl: 'http://127.0.0.1:12345',
     credential: 'synthetic', memberId: ++lookups === 1 ? firstMember : secondMember }) } as unknown as TeamConnectionStore;
   const request = vi.fn(async () => new Response('{}', { status: 200 }));
-  const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, request as typeof fetch);
+  const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, request as typeof fetch,
+    undefined, undefined, undefined, new TeamProjectMessageOutboxStore(root, secure));
   await expect(client.postProjectMessage({ workspaceId, projectId, mutationId, body: 'Review together' }))
     .rejects.toThrow('Team account changed');
   expect(request).not.toHaveBeenCalled();
@@ -105,7 +123,9 @@ it('does not send a queued message under a switched account or accept an unrelat
     id: randomUUID(), projectId, mutationId: randomUUID(), authorId: firstMember,
     authorName: 'Synthetic', body: 'Review together', createdAt: new Date().toISOString(),
   } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-  const guarded = new TeamRemoteClient(stable, {} as TeamJoinAttemptStore, falseReceipt as typeof fetch);
+  const guarded = new TeamRemoteClient(stable, {} as TeamJoinAttemptStore, falseReceipt as typeof fetch,
+    undefined, undefined, undefined, new TeamProjectMessageOutboxStore(root, secure));
   await expect(guarded.postProjectMessage({ workspaceId, projectId, mutationId, body: 'Review together' }))
     .rejects.toThrow('unrelated team project message');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

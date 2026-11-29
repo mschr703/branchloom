@@ -185,6 +185,9 @@ export interface StudioAPI {
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
   postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string }):
     Promise<import('./team-project-discussion').TeamProjectMessageResult>;
+  pendingTeamProjectMessages(input: { workspaceId: string; projectId: string }):
+    Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
+  discardTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
   submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;

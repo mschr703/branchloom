@@ -48,3 +48,17 @@ it('does not treat an incomplete empty comparison as proof of no collision', asy
     expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('labels an open result from another Git base without claiming an exact file collision', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ runId: run.id,
+      source: 'member-reported-paths', state: 'reported', comparedRuns: 0, incomplete: true,
+      differentBasePending: true, matches: [] }} />); });
+    expect(host.textContent).toContain('andere Git-Basis');
+    expect(host.textContent).toContain('weder bestätigt noch ausgeschlossen');
+    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

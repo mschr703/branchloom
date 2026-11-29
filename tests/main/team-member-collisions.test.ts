@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -10,8 +10,8 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { acceptTeamMemberInvite, claimTeamMemberRun, createTeamMemberInvite,
-  createTeamWorkspace, reportTeamMemberRun, reserveTeamMemberRun,
+import { acceptTeamMemberInvite, addTeamProject, claimTeamMemberRun, createTeamMemberInvite,
+  createTeamWorkspace, reportTeamMemberRun, reserveTeamMemberRun, resolveTeamMemberRun,
   revokeTeamMember, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 
 function fixture() {
@@ -81,12 +81,62 @@ it('does not compare changed Git bases or claim clean coverage for invalid path 
     f.finish(second.id, ['src/shared.ts']);
     expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.member.credential,
       projectId: f.project.id, runId: first.id })).toMatchObject({ comparedRuns: 0,
-      incomplete: false, matches: [] });
+      incomplete: true, differentBasePending: true, matches: [] });
     f.store.db.prepare('UPDATE team_member_runs SET changed_paths_json = ? WHERE id = ?')
       .run('{invalid', first.id);
     expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.member.credential,
       projectId: f.project.id, runId: first.id })).toMatchObject({ state: 'pending',
       incomplete: true, matches: [] });
+  } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+it('does not warn about an owner-resolved run from another Git base', () => {
+  const f = fixture();
+  try {
+    const first = f.start(f.first.id);
+    f.finish(first.id, ['src/first.ts']);
+    f.git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+      'commit', '--allow-empty', '-qm', 'new base']);
+    const second = f.start(f.second.id);
+    expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, runId: first.id })).toMatchObject({ differentBasePending: true,
+      incomplete: true });
+    resolveTeamMemberRun(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      runId: second.id, reason: 'Checked that the member process has stopped before releasing the card.' });
+    expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, runId: first.id })).toMatchObject({ differentBasePending: false,
+      incomplete: false, matches: [] });
+  } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+it('does not treat pending runs in another project or workspace as an incomplete comparison', () => {
+  const f = fixture();
+  try {
+    const first = f.start(f.first.id);
+    f.finish(first.id, ['src/first.ts']);
+    const createOtherProject = (directory: string, label: string) => {
+      const path = join(f.root, directory); mkdirSync(path);
+      for (const args of [['init', '-q'], ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+        'commit', '--allow-empty', '-qm', label]]) {
+        expect(spawnSync('git', args, { cwd: path, encoding: 'utf8', windowsHide: true }).status).toBe(0);
+      }
+      const project = f.store.createProject({ name: label, path });
+      const card = f.store.createCard({ projectId: project.id,
+        columnId: f.store.snapshot(project.id).columns[0]!.id, title: label });
+      return { project, card };
+    };
+    const sameWorkspace = createOtherProject('same-workspace', 'Same workspace, other project');
+    addTeamProject(f.store.db, f.owner.credential, sameWorkspace.project.id);
+    reserveTeamMemberRun(f.store, { credential: f.owner.credential, projectId: sameWorkspace.project.id,
+      cardId: sameWorkspace.card.id, deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID() });
+    const otherWorkspace = createOtherProject('other-workspace', 'Other workspace');
+    const otherOwner = createTeamWorkspace(f.store.db, { workspaceName: 'Other team',
+      projectId: otherWorkspace.project.id, ownerName: 'Other owner' });
+    reserveTeamMemberRun(f.store, { credential: otherOwner.credential, projectId: otherWorkspace.project.id,
+      cardId: otherWorkspace.card.id, deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID() });
+    expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, runId: first.id })).toMatchObject({ differentBasePending: false,
+      incomplete: false, matches: [] });
   } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
@@ -127,6 +177,15 @@ it('serves a read-authorized collision warning without source contents and valid
       return fetch(url, init);
     });
     await expect(malformed.memberRunCollisions({ workspaceId: f.owner.workspaceId,
+      projectId: f.project.id, runId: first.id })).rejects.toThrow('invalid member collision assessment');
+    const inconsistent = new TeamRemoteClient(connections, attempts, async (url, init) => {
+      if (String(url).endsWith('/collisions')) return new Response(JSON.stringify({
+        runId: first.id, source: 'member-reported-paths', state: 'reported',
+        comparedRuns: 0, incomplete: false, differentBasePending: true, matches: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return fetch(url, init);
+    });
+    await expect(inconsistent.memberRunCollisions({ workspaceId: f.owner.workspaceId,
       projectId: f.project.id, runId: first.id })).rejects.toThrow('invalid member collision assessment');
     revokeTeamMember(f.store.db, f.owner.credential, f.member.member.id);
     const revoked = await fetch(endpoint, { headers: { Authorization: `Bearer ${f.member.credential}` } });
