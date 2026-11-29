@@ -65,6 +65,7 @@ import { runChatCanvasSmoke } from './smoke-chat-canvas';
 import { runMemoryLinkSmoke } from './smoke-memory-link';
 import { runChangelogVisibleSmoke } from './smoke-changelog';
 import { runWhiteboardVisibleSmoke } from './smoke-whiteboard';
+import { runCardLifecycleVisibleSmoke } from './smoke-card-lifecycle';
 import { runTeamWorkspaceVisibleSmoke } from './smoke-team-workspace';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from './manual-revision';
 import { runF03Acceptance } from './f03-acceptance-smoke';
@@ -172,11 +173,12 @@ const smokeG02Auto = process.argv.includes('--studio-smoke-g02-auto');
 const smokeUsage = process.argv.includes('--studio-smoke-usage');
 const smokeChangelog = process.argv.includes('--studio-smoke-changelog');
 const smokeWhiteboard = process.argv.includes('--studio-smoke-whiteboard');
+const smokeCardLifecycle = process.argv.includes('--studio-smoke-card-lifecycle');
 const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || smokeG02Auto || smokeUsage || smokeChangelog || smokeWhiteboard || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || smokeG02Auto || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
 const smokeDataDirectory = smoke ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeDataDirectory) {
@@ -1496,6 +1498,13 @@ function createWindow(): void {
         process.stdout.write('STUDIO_SMOKE_WHITEBOARD_OK\n');
         app.quit();
       }).catch((error: unknown) => { console.error('STUDIO_SMOKE_WHITEBOARD_FAILED', error); app.exit(1); });
+    });
+  } else if (smokeCardLifecycle) {
+    window.webContents.once('did-finish-load', () => {
+      void runCardLifecycleVisibleSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write('STUDIO_SMOKE_CARD_LIFECYCLE_OK\n');
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_CARD_LIFECYCLE_FAILED', error); app.exit(1); });
     });
   } else if (smokeChatCanvas) {
     window.webContents.once('did-finish-load', () => {
