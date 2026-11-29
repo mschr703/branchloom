@@ -339,6 +339,24 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   const savedDocument = whiteboardSnapshot(store, project.id).nodes.find((item) => item.title === 'Neues Dokument');
   if (savedDocument?.shape !== 'document') throw new Error('Document shape did not survive the UI save.');
+  await window.webContents.executeJavaScript(`(async () => {
+    // Saving a node schedules fitView on the next frame. Wait for the resulting
+    // viewport before converting the synthetic drop's screen coordinates.
+    let previous = '';
+    let stableSince = Date.now();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const pane = document.querySelector('.wb-canvas .react-flow__pane');
+      const viewport = document.querySelector('.wb-canvas .react-flow__viewport');
+      if (!pane || !viewport) throw new Error('Drag-to-place viewport is missing.');
+      const rect = pane.getBoundingClientRect();
+      const key = JSON.stringify({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, transform: viewport.style.transform });
+      if (key !== previous) stableSince = Date.now();
+      if (Date.now() - stableSince >= 400) return;
+      previous = key;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Drag-to-place viewport did not settle after saving a node.');
+  })()`);
   await window.webContents.executeJavaScript(`(() => {
     const library = document.querySelector('.wb-shape-rail');
     const dataButton = [...library.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Daten');
