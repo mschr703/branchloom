@@ -3,6 +3,7 @@ import { ArrowRight, Inbox } from 'lucide-react';
 import type { GlobalInboxCategory, GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
+import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
 const label: Record<GlobalInboxItem['kind'], string> = {
   workflow: 'Workflow', queue: 'Warteschlange', session: 'Agentenlauf',
@@ -12,7 +13,8 @@ const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'q
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 /** A separate, explicitly selected view. Every row carries its actual project identity. */
-export function CrossProjectInbox({ onOpen }: { onOpen: (item: GlobalInboxItem) => void }) {
+export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (item: GlobalInboxItem) => void;
+  onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<GlobalInboxCategory>('all');
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
@@ -107,7 +109,8 @@ export function CrossProjectInbox({ onOpen }: { onOpen: (item: GlobalInboxItem) 
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {updateAvailable ? <p className="inline-note" role="status">Die ersten Inbox-Einträge haben sich geändert. <button type="button" className="decision-subaction" onClick={() => void reload()}>Liste aktualisieren</button></p> : null}
     {!visiblePage && !error ? <p className="section-copy" role="status">Projektübergreifende Einträge werden geladen…</p> : null}
-    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine offenen Einträge</h3><p>Für diese Auswahl gibt es keine gespeicherten Pausen, Unterbrechungen, Review-Kommentare, Gastnachrichten oder fehlgeschlagenen Browser-QA-Berichte.</p></div> : null}
+    {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
+    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine weiteren lokalen Einträge</h3><p>Für diese Auswahl gibt es keine gespeicherten Pausen, Unterbrechungen, Review-Kommentare, Gastnachrichten oder fehlgeschlagenen Browser-QA-Berichte in lokalen Projekten.</p></div> : null}
     {visiblePage?.items.length ? <div className="decision-list" aria-label="Offene Entscheidungen aller Projekte">{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
         <div className="decision-meta"><span className="decision-kind">{label[item.kind]}</span><span className="decision-project">Projekt: {item.projectName}</span><time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString('de-DE')}</time></div>

@@ -18,6 +18,12 @@ Suche und Grundfilter laufen über die gespeicherten Quellen aller Projekte. Die
 
 Die Einträge sind eine lokal gespeicherte Übersicht, keine vollständige Aufgaben- oder Agentenfrage-Historie. Der aktive Projektmodus bleibt für ausführliche Kontextangaben zu Pausen und Unterbrechungen erhalten.
 
+## Team-Planungsanträge im Quellstand nach v0.1.7
+
+Neben den lokalen Einträgen liest **Alle Projekte** offene Whiteboard-Planungsanträge aus verbundenen Team-Koordinatoren. Nur Projekte, in denen der angemeldete Teamzugang aktuell `accept_plan` besitzt und Owner oder Projekt-Admin ist, erscheinen. Jeder Treffer nennt Projekt, Workspace-Kennung, Antragsteller und Entwurfsquelle; **Antrag prüfen** öffnet genau den gespeicherten Workspace, das Projekt und den Antrag im Team-Bereich. Die Inbox selbst bestätigt oder verwirft nichts. Rechte, Entwurf und Revision werden vor einer späteren Entscheidung erneut geprüft.
+
+Diese Team-Abfrage ist bewusst begrenzt: höchstens zwölf gespeicherte Workspaces, vierzig Projekte, hundert angezeigte Anträge und drei gleichzeitige Koordinator-Anfragen. Ein kurzer Gesamtabbruch zeigt bereits geprüfte Ergebnisse und kennzeichnet fehlende oder nicht erreichbare Bereiche ausdrücklich. Eine manuelle Aktualisierung und eine Prüfung alle dreißig Sekunden bei sichtbarer App lesen die Rechte erneut; bei Verlust des Zugriffs verschwinden ältere Ergebnisse. Suche und Grundfilter verändern nur die angezeigte Liste. Team-Anträge liegen nicht als lokale `GlobalInboxItem`-Kopien vor und werden nicht durch **Als geprüft markieren** erledigt. Der Quellstand ist noch nicht im veröffentlichten v0.1.7-Installer; zwei physische Team-Geräte sind nicht abgenommen.
+
 ## Aktives Projekt
 
 Zusätzlich liest die Ansicht gespeicherte Planzeilen- und Diff-Kommentare aus der lokalen Datenbank. Sie zeigt nur Kommentare zu einem **offenen** Plan oder einer **nicht archivierten** Karte des aktiven Projekts, solange sie in der Inbox nicht ausdrücklich als geprüft markiert wurden. Jeder Eintrag nennt Kommentar, Quelle und Zeit. **Plan öffnen** wählt den gespeicherten Plan unter Workflows aus und setzt den Tastaturfokus auf ihn. **Kommentar öffnen** führt zur betroffenen Karte, öffnet den Diff-Review-Bereich und fokussiert den gewählten Kommentar. Gespeicherte Kommentare bleiben auch ohne verfügbaren Worktree in der Review-Historie lesbar. Ein Diff-Kommentar kann sich auf einen älteren Stand beziehen.
