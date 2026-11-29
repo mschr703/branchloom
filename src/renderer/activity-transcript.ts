@@ -1,11 +1,20 @@
 import type { MemoryNote, Session } from '../shared/types';
 
 export function readableSessionOutput(output: string): string {
-  return output
+  const clean = output
     .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+    .replace(/\r\n?/g, '\n');
+  if (!clean.includes('\b')) return clean.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+  const visible: string[] = [];
+  for (const character of clean) {
+    if (character === '\b') {
+      if (visible.at(-1) !== '\n') visible.pop();
+    } else if (character === '\n' || character === '\t' || !/[\x00-\x1f\x7f]/.test(character)) {
+      visible.push(character);
+    }
+  }
+  return visible.join('');
 }
 
 /** A short quote from real terminal output, not an estimate of agent progress. */
