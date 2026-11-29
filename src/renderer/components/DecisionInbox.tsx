@@ -3,6 +3,7 @@ import { ArrowRight, Inbox } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ReviewInboxItem, ReviewInboxPage } from '../../shared/review-inbox';
 import type { GlobalInboxItem } from '../../shared/global-inbox';
+import type { TeamPlanRequest } from '../../shared/team-whiteboard';
 import { decisionItems, filterDecisionItems, type DecisionFilter } from '../decision-inbox';
 import { CrossProjectInbox } from './CrossProjectInbox';
 import { RequirementConflictsPanel } from './RequirementConflictsPanel';
@@ -22,12 +23,14 @@ interface Props {
   onAcknowledgeSession: (id: string) => void;
   onOpenPlan: (id: string) => void;
   onOpenGlobalItem?: (item: GlobalInboxItem) => void;
+  onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void;
 }
 
 function pauseTime(value: string | null): string | null {
   if (!value || !Number.isFinite(Date.parse(value))) return null;
   return new Date(value).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 }
+const messageOfTeamRequest = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan, onOpenDiffComment, onOpenQaReport, onOpenCard, onAcknowledge, onLoadMore }: {
   items: ReviewInboxItem[]; hasMore: boolean; busy: string | null; loadingMore: boolean;
@@ -44,7 +47,7 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
   </section>;
 }
 
-export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem }: Props) {
+export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [category, setCategory] = useState<DecisionFilter>('all');
   const [query, setQuery] = useState('');
@@ -54,6 +57,11 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   const [reviewLoadingMore, setReviewLoadingMore] = useState(false);
   const [reviewNotice, setReviewNotice] = useState('');
   const [reviewUpdateAvailable, setReviewUpdateAvailable] = useState(false);
+  const [teamRequests, setTeamRequests] = useState<TeamPlanRequest[]>([]);
+  const [teamWorkspaceId, setTeamWorkspaceId] = useState('');
+  const [teamRequestError, setTeamRequestError] = useState('');
+  const teamRequestEnabled = Boolean(onOpenTeamPlanRequest);
+  const teamFetchSequence = useRef(0);
   const reviewPolling = useRef(false);
   const activeProject = useRef(snapshot.project.id);
   activeProject.current = snapshot.project.id;
@@ -63,6 +71,33 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   const reviewRevision = useRef(0);
   const reviews = reviewResult?.key === reviewKey ? reviewResult.page : null;
   useEffect(() => { setCategory('all'); setQuery(''); }, [snapshot.project.id]);
+  useEffect(() => {
+    let active = true;
+    setTeamRequests([]); setTeamWorkspaceId(''); setTeamRequestError('');
+    if (!teamRequestEnabled || scope !== 'project') return () => { active = false; };
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      const sequence = ++teamFetchSequence.current;
+      try {
+        const link = await window.studio.teamProjectLink(snapshot.project.id);
+        if (!active || teamFetchSequence.current !== sequence) return;
+        if (!link) { setTeamRequests([]); setTeamWorkspaceId(''); return; }
+        const workspace = await window.studio.teamWorkspace(link.workspaceId);
+        if (!active || teamFetchSequence.current !== sequence) return;
+        if (!workspace.projects.find((project) => project.id === snapshot.project.id)?.canAcceptPlan) {
+          setTeamRequests([]); setTeamWorkspaceId(''); return;
+        }
+        const requests = await window.studio.listTeamPlanRequests({ workspaceId: link.workspaceId, projectId: snapshot.project.id });
+        if (active && teamFetchSequence.current === sequence) { setTeamWorkspaceId(link.workspaceId); setTeamRequests(requests.filter((request) => request.status === 'pending')); setTeamRequestError(''); }
+      } catch (reason) { if (active && teamFetchSequence.current === sequence) { setTeamRequests([]); setTeamRequestError(messageOfTeamRequest(reason)); } }
+      finally { pending = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 5_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [snapshot.project.id, scope, teamRequestEnabled]);
   useEffect(() => {
     if (scope === 'all') return;
     let active = true;
@@ -76,7 +111,9 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   const items = decisionItems(snapshot);
   const visible = filterDecisionItems(items, category, query);
   const visibleReviews = category === 'all' || category === 'review' ? reviews?.items ?? [] : [];
-  const hasItems = items.length > 0 || Boolean(reviews?.items.length);
+  const visibleTeamRequests = category === 'all' || category === 'approval' ? teamRequests.filter((request) =>
+    `${request.title} ${request.requesterName} ${request.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : [];
+  const hasItems = items.length > 0 || Boolean(reviews?.items.length) || teamRequests.length > 0;
   useVisibleInboxRefresh(() => {
     if (scope !== 'project' || !reviews || reviewBusy || reviewLoadingMore || reviewUpdateAvailable || reviewPolling.current) return;
     const key = reviewKey;
@@ -137,13 +174,21 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
     <div className="view-header"><div><h2>Offene Entscheidungen</h2><p>{scope === 'all' ? 'Gespeicherte offene Hinweise aller lokalen Projekte. Jede Quelle ist einem Projekt zugeordnet.' : 'Gespeicherte Pausen, unterbrochene Agentenläufe, Reviews, Gastfeedback und Browser-QA aus dem aktiven Projekt. Öffne die Quelle vor einer Entscheidung.'}</p></div></div>
     {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label="Projektumfang"><button type="button" className="secondary-button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>Dieses Projekt</button><button type="button" className="secondary-button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>Alle Projekte</button></div> : null}
     {scope === 'all' && onOpenGlobalItem ? <CrossProjectInbox onOpen={onOpenGlobalItem} /> : <>
+    {teamRequestError ? <p className="inline-error" role="alert">Team-Anträge konnten nicht geladen werden: {teamRequestError}</p> : null}
+    {visibleTeamRequests.length ? <section className="decision-review-section" aria-label="Team-Planungsanträge">
+      <h3>Team-Planungsanträge</h3><p>Ein Projekt-Admin prüft den gespeicherten Whiteboard-Entwurf vor einer neuen Karte. Ein Antrag allein startet keinen Agenten.</p>
+      <div className="decision-list">{visibleTeamRequests.map((request) => <article className="decision-item" key={request.id}>
+        <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">Freigabe · {request.requesterName}</span><time dateTime={request.createdAt}>{pauseTime(request.createdAt)}</time></div>
+          <h4>{request.title}</h4><p>{request.description || 'Keine Beschreibung'}</p><p className="decision-context">Whiteboard-Box · Revision {request.sourceRevision}</p></div>
+        <div className="decision-actions"><button type="button" className="secondary-button" onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>Antrag prüfen <ArrowRight size={15} aria-hidden="true" /></button></div>
+      </article>)}</div></section> : null}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
     <AgentQuestions projectId={snapshot.project.id} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
     {!reviews && !reviewError ? <p className="section-copy" role="status">Reviews und Feedback werden geladen…</p> : null}
     {reviewError ? <p className="inline-error" role="alert">Reviews und Feedback konnten nicht geladen werden: {reviewError}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">Die ersten Inbox-Einträge haben sich geändert. <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>Liste aktualisieren</button></p> : null}
-    {!hasItems && reviews && !query.trim() ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine weiteren Pausen oder Reviews</h3><p>Hier erscheinen pausierte Workflows, angehaltene Warteschlangen, unterbrochene Agentenläufe, Review-Kommentare, Gastfeedback und fehlgeschlagene Browser-QA. Anforderungswidersprüche stehen darüber.</p></div>
+    {!hasItems && reviews && !query.trim() ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine weiteren Pausen oder Reviews</h3><p>Hier erscheinen pausierte Workflows, Team-Freigaben, angehaltene Warteschlangen, unterbrochene Agentenläufe, Review-Kommentare, Gastfeedback und fehlgeschlagene Browser-QA. Anforderungswidersprüche stehen darüber.</p></div>
       : <>
         {items.length + (reviews?.items.length ?? 0) > 4 || category !== 'all' || query ? <div className="decision-controls">
           <label>Entscheidung suchen<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Workflow, Karte oder Grund" /></label>
@@ -151,7 +196,7 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
             <option value="all">Alle</option><option value="approval">Freigabe</option><option value="review">Prüfung</option><option value="manual">Manueller Schritt</option><option value="paused">Pausiert</option>
           </select></label>
         </div> : null}
-        {visible.length === 0 && visibleReviews.length === 0 && reviews ? <p className="decision-no-match" role="status">Keine Entscheidung passt zur Suche. Passe Suchwort oder Grund an.</p>
+        {visible.length === 0 && visibleReviews.length === 0 && visibleTeamRequests.length === 0 && reviews ? <p className="decision-no-match" role="status">Keine Entscheidung passt zur Suche. Passe Suchwort oder Grund an.</p>
           : visible.length ? <div className="decision-list" aria-label="Offene Entscheidungen">{visible.map((item) => <article className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{item.kind === 'queue' ? 'Warteschlange' : item.kind === 'session' ? 'Agentenlauf' : 'Workflow'}</span>{pauseTime(item.updatedAt) ? <time dateTime={item.updatedAt ?? undefined}>Aktualisiert {pauseTime(item.updatedAt)}</time> : null}</div>

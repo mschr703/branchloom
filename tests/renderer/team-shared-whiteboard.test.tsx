@@ -39,9 +39,14 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const preview = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1, targetColumnId: 'c',
     title: 'draft', description: '', previewToken: 'token' });
   const accept = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: false });
+  const listRequests = vi.fn().mockResolvedValue([]);
+  const submitRequest = vi.fn().mockResolvedValue({ request: { id: 'r', projectId: 'p', nodeId: 'draft', sourceRevision: 1,
+    targetColumnId: 'c', title: 'draft', description: '', requesterId: 'member', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-29T00:00:00.000Z',
+    decidedById: null, decidedByName: null, decidedAt: null, reason: null, cardId: null }, repeated: false });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
     previewTeamWhiteboardPromotion: preview, acceptTeamWhiteboardPromotion: accept,
+    listTeamPlanRequests: listRequests, submitTeamPlanRequest: submitRequest,
     startTeamWhiteboardWatch: start, stopTeamWhiteboardWatch: vi.fn().mockResolvedValue(undefined),
     onTeamWhiteboardEvent: (callback: (event: TeamWhiteboardWindowEvent) => void) => { listener = callback; return () => { listener = null; }; },
   } });
@@ -49,11 +54,11 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards: [] } as unknown as CollaborativeTeamBoard;
-  const render = async (canEdit = true, canAcceptPlan = false) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} />); }); };
+  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} />); }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
-  return { host, render, emit, cleanup, load, mutate, selection, preview, accept, start };
+  return { host, render, emit, cleanup, load, mutate, selection, preview, accept, listRequests, submitRequest, start };
 }
 
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
@@ -138,6 +143,58 @@ it('retries an uncertain admin acceptance using the same mutation ID', async () 
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
     expect(view.accept).toHaveBeenCalledTimes(2);
     expect(view.accept.mock.calls[1][0].mutationId).toBe(view.accept.mock.calls[0][0].mutationId);
+  } finally { await view.cleanup(); }
+});
+
+it('lets a member request admin review without creating a card or starting an agent', async () => {
+  const view = setup();
+  try { await view.render(true, false, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(view.host.textContent).toContain('Als Aufgabe vorschlagen');
+    expect(view.host.textContent).not.toContain('Als Karte übernehmen');
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
+    expect(view.submitRequest).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
+    expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', projectId: 'p', nodeId: 'draft', targetColumnId: 'c' }));
+    expect(view.accept).not.toHaveBeenCalled();
+    expect(view.host.textContent).toContain('noch keine Karte und kein Agentenstart');
+  } finally { await view.cleanup(); }
+});
+
+it('retries an uncertain member request with the original mutation ID', async () => {
+  const view = setup(); view.submitRequest.mockRejectedValueOnce(new Error('Network lost'));
+  try { await view.render(true, false, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
+    const button = view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!;
+    await act(async () => button.click());
+    expect(view.host.textContent).toContain('Antrag noch ungeklärt');
+    await act(async () => button.click());
+    expect(view.submitRequest).toHaveBeenCalledTimes(2);
+    expect(view.submitRequest.mock.calls[1][0].mutationId).toBe(view.submitRequest.mock.calls[0][0].mutationId);
+  } finally { await view.cleanup(); }
+});
+
+it('does not mistake an older rejected request for confirmation of a new uncertain submission', async () => {
+  const view = setup();
+  view.listRequests.mockResolvedValue([{ id: 'old', projectId: 'p', nodeId: 'draft', sourceRevision: 1,
+    targetColumnId: 'c', requestMutationId: 'old-mutation', title: 'draft', description: '', requesterId: 'member', requesterName: 'Alex',
+    status: 'rejected', createdAt: '2026-11-28T00:00:00.000Z', decidedById: 'owner', decidedByName: 'Owner',
+    decidedAt: '2026-11-28T01:00:00.000Z', reason: 'Revise it', cardId: null }]);
+  view.submitRequest.mockRejectedValueOnce(new Error('Network lost'));
+  try { await view.render(true, false, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
+    expect(view.host.textContent).toContain('Antrag noch ungeklärt');
+    expect(view.host.textContent).toContain('Network lost');
+    expect(view.host.textContent).not.toContain('Der Koordinator bestätigt den Antrag');
   } finally { await view.cleanup(); }
 });
 

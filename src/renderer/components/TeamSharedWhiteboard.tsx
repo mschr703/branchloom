@@ -3,7 +3,7 @@ import { Background, Controls, Handle, MarkerType, Position, ReactFlow, Selectio
 import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { WhiteboardNodeShape } from '../../shared/types';
-import type { TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
 
@@ -21,8 +21,8 @@ function SharedBox({ data }: NodeProps<Node<{ label: string; description: string
 }
 const nodeTypes = { sharedBox: SharedBox };
 
-export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, canAcceptPlan = false, onOpenCard, openNodeId }: {
-  workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
+export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId }: {
+  workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
 }) {
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -40,6 +40,11 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   const [promotionMutationId, setPromotionMutationId] = useState('');
   const [promotionBusy, setPromotionBusy] = useState(false);
   const [promotionError, setPromotionError] = useState('');
+  const [planRequests, setPlanRequests] = useState<TeamPlanRequest[]>([]);
+  const [requestMutationId, setRequestMutationId] = useState('');
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [requestPreview, setRequestPreview] = useState<{ nodeId: string; sourceRevision: number; targetColumnId: string; title: string; description: string } | null>(null);
   const promotionContextRef = useRef('');
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,6 +105,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     setSnapshot(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
     setPromotionColumnId(''); setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
+    setPlanRequests([]); setRequestMutationId(''); setRequestBusy(false); setRequestError(''); setRequestPreview(null);
     setLoading(true); setStale(false); setConnection('connecting');
     void refresh();
     const watchId = crypto.randomUUID();
@@ -118,6 +124,27 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       void window.studio.setTeamWhiteboardSelection({ workspaceId, projectId, clientId: clientId.current, nodeIds: [] }).catch(() => undefined);
       void window.studio.stopTeamWhiteboardWatch(watchId).catch(() => undefined); };
   }, [workspaceId, projectId, refresh, setNodes]);
+
+  useEffect(() => {
+    if (!canProposePlan || canAcceptPlan) return;
+    let active = true;
+    const load = () => { void window.studio.listTeamPlanRequests({ workspaceId, projectId })
+      .then((next) => { if (active) setPlanRequests(next); }).catch(() => undefined); };
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 5_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [workspaceId, projectId, canProposePlan, canAcceptPlan]);
+
+  useEffect(() => {
+    if (!requestMutationId || !requestPreview) return;
+    const confirmed = planRequests.find((request) => request.requestMutationId === requestMutationId &&
+      request.nodeId === requestPreview.nodeId && request.sourceRevision === requestPreview.sourceRevision &&
+      request.targetColumnId === requestPreview.targetColumnId);
+    if (confirmed) { setRequestMutationId(''); setRequestPreview(null); setRequestError('');
+      setNotice(confirmed.status === 'approved' ? 'Der Antrag wurde vom Projekt-Admin freigegeben.'
+        : confirmed.status === 'rejected' ? 'Der Antrag wurde vom Projekt-Admin abgelehnt. Die Begründung steht im Team-Bereich.'
+          : 'Der Koordinator bestätigt den Antrag. Ein Projekt-Admin prüft ihn im Team-Bereich.'); }
+  }, [planRequests, requestMutationId, requestPreview]);
 
   useEffect(() => {
     if (!snapshot || connection !== 'live') return;
@@ -141,14 +168,20 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${promotionColumnId}`;
   const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale);
+  const existingRequest = planRequests.find((request) => request.nodeId === selectedId && request.status === 'pending');
+  const canRequestPlan = Boolean(canProposePlan && !canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
+    (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale && !existingRequest);
   const edgeAppearanceDirty = Boolean(selectedEdge && (edgeAppearance.label !== selectedEdge.label ||
     edgeAppearance.lineStyle !== selectedEdge.lineStyle || edgeAppearance.endMarker !== selectedEdge.endMarker));
   const dirtyDraft = Boolean(draft && selected && (draft.title !== selected.title || draft.description !== selected.description ||
     draft.x !== selected.x || draft.y !== selected.y || draft.shape !== selected.shape));
+  const requestPreviewCurrent = Boolean(requestPreview && selected && requestPreview.nodeId === selected.id &&
+    requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === promotionColumnId &&
+    !pending && !dirtyDraft);
   const promotionCurrent = Boolean(promotionPreview && selected && promotionPreview.nodeId === selected.id &&
     promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === promotionColumnId &&
     !pending && !dirtyDraft);
-  const unsaved = Boolean(pending || promotionBusy || promotionMutationId || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
+  const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   function mayLeave() {
     if (!unsaved) return true;
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
@@ -163,7 +196,29 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice('');
     setDraft({ id: node.id, expectedRevision: node.revision, title: node.title, description: node.description,
       x: node.x, y: node.y, shape: node.shape });
-    setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
+    setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId(''); setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
+  }
+
+  async function submitPlanRequest() {
+    if (!canRequestPlan || !requestPreviewCurrent || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
+    const scope = generation.current;
+    const nodeId = selected.id;
+    const revision = selected.revision;
+    const targetColumnId = promotionColumnId;
+    const mutationId = requestMutationId || crypto.randomUUID();
+    setRequestMutationId(mutationId); setRequestBusy(true); setRequestError('');
+    try {
+      const result = await window.studio.submitTeamPlanRequest({ workspaceId, projectId, nodeId, targetColumnId, mutationId });
+      if (generation.current !== scope) return;
+      if (result.request.nodeId !== nodeId || result.request.sourceRevision !== revision) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
+      setRequestMutationId(''); setRequestPreview(null); setPlanRequests((current) => [result.request, ...current.filter((item) => item.id !== result.request.id)]);
+      setNotice('Antrag eingereicht. Ein Projekt-Admin prüft den gespeicherten Entwurf; noch keine Karte und kein Agentenstart.');
+    } catch (reason) {
+      if (generation.current !== scope) return;
+      const message = messageOf(reason);
+      setRequestError(`${message} ${/changed|stale|409|revision/i.test(message) ? 'Stand neu laden und Antrag erneut prüfen.' : 'Bei unklarer Antwort denselben Antrag erneut senden.'}`);
+      if (/changed|stale|409|revision/i.test(message)) setRequestMutationId('');
+    } finally { if (generation.current === scope) setRequestBusy(false); }
   }
 
   async function previewPromotion() {
@@ -222,6 +277,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   function discardAndReload() {
     setPending(null); pendingRef.current = null; setDraft(null); setSelectedId(''); setSelectedIds([]); setEdgeDraft(null); setNewShape(null); setError(''); setNotice('');
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
+    setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
     void refresh();
   }
 
@@ -243,7 +299,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       <button type="button" disabled={busy} onClick={() => void submit(pending.operation)}>Erneut senden</button>
       <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">Lokale Änderung noch nicht gespeichert.
         <button type="button" onClick={discardAndReload}>Entwurf verwerfen</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
-        <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : null}
+        <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">Antrag noch ungeklärt.
+        <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : null}
     <div className="team-wb-workspace">
       <div className="team-wb-canvas" aria-label="Whiteboard-Zeichenfläche">
         {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={nodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
@@ -306,6 +363,23 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
                 <small>→ {board?.columns.find((column) => column.id === promotionPreview.targetColumnId)?.name}</small>
                 <button type="button" disabled={promotionBusy} onClick={() => void acceptPromotion()}>{promotionBusy ? 'Übernimmt…' : promotionMutationId ? 'Dieselbe Freigabe erneut senden' : 'Als Karte übernehmen'}</button></div> : null}
               {promotionError ? <p className="team-wb-promotion-error" role="alert">{promotionError}</p> : null}
+            </section> : null}
+            {existingRequest && !canAcceptPlan ? <section className="team-wb-promotion" aria-label="Eingereichter Planungsantrag">
+              <h5>Zur Entscheidung eingereicht</h5><p>{existingRequest.requesterName} hat diese Box für eine Karte in „{board?.columns.find((column) => column.id === existingRequest.targetColumnId)?.name ?? 'unbekannter Spalte'}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.</p>
+            </section> : null}
+            {canRequestPlan ? <section className="team-wb-promotion" aria-label="Skizze zur Freigabe einreichen"><h5>Als Aufgabe vorschlagen</h5>
+              <p>Nur diese gespeicherte Box und die gewählte Zielspalte gehen an einen Projekt-Admin. Der Antrag erstellt noch keine Karte.</p>
+              <label>Zielspalte<select value={promotionColumnId} disabled={requestBusy || Boolean(requestMutationId)} onChange={(event) => { setPromotionColumnId(event.currentTarget.value); setRequestPreview(null); setRequestMutationId(''); setRequestError(''); }}><option value="">Spalte wählen</option>
+                {board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
+              <button type="button" className="team-wb-preview-button" disabled={!promotionColumnId || requestBusy || Boolean(pending) || dirtyDraft}
+                onClick={() => { if (!selected || !promotionColumnId) return; setRequestPreview({ nodeId: selected.id, sourceRevision: selected.revision,
+                  targetColumnId: promotionColumnId, title: selected.title, description: selected.description }); }}>Antrag prüfen</button>
+              {requestPreview && requestPreviewCurrent ? <div className="team-wb-promotion-preview"><strong>{requestPreview.title}</strong>
+                {requestPreview.description ? <p>{requestPreview.description}</p> : null}
+                <small>Revision {requestPreview.sourceRevision} · neue Karte in {board?.columns.find((column) => column.id === requestPreview.targetColumnId)?.name}</small>
+                <button type="button" disabled={requestBusy} onClick={() => void submitPlanRequest()}>
+                  {requestBusy ? 'Reicht ein…' : requestMutationId ? 'Denselben Antrag erneut senden' : 'Zur Admin-Prüfung einreichen'}</button></div> : null}
+              {requestError ? <p className="team-wb-promotion-error" role="alert">{requestError}</p> : null}
             </section> : null}
           </form> : selectedEdge ? <div><h4>Verbindung <small>{selectedEdge.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4><p>{snapshot?.nodes.find((node) => node.id === selectedEdge.sourceId)?.title} → {snapshot?.nodes.find((node) => node.id === selectedEdge.targetId)?.title}</p>
             {selectedEdge.cardId || selectedEdge.planState === 'accepted' ? <p>Diese freigegebene Verbindung ist hier schreibgeschützt.</p> : writable ? <>

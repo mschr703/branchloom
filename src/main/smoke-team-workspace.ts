@@ -595,6 +595,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const second = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id, mutationId: randomUUID(),
       operation: { kind: 'create-node', title: 'Review the sketch together', x: 400, y: 180, shape: 'step' } });
     if (!second.node || second.node.planState !== 'draft') throw new Error('Guest sketch was not stored as a draft.');
+    const secondNodeId = second.node.id;
     await window.webContents.executeJavaScript(`(async () => {
       for (let attempt = 0; attempt < 100; attempt += 1) {
         if ([...document.querySelectorAll('.team-wb-node')].some((node) => node.textContent?.includes('Review the sketch together'))) return true;
@@ -671,6 +672,42 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         break;
       }
       if (attempt === 99) throw new Error('Confirmed Whiteboard promotion did not create the task.');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const targetColumnId = store.snapshot(project.id).columns[0]?.id;
+    if (!targetColumnId) throw new Error('Team plan request has no target column.');
+    const planRequest = await guest.submitPlanRequest({ workspaceId: result.workspaceId, projectId: project.id,
+      nodeId: secondNodeId, targetColumnId, mutationId: randomUUID() });
+    if (planRequest.request.status !== 'pending' || store.snapshot(project.id).cards.some((card) => card.title === 'Review the sketch together'))
+      throw new Error('Member proposal created a card without admin approval.');
+    await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const item = document.getElementById(${JSON.stringify(`team-plan-request-${planRequest.request.id}`)});
+        if (item?.textContent?.includes('Review the sketch together')) {
+          const summary = item.querySelector('.team-plan-decision summary');
+          if (!(summary instanceof HTMLElement)) throw new Error('Admin decision preview is missing.');
+          summary.click();
+          for (let ready = 0; ready < 40; ready += 1) {
+            const approve = item.querySelector('.team-plan-decision-actions button');
+            if (approve instanceof HTMLButtonElement && !approve.disabled) { approve.click(); return true; }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error('Explicit admin approval action is unavailable.');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Guest plan request did not reach the visible owner inbox.');
+    })()`);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const approved = store.snapshot(project.id).cards.find((card) => card.title === 'Review the sketch together');
+      if (approved) {
+        const returned = await guest.listPlanRequests({ workspaceId: result.workspaceId, projectId: project.id });
+        if (!returned.some((request) => request.id === planRequest.request.id && request.status === 'approved' && request.cardId === approved.id))
+          throw new Error('Member cannot see the approved request and its exact card.');
+        if (store.activeSessionForProject(project.id)) throw new Error('Admin plan approval started an agent.');
+        break;
+      }
+      if (attempt === 99) throw new Error('Admin plan approval did not create the requested task.');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }

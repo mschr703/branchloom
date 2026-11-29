@@ -227,11 +227,13 @@ it('separates admin plan acceptance from member proposals and explicit developer
     expect(requireTeamProjectCapability(f.store.db, member.credential, f.project.id, 'propose_plan').id).toBe(member.member.id);
     expect(() => requireTeamProjectCapability(f.store.db, member.credential, f.project.id, 'accept_plan')).toThrow('not permitted');
     expect(() => requireTeamProjectCapability(f.store.db, member.credential, f.project.id, 'manage_task')).toThrow('not permitted');
+    expect(requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'propose_plan').id).toBe(developer.member.id);
     expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'accept_plan')).toThrow('not permitted');
     setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id, developer.member.id, 'start_agent', true);
     expect(requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'start_agent').id).toBe(developer.member.id);
     expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'accept_plan')).toThrow('not permitted');
     setTeamProjectAccess(f.store.db, owner.credential, f.project.id, developer.member.id, 'read');
+    expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'propose_plan')).toThrow('not permitted');
     expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'start_agent')).toThrow('not permitted');
     setTeamProjectAccess(f.store.db, owner.credential, f.project.id, developer.member.id, null);
     expect(requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'start_agent').id).toBe(developer.member.id);

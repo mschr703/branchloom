@@ -148,7 +148,7 @@ export interface StudioAPI {
   joinTeam(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
@@ -180,6 +180,11 @@ export interface StudioAPI {
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  listTeamPlanRequests(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
+  submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
+  decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
+    decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
     operation: import('./team-whiteboard').TeamWhiteboardOperation }): Promise<import('./team-whiteboard').TeamWhiteboardMutationResult>;
   previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;

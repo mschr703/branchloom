@@ -5,7 +5,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 
 const LocalWhiteboardView = lazy(() => import('./WhiteboardView').then((module) => ({ default: module.WhiteboardView })));
-type Hosted = { workspaceId: string; canEdit: boolean; canAcceptPlan: boolean; board: CollaborativeTeamBoard | null };
+type Hosted = { workspaceId: string; canEdit: boolean; canProposePlan: boolean; canAcceptPlan: boolean; board: CollaborativeTeamBoard | null };
 type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
 
 /** A hosted project must never enter the local-only Whiteboard editor. */
@@ -33,7 +33,7 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!project) throw new Error('Projektzugang nicht verfügbar.');
         setRoute({ kind: 'hosted', value: { workspaceId: hosted.workspaceId, canEdit: project.canEditDraft,
-          canAcceptPlan: project.canAcceptPlan, board } });
+          canProposePlan: project.canProposePlan, canAcceptPlan: project.canAcceptPlan, board } });
       } catch (reason) { if (active) setRoute({ kind: 'error', message: reason instanceof Error ? reason.message : String(reason) }); }
     })();
     return () => { active = false; };
@@ -42,7 +42,7 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId
   if (route.kind === 'error') return <div className="content-message" role="alert"><p>Gemeinsames Whiteboard nicht erreichbar: {route.message}</p>
     <button type="button" className="secondary-button" onClick={() => setAttempt((value) => value + 1)}>Erneut versuchen</button></div>;
   if (route.kind === 'hosted') return <TeamSharedWhiteboard key={`${route.value.workspaceId}:${projectId}`} workspaceId={route.value.workspaceId}
-    projectId={projectId} board={route.value.board} canEdit={route.value.canEdit} canAcceptPlan={route.value.canAcceptPlan}
+    projectId={projectId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
     onOpenCard={onOpenCard} openNodeId={openNodeId} />;
   return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
     <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} openNodeId={openNodeId} />

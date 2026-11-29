@@ -48,6 +48,28 @@ export interface TeamWhiteboardPromotionResult {
   repeated: boolean;
 }
 
+export interface TeamPlanRequest {
+  id: string;
+  requestMutationId: string;
+  projectId: string;
+  nodeId: string;
+  sourceRevision: number;
+  targetColumnId: string;
+  title: string;
+  description: string;
+  requesterId: string;
+  requesterName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  decidedById: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  reason: string | null;
+  cardId: string | null;
+}
+
+export interface TeamPlanRequestResult { request: TeamPlanRequest; repeated: boolean }
+
 export interface TeamWhiteboardSelectionMember {
   memberId: string;
   clientId: string;
