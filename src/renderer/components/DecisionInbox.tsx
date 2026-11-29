@@ -173,7 +173,7 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   return <div className="standard-page decision-page">
     <div className="view-header"><div><h2>Offene Entscheidungen</h2><p>{scope === 'all' ? 'Gespeicherte offene Hinweise aller lokalen Projekte. Jede Quelle ist einem Projekt zugeordnet.' : 'Gespeicherte Pausen, unterbrochene Agentenläufe, Reviews, Gastfeedback und Browser-QA aus dem aktiven Projekt. Öffne die Quelle vor einer Entscheidung.'}</p></div></div>
     {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label="Projektumfang"><button type="button" className="secondary-button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>Dieses Projekt</button><button type="button" className="secondary-button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>Alle Projekte</button></div> : null}
-    {scope === 'all' && onOpenGlobalItem ? <CrossProjectInbox onOpen={onOpenGlobalItem} /> : <>
+    {scope === 'all' && onOpenGlobalItem ? <CrossProjectInbox onOpen={onOpenGlobalItem} onOpenTeamPlanRequest={onOpenTeamPlanRequest} /> : <>
     {teamRequestError ? <p className="inline-error" role="alert">Team-Anträge konnten nicht geladen werden: {teamRequestError}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label="Team-Planungsanträge">
       <h3>Team-Planungsanträge</h3><p>Ein Projekt-Admin prüft den gespeicherten Whiteboard-Entwurf vor einer neuen Karte. Ein Antrag allein startet keinen Agenten.</p>
