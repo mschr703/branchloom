@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,22 @@ mkdirSync(projectPath);
 const children = new Set();
 const deadline = Date.now() + 180_000;
 const crashOwner = process.argv.includes('--crash-owner');
+const CDP_TIMEOUT_MS = 15_000;
+
+// A CDP command can otherwise wait forever for a renderer reply. Keep this
+// outer watchdog independent of the per-step deadline and kill only children
+// created by this disposable smoke run.
+const watchdog = setTimeout(() => {
+  process.stderr.write('TEAM_TWO_PROCESS_SMOKE_FAILED: overall smoke deadline exceeded.\n');
+  for (const child of children) {
+    if (child.exitCode !== null) continue;
+    if (process.platform === 'win32' && child.pid) {
+      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5_000 });
+    } else child.kill('SIGKILL');
+  }
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still be releasing files. */ }
+  process.exit(1);
+}, 240_000);
 
 function delay(ms) { return new Promise((resolveDelay) => setTimeout(resolveDelay, ms)); }
 function draftText(snapshot) {
@@ -52,19 +68,34 @@ class DebugPage {
       const pending = this.pending.get(message.id);
       if (!pending) return;
       this.pending.delete(message.id);
+      clearTimeout(pending.timer);
       if (message.error) pending.reject(new Error(message.error.message));
       else pending.resolve(message.result);
     });
     socket.addEventListener('close', () => {
-      for (const pending of this.pending.values()) pending.reject(new Error('Electron debugging connection closed.'));
+      for (const pending of this.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('Electron debugging connection closed.'));
+      }
       this.pending.clear();
     });
   }
-  command(method, params) {
+  command(method, params, timeoutMs = CDP_TIMEOUT_MS) {
     const id = this.nextId++;
     return new Promise((resolveCommand, rejectCommand) => {
-      this.pending.set(id, { resolve: resolveCommand, reject: rejectCommand });
-      this.socket.send(JSON.stringify({ id, method, params }));
+      const remaining = Math.min(timeoutMs, deadline - Date.now());
+      if (remaining <= 0) { rejectCommand(new Error(`Smoke deadline reached before ${method}.`)); return; }
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        rejectCommand(new Error(`Electron debugging command ${method} timed out after ${remaining} ms.`));
+      }, remaining);
+      this.pending.set(id, { resolve: resolveCommand, reject: rejectCommand, timer });
+      try { this.socket.send(JSON.stringify({ id, method, params })); }
+      catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        rejectCommand(error);
+      }
     });
   }
   async evaluate(expression) {
@@ -74,7 +105,33 @@ class DebugPage {
     return result.result?.value;
   }
   reload() { return this.command('Page.reload', { ignoreCache: true }); }
-  close() { this.socket.close(); }
+  close() {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('Electron debugging connection closed.'));
+    }
+    this.pending.clear();
+    this.socket.close();
+  }
+}
+
+if (process.argv.includes('--self-test-cdp-timeout')) {
+  const socket = new EventTarget();
+  socket.send = () => undefined;
+  socket.close = () => undefined;
+  const page = new DebugPage(socket);
+  try {
+    await page.command('SelfTest.unanswered', {}, 25);
+    throw new Error('Unanswered CDP command was not rejected.');
+  } catch (error) {
+    if (!String(error).includes('timed out')) throw error;
+    process.stdout.write('TEAM_CDP_TIMEOUT_SELF_TEST_OK\n');
+  } finally {
+    page.close();
+    clearTimeout(watchdog);
+    rmSync(root, { recursive: true, force: true });
+  }
+  process.exit(0);
 }
 
 async function launch(profileName) {
@@ -85,21 +142,28 @@ async function launch(profileName) {
     env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_DEV_USER_DATA: profile },
   });
   children.add(child);
+  let recentStdout = '';
   let recentStderr = '';
+  // Drain both pipes so a chatty Electron process cannot block on stdout.
+  child.stdout.on('data', (chunk) => { recentStdout = (recentStdout + chunk).slice(-4000); });
   child.stderr.on('data', (chunk) => { recentStderr = (recentStderr + chunk).slice(-4000); });
   child.once('exit', () => children.delete(child));
   const pageUrl = await waitFor(async () => {
-    if (child.exitCode !== null) throw new Error(`${profileName} exited before its renderer was ready: ${recentStderr}`);
+    if (child.exitCode !== null) throw new Error(`${profileName} exited before its renderer was ready: ${recentStderr || recentStdout}`);
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_500) });
       const pages = await response.json();
       return pages.find((page) => page.type === 'page' && page.url?.includes('renderer/index.html'))?.webSocketDebuggerUrl;
     } catch { return null; }
   }, `${profileName} Electron renderer`, 20_000);
   const socket = new WebSocket(pageUrl);
   await new Promise((resolveOpen, rejectOpen) => {
-    socket.addEventListener('open', resolveOpen, { once: true });
-    socket.addEventListener('error', rejectOpen, { once: true });
+    const timeout = setTimeout(() => {
+      try { socket.close(); } catch { /* The socket may never have reached the open state. */ }
+      rejectOpen(new Error(`${profileName} debugging socket timed out.`));
+    }, 15_000);
+    socket.addEventListener('open', () => { clearTimeout(timeout); resolveOpen(); }, { once: true });
+    socket.addEventListener('error', (error) => { clearTimeout(timeout); rejectOpen(error); }, { once: true });
   });
   const page = new DebugPage(socket);
   await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
@@ -109,15 +173,17 @@ async function launch(profileName) {
 
 async function stop(instance, force = false) {
   if (!instance) return;
-  if (instance.child.exitCode !== null) return;
-  const closed = new Promise((resolveExit) => instance.child.once('exit', resolveExit));
-  if (!force) {
-    try { await instance.page.evaluate('window.close()'); } catch { /* The renderer may close before CDP replies. */ }
-    await Promise.race([closed, delay(3_000)]);
-  }
-  if (instance.child.exitCode === null) instance.child.kill();
-  await Promise.race([closed, delay(1_000)]);
-  instance.page.close();
+  try {
+    if (instance.child.exitCode === null) {
+      const closed = new Promise((resolveExit) => instance.child.once('exit', resolveExit));
+      if (!force) {
+        try { await instance.page.evaluate('window.close()'); } catch { /* The renderer may close before CDP replies. */ }
+        await Promise.race([closed, delay(3_000)]);
+      }
+      if (instance.child.exitCode === null) instance.child.kill();
+      await Promise.race([closed, delay(1_000)]);
+    }
+  } finally { instance.page.close(); }
 }
 
 const waitForText = async (page, marker) => {
@@ -306,11 +372,12 @@ try {
   process.stderr.write(`TEAM_TWO_PROCESS_SMOKE_FAILED: ${error.stack ?? error}\n`);
   process.exitCode = 1;
 } finally {
-  await stop(member);
-  await stop(owner);
+  try { await stop(member); } catch (error) { process.stderr.write(`Member cleanup failed: ${error}\n`); process.exitCode = 1; }
+  try { await stop(owner); } catch (error) { process.stderr.write(`Owner cleanup failed: ${error}\n`); process.exitCode = 1; }
   for (const child of children) child.kill();
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try { rmSync(root, { recursive: true, force: true }); break; }
     catch (error) { if (attempt === 19) process.stderr.write(`Smoke cleanup delayed: ${error.message}\n`); else await delay(250); }
   }
+  clearTimeout(watchdog);
 }
