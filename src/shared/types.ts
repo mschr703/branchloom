@@ -140,6 +140,7 @@ export interface StudioAPI {
   hostedTeamMemberRunForCard(input: { projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
   hostedTeamMemberRunCollisions(input: { projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   resolveHostedTeamMemberRun(input: { projectId: string; runId: string; reason: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'>>;
+  requestHostedTeamMemberRunStop(input: { projectId: string; runId: string; mutationId: string }): Promise<{ run: Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'>; repeated: boolean }>;
   createLocalTeamWorkspace(input: { projectId: string; workspaceName: string; ownerName: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   ownedTeamWorkspaces(): Promise<import('../main/team-local-service').OwnedTeamWorkspace[]>;
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
@@ -167,6 +168,7 @@ export interface StudioAPI {
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
+  requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'>; repeated: boolean }>;
   previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
   prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;

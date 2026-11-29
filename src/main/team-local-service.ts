@@ -6,7 +6,7 @@ import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
-  resolveTeamMemberRun, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
+  resolveTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
   assignTeamCard, listTeamProjectMembers,
   type TeamCapability, type TeamMember, type TeamMemberRun, type TeamProjectMember, type TeamRole } from './team-workspace';
 
@@ -39,7 +39,7 @@ export interface HostedTeamMemberActivity {
   observedAt: string;
   truncated: boolean;
   runs: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
-    state: 'reserved' | 'dispatching' | 'running'; updatedAt: string }>;
+    state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null }>;
 }
 
 export interface HostedCardAssigneeOptions {
@@ -141,7 +141,7 @@ export class TeamLocalService {
     const observedAt = new Date().toISOString();
     const rows = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
         run.actor_id AS actorId, member.display_name AS actorName,
-        run.state, run.updated_at AS updatedAt
+        run.state, run.updated_at AS updatedAt, run.stop_requested_at AS stopRequestedAt
       FROM team_member_runs run
       JOIN team_members member ON member.id = run.actor_id
       JOIN cards card ON card.id = run.card_id AND card.project_id = run.project_id
@@ -199,6 +199,17 @@ export class TeamLocalService {
     const { cardBrief: _privateBrief, ...visible } = resolveTeamMemberRun(this.store,
       { credential: owner.credential, projectId, runId, reason });
     return visible;
+  }
+
+  /** Direct local request while the host listener may be deliberately offline. */
+  async requestMemberRunStop(projectId: string, runId: string, mutationId: string):
+    Promise<{ run: Omit<TeamMemberRun, 'cardBrief'>; repeated: boolean }> {
+    const owned = await this.ownedProject(projectId);
+    if (!owned) throw new Error('This project has no team workspace.');
+    const result = requestTeamMemberRunStop(this.store, { credential: owned.connection.credential,
+      projectId, runId, mutationId });
+    const { cardBrief: _privateBrief, ...run } = result.run;
+    return { run, repeated: result.repeated };
   }
 
   async ownedWorkspaces(): Promise<OwnedTeamWorkspace[]> {

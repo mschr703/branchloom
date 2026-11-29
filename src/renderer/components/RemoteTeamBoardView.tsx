@@ -12,6 +12,7 @@ import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
+import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import './remote-team-board.css';
@@ -25,6 +26,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
 }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean } | null>(null);
+  const [canRequestStop, setCanRequestStop] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
@@ -120,7 +122,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     let active = true;
     let loading = false;
-    setBoard(null); setRights(null); setError('');
+    setBoard(null); setRights(null); setCanRequestStop(false); setError('');
     const load = async () => {
       if (loading) return;
       loading = true;
@@ -130,13 +132,15 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         ]);
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!project) throw new Error('No longer authorized for this project.');
-        if (active) { setBoard(nextBoard); setRights(project); setOwnMemberId(workspace.member.id); setError(''); }
+        if (active) { setBoard(nextBoard); setRights(project);
+          setCanRequestStop(project.canManageTask && (workspace.member.role === 'owner' || workspace.member.role === 'admin'));
+          setOwnMemberId(workspace.member.id); setError(''); }
       } catch (reason) {
         // Drop cached project data on every failure. Retain only the card ID
         // across a transport outage so its encrypted outbox can replay on reconnect.
         if (active) {
           const message = errorText(reason);
-          setBoard(null); setRights(null); setOwnMemberId(null); setError(message);
+          setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError(message);
           if (!isTransportOutage(message)) setSelectedId(null);
         }
       } finally { loading = false; }
@@ -157,6 +161,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
   };
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
@@ -175,7 +180,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
         <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${card.runningSince || (card.memberRun && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) === 'fresh') ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={card.memberRun?.state === 'running' && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) !== 'fresh' ? 'uncertain' : card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={card.assigneeMemberId ? `team-card-assignee-${card.id}` : undefined} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
-          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
+          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
     })}</div><TeamMemberActivityDock cards={board.cards} observedAt={board.observedAt} ownMemberId={ownMemberId} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
@@ -186,16 +191,20 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask} onReload={reload} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
-      {memberRun ? <TeamMemberRunSummary run={memberRun} actorName={memberNames[memberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
-      {memberRun?.state === 'succeeded' && memberRun.exitCode === 0 &&
-        memberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={memberRun.id} workspaceId={workspaceId}
-          projectId={projectId} cardId={selected.id} runId={memberRun.id} canShareResult={rights.canShareResult} /> : null}
+      {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
+      {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop}
+        requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
+        onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
+          void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
+      {visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
+        visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}
+          projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult} /> : null}
       {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? 'Der lokale Agentenlauf ist beendet.' : 'Der lokale Agentenlauf ist fehlgeschlagen oder wurde gestoppt.'} Der Abschlussbericht für Lauf #{pendingReport.runId.slice(0, 8)} wartet auf Bestätigung. Nach einer Wiederverbindung wird nur dieser Bericht erneut gesendet.</p> : null}
       {rights.canManageTask ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
-          <span>{memberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
+          <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
         <p>Dein eigener CLI-Agent arbeitet in einem separaten Git-Worktree. Der Projekt-Checkout bleibt auf diesem Gerät.</p>
         <div className="remote-member-worker-checkout"><span title={checkoutPath ?? undefined}>{checkoutPath ? `Checkout: ${checkoutPath.split(/[\\/]/).at(-1)}` : 'Kein Checkout gewählt'}</span>
           <button type="button" className="text-button" disabled={workerBusy} onClick={async () => {
@@ -204,7 +213,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           }}>Ordner wählen</button></div>
         <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
-        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={!checkoutPath || !selectedAgentId || workerBusy || memberRun?.state === 'reserved' || memberRun?.state === 'dispatching' || memberRun?.state === 'running'} onClick={async () => {
+        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={!checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           setWorkerBusy(true); setWorkerError(''); setWorkerOutput('');
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
@@ -215,9 +224,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           } catch (reason) { setWorkerError(errorText(reason)); }
           finally { setWorkerBusy(false); }
         }}>Agent starten</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>Stoppen</button> : null}
-          {memberRun && ['succeeded', 'failed'].includes(memberRun.state) ? <button type="button" className="text-button" onClick={async () => {
+          {visibleMemberRun && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
             try {
-              const path = await window.studio.openTeamMemberWorktree({ projectId, runId: memberRun.id });
+              const path = await window.studio.openTeamMemberWorktree({ projectId, runId: visibleMemberRun.id });
               if (!path) setWorkerError('Auf diesem Gerät liegt kein Worktree zu diesem Lauf.');
             } catch (reason) { setWorkerError(errorText(reason)); }
           }}>Worktree öffnen</button> : null}</div>

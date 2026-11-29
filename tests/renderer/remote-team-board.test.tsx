@@ -25,9 +25,9 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false) {
+function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer') {
   const teamBoard = vi.fn().mockResolvedValue(board);
-  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role: 'viewer' },
+  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role },
     projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
   const assignTeamCard = vi.fn().mockResolvedValue({ cardId, assigneeMemberId: uuid('000000000097'), revision: 1, repeated: false });
@@ -37,6 +37,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
     exitCode: 0, changedPaths: ['src/view.ts'], worktreePath: 'synthetic', reportConfirmed: true });
   const teamMemberRunForCard = vi.fn().mockResolvedValue(null);
+  const requestTeamMemberRunStop = vi.fn();
   const pendingTeamMemberReportForCard = vi.fn().mockResolvedValue(null);
   const teamMemberRunCollisions = vi.fn().mockResolvedValue(null);
   const previewTeamMemberResult = vi.fn().mockResolvedValue(null);
@@ -50,7 +51,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers,
-    teamMemberRunForCard, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
+    teamMemberRunForCard, requestTeamMemberRunStop, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
       kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
     teamConnections, previewTeamMemberResult,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
@@ -61,7 +62,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard,
+  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
@@ -80,6 +81,81 @@ it('opens the canonical remote board but does not expose task controls to a read
     expect(view.host.querySelector('select[aria-label="Teamkarten-Priorität"]')).toBeNull();
     expect(view.host.querySelector('select[aria-label="Teamkarten-Spalte"]')).toBeNull();
   } finally { await view.cleanup(); }
+});
+
+it('does not offer a member-run stop request to a developer even with task-management capability', async () => {
+  const view = setup(true, false, false, 'developer');
+  const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,
+    actorId: uuid('000000000096'), deviceId: uuid('000000000095'), mutationId: uuid('000000000094'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'running',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    stopRequestedAt: null, exitCode: null, changedPaths: [] };
+  view.teamMemberRunForCard.mockResolvedValue(run);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Laufend gemeldet');
+    expect(view.host.textContent).not.toContain('Stopp anfordern');
+    expect(view.requestTeamMemberRunStop).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('lets a project admin request a stop but shows it as pending rather than finished', async () => {
+  const view = setup(true, false, false, 'admin');
+  const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,
+    actorId: uuid('000000000096'), deviceId: uuid('000000000095'), mutationId: uuid('000000000094'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'running',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    stopRequestedAt: null, exitCode: null, changedPaths: [] };
+  view.teamMemberRunForCard.mockResolvedValue(run);
+  view.requestTeamMemberRunStop.mockResolvedValue({ run: { ...run, stopRequestedAt: new Date().toISOString() }, repeated: false });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Stopp anfordern')!.click(); });
+    expect(view.requestTeamMemberRunStop).toHaveBeenCalledWith({ workspaceId, projectId, runId: run.id, mutationId: expect.any(String) });
+    expect(view.host.textContent).toContain('Stopp angefordert · wartet auf Mitglied');
+    expect(view.host.textContent).toContain('Karte bleibt belegt');
+    expect(view.host.textContent).not.toContain('Lauf beendet');
+  } finally { confirm.mockRestore(); await view.cleanup(); }
+});
+
+it('keeps a late stop receipt on its original card when the admin opens another card', async () => {
+  const view = setup(true, false, false, 'admin');
+  const secondCardId = uuid('000000000005');
+  const secondCard = { ...board.cards[0], id: secondCardId, title: 'Build profile' };
+  view.teamBoard.mockResolvedValue({ ...board, cards: [...board.cards, secondCard] });
+  const runA = { id: uuid('000000000099'), workspaceId, projectId, cardId,
+    actorId: uuid('000000000096'), deviceId: uuid('000000000095'), mutationId: uuid('000000000094'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'running',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    stopRequestedAt: null, exitCode: null, changedPaths: [] };
+  const runB = { ...runA, id: uuid('000000000098'), cardId: secondCardId,
+    cardTitle: 'Build profile', actorId: uuid('000000000097') };
+  view.teamMemberRunForCard.mockImplementation(({ cardId: requestedCard }: { cardId: string }) =>
+    Promise.resolve(requestedCard === cardId ? runA : runB));
+  let resolveA!: (value: { run: typeof runA; repeated: boolean }) => void;
+  const pendingA = new Promise<{ run: typeof runA; repeated: boolean }>((resolve) => { resolveA = resolve; });
+  view.requestTeamMemberRunStop.mockImplementation(({ runId }: { runId: string }) =>
+    runId === runA.id ? pendingA : Promise.resolve({ run: { ...runB, stopRequestedAt: new Date().toISOString() }, repeated: false }));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>(`[aria-label="Karte „Build sign-in“ in „To Do“ öffnen"]`)!.click(); });
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Stopp anfordern')!.click(); });
+    expect(view.requestTeamMemberRunStop).toHaveBeenCalledWith({ workspaceId, projectId, runId: runA.id, mutationId: expect.any(String) });
+
+    await act(async () => { view.host.querySelector<HTMLButtonElement>(`[aria-label="Karte „Build profile“ in „To Do“ öffnen"]`)!.click(); });
+    expect(view.host.querySelector('.team-member-run-summary')?.textContent).toContain('Ada');
+    expect([...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Stopp anfordern')?.disabled).toBe(false);
+
+    await act(async () => { resolveA({ run: { ...runA, stopRequestedAt: new Date().toISOString() }, repeated: false }); });
+    expect(view.host.querySelector('.team-member-run-summary')?.textContent).toContain('Ada');
+    expect(view.host.querySelector('.team-member-run-summary')?.textContent).not.toContain('Stopp angefordert');
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Stopp anfordern')!.click(); });
+    expect(view.requestTeamMemberRunStop).toHaveBeenLastCalledWith({ workspaceId, projectId, runId: runB.id, mutationId: expect.any(String) });
+  } finally { confirm.mockRestore(); resolveA({ run: runA, repeated: false }); await view.cleanup(); }
 });
 
 it('shows a local terminal report awaiting coordinator confirmation without offering a second start', async () => {

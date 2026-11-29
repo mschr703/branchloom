@@ -38,7 +38,7 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
           const run = card.memberRun!;
           const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
-          const label = memberRunReportLabel(run.state, run.updatedAt, observedAt);
+          const label = memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt);
           const freshness = memberRunFreshness(run.state, run.updatedAt, observedAt);
           return <button key={run.runId} type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
             aria-label={`${card.title} öffnen, ${run.actorName}, ${label}, zuletzt gemeldet ${reportedAt}`}>

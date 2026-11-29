@@ -203,7 +203,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;
-    emit('state', 'Local agent starting in an isolated worktree.');
+    emit('state', response.run.stopRequestedAt
+      ? 'Coordinator requested a stop before the local agent started.'
+      : 'Local agent starting in an isolated worktree.');
     let processResult: number | null;
     let runningReport: Promise<void> | null = null;
     let heartbeat: NodeJS.Timeout | null = null;
@@ -225,6 +227,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             return;
           }
           coordinatorOffline = false;
+          if (reported.stopRequestedAt && !accessStop.signal.aborted) {
+            emit('state', 'Coordinator requested a stop; stopping this local agent.');
+            accessStop.abort();
+          }
         }, (error: unknown) => {
           if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
             if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
@@ -240,7 +246,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }).finally(() => { runningReport = null; });
     };
     try {
-      processResult = await localProcess({ executable: launcher.executable, args, cwd: path,
+      processResult = response.run.stopRequestedAt ? null : await localProcess({ executable: launcher.executable, args, cwd: path,
         onEvent: input.onEvent, signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();

@@ -12,7 +12,9 @@ export function memberRunFreshness(state: ReportedMemberRunState, updatedAt: str
   return observed - updated > MEMBER_RUN_STALE_AFTER_MS ? 'stale' : 'fresh';
 }
 
-export function memberRunReportLabel(state: ReportedMemberRunState, updatedAt: string, observedAt: string): string {
+export function memberRunReportLabel(state: ReportedMemberRunState, updatedAt: string, observedAt: string,
+  stopRequestedAt?: string | null): string {
+  if (stopRequestedAt && (state === 'dispatching' || state === 'running')) return 'Stopp angefordert · wartet auf Mitglied';
   if (state === 'reserved') return 'Start reserviert';
   if (state === 'dispatching') return 'Start wird gemeldet';
   return memberRunFreshness(state, updatedAt, observedAt) === 'fresh'
