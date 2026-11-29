@@ -7,16 +7,35 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const OLD = '0.1.0';
-const NEW = '0.1.2';
 const REPOSITORY = 'mschr703/branchloom';
 const EVIDENCE = join(process.cwd(), 'update-acceptance-evidence');
 const steps = [];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fail = (message) => { throw new Error(message); };
 
+function releasePair(oldVersion, newVersion) {
+  const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+  const parse = (value) => {
+    if (typeof value !== 'string' || !stable.test(value)) fail('Both update versions must be stable major.minor.patch values.');
+    const parts = value.split('.').map(Number);
+    if (!parts.every(Number.isSafeInteger)) fail('Update version exceeds the supported numeric range.');
+    return parts;
+  };
+  const oldParts = parse(oldVersion);
+  const newParts = parse(newVersion);
+  const firstDifference = newParts.findIndex((part, index) => part !== oldParts[index]);
+  if (firstDifference < 0 || newParts[firstDifference] < oldParts[firstDifference])
+    fail('The target release must be newer than the installed release.');
+  return { old: oldVersion, next: newVersion };
+}
+
 if (process.argv.includes('--help')) {
-  process.stdout.write('Run only through the manual installed-update-acceptance workflow on a fresh GitHub-hosted Windows VM.\n');
+  process.stdout.write('Run only through the manual installed-update-acceptance workflow on a fresh GitHub-hosted Windows VM. Supply old_version and new_version as stable release inputs.\n');
+  process.exit(0);
+}
+if (process.argv.includes('--check-version-inputs')) {
+  const pair = releasePair(process.env.BRANCHLOOM_UPDATE_FROM, process.env.BRANCHLOOM_UPDATE_TO);
+  process.stdout.write(`INSTALLED_UPDATE_VERSION_INPUTS_OK ${pair.old} -> ${pair.next}\n`);
   process.exit(0);
 }
 if (process.argv.includes('--test-process-query')) {
@@ -29,13 +48,14 @@ if (process.argv.includes('--test-process-query')) {
   process.stdout.write('INSTALLED_UPDATE_PROCESS_QUERY_OK\n');
   process.exit(0);
 }
+const { old: OLD, next: NEW } = releasePair(process.env.BRANCHLOOM_UPDATE_FROM, process.env.BRANCHLOOM_UPDATE_TO);
 if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
   || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.GITHUB_REPOSITORY !== REPOSITORY
   || !process.env.APPDATA || !process.env.LOCALAPPDATA) {
   fail('Installed update acceptance requires the official fresh GitHub-hosted Windows runner.');
 }
 if (JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).version !== NEW) {
-  fail('The checked-out package must be version 0.1.2.');
+  fail(`The checked-out package must be version ${NEW}.`);
 }
 const profile = join(process.env.APPDATA, 'jarvis-studio');
 if (existsSync(profile)) fail('Runner already has a Branchloom user profile; refusing to touch it.');
@@ -333,8 +353,8 @@ try {
   // fresh, dedicated VM; closing that instance lets us attach CDP to our own.
   await run('taskkill.exe', ['/IM', 'Branchloom.exe', '/T', '/F'], 15_000).catch(() => undefined);
   currentApp = await launch(exe);
-  const oldState = await waitForState(currentApp.page, (value) => value.currentVersion === OLD, 30_000, '0.1.0 startup');
-  if (oldState.phase === 'unsupported') fail('The installed 0.1.0 app has no update feed.');
+  const oldState = await waitForState(currentApp.page, (value) => value.currentVersion === OLD, 30_000, `${OLD} startup`);
+  if (oldState.phase === 'unsupported') fail(`The installed ${OLD} app has no update feed.`);
   const projectPath = join(root, 'synthetic-project');
   mkdirSync(projectPath);
   writeFileSync(join(projectPath, 'README.md'), '# Synthetic installed update acceptance\n');
@@ -344,8 +364,8 @@ try {
   const saved = await currentApp.page.evaluate(`(async () => { const project = await window.studio.createProject({ name: 'Synthetic update acceptance', path: ${JSON.stringify(projectPath)} }); const snapshot = await window.studio.snapshot(project.id); const card = await window.studio.createCard({ projectId: project.id, columnId: snapshot.columns[0].id, title: 'Synthetic card survives update' }); return { projectId: project.id, cardId: card.id }; })()`);
   record('saved synthetic card through installed IPC');
 
-  await waitForState(currentApp.page, (value) => value.phase === 'available' && value.availableVersion === NEW, 150_000, '0.1.2 update notice');
-  await currentApp.page.screenshot('available-0.1.0.png');
+  await waitForState(currentApp.page, (value) => value.phase === 'available' && value.availableVersion === NEW, 150_000, `${NEW} update notice`);
+  await currentApp.page.screenshot(`available-${OLD}.png`);
   const beforeLater = cachedSetups();
   await currentApp.page.click('Später');
   await waitForState(currentApp.page, (value) => value.phase === 'current' && value.currentVersion === OLD, 10_000, 'Later dismissal');
@@ -413,10 +433,10 @@ try {
   if (!visible) fail('Updated app did not visibly render the saved synthetic card.');
   await currentApp.page.evaluate('new Promise((resolve) => { const timer = setTimeout(resolve, 800); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); })); })');
   await delay(400);
-  const screenshotBytes = await currentApp.page.screenshot('updated-0.1.2.png');
+  const screenshotBytes = await currentApp.page.screenshot(`updated-${NEW}.png`);
   if (screenshotBytes < 10_000) fail(`Updated app screenshot appears blank (${screenshotBytes} bytes).`);
   record('updated app and synthetic card verified', { version: NEW, screenshotBytes });
-  process.stdout.write('INSTALLED_UPDATE_010_TO_012_OK\n');
+  process.stdout.write(`INSTALLED_UPDATE_${OLD.replaceAll('.', '')}_TO_${NEW.replaceAll('.', '')}_OK\n`);
 } catch (error) {
   record('failed', { error: error instanceof Error ? error.message : String(error) });
   if (currentApp?.page.connected()) {
