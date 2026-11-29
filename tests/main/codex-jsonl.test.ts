@@ -41,4 +41,15 @@ describe('Codex JSONL output', () => {
     expect(result.display).toContain('ohne Zeilenende wurde gekürzt');
     expect(result.display).not.toContain('secret');
   });
+
+  it('keeps readable Codex failures without dumping machine-only JSON', () => {
+    const output = new CodexJsonlOutput();
+    expect(output.feed('{"type":"turn.failed","error":{"message":"Model unavailable"},"private":"data"}\n').display)
+      .toBe('Codex-Fehler: Model unavailable\r\n');
+    expect(output.feed('{"type":"error","message":"","error":{"message":"Login expired"}}\n').display)
+      .toBe('Codex-Fehler: Login expired\r\n');
+    const missing = output.feed('{"type":"turn.failed","private":"machine-only-data"}\n').display;
+    expect(missing).toBe('Codex-Fehler: Keine lesbare Fehlermeldung vorhanden.\r\n');
+    expect(missing).not.toContain('machine-only-data');
+  });
 });
