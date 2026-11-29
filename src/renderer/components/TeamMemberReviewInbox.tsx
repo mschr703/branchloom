@@ -190,12 +190,27 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     const currentRequest = request.current;
     setIntegrationBusy(true); setIntegrationError('');
     try {
-      await window.studio.attestIntegrationReview({ cardId: receipt.manifest.cardId, confirm: true,
+      const proof = await window.studio.attestIntegrationReview({ cardId: receipt.manifest.cardId, confirm: true,
         expectedMember: { transferId: receipt.manifest.transferId, previewToken: row.previewToken,
           sourceHead: row.sourceHead } });
       if (request.current !== currentRequest) return;
-      focusTestStep.current = true;
-      await loadIntegrationState(receipt, currentRequest);
+      // Attestation already returns evidence for the exact prepared source. Do not
+      // repeat its expensive Git validation before asking for the script preview.
+      setIntegrationEvidence(proof); setScriptDraft(proof.configuredScript ?? '');
+      setScriptPreview(null); setScriptError('');
+      if (proof.review?.current) focusTestStep.current = true;
+      if (proof.review?.current && proof.configuredScript) {
+        try {
+          const script = await window.studio.previewIntegrationTestScript(receipt.manifest.cardId);
+          if (request.current !== currentRequest) return;
+          if (script.transferId !== receipt.manifest.transferId || script.sourceHead !== row.sourceHead
+            || script.targetHead !== row.targetHead || script.scriptName !== proof.configuredScript)
+            throw new Error('Der Testbefehl gehört nicht mehr zu diesem Ergebnis. Git-Stand erneut prüfen.');
+          setScriptPreview(script);
+        } catch (reason) {
+          if (request.current === currentRequest) setScriptError(messageOf(reason));
+        }
+      }
     } catch (reason) {
       if (request.current === currentRequest) setIntegrationError(messageOf(reason));
       try { await loadIntegrationState(receipt, currentRequest); } catch { /* Retain the visible error. */ }

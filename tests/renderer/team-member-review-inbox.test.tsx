@@ -162,12 +162,11 @@ describe('host member result inbox', () => {
     const test = { current: true, state: 'passed', exitCode: 0, sourceHead: readyItem.sourceHead,
       targetHead: readyItem.targetHead, scriptHash: script.scriptHash, outputTail: '7 tests passed' };
     const evidence = vi.fn().mockResolvedValueOnce({ configuredScript: 'test', review: null, test: null })
-      .mockResolvedValueOnce({ configuredScript: 'test', review, test: null })
       .mockResolvedValueOnce({ configuredScript: 'test', review, test })
       .mockResolvedValueOnce({ configuredScript: 'test', review, test });
     const integrationQueue = vi.fn().mockResolvedValueOnce([readyItem]).mockResolvedValueOnce([readyItem])
-      .mockResolvedValueOnce([readyItem]).mockResolvedValueOnce([{ ...readyItem, state: 'integrated' }]);
-    const attest = vi.fn().mockResolvedValue({});
+      .mockResolvedValueOnce([{ ...readyItem, state: 'integrated' }]);
+    const attest = vi.fn().mockResolvedValue({ configuredScript: 'test', review, test: null });
     const runTest = vi.fn().mockResolvedValue(test);
     const approve = vi.fn().mockResolvedValue({ ...readyItem, state: 'integrated' });
     const { host, root } = await render(undefined, undefined, undefined, integrationQueue, undefined,
@@ -191,6 +190,8 @@ describe('host member result inbox', () => {
       expect(host.textContent).toContain('node cleanup.js');
       expect(host.textContent).toContain('keine Sicherheitssandbox');
       expect(host.textContent).toContain('Branchloom teilt keine Host-Abhängigkeiten');
+      expect(evidence).toHaveBeenCalledTimes(1);
+      expect(integrationQueue).toHaveBeenCalledTimes(1);
       expect(button('Geprüft übernehmen')).toBeUndefined();
       await act(async () => { button('npm run test starten')?.click(); });
       expect(runTest).toHaveBeenCalledWith(cardId, script.scriptHash,
