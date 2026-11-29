@@ -4368,9 +4368,10 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && attach.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               attach.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.memory-git-source-record')?.textContent?.includes(${JSON.stringify(memoryHead)}); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.memory-git-source-record')?.textContent?.includes('Commit ist in der aktuellen Projekt-Historie')) throw new Error('Git-Quelle wurde nicht sichtbar bestätigt: ' + document.querySelector('.memory-git-source')?.textContent?.slice(0, 500));
+              if (!document.querySelector('.memory-git-source-record')?.textContent?.includes('Commit ist in der aktuellen Projekt-Historie')
+                || !document.querySelector('.memory-git-source-record')?.textContent?.includes('Der Notizinhalt wurde nicht geprüft')) throw new Error('Git-Quelle oder begrenzter Prüfhinweis wurde nicht sichtbar bestätigt: ' + document.querySelector('.memory-git-source')?.textContent?.slice(0, 500));
               const saved = await window.studio.memoryGitSource({ projectId: ${JSON.stringify(milestoneProjectId)}, noteId: ${JSON.stringify(memoryNote.id)} });
-              if (saved?.hash !== ${JSON.stringify(memoryHead)} || saved.state !== 'in-history') throw new Error('Git-Quelle wurde nicht in SQLite gespeichert.');
+              if (saved?.hash !== ${JSON.stringify(memoryHead)} || saved.state !== 'in-history' || saved.fileReview !== 'unchanged') throw new Error('Git-Quelle und Dateiprüfung wurden nicht in SQLite bestätigt.');
               return true;
             })()`);
             process.stdout.write('STUDIO_SMOKE_MEMORY_MAP_OK\n');
@@ -4392,11 +4393,13 @@ function createWindow(): void {
               note.click();
               for (let attempt = 0; attempt < 100; attempt++) {
                 const record = document.querySelector('.memory-git-source-record')?.textContent;
-                if (record?.includes(${JSON.stringify(memoryHead)}) && record.includes('Commit ist in der aktuellen Projekt-Historie')) break;
+                if (record?.includes(${JSON.stringify(memoryHead)}) && record.includes('Commit ist in der aktuellen Projekt-Historie')
+                  && record.includes('Der Notizinhalt wurde nicht geprüft')) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
               const record = document.querySelector('.memory-git-source-record')?.textContent;
-              if (!record?.includes(${JSON.stringify(memoryHead)}) || !record.includes('Commit ist in der aktuellen Projekt-Historie')) throw new Error('Git-Quelle wurde nach Reload nicht erneut geprüft: ' + JSON.stringify({ selected: document.querySelector('.memory-item.selected')?.textContent?.slice(0, 100), preview: document.querySelector('.memory-preview h2')?.textContent, source: document.querySelector('.memory-git-source')?.textContent?.slice(0, 220), page: Boolean(document.querySelector('.memory-page')) }));
+              if (!record?.includes(${JSON.stringify(memoryHead)}) || !record.includes('Commit ist in der aktuellen Projekt-Historie')
+                || !record.includes('Der Notizinhalt wurde nicht geprüft')) throw new Error('Git-Quelle wurde nach Reload nicht erneut geprüft: ' + JSON.stringify({ selected: document.querySelector('.memory-item.selected')?.textContent?.slice(0, 100), preview: document.querySelector('.memory-preview h2')?.textContent, source: document.querySelector('.memory-git-source')?.textContent?.slice(0, 220), page: Boolean(document.querySelector('.memory-page')) }));
               return true;
             })()`);
             const cleanupCard = smokeStore.createCard({ projectId: milestoneProjectId, columnId: smokeStore.snapshot(milestoneProjectId).columns[0]!.id, title: 'Worktree-Aufräumprüfung Smoke' });

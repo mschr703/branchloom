@@ -45,6 +45,8 @@ Bei einer gespeicherten Notiz kannst du unter **Git-Quelle → Commit auswählen
 
 Beim erneuten Öffnen oder über **Erneut prüfen** fragt Branchloom Git nochmals ab. Die Anzeige unterscheidet einen Commit in der aktuellen Historie, einen noch vorhandenen Commit außerhalb der aktuellen HEAD-Historie, einen fehlenden Commit, einen anderen kanonischen Repository-Pfad und einen gerade nicht prüfbaren Git-Zustand. Bei einer Neuinitialisierung am selben Pfad kann ein alter Hash als fehlend erscheinen. Der gespeicherte Betreff und Hash bleiben auch bei einer fehlenden Quelle sichtbar. Das Verknüpfen liest keine Dateiinhalte, startet keinen Agenten und verändert weder Repository noch Notiztext. Die Quellenbeziehung wird derzeit nicht automatisch an Agenten weitergereicht. Markdown-/Vault- und Projektpaket-Exporte enthalten die Git-Quelle noch nicht.
 
+Für einen Commit in der aktuellen HEAD-Historie vergleicht die App zusätzlich höchstens 200 damals berührte Dateipfade mit dem aktuellen **committed** HEAD. Sie zeigt, ob diese Dateien unverändert, geändert, teilweise entfernt oder nicht prüfbar sind. Merge-Commits und zu große Pfadlisten bleiben nicht prüfbar. Uncommittete Änderungen und die Bedeutung der Notizaussage werden dabei nicht beurteilt; auch „unverändert“ ist keine inhaltliche Bestätigung. Andere Notizquellen erhalten diesen Prüfhinweis noch nicht.
+
 ## Markdown austauschen
 
 - Unter **Import & Export → Markdown importieren** öffnest du eine einzelne `.md`-Datei bis 500 KB als neuen, noch ungespeicherten Entwurf. Titel und Tags aus einem von Branchloom erzeugten Export werden erkannt. Der Import überschreibt keine vorhandene Notiz; erst **Notiz speichern** schreibt in die Datenbank.
