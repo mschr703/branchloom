@@ -1,0 +1,62 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamMemberActivityDock } from '../../src/renderer/components/TeamMemberActivityDock';
+import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
+
+const uuid = (end: string) => `00000000-0000-4000-8000-${end}`;
+const own = uuid('000000000001');
+const colleague = uuid('000000000002');
+const cards: CollaborativeTeamBoard['cards'] = [
+  { id: uuid('000000000003'), columnId: uuid('000000000007'), title: 'Own task',
+    priority: 'none', runningSince: null, revision: 0,
+    memberRun: { runId: uuid('000000000004'),
+    actorId: own, actorName: 'Same name', state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } },
+  { id: uuid('000000000005'), columnId: uuid('000000000007'), title: 'Team task',
+    priority: 'none', runningSince: null, revision: 0,
+    memberRun: { runId: uuid('000000000006'),
+    actorId: colleague, actorName: 'Same name', state: 'reserved', updatedAt: '2026-11-29T10:31:00.000Z' } },
+];
+const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+afterEach(() => {
+  if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+  else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+});
+
+it('filters two same-named members by authenticated actor ID and opens the right card', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} ownMemberId={own} onOpenCard={open} />); });
+    expect(host.textContent).toContain('Own task');
+    expect(host.textContent).toContain('Team task');
+    expect(host.textContent).toContain('Laufend gemeldet');
+    expect(host.textContent).not.toContain('70%');
+    expect(host.querySelectorAll('.team-member-activity-marker')).toHaveLength(2);
+    expect(host.querySelector('.board-session-running')).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(2)')!.click(); });
+    expect(host.textContent).toContain('Own task');
+    expect(host.textContent).not.toContain('Team task');
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
+    expect(host.textContent).not.toContain('Own task');
+    expect(host.textContent).toContain('Team task');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-row')!.click(); });
+    expect(open).toHaveBeenCalledWith(cards[1]!.id);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not enable ownership filters without a reliable local member ID', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} ownMemberId={null} onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('Own task');
+    expect(host.textContent).toContain('Team task');
+    expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="Laufquelle"] button')].slice(1)
+      .every((button) => button.disabled)).toBe(true);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

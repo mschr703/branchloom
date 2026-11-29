@@ -460,14 +460,17 @@ export class TeamCoordinatorHttp {
           const rows = this.store.db.prepare(`SELECT id, content_revision FROM cards WHERE project_id = ? AND archived_at IS NULL
             ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number }>;
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
-          const active = this.store.db.prepare(`SELECT run.card_id AS cardId, member.display_name AS actorName, run.state
+          const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
+              run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
               AND (run.state != 'reserved' OR run.expires_at > ?)`)
-            .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ cardId: string; actorName: string;
+            .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ runId: string; cardId: string;
+              actorId: string; actorName: string; updatedAt: string;
               state: 'reserved' | 'dispatching' | 'running' }>;
           const memberRuns = new Map(active.map((item) => [item.cardId,
-            { actorName: item.actorName, state: item.state }]));
+            { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
+              state: item.state, updatedAt: item.updatedAt }]));
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             memberRun: memberRuns.get(card.id) ?? null })) };
         })();

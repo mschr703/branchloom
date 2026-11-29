@@ -10,6 +10,7 @@ import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
+import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import './remote-team-board.css';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -43,20 +44,18 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setOwnMemberId(null); setWorkerOutput(''); setWorkerError('');
+    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setWorkerOutput(''); setWorkerError('');
     const load = async () => {
       try {
-        const [checkout, available, run, members, pending, connections] = await Promise.all([
+        const [checkout, available, run, members, pending] = await Promise.all([
           window.studio.teamMemberCheckout({ workspaceId, projectId }), window.studio.agents(),
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
           window.studio.teamProjectMembers({ workspaceId, projectId }).catch(() => []),
           window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
-          window.studio.teamConnections().catch(() => []),
         ]);
         if (!live) return;
         setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run); setPendingReport(pending);
         setMemberNames(Object.fromEntries(members.map((member) => [member.id, member.displayName])));
-        setOwnMemberId(connections.find((connection) => connection.workspaceId === workspaceId)?.memberId ?? null);
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
             .catch(() => null);
@@ -103,13 +102,13 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         ]);
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!project) throw new Error('No longer authorized for this project.');
-        if (active) { setBoard(nextBoard); setRights(project); setError(''); }
+        if (active) { setBoard(nextBoard); setRights(project); setOwnMemberId(workspace.member.id); setError(''); }
       } catch (reason) {
         // Drop cached project data on every failure. Retain only the card ID
         // across a transport outage so its encrypted outbox can replay on reconnect.
         if (active) {
           const message = errorText(reason);
-          setBoard(null); setRights(null); setError(message);
+          setBoard(null); setRights(null); setOwnMemberId(null); setError(message);
           if (!isTransportOutage(message)) setSelectedId(null);
         }
       } finally { loading = false; }
@@ -130,7 +129,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
       <button className="text-button" type="button" onClick={onTeam}>Team &amp; Rechte</button></div>
-    {running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agent aktiv' : 'Agenten aktiv'}</span>
+    {running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
       {running.slice(0, 2).map((card) => <button type="button" key={card.id} onClick={() => setSelectedId(card.id)}>{card.title}</button>)}</div> : null}
     <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={onTeam}>Team</button></nav></div>
     <div className="board-filters" role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
@@ -142,10 +141,11 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
         <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${card.runningSince || card.memberRun ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
-          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state">{card.memberRun ? `${card.memberRun.actorName} · ${card.memberRun.state === 'running' ? 'Agent arbeitet' : 'Agent wird gestartet'}` : card.runningSince ? 'Agent arbeitet' : 'Gemeinsamer Entwurf'}</span></span>
+          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state">{card.memberRun ? `${card.memberRun.actorName} · ${card.memberRun.state === 'running' ? 'Laufend gemeldet' : 'Start gemeldet'}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span></span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
-    })}</div>{board.truncated ? <p className="remote-team-board-limit">Der Koordinator zeigt derzeit höchstens 200 Karten. Nutze die Teamansicht für weitere Projektinformationen.</p> : null}</> : null}
+    })}</div><TeamMemberActivityDock cards={board.cards} ownMemberId={ownMemberId} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
+      {board.truncated ? <p className="remote-team-board-limit">Der Koordinator zeigt derzeit höchstens 200 Karten und damit auch nur deren Mitgliederläufe. Nutze die Teamansicht für weitere Projektinformationen.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
