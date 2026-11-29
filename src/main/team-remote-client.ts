@@ -13,6 +13,7 @@ import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResu
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
+import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
@@ -269,10 +270,13 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 
 /** Network calls never follow redirects with a member credential. Pending joins survive uncertain replies. */
 export class TeamRemoteClient {
+  private readonly whiteboardSending = new Set<string>();
+  private readonly whiteboardDiscarding = new Set<string>();
   constructor(private readonly connections: TeamConnectionStore,
     private readonly attempts: TeamJoinAttemptStore, private readonly request: typeof fetch = fetch,
     private readonly outbox?: TeamDraftOutboxStore,
-    private readonly checkTailnet: () => Promise<string> = activeTailnetIPv4) {}
+    private readonly checkTailnet: () => Promise<string> = activeTailnetIPv4,
+    private readonly whiteboardOutbox?: TeamWhiteboardOutboxStore) {}
 
   private async guardedRequest(target: string, init: RequestInit): Promise<Response> {
     // A disconnected tailnet must not fall back to a plain route before sending a bearer token.
@@ -411,14 +415,61 @@ export class TeamRemoteClient {
   async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
     operation: TeamWhiteboardOperation }): Promise<TeamWhiteboardMutationResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/whiteboard/mutations`,
-      { mutationId: input.mutationId, operation: input.operation }));
-    if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
-      typeof value.repeated !== 'boolean' ||
-      !['node', 'edge', 'deletedId'].some((key) => Object.hasOwn(value, key)))
-      throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
-    return value as unknown as TeamWhiteboardMutationResult;
+    const memberId = await this.whiteboardMember(input.workspaceId);
+    if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is already being sent.');
+    if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is being discarded.');
+    this.whiteboardSending.add(input.mutationId);
+    let queued = false;
+    try {
+      await this.whiteboardOutbox?.enqueue({ ...input, memberId });
+      queued = true;
+      const value = record(await this.authenticated(input.workspaceId,
+        `/v1/projects/${input.projectId}/whiteboard/mutations`,
+        { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId));
+      const referenceId = 'id' in input.operation ? input.operation.id : null;
+      const node = record(value?.node);
+      const edge = record(value?.edge);
+      const receiptMatches = input.operation.kind === 'create-node' ? Boolean(node && UUID.test(String(node.id))) :
+        input.operation.kind === 'update-node' ? node?.id === referenceId :
+        input.operation.kind === 'delete-node' ? value?.deletedId === referenceId :
+        input.operation.kind === 'create-edge' ? Boolean(edge && UUID.test(String(edge.id))) :
+        input.operation.kind === 'update-edge' ? edge?.id === referenceId : value?.deletedId === referenceId;
+      if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
+        typeof value.repeated !== 'boolean' || !receiptMatches)
+        throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
+      await this.whiteboardOutbox?.discard({ ...input, memberId });
+      return value as unknown as TeamWhiteboardMutationResult;
+    } catch (error) {
+      if (queued) await this.whiteboardOutbox?.mark({ workspaceId: input.workspaceId,
+        projectId: input.projectId, memberId, mutationId: input.mutationId,
+        state: error instanceof Error && error.message === 'Team data changed. Reload before retrying.' ?
+          'conflict' : 'uncertain' });
+      throw error;
+    } finally { this.whiteboardSending.delete(input.mutationId); }
+  }
+
+  async pendingWhiteboardMutations(input: { workspaceId: string; projectId: string }): Promise<PendingTeamWhiteboardMutation[]> {
+    if (!UUID.test(input.workspaceId) || !UUID.test(input.projectId)) throw new Error('Invalid Whiteboard outbox target.');
+    const memberId = await this.whiteboardMember(input.workspaceId);
+    return this.whiteboardOutbox?.list({ ...input, memberId }) ?? [];
+  }
+
+  async discardWhiteboardMutation(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void> {
+    if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is still being sent.');
+    if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is already being discarded.');
+    this.whiteboardDiscarding.add(input.mutationId);
+    try {
+      if (!this.whiteboardOutbox) throw new Error('Protected team Whiteboard storage is unavailable.');
+      const memberId = await this.whiteboardMember(input.workspaceId);
+      await this.whiteboardOutbox.discard({ ...input, memberId });
+    } finally { this.whiteboardDiscarding.delete(input.mutationId); }
+  }
+
+  private async whiteboardMember(workspaceId: string): Promise<string> {
+    const connection = await this.connections.get(workspaceId);
+    if (!connection || !UUID.test(connection.memberId))
+      throw new Error('This team workspace is not saved on this device.');
+    return connection.memberId;
   }
 
   async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
@@ -867,9 +918,11 @@ export class TeamRemoteClient {
   }
 
   private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
-    maxResponse = MAX_RESPONSE): Promise<unknown> {
+    maxResponse = MAX_RESPONSE, expectedMemberId?: string): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
+    if (expectedMemberId && connection.memberId !== expectedMemberId)
+      throw new Error('Team account changed before the Whiteboard change was sent.');
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {

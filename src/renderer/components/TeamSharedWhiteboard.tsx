@@ -14,6 +14,18 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
 ];
 type NodeDraft = { id: string; expectedRevision: number; title: string; description: string; x: number; y: number; shape: WhiteboardNodeShape };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
+type OutboxItem = Awaited<ReturnType<typeof window.studio.pendingTeamWhiteboardMutations>>[number];
+
+function outboxSummary(operation: TeamWhiteboardOperation): string {
+  switch (operation.kind) {
+    case 'create-node': return `Neue Box: ${operation.title}`;
+    case 'update-node': return `Box ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
+    case 'delete-node': return `Box löschen: ${operation.id.slice(0, 8)}`;
+    case 'create-edge': return 'Neue Verbindung';
+    case 'update-edge': return `Verbindung ändern: ${operation.id.slice(0, 8)}`;
+    case 'delete-edge': return `Verbindung löschen: ${operation.id.slice(0, 8)}`;
+  }
+}
 
 function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape }>>) {
   return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content"><strong>{data.label}</strong>
@@ -47,6 +59,13 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   const [requestPreview, setRequestPreview] = useState<{ nodeId: string; sourceRevision: number; targetColumnId: string; title: string; description: string } | null>(null);
   const promotionContextRef = useRef('');
   const [pending, setPending] = useState<Pending | null>(null);
+  const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [outboxLoading, setOutboxLoading] = useState(true);
+  const [outboxError, setOutboxError] = useState('');
+  const [outboxBusyId, setOutboxBusyId] = useState('');
+  const [discardConfirmId, setDiscardConfirmId] = useState('');
+  const outboxPoll = useRef(false);
+  const outboxRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState(false);
@@ -98,6 +117,22 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     }
   }, [workspaceId, projectId, canEdit, openNodeId, setNodes]);
 
+  const refreshOutbox = useCallback(async (): Promise<OutboxItem[] | null> => {
+    const currentGeneration = generation.current;
+    const request = ++outboxRequest.current;
+    try {
+      const items = await window.studio.pendingTeamWhiteboardMutations({ workspaceId, projectId });
+      if (currentGeneration !== generation.current || request !== outboxRequest.current) return null;
+      setOutbox(items); setOutboxError(''); setOutboxLoading(false);
+      return items;
+    } catch (reason) {
+      if (currentGeneration === generation.current && request === outboxRequest.current) {
+        setOutboxError(`Lokale ausstehende Änderungen können nicht gelesen werden: ${messageOf(reason)}`); setOutboxLoading(false);
+      }
+      return null;
+    }
+  }, [workspaceId, projectId]);
+
   useEffect(() => {
     generation.current++;
     queuedRefresh.current = false;
@@ -124,6 +159,15 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       void window.studio.setTeamWhiteboardSelection({ workspaceId, projectId, clientId: clientId.current, nodeIds: [] }).catch(() => undefined);
       void window.studio.stopTeamWhiteboardWatch(watchId).catch(() => undefined); };
   }, [workspaceId, projectId, refresh, setNodes]);
+
+  useEffect(() => {
+    setOutbox([]); setOutboxLoading(true); setOutboxError(''); setOutboxBusyId(''); setDiscardConfirmId('');
+    outboxPoll.current = true; void refreshOutbox().finally(() => { outboxPoll.current = false; });
+    const timer = setInterval(() => { if (!document.hidden && !outboxPoll.current) {
+      outboxPoll.current = true; void refreshOutbox().finally(() => { outboxPoll.current = false; });
+    } }, 5_000);
+    return () => { clearInterval(timer); outboxRequest.current++; };
+  }, [workspaceId, projectId, refreshOutbox]);
 
   useEffect(() => {
     if (!canProposePlan || canAcceptPlan) return;
@@ -259,6 +303,35 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     } finally { if (generation.current === currentGeneration) setPromotionBusy(false); }
   }
 
+  async function retryOutbox(item: OutboxItem) {
+    if (!canEdit || stale || connection !== 'live' || busy || outboxBusyId) return;
+    const currentGeneration = generation.current;
+    setOutboxBusyId(item.mutationId); setOutboxError(''); setNotice('');
+    try {
+      await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: item.mutationId, operation: item.operation });
+      if (generation.current !== currentGeneration) return;
+      setNotice('Host hat die Änderung bestätigt.');
+      await Promise.all([refreshOutbox(), refresh()]);
+    } catch (reason) {
+      if (generation.current !== currentGeneration) return;
+      await refreshOutbox();
+      if (generation.current === currentGeneration) setOutboxError(`${messageOf(reason)} · Die Änderung bleibt lokal ausstehend. Bei Konflikt zuerst den Host-Stand prüfen.`);
+    } finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
+  }
+
+  async function discardOutbox(item: OutboxItem) {
+    if (busy || outboxBusyId || discardConfirmId !== item.mutationId) return;
+    const currentGeneration = generation.current;
+    setOutboxBusyId(item.mutationId); setOutboxError('');
+    try {
+      await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId: item.mutationId });
+      if (generation.current !== currentGeneration) return;
+      setDiscardConfirmId(''); setNotice('Nur die lokale ausstehende Änderung wurde verworfen. Der bestätigte Whiteboard-Stand bleibt erhalten.');
+      await Promise.all([refreshOutbox(), refresh()]);
+    } catch (reason) { if (generation.current === currentGeneration) setOutboxError(`Lokale Änderung konnte nicht verworfen werden: ${messageOf(reason)}`); }
+    finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
+  }
+
   async function submit(operation: TeamWhiteboardOperation) {
     if (!writable || busy) return;
     const next = pendingRef.current?.operation.kind === operation.kind && JSON.stringify(pendingRef.current.operation) === JSON.stringify(operation)
@@ -268,8 +341,17 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
       setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
-      setNotice('Änderung bestätigt.'); await refresh();
-    } catch (reason) { if (generation.current === scope) setError(`${messageOf(reason)} Der Entwurf bleibt lokal. Erneut senden oder den aktuellen Stand laden.`); }
+      setNotice('Host hat die Änderung bestätigt.'); await Promise.all([refreshOutbox(), refresh()]);
+    } catch (reason) {
+      if (generation.current !== scope) return;
+      const items = await refreshOutbox();
+      if (generation.current !== scope) return;
+      if (items?.some((item) => item.mutationId === next.mutationId)) {
+        setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
+        setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
+        setError('Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.');
+      } else setError(`${messageOf(reason)} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.`);
+    }
     finally { if (generation.current === scope) setBusy(false); }
   }
   const scope = generation.current;
@@ -294,7 +376,19 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       <span className="team-wb-toolbar-hint"><Link2 size={15} /> Boxen an den Griffen verbinden</span>
     </div>
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
+    {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
     {notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
+    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">Lokale Änderungen werden geprüft…</p> : outbox.length ?
+      <section className="team-wb-outbox" aria-label="Ausstehende lokale Whiteboard-Änderungen"><header><h4>Ausstehende Änderungen</h4><p>Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.</p></header>
+        <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(item.operation)}</strong>
+          <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? 'Konflikt mit Host-Stand' : item.state === 'uncertain' ? 'Antwort unklar' : 'Host-Bestätigung offen'}</span>
+          <small>{item.state === 'conflict' ? 'Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.' : 'Die Original-ID bleibt für eine sichere Wiederholung erhalten.'}</small></div>
+          <div className="team-wb-outbox-actions"><button type="button" disabled={!canEdit || stale || connection !== 'live' || busy || Boolean(outboxBusyId)} onClick={() => void retryOutbox(item)}>
+            {outboxBusyId === item.mutationId ? 'Prüft…' : item.state === 'conflict' ? 'Mit Original-ID erneut prüfen' : 'Erneut senden'}</button>
+            {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>Lokal endgültig verwerfen</button>
+              <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId('')}>Abbrechen</button></>
+              : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>Lokal verwerfen…</button>}</div>
+        </li>)}</ul></section> : null}
     {pending ? <div className="team-wb-unsaved" role="status">Änderung nicht bestätigt.
       <button type="button" disabled={busy} onClick={() => void submit(pending.operation)}>Erneut senden</button>
       <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">Lokale Änderung noch nicht gespeichert.

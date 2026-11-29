@@ -19,6 +19,7 @@ import { TeamBoardHttp } from './team-board-http';
 import { TeamConnectionStore } from './team-connection-store';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
+import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
 import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
 import { TeamMemberResultSharing } from './team-member-result-sharing';
@@ -232,7 +233,10 @@ function installIpc(): void {
     new TeamJoinAttemptStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-join-attempt')), fetch,
     new TeamDraftOutboxStore(userDataDirectory,
-      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-draft-outbox')));
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-draft-outbox')),
+    undefined,
+    new TeamWhiteboardOutboxStore(userDataDirectory,
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-whiteboard-outbox')));
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -439,6 +443,10 @@ function installIpc(): void {
   bind('submitTeamPlanRequest', (input: Parameters<StudioAPI['submitTeamPlanRequest']>[0]) => teamRemoteClient.submitPlanRequest(input));
   bind('decideTeamPlanRequest', (input: Parameters<StudioAPI['decideTeamPlanRequest']>[0]) => teamRemoteClient.decidePlanRequest(input));
   bind('mutateTeamWhiteboard', (input: Parameters<StudioAPI['mutateTeamWhiteboard']>[0]) => teamRemoteClient.mutateWhiteboard(input));
+  bind('pendingTeamWhiteboardMutations', (input: Parameters<StudioAPI['pendingTeamWhiteboardMutations']>[0]) =>
+    teamRemoteClient.pendingWhiteboardMutations(input));
+  bind('discardTeamWhiteboardMutation', (input: Parameters<StudioAPI['discardTeamWhiteboardMutation']>[0]) =>
+    teamRemoteClient.discardWhiteboardMutation(input));
   bind('previewTeamWhiteboardPromotion', (input: Parameters<StudioAPI['previewTeamWhiteboardPromotion']>[0]) =>
     teamRemoteClient.previewWhiteboardPromotion(input));
   bind('acceptTeamWhiteboardPromotion', (input: Parameters<StudioAPI['acceptTeamWhiteboardPromotion']>[0]) =>
