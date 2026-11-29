@@ -455,6 +455,16 @@ function installIpc(): void {
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
+  bind('previewTeamPlanBundle', (input: Parameters<StudioAPI['previewTeamPlanBundle']>[0]) =>
+    teamRemoteClient.previewTeamPlanBundle(input));
+  bind('listTeamPlanBundles', (input: Parameters<StudioAPI['listTeamPlanBundles']>[0]) =>
+    teamRemoteClient.listTeamPlanBundles(input));
+  bind('submitTeamPlanBundle', (input: Parameters<StudioAPI['submitTeamPlanBundle']>[0]) =>
+    teamRemoteClient.submitTeamPlanBundle(input));
+  bind('acceptTeamPlanBundle', (input: Parameters<StudioAPI['acceptTeamPlanBundle']>[0]) =>
+    teamRemoteClient.acceptTeamPlanBundle(input));
+  bind('decideTeamPlanBundle', (input: Parameters<StudioAPI['decideTeamPlanBundle']>[0]) =>
+    teamRemoteClient.decideTeamPlanBundle(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
   bind('postTeamProjectMessage', (input: Parameters<StudioAPI['postTeamProjectMessage']>[0]) => teamRemoteClient.postProjectMessage(input));
   bind('pendingTeamProjectMessages', (input: Parameters<StudioAPI['pendingTeamProjectMessages']>[0]) =>

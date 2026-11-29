@@ -13,15 +13,24 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
 import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
-import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, decideTeamPlanRequest,
-  listTeamPlanRequests, previewTeamWhiteboardPromotion, readTeamWhiteboard, submitTeamPlanRequest } from './team-whiteboard';
+import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
+  decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
+  previewTeamPlanBundle, previewTeamWhiteboardPromotion, readTeamWhiteboard,
+  submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
-import type { TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
+import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
 
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 4_096;
+
+function planBundlePayload(value: Record<string, unknown>): TeamPlanBundleInput {
+  return { sourceNodeId: value.sourceNodeId as string, targetNodeId: value.targetNodeId as string,
+    edgeId: value.edgeId as string, sourceColumnId: value.sourceColumnId as string,
+    targetColumnId: value.targetColumnId as string,
+    dependency: value.dependency as TeamPlanBundleInput['dependency'] };
+}
 const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
 const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const PRESENCE_TTL_MS = 15_000;
@@ -330,6 +339,10 @@ export class TeamCoordinatorHttp {
       const whiteboardPromotionPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions\/preview$/.exec(path);
       const whiteboardPromotion = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions$/.exec(path);
       const planRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests$/.exec(path);
+      const planBundles = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles$/.exec(path);
+      const planBundlePreviewRoute = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/preview$/.exec(path);
+      const planBundleAccept = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/accept$/.exec(path);
+      const planBundleDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/([0-9a-f-]{36})\/decision$/.exec(path);
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
       const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
       if (projectMessages && request.method === 'GET') {
@@ -370,6 +383,49 @@ export class TeamCoordinatorHttp {
           mutationId: value.mutationId as string });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardPromotion[1]!, result.revision);
+        return;
+      }
+      if (planBundlePreviewRoute && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, previewTeamPlanBundle(this.store, {
+          ...planBundlePayload(value), credential: actorCredential, projectId: planBundlePreviewRoute[1]! }));
+      }
+      if (planBundles && request.method === 'GET') {
+        return reply(response, 200, { requests: listTeamPlanBundles(this.store,
+          { credential: actorCredential, projectId: planBundles[1]! }) });
+      }
+      if (planBundles && request.method === 'POST') {
+        const value = await body(request);
+        const result = submitTeamPlanBundle(this.store, {
+          ...planBundlePayload(value), credential: actorCredential, projectId: planBundles[1]!,
+          previewToken: value.previewToken as string, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(planBundles[1]!,
+          (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+            .get(planBundles[1]!) as { revision: number }).revision);
+        return;
+      }
+      if (planBundleAccept && request.method === 'POST') {
+        const value = await body(request);
+        const result = acceptTeamPlanBundle(this.store, {
+          ...planBundlePayload(value), credential: actorCredential, projectId: planBundleAccept[1]!,
+          previewToken: value.previewToken as string, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(planBundleAccept[1]!,
+          (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+            .get(planBundleAccept[1]!) as { revision: number }).revision);
+        return;
+      }
+      if (planBundleDecision && request.method === 'POST') {
+        const value = await body(request);
+        const result = decideTeamPlanBundle(this.store, { credential: actorCredential,
+          projectId: planBundleDecision[1]!, requestId: planBundleDecision[2]!,
+          decision: value.decision as 'approve' | 'reject', reason: value.reason as string,
+          mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(planBundleDecision[1]!,
+          (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+            .get(planBundleDecision[1]!) as { revision: number }).revision);
         return;
       }
       if (planRequests && request.method === 'GET') {

@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardEdge, TeamWhiteboardMutationResult, TeamWhiteboardNode,
+import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
+  TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardEdge, TeamWhiteboardMutationResult, TeamWhiteboardNode,
   TeamWhiteboardPromotionPreview, TeamWhiteboardPromotionResult,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
+import { setCardRunDependencies } from './parallel-runs';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
   updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
@@ -62,6 +64,31 @@ export function installTeamWhiteboard(db: Database.Database): void {
       UNIQUE (workspace_id, decision_mutation_id));
     CREATE UNIQUE INDEX IF NOT EXISTS team_plan_one_pending_per_node
       ON team_plan_requests(project_id, node_id) WHERE status = 'pending';
+    CREATE TABLE IF NOT EXISTS team_plan_bundles (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      source_node_id TEXT NOT NULL,
+      target_node_id TEXT NOT NULL,
+      edge_id TEXT NOT NULL,
+      preview_json TEXT NOT NULL,
+      preview_token TEXT NOT NULL,
+      requester_id TEXT NOT NULL REFERENCES team_members(id),
+      request_mutation_id TEXT NOT NULL,
+      request_kind TEXT NOT NULL CHECK(request_kind IN ('proposal','direct')),
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
+      created_at TEXT NOT NULL,
+      decided_by_id TEXT REFERENCES team_members(id),
+      decided_at TEXT,
+      reason TEXT,
+      decision TEXT CHECK(decision IN ('approve','reject')),
+      decision_mutation_id TEXT,
+      source_card_id TEXT REFERENCES cards(id),
+      target_card_id TEXT REFERENCES cards(id),
+      UNIQUE (workspace_id, request_mutation_id),
+      UNIQUE (workspace_id, decision_mutation_id));
+    CREATE INDEX IF NOT EXISTS team_plan_bundles_project
+      ON team_plan_bundles(project_id, status, created_at DESC);
     CREATE TRIGGER IF NOT EXISTS team_whiteboard_node_insert AFTER INSERT ON whiteboard_nodes BEGIN
       INSERT INTO team_whiteboard_state (project_id, revision) VALUES (NEW.project_id, 1)
       ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
@@ -309,6 +336,10 @@ export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { crede
       throw error;
     }
     if (preview.previewToken !== input.previewToken) throw new Error(CHANGED);
+    if (store.db.prepare(`SELECT 1 FROM team_plan_bundles WHERE project_id = ? AND status = 'pending'
+      AND (source_node_id = ? OR target_node_id = ?)`)
+      .get(input.projectId, input.nodeId, input.nodeId))
+      throw new Error('A plan bundle for this box is already pending.');
     if (store.projectQueue(input.projectId).state === 'running')
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
     const card = store.createCard({ projectId: input.projectId, columnId: input.targetColumnId,
@@ -388,6 +419,10 @@ export function submitTeamPlanRequest(store: StudioStore, input: { credential: s
       WHERE project_id = ? AND node_id = ? AND status = 'pending'`)
       .get(input.projectId, input.nodeId);
     if (existing) throw new Error('A plan request for this box is already pending.');
+    if (store.db.prepare(`SELECT 1 FROM team_plan_bundles WHERE project_id = ? AND status = 'pending'
+      AND (source_node_id = ? OR target_node_id = ?)`)
+      .get(input.projectId, input.nodeId, input.nodeId))
+      throw new Error('A plan bundle for this box is already pending.');
     const preview = promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
     const id = randomUUID();
     const createdAt = new Date().toISOString();
@@ -448,5 +483,249 @@ export function decideTeamPlanRequest(store: StudioStore, input: { credential: s
     bumpPlanRevision(store, input.projectId);
     const saved = store.db.prepare(`${REQUEST_SELECT} WHERE request.id = ?`).get(input.requestId) as PlanRequestRow;
     return { request: planRequest(saved), repeated: false };
+  }).immediate();
+}
+
+type BundleRow = {
+  id: string; workspace_id: string; project_id: string; source_node_id: string; target_node_id: string;
+  edge_id: string; preview_json: string; preview_token: string; requester_id: string;
+  requester_name: string; request_mutation_id: string; request_kind: 'proposal' | 'direct';
+  status: TeamPlanBundleRequest['status']; created_at: string; decided_by_id: string | null;
+  decided_by_name: string | null; decided_at: string | null; reason: string | null;
+  decision: 'approve' | 'reject' | null; decision_mutation_id: string | null;
+  source_card_id: string | null; target_card_id: string | null;
+};
+
+const BUNDLE_SELECT = `SELECT bundle.*, requester.display_name AS requester_name,
+  decider.display_name AS decided_by_name FROM team_plan_bundles bundle
+  JOIN team_members requester ON requester.id = bundle.requester_id
+  LEFT JOIN team_members decider ON decider.id = bundle.decided_by_id`;
+
+function checkedBundleInput(input: unknown): TeamPlanBundleInput {
+  if (!input || typeof input !== 'object') throw new Error('Invalid team plan bundle.');
+  const value = input as Record<string, unknown>;
+  if (!['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId']
+    .every((key) => typeof value[key] === 'string' && UUID.test(value[key] as string)) ||
+    value.sourceNodeId === value.targetNodeId ||
+    !['none', 'source-before-target', 'target-before-source'].includes(String(value.dependency)))
+    throw new Error('Invalid team plan bundle.');
+  return { sourceNodeId: value.sourceNodeId as string, targetNodeId: value.targetNodeId as string,
+    edgeId: value.edgeId as string, sourceColumnId: value.sourceColumnId as string,
+    targetColumnId: value.targetColumnId as string,
+    dependency: value.dependency as TeamPlanBundleInput['dependency'] };
+}
+
+function bundleRequest(row: BundleRow): TeamPlanBundleRequest {
+  return { id: row.id, requestMutationId: row.request_mutation_id, projectId: row.project_id,
+    preview: JSON.parse(row.preview_json) as TeamPlanBundlePreview,
+    requesterId: row.requester_id, requesterName: row.requester_name,
+    status: row.status, createdAt: row.created_at, decidedById: row.decided_by_id,
+    decidedByName: row.decided_by_name, decidedAt: row.decided_at, reason: row.reason,
+    sourceCardId: row.source_card_id, targetCardId: row.target_card_id };
+}
+
+function bundlePreview(store: StudioStore, workspaceId: string, projectId: string,
+  input: TeamPlanBundleInput): TeamPlanBundlePreview {
+  const selected = checkedBundleInput(input);
+  const source = promotionPreview(store, { workspaceId, projectId,
+    nodeId: input.sourceNodeId, targetColumnId: input.sourceColumnId });
+  const target = promotionPreview(store, { workspaceId, projectId,
+    nodeId: input.targetNodeId, targetColumnId: input.targetColumnId });
+  const edge = store.db.prepare(`SELECT id, source_id, target_id, label, content_revision, plan_state
+    FROM whiteboard_edges WHERE id = ? AND project_id = ?`).get(input.edgeId, projectId) as
+    { id: string; source_id: string; target_id: string; label: string;
+      content_revision: number; plan_state: string } | undefined;
+  if (!edge || edge.plan_state !== 'draft' || edge.source_id !== input.sourceNodeId ||
+    edge.target_id !== input.targetNodeId ||
+    store.db.prepare('SELECT 1 FROM whiteboard_edge_cards WHERE edge_id = ?').get(input.edgeId))
+    throw new Error('Only a draft connection between the selected task boxes can be proposed.');
+  const preview = { ...selected, projectId,
+    source: { nodeId: source.nodeId, revision: source.sourceRevision, title: source.title,
+      description: source.description, targetColumnId: source.targetColumnId },
+    target: { nodeId: target.nodeId, revision: target.sourceRevision, title: target.title,
+      description: target.description, targetColumnId: target.targetColumnId },
+    edge: { id: edge.id, revision: edge.content_revision, sourceId: edge.source_id,
+      targetId: edge.target_id, label: edge.label } };
+  return { ...preview, previewToken: digest({ workspaceId, ...preview }) };
+}
+
+function matchingBundle(row: BundleRow, actorId: string, projectId: string,
+  input: TeamPlanBundleInput, token: string, kind: BundleRow['request_kind']): boolean {
+  const saved = bundleRequest(row).preview;
+  return row.requester_id === actorId && row.project_id === projectId && row.request_kind === kind &&
+    row.preview_token === token &&
+    ['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency']
+      .every((key) => saved[key as keyof TeamPlanBundleInput] === input[key as keyof TeamPlanBundleInput]);
+}
+
+function assertNoPendingPlan(store: StudioStore, projectId: string, sourceId: string, targetId: string): void {
+  if (store.db.prepare(`SELECT 1 FROM team_plan_requests WHERE project_id = ? AND status = 'pending'
+    AND node_id IN (?, ?)`).get(projectId, sourceId, targetId) ||
+    store.db.prepare(`SELECT 1 FROM team_plan_bundles WHERE project_id = ? AND status = 'pending'
+      AND (source_node_id IN (?, ?) OR target_node_id IN (?, ?))`)
+      .get(projectId, sourceId, targetId, sourceId, targetId))
+    throw new Error('A plan request for a selected box is already pending.');
+}
+
+function promoteBundle(store: StudioStore, preview: TeamPlanBundlePreview):
+  { sourceCardId: string; targetCardId: string } {
+  if (store.projectQueue(preview.projectId).state === 'running')
+    throw new Error('Pause the project queue before promoting a Whiteboard draft.');
+  const sourceCard = store.createCard({ projectId: preview.projectId,
+    columnId: preview.sourceColumnId, title: preview.source.title,
+    description: preview.source.description });
+  const targetCard = store.createCard({ projectId: preview.projectId,
+    columnId: preview.targetColumnId, title: preview.target.title,
+    description: preview.target.description });
+  const stamp = new Date().toISOString();
+  const acceptNode = store.db.prepare(`UPDATE whiteboard_nodes SET plan_state = 'accepted',
+    reference_kind = 'card', card_id = ?, content_revision = content_revision + 1, updated_at = ?
+    WHERE id = ? AND project_id = ? AND plan_state = 'draft' AND content_revision = ?`);
+  if (acceptNode.run(sourceCard.id, stamp, preview.sourceNodeId, preview.projectId,
+    preview.source.revision).changes !== 1 ||
+    acceptNode.run(targetCard.id, stamp, preview.targetNodeId, preview.projectId,
+      preview.target.revision).changes !== 1) throw new Error(CHANGED);
+  if (store.db.prepare(`UPDATE whiteboard_edges SET plan_state = 'accepted',
+    content_revision = content_revision + 1, updated_at = ?
+    WHERE id = ? AND project_id = ? AND plan_state = 'draft' AND content_revision = ?`)
+    .run(stamp, preview.edgeId, preview.projectId, preview.edge.revision).changes !== 1) throw new Error(CHANGED);
+  if (preview.dependency !== 'none') {
+    const dependent = preview.dependency === 'source-before-target' ? targetCard.id : sourceCard.id;
+    const prerequisite = preview.dependency === 'source-before-target' ? sourceCard.id : targetCard.id;
+    setCardRunDependencies(store, { cardId: dependent, prerequisiteCardIds: [prerequisite] });
+  }
+  return { sourceCardId: sourceCard.id, targetCardId: targetCard.id };
+}
+
+/** A source-backed preview does not write cards or infer task semantics from a line. */
+export function previewTeamPlanBundle(store: StudioStore, input: { credential: string;
+  projectId: string } & TeamPlanBundleInput): TeamPlanBundlePreview {
+  const selected = checkedBundleInput(input);
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
+    return bundlePreview(store, actor.workspaceId, input.projectId, selected);
+  })();
+}
+
+/** Members can propose the frozen preview; only an admin decision changes canonical tasks. */
+export function submitTeamPlanBundle(store: StudioStore, input: { credential: string; projectId: string;
+  previewToken: string; mutationId: string } & TeamPlanBundleInput): TeamPlanBundleResult {
+  const selected = checkedBundleInput(input);
+  if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) || !/^[0-9a-f]{64}$/.test(input.previewToken))
+    throw new Error('Invalid team plan bundle.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
+    const previous = store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.workspace_id = ? AND bundle.request_mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as BundleRow | undefined;
+    if (previous) {
+      if (!matchingBundle(previous, actor.id, input.projectId, selected, input.previewToken, 'proposal'))
+        throw new Error('Team plan bundle ID was already used for another proposal.');
+      return { request: bundleRequest(previous), repeated: true };
+    }
+    const preview = bundlePreview(store, actor.workspaceId, input.projectId, selected);
+    if (preview.previewToken !== input.previewToken) throw new Error(CHANGED);
+    assertNoPendingPlan(store, input.projectId, input.sourceNodeId, input.targetNodeId);
+    const id = randomUUID();
+    store.db.prepare(`INSERT INTO team_plan_bundles (id, workspace_id, project_id, source_node_id,
+      target_node_id, edge_id, preview_json, preview_token, requester_id, request_mutation_id,
+      request_kind, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposal', 'pending', ?)`)
+      .run(id, actor.workspaceId, input.projectId, input.sourceNodeId, input.targetNodeId, input.edgeId,
+        JSON.stringify(preview), preview.previewToken, actor.id, input.mutationId, new Date().toISOString());
+    bumpPlanRevision(store, input.projectId);
+    return { request: bundleRequest(store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.id = ?`).get(id) as BundleRow),
+      repeated: false };
+  }).immediate();
+}
+
+/** Admins may commit the same explicit preview directly, with an idempotent receipt. */
+export function acceptTeamPlanBundle(store: StudioStore, input: { credential: string; projectId: string;
+  previewToken: string; mutationId: string } & TeamPlanBundleInput): TeamPlanBundleResult {
+  const selected = checkedBundleInput(input);
+  if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) || !/^[0-9a-f]{64}$/.test(input.previewToken))
+    throw new Error('Invalid team plan bundle.');
+  return store.db.transaction(() => {
+    const actor = promotionActor(store, input.credential, input.projectId);
+    const previous = store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.workspace_id = ? AND bundle.request_mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as BundleRow | undefined;
+    if (previous) {
+      if (!matchingBundle(previous, actor.id, input.projectId, selected, input.previewToken, 'direct'))
+        throw new Error('Team plan bundle ID was already used for another action.');
+      return { request: bundleRequest(previous), repeated: true };
+    }
+    const preview = bundlePreview(store, actor.workspaceId, input.projectId, selected);
+    if (preview.previewToken !== input.previewToken) throw new Error(CHANGED);
+    assertNoPendingPlan(store, input.projectId, input.sourceNodeId, input.targetNodeId);
+    const cards = promoteBundle(store, preview);
+    const id = randomUUID();
+    const stamp = new Date().toISOString();
+    store.db.prepare(`INSERT INTO team_plan_bundles (id, workspace_id, project_id, source_node_id,
+      target_node_id, edge_id, preview_json, preview_token, requester_id, request_mutation_id,
+      request_kind, status, created_at, decided_by_id, decided_at, decision,
+      source_card_id, target_card_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'direct', 'approved',
+      ?, ?, ?, 'approve', ?, ?)`)
+      .run(id, actor.workspaceId, input.projectId, input.sourceNodeId, input.targetNodeId, input.edgeId,
+        JSON.stringify(preview), preview.previewToken, actor.id, input.mutationId, stamp,
+        actor.id, stamp, cards.sourceCardId, cards.targetCardId);
+    bumpPlanRevision(store, input.projectId);
+    return { request: bundleRequest(store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.id = ?`).get(id) as BundleRow),
+      repeated: false };
+  }).immediate();
+}
+
+/** Admins see all requests; a normal member can inspect only their own proposals. */
+export function listTeamPlanBundles(store: StudioStore, input: { credential: string; projectId: string }): TeamPlanBundleRequest[] {
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+    const mayReview = (actor.role === 'owner' || actor.role === 'admin') &&
+      teamMemberHasProjectCapability(store.db, actor.id, input.projectId, 'accept_plan');
+    const rows = store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.workspace_id = ? AND bundle.project_id = ?
+      ${mayReview ? '' : 'AND bundle.requester_id = ?'} ORDER BY (bundle.status = 'pending') DESC,
+      bundle.created_at DESC, bundle.id DESC LIMIT 100`)
+      .all(actor.workspaceId, input.projectId, ...(mayReview ? [] : [actor.id])) as BundleRow[];
+    return rows.map(bundleRequest);
+  })();
+}
+
+/** One transaction makes two cards, their references and one optional dependency indivisible. */
+export function decideTeamPlanBundle(store: StudioStore, input: { credential: string; projectId: string;
+  requestId: string; decision: 'approve' | 'reject'; reason: string; mutationId: string }): TeamPlanBundleResult {
+  if (![input.projectId, input.requestId, input.mutationId].every((value) => UUID.test(value)) ||
+    !['approve', 'reject'].includes(input.decision) || typeof input.reason !== 'string' ||
+    (input.decision === 'reject' && !input.reason.trim()) || input.reason.length > 1000)
+    throw new Error('Invalid team plan bundle decision.');
+  const reason = input.reason.trim();
+  return store.db.transaction(() => {
+    const actor = promotionActor(store, input.credential, input.projectId);
+    const used = store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.workspace_id = ? AND bundle.decision_mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as BundleRow | undefined;
+    if (used) {
+      if (used.id !== input.requestId || used.decided_by_id !== actor.id || used.decision !== input.decision ||
+        used.reason !== (reason || null)) throw new Error('Team plan bundle decision ID was already used.');
+      return { request: bundleRequest(used), repeated: true };
+    }
+    const row = store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.id = ? AND bundle.workspace_id = ?
+      AND bundle.project_id = ?`).get(input.requestId, actor.workspaceId, input.projectId) as BundleRow | undefined;
+    if (!row) throw new Error('Team plan bundle not found.');
+    if (row.status !== 'pending') throw new Error('Team plan bundle has already been decided.');
+    let cards: { sourceCardId: string; targetCardId: string } | null = null;
+    if (input.decision === 'approve') {
+      if (!teamMemberHasProjectCapability(store.db, row.requester_id, input.projectId, 'propose_plan'))
+        throw new Error('Team plan requester no longer has project access.');
+      let current: TeamPlanBundlePreview;
+      try { current = bundlePreview(store, actor.workspaceId, input.projectId,
+        bundleRequest(row).preview); }
+      catch { throw new Error(CHANGED); }
+      if (current.previewToken !== row.preview_token) throw new Error(CHANGED);
+      cards = promoteBundle(store, current);
+    }
+    store.db.prepare(`UPDATE team_plan_bundles SET status = ?, decided_by_id = ?, decided_at = ?,
+      reason = ?, decision = ?, decision_mutation_id = ?, source_card_id = ?, target_card_id = ?
+      WHERE id = ? AND status = 'pending'`)
+      .run(input.decision === 'approve' ? 'approved' : 'rejected', actor.id, new Date().toISOString(),
+        reason || null, input.decision, input.mutationId, cards?.sourceCardId ?? null,
+        cards?.targetCardId ?? null, input.requestId);
+    bumpPlanRevision(store, input.projectId);
+    return { request: bundleRequest(store.db.prepare(`${BUNDLE_SELECT} WHERE bundle.id = ?`)
+      .get(input.requestId) as BundleRow), repeated: false };
   }).immediate();
 }
