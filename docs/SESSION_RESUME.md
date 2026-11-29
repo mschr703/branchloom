@@ -18,6 +18,8 @@ Der belegte Link entsteht ausschließlich aus dem `thread.started`-Ereignis eine
 
 Eine einzelne JSONL-Zeile über 64 KiB wird vollständig bis zu ihrem Zeilenende verworfen; folgende gültige Ereignisse werden wieder gelesen. Das verhindert, dass ein spätes Teilstück der verworfenen Maschinenzeile als Klartext erscheint. Dieser Schutz ersetzt kein vollständiges Rohprotokoll.
 
+Auch eine kürzere, aber beschädigte JSON-Objekt- oder Array-Zeile erscheint nur als neutraler Diagnosehinweis; gewöhnliche CLI-Warnungen außerhalb solcher Struktur bleiben lesbar.
+
 Die neue Sitzung bleibt eine **manuelle Karten-Sitzung**. Ein pausierter Workflow oder eine Projektwarteschlange wird dadurch nicht automatisch abgeschlossen oder erneut gestartet. Bei aktiver Projektwarteschlange ist die manuelle Fortsetzung gesperrt, bis sie pausiert ist. Ein laufender Codex-Prozess kann bei einem kurzen WLAN-Ausfall selbst weiterlaufen; dieser Knopf greift erst nach dessen Ende. Studio verspricht keine automatische Wiederverbindung oder das Fortsetzen einer mitten im Tool-Aufruf unterbrochenen Runde.
 
 Das Kartenterminal rendert jetzt ANSI-Steuersequenzen mit xterm.js und leitet echte Tastatureingaben an den PTY-Prozess weiter. Das separate Nachrichtenfeld bleibt für längere Texte. `Strg+C` im fokussierten Terminal geht an die CLI; **Stoppen** beendet die Studio-Sitzung. Gespeicherte Ausgabe bleibt in der Aktivitätsansicht einsehbar.
