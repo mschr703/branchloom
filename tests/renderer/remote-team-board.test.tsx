@@ -124,6 +124,43 @@ it('labels an active member-owned run on the shared board without inventing prog
   } finally { await view.cleanup(); }
 });
 
+it('shows the saved human assignee on a collapsed card separately from the reported agent runner', async () => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000096'),
+    memberRun: { runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada',
+      state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } }] });
+  view.teamProjectMembers.mockResolvedValue([
+    { id: uuid('000000000097'), displayName: 'Ada', role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
+      canManageTask: false, canStartAgent: true },
+    { id: uuid('000000000096'), displayName: 'Bert Novak', role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
+      canManageTask: false, canStartAgent: true },
+  ]);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
+    expect(card.querySelector('.team-card-assignee-identity')?.getAttribute('aria-label')).toBe('Zuständig: Bert Novak');
+    expect(card.getAttribute('aria-describedby')).toBe(`team-card-assignee-${cardId}`);
+    expect(view.host.querySelector(`#team-card-assignee-${cardId}`)?.textContent).toContain('Bert Novak');
+    expect(card.textContent).toContain('Ada · Laufend gemeldet');
+    expect(card.textContent).toContain('Bert Novak');
+    expect(view.teamProjectMembers).toHaveBeenCalledWith({ workspaceId, projectId });
+  } finally { await view.cleanup(); }
+});
+
+it('keeps a collapsed assignment honest when the member list fails or access is removed', async () => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000097') }] });
+  view.teamProjectMembers.mockRejectedValue(new Error('Roster unavailable'));
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
+    expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Zuständigkeit derzeit nicht auflösbar');
+    view.teamProjectMembers.mockResolvedValue([]);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Mitglied nicht mehr verfügbar');
+  } finally { await view.cleanup(); }
+});
+
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
   view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), displayName: 'Sam', role: 'viewer' },
@@ -364,7 +401,7 @@ it('refreshes the roster while the same team card stays open', async () => {
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.querySelector('.team-card-assignee-current')?.textContent).toContain('Ada');
     view.teamProjectMembers.mockResolvedValue([]);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 3_100)); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.teamProjectMembers.mock.calls.length).toBeGreaterThan(1);
     expect(view.host.querySelector('.team-card-assignee-current')?.textContent)
       .toContain('Zugewiesenes Mitglied nicht mehr verfügbar');

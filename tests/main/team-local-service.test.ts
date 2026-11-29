@@ -25,6 +25,10 @@ it('does not resume a stopped coordinator when the owner lists or opens a receiv
     const project = store.createProject({ name: 'Sample', path: root });
     const workspace = await host.create({ projectId: project.id, workspaceName: 'Team', ownerName: 'Owner' });
     await host.close();
+    expect((await host.hostedProjectMembers(project.id))?.map((member) => member.displayName)).toEqual(['Owner']);
+    mkdirSync(join(root, 'unrelated'));
+    const unrelated = store.createProject({ name: 'Unrelated', path: join(root, 'unrelated') });
+    expect(await host.hostedProjectMembers(unrelated.id)).toBeNull();
     const owner = (id: string) => host.hostedProjectOwner(id);
     const transferId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const receipt = { manifest: { projectId: project.id, workspaceId: workspace.workspaceId,

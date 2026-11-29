@@ -4,6 +4,7 @@
 .remote-team-board .column-body{overflow-y:auto;min-height:150px;padding:7px}
 .remote-team-board .task-card{text-align:left;width:100%;cursor:pointer}
 .remote-team-board .task-card[aria-pressed="true"]{outline:2px solid var(--focus);outline-offset:-2px}
+.remote-team-board .task-card-footer .team-card-assignee-identity{margin-left:auto;flex:none;max-width:55%}
 .remote-team-board .board-card-wrap{margin-bottom:7px}
 .remote-team-board-error,.remote-team-board-limit{margin:12px 0;color:var(--muted);font-size:12px}
 .remote-team-card-backdrop{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end;background:rgb(0 0 0 / 24%)}

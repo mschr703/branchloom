@@ -3,8 +3,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { TeamMemberOverview, TeamMemberRoleControl, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
+import { TeamMemberOverview, TeamMemberRoleControl, TeamWorkspaceCardRow, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
 import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
+import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 
 const hosted: HostedTeamWorkspace = {
   workspaceId: 'workspace', name: 'Synthetic team', projectId: 'project', coordinatorUrl: 'http://127.0.0.1:5000',
@@ -14,6 +15,25 @@ const hosted: HostedTeamWorkspace = {
     { id: 'revoked', workspaceId: 'workspace', displayName: 'Former member', role: 'viewer', roleRevision: 0, revokedAt: '2026-11-27T00:00:00Z', projectAccess: 'read', extraCapabilities: [] },
   ],
 };
+
+it('keeps a team card assignee distinct from the observed agent runner and handles unavailable roster states', () => {
+  const card: CollaborativeTeamBoard['cards'][number] = { id: 'card', columnId: 'column', title: 'Review navigation',
+    priority: 'none', runningSince: null, revision: 2, assigneeMemberId: 'member',
+    memberRun: { runId: 'run', actorId: 'runner', actorName: 'Ada', state: 'running', updatedAt: new Date().toISOString() } };
+  const member = { id: 'member', displayName: 'Bert Novak', role: 'developer' as const, roleRevision: 0,
+    projectAccess: 'edit' as const, canEditDraft: true, canManageTask: true, canStartAgent: true };
+  const assigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={[member]} selected={false} onSelect={() => undefined} />);
+  expect(assigned).toContain('Zuständig: Bert Novak');
+  expect(assigned).toContain('Ada · Lauf gemeldet');
+  expect(assigned).toContain('Review navigation');
+  const unknown = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={null} selected={false} onSelect={() => undefined} />);
+  expect(unknown).toContain('Zuständigkeit derzeit nicht auflösbar');
+  const revoked = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={[]} selected={false} onSelect={() => undefined} />);
+  expect(revoked).toContain('Mitglied nicht mehr verfügbar');
+  const unassigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={{ ...card, assigneeMemberId: null }} members={[member]}
+    selected={false} onSelect={() => undefined} />);
+  expect(unassigned).not.toContain('Zuständig:');
+});
 
 describe('team member overview', () => {
   it('lists actual non-revoked members and their effective project access', () => {

@@ -7,6 +7,7 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
   hostedTeamMemberActivity: (projectId) => invoke('hostedTeamMemberActivity', projectId),
+  hostedProjectMembers: (projectId) => invoke('hostedProjectMembers', projectId),
   hostedCardAssigneeOptions: (input) => invoke('hostedCardAssigneeOptions', input),
   assignHostedCard: (input) => invoke('assignHostedCard', input),
   teamProjectLink: (projectId) => invoke('teamProjectLink', projectId),

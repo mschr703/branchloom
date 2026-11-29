@@ -9,6 +9,7 @@ import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
+import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
@@ -18,6 +19,7 @@ import { TeamProjectDiscussion } from './TeamProjectDiscussion';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
 type RemoteWorkspace = { member: { displayName: string; role: string }; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> };
 
 const roleNames: Record<string, string> = { owner: 'Owner', admin: 'Admin', editor: 'Mitglied', developer: 'Entwicklung', viewer: 'Ansicht' };
@@ -132,6 +134,18 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   </section>;
 }
 
+export function TeamWorkspaceCardRow({ card, members, selected, onSelect }: {
+  card: CollaborativeTeamBoard['cards'][number]; members: TeamProjectMember[] | null;
+  selected: boolean; onSelect: () => void;
+}) {
+  return <button type="button" className={selected ? 'team-workspace-card selected' : 'team-workspace-card'}
+    onClick={onSelect} aria-pressed={selected}><span className="team-workspace-card-main"><strong>{card.title}</strong>
+      <TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>
+    <small>{card.memberRun ? `${card.memberRun.actorName} · Lauf gemeldet` : card.runningSince ? 'Hostlauf gemeldet'
+      : card.priority === 'none' ? 'Ohne Priorität' : card.priority}</small>
+  </button>;
+}
+
 export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; token: number } | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -180,24 +194,46 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         : next.projects.find((item) => item.id === focusPlanRequest?.projectId)?.id
           ?? next.projects.find((item) => item.id === projectId)?.id ?? next.projects[0]?.id ?? '');
       setError('');
-    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); }); };
+    }).catch((reason: unknown) => {
+      if (!active) return;
+      const message = messageOf(reason);
+      setError(message);
+      if (!isTransportOutage(message)) {
+        setWorkspace(null); setBoard(null); setProjectMembers(null); setCardId('');
+      }
+    }); };
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 5_000);
     return () => { active = false; clearInterval(timer); };
   }, [workspaceId, refreshToken]);
 
+  const projectAuthorized = Boolean(workspace?.projects.some((item) => item.id === remoteProjectId));
   useEffect(() => {
-    if (!workspaceId || !remoteProjectId) { setBoard(null); return; }
+    if (!workspaceId || !remoteProjectId || !projectAuthorized) { setBoard(null); return; }
     let active = true;
+    let loading = false;
     setBoard(null); setCardId(''); setActionNotice('');
-    const load = () => { void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }).then((next) => {
-      if (!active) return;
-      setBoard(next); setError('');
-    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); }); };
+    const load = () => {
+      if (loading) return;
+      loading = true;
+      void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }).then((next) => {
+        if (!active) return;
+        setBoard(next); setError('');
+      }).catch((reason: unknown) => {
+        if (!active) return;
+        const message = messageOf(reason);
+        setError(message);
+        if (!isTransportOutage(message)) {
+          setBoard(null); setProjectMembers(null); setCardId('');
+        }
+      }).finally(() => { loading = false; });
+    };
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 3_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [workspaceId, remoteProjectId]);
+    const onVisibility = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [workspaceId, remoteProjectId, projectAuthorized]);
 
   useEffect(() => {
     if (!remoteProjectId || connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner') { setHosted(null); return; }
@@ -213,13 +249,23 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
       setProjectMembers(null); setRosterError(''); return;
     }
     let active = true;
+    let pending = false;
     setProjectMembers(null); setRosterError('');
-    const load = () => { void window.studio.teamProjectMembers({ workspaceId, projectId: remoteProjectId })
-      .then((members) => { if (active) { setProjectMembers(members); setRosterError(''); } })
-      .catch((reason: unknown) => { if (active) { setProjectMembers(null); setRosterError(messageOf(reason)); } }); };
-    load();
-    const timer = setInterval(() => { if (!document.hidden) load(); }, 5_000);
-    return () => { active = false; clearInterval(timer); };
+    const load = async () => {
+      if (pending || !active) return;
+      pending = true;
+      try {
+        const members = await window.studio.teamProjectMembers({ workspaceId, projectId: remoteProjectId });
+        if (active) { setProjectMembers(members); setRosterError(''); }
+      } catch (reason) {
+        if (active) { setProjectMembers(null); setRosterError(messageOf(reason)); }
+      } finally { pending = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 5_000);
+    const onVisibility = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [workspaceId, remoteProjectId, connections, refreshToken]);
 
   useEffect(() => {
@@ -293,9 +339,9 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         <div className="team-workspace-board-heading"><div><h3>Gemeinsame Arbeit</h3><p>Dieselben Karten wie im Projekt-Board. Hier öffnest du einen gemeinsamen Entwurf.</p></div><span>{board.cards.length}{board.truncated ? '+' : ''} Karten · Stand {new Date(board.observedAt).toLocaleTimeString('de-DE')}</span></div>
         <div className="team-workspace-columns">{board.columns.filter((column) => board.cards.some((card) => card.columnId === column.id)).map((column) => <section key={column.id} aria-label={`Spalte ${column.name}`}>
           <h4>{column.name} <small>{board.cards.filter((card) => card.columnId === column.id).length}</small></h4>
-          {board.cards.filter((card) => card.columnId === column.id).map((card) => <button key={card.id} type="button"
-            className={cardId === card.id ? 'team-workspace-card selected' : 'team-workspace-card'} onClick={() => { setCardId(card.id); setActionNotice(''); }}
-            aria-pressed={cardId === card.id}><strong>{card.title}</strong><small>{card.runningSince ? 'Agent arbeitet' : card.priority === 'none' ? 'Ohne Priorität' : card.priority}</small></button>)}
+          {board.cards.filter((card) => card.columnId === column.id).map((card) => <TeamWorkspaceCardRow key={card.id}
+            card={card} members={projectMembers} selected={cardId === card.id}
+            onSelect={() => { setCardId(card.id); setActionNotice(''); }} />)}
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>
           {actionNotice ? <p className="inline-note" role="status">{actionNotice}</p> : null}
