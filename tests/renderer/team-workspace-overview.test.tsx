@@ -19,18 +19,22 @@ const hosted: HostedTeamWorkspace = {
 it('keeps a team card assignee distinct from the observed agent runner and handles unavailable roster states', () => {
   const card: CollaborativeTeamBoard['cards'][number] = { id: 'card', columnId: 'column', title: 'Review navigation',
     priority: 'none', runningSince: null, revision: 2, assigneeMemberId: 'member',
-    memberRun: { runId: 'run', actorId: 'runner', actorName: 'Ada', state: 'running', updatedAt: new Date().toISOString() } };
+    memberRun: { runId: 'run', actorId: 'runner', actorName: 'Ada', state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } };
   const member = { id: 'member', displayName: 'Bert Novak', role: 'developer' as const, roleRevision: 0,
     projectAccess: 'edit' as const, canEditDraft: true, canManageTask: true, canStartAgent: true };
-  const assigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={[member]} selected={false} onSelect={() => undefined} />);
+  const observedAt = '2026-11-29T10:30:30.000Z';
+  const assigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={[member]} selected={false} onSelect={() => undefined} />);
   expect(assigned).toContain('Zuständig: Bert Novak');
-  expect(assigned).toContain('Ada · Lauf gemeldet');
+  expect(assigned).toContain('Ada · Laufend gemeldet');
   expect(assigned).toContain('Review navigation');
-  const unknown = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={null} selected={false} onSelect={() => undefined} />);
+  const stale = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt="2026-11-29T10:31:00.000Z"
+    members={[member]} selected={false} onSelect={() => undefined} />);
+  expect(stale).toContain('Ada · Zustand ungewiss · keine aktuelle Meldung');
+  const unknown = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={null} selected={false} onSelect={() => undefined} />);
   expect(unknown).toContain('Zuständigkeit derzeit nicht auflösbar');
-  const revoked = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} members={[]} selected={false} onSelect={() => undefined} />);
+  const revoked = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={[]} selected={false} onSelect={() => undefined} />);
   expect(revoked).toContain('Mitglied nicht mehr verfügbar');
-  const unassigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={{ ...card, assigneeMemberId: null }} members={[member]}
+  const unassigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={{ ...card, assigneeMemberId: null }} observedAt={observedAt} members={[member]}
     selected={false} onSelect={() => undefined} />);
   expect(unassigned).not.toContain('Zuständig:');
 });

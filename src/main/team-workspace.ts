@@ -287,6 +287,16 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       if (input.state !== 'running' && (row.exit_code !== (input.exitCode ?? null) ||
         row.changed_paths_json !== JSON.stringify(input.changedPaths ?? [])))
         throw new Error('Member run already has a different terminal report.');
+      // Repeated running reports are authenticated liveness updates. Use coordinator time,
+      // and cap writes so a noisy client cannot churn the project database.
+      if (input.state === 'running') {
+        const now = new Date();
+        if (now.getTime() - Date.parse(row.updated_at) >= 5_000) {
+          store.db.prepare("UPDATE team_member_runs SET updated_at = ? WHERE id = ? AND state = 'running'")
+            .run(now.toISOString(), row.id);
+          return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+        }
+      }
       return memberRun(row);
     }
     if (input.state === 'running' && row.state !== 'dispatching' ||

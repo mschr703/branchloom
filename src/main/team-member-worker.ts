@@ -10,6 +10,7 @@ import type { TeamMemberRun } from './team-workspace';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
+const RUN_HEARTBEAT_MS = 10_000;
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
 
@@ -203,20 +204,50 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     claimed = true;
     emit('state', 'Local agent starting in an isolated worktree.');
     let processResult: number | null;
-    let runningReport: Promise<void> = Promise.resolve();
+    let runningReport: Promise<void> | null = null;
+    let heartbeat: NodeJS.Timeout | null = null;
+    let childAlive = false;
+    let reportRejected = false;
+    let coordinatorOffline = false;
+    const sendRunningReport = () => {
+      if (!childAlive || reportRejected || runningReport) return;
+      runningReport = Promise.resolve().then(() => input.remote.reportMemberRun({ ...target, state: 'running' }))
+        .then((reported) => {
+          if (reported.id !== run.id || reported.workspaceId !== run.workspaceId ||
+            reported.projectId !== run.projectId || reported.cardId !== run.cardId ||
+            reported.actorId !== run.actorId || reported.deviceId !== run.deviceId ||
+            reported.state !== 'running') {
+            reportRejected = true;
+            emit('state', 'Coordinator did not confirm this member run. Review its status.');
+            return;
+          }
+          coordinatorOffline = false;
+        }, (error: unknown) => {
+          if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
+            if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
+            coordinatorOffline = true;
+          } else {
+            reportRejected = true;
+            emit('state', 'Coordinator rejected this member run update. Review its status.');
+          }
+        }).finally(() => { runningReport = null; });
+    };
     try {
       processResult = await localProcess({ executable: launcher.executable, args, cwd: path,
         onEvent: input.onEvent, signal: input.signal, onSpawn: () => {
-          runningReport = Promise.resolve().then(() => input.remote.reportMemberRun({ ...target, state: 'running' })).then((reported) => {
-            if (reported.id !== run.id || reported.state !== 'running')
-              emit('state', 'Coordinator did not confirm the running state.');
-          }, () => { emit('state', 'Coordinator is unavailable; the local process continues.'); });
+          childAlive = true;
+          sendRunningReport();
+          heartbeat = setInterval(sendRunningReport, RUN_HEARTBEAT_MS);
+          heartbeat.unref();
         } });
     } catch (error) {
       if (error instanceof ProcessStopUnconfirmedError) throw error;
       processResult = null;
+    } finally {
+      childAlive = false;
+      if (heartbeat) clearInterval(heartbeat);
     }
-    await runningReport;
+    if (runningReport) await runningReport;
     let paths: string[] = [];
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }

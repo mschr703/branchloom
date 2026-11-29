@@ -103,6 +103,46 @@ it('keeps an active member card visible and stationary in the owner board', () =
   } finally { f.store.close(); }
 });
 
+it('accepts only the owning live member heartbeat, using coordinator time without creating another run', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    const target = { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId, state: 'running' as const };
+    expect(claimTeamMemberRun(f.store, target).claimed).toBe(true);
+    const first = reportTeamMemberRun(f.store, target);
+    expect(reportTeamMemberRun(f.store, target).updatedAt).toBe(first.updatedAt);
+    const stale = '2026-01-01T00:00:00.000Z';
+    f.store.db.prepare('UPDATE team_member_runs SET updated_at = ? WHERE id = ?').run(stale, run.id);
+    expect(() => reportTeamMemberRun(f.store, { ...target, deviceId: randomUUID() })).toThrow('unavailable');
+    expect(() => reportTeamMemberRun(f.store, { ...target, credential: f.owner.credential })).toThrow('unavailable');
+    const refreshed = reportTeamMemberRun(f.store, target);
+    expect(Date.parse(refreshed.updatedAt)).toBeGreaterThan(Date.parse(stale));
+    expect(refreshed).toMatchObject({ id: run.id, state: 'running', actorId: f.member.member.id });
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_member_runs').get() as { count: number }).count).toBe(1);
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', false);
+    expect(() => reportTeamMemberRun(f.store, target)).toThrow('not permitted');
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    revokeTeamMember(f.store.db, f.owner.credential, f.member.member.id);
+    expect(() => reportTeamMemberRun(f.store, target)).toThrow('unavailable');
+  } finally { f.store.close(); }
+});
+
+it('rejects running heartbeats after a terminal report or owner resolution', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const first = reserveTeamMemberRun(f.store, f.request).run;
+    const target = { credential: f.member.credential, projectId: f.project.id,
+      runId: first.id, deviceId: f.request.deviceId, state: 'running' as const };
+    claimTeamMemberRun(f.store, target);
+    reportTeamMemberRun(f.store, target);
+    reportTeamMemberRun(f.store, { ...target, state: 'succeeded', exitCode: 0 });
+    expect(() => reportTeamMemberRun(f.store, target)).toThrow('state changed');
+  } finally { f.store.close(); }
+});
+
 it('requires an audited owner decision before releasing an uncertain claimed member run', () => {
   const f = fixture();
   try {
@@ -125,6 +165,8 @@ it('requires an audited owner decision before releasing an uncertain claimed mem
       runId: run.id, deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0 })).toThrow('Owner resolved');
     expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       runId: run.id, deviceId: f.request.deviceId, state: 'failed' })).toThrow('Owner resolved');
+    expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId, state: 'running' })).toThrow('Owner resolved');
     expect(setTeamCardPriority(f.store, { credential: f.owner.credential, projectId: f.project.id,
       cardId: f.card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
   } finally { f.store.close(); }

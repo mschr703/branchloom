@@ -7,7 +7,7 @@ type VisibleRun = Omit<TeamMemberRun, 'cardBrief'>;
 const stateLabel: Record<VisibleRun['state'], string> = {
   reserved: 'Reserviert',
   dispatching: 'Start noch nicht bestätigt',
-  running: 'Agent arbeitet',
+  running: 'Laufend gemeldet',
   succeeded: 'Lauf beendet',
   failed: 'Lauf fehlgeschlagen',
   cancelled: 'Reservierung abgebrochen',

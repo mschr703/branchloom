@@ -53,6 +53,8 @@ Branchloom is an early Windows preview. Settings offers four persistent themes a
 
 In the source checkout after v0.1.8, a project admin can assign a real team member to a card. That human assignment appears on the owner Board, the joined member Board, and the Team card list, separate from the CLI agent configured for the column or the member running it. Missing or revoked roster access is shown as unavailable rather than as an unassigned card. The current app rejects stale revisions, inaccessible members, and reassignment during an active run; [team behavior and limits](docs/TEAM_SYNC.md).
 
+The current source also refreshes a member-run report while the member's local CLI process exists. Board and Team views mark a running report **uncertain** after a missed reporting window; they do not infer that the process finished or free the card for a second run. The coordinator sees a bounded state report, not the member's CLI output. [Team behavior and limits](docs/TEAM_SYNC.md).
+
 The v0.1.8 **Teamgespräch** area lets project members exchange saved messages in the shared Team workspace. Readers can follow the discussion; members with draft rights can post. It is a human conversation and does not call an AI agent or approve work. The host currently shows the latest 100 messages; [team behavior and limits](docs/TEAM_SYNC.md).
 
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
