@@ -425,8 +425,11 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       const reachable = x != null && y != null && document.elementFromPoint(x, y)?.closest('.wb-resize-handle');
       lastGeometry = { corner: corner && { x: corner.x, y: corner.y }, canvas: canvas && { x: canvas.x, y: canvas.y, right: canvas.right, bottom: canvas.bottom }, visible, reachable: Boolean(reachable), stableMs: Date.now() - stableSince };
       if (visible && reachable && Date.now() - stableSince > 600 && corner && canvas && x > canvas.left && y > canvas.top && x < canvas.right && y < canvas.bottom) {
-        const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]')?.getBoundingClientRect();
-        return { x, y, width: node?.width, height: node?.height };
+        const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+        const size = node && getComputedStyle(node);
+        // React Flow may finish a fit-view zoom after this handle settles.
+        // Compare layout dimensions, not zoomed screen coordinates.
+        return { x, y, width: size && parseFloat(size.width), height: size && parseFloat(size.height) };
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -454,9 +457,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
           const restored = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
           if (restored[0]?.value === '320' && restored[1]?.value === '160'
             && ![...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen'))) {
-            const box = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]')?.getBoundingClientRect();
-            lastRendered = box && [box.width, box.height];
-            if (box && Math.abs(box.width - ${resizeHandle.width}) <= 2 && Math.abs(box.height - ${resizeHandle.height}) <= 2)
+            const box = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+            const size = box && getComputedStyle(box);
+            lastRendered = size && [parseFloat(size.width), parseFloat(size.height)];
+            if (size && Math.abs(parseFloat(size.width) - ${resizeHandle.width}) <= 2 && Math.abs(parseFloat(size.height) - ${resizeHandle.height}) <= 2)
               return true;
           }
           await new Promise((resolve) => setTimeout(resolve, 50));
