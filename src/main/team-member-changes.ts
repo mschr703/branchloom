@@ -9,9 +9,11 @@ function git(cwd: string, args: string[]): string {
   return result.stdout;
 }
 
-function shareablePath(raw: string): string | null {
+/** Keep the worker and coordinator on the same public-path policy. */
+export function shareableTeamMemberPath(raw: string): string | null {
   const path = raw.replaceAll('\\', '/');
   if (!path || path.length > 300 || path.startsWith('/') || /^[a-z]:/i.test(path) ||
+    /[\x00-\x1f\x7f]/.test(path) ||
     path.split('/').some((part) => !part || part === '.' || part === '..') ||
     path.split('/').some((part) => /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|credentials(?:\..*)?)$/i.test(part))) return null;
   return path;
@@ -33,7 +35,7 @@ export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: 
   const untracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--exclude-standard', '-z']);
   const paths = new Set<string>();
   for (const raw of [...tracked.split('\0'), ...untracked.split('\0')]) {
-    const path = shareablePath(raw);
+    const path = shareableTeamMemberPath(raw);
     if (path) paths.add(path);
     if (paths.size >= 100) break;
   }

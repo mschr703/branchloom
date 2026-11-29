@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { collectTeamMemberChangedPaths } from '../../src/main/team-member-changes';
+import { collectTeamMemberChangedPaths, shareableTeamMemberPath } from '../../src/main/team-member-changes';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -42,4 +42,9 @@ it('excludes sensitive path names and rejects an unavailable base', () => {
   writeFileSync(join(f.root, 'visible.txt'), 'synthetic');
   expect(collectTeamMemberChangedPaths(f.root, f.base)).toEqual(['visible.txt']);
   expect(() => collectTeamMemberChangedPaths(f.root, '0'.repeat(40))).toThrow('unavailable');
+});
+
+it('does not share a path name containing control characters', () => {
+  expect(shareableTeamMemberPath('src/line\nbreak.ts')).toBeNull();
+  expect(shareableTeamMemberPath('src/tab\tname.ts')).toBeNull();
 });

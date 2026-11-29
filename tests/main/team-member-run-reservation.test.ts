@@ -122,7 +122,7 @@ it('requires an audited owner decision before releasing an uncertain claimed mem
     expect((f.store.db.prepare('SELECT reason FROM team_member_run_resolutions WHERE run_id = ?')
       .get(run.id) as { reason: string }).reason).toBe(resolution.reason);
     expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
-      runId: run.id, deviceId: f.request.deviceId, state: 'succeeded' })).toThrow('Owner resolved');
+      runId: run.id, deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0 })).toThrow('Owner resolved');
     expect(() => reportTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       runId: run.id, deviceId: f.request.deviceId, state: 'failed' })).toThrow('Owner resolved');
     expect(setTeamCardPriority(f.store, { credential: f.owner.credential, projectId: f.project.id,
@@ -161,6 +161,21 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     const claimed = await request(`${actionPath}/claim`, f.member.credential, { deviceId: f.request.deviceId });
     expect(claimed.status).toBe(200);
     expect((await claimed.json() as { claimed: boolean }).claimed).toBe(true);
+    for (const invalid of [
+      { state: 'running', changedPaths: ['src/claimed.ts'] },
+      { state: 'succeeded' },
+      { state: 'succeeded', exitCode: 1 },
+      { state: 'succeeded', exitCode: 0, changedPaths: ['.env.local'] },
+      { state: 'succeeded', exitCode: 0, changedPaths: ['config/private.key'] },
+      { state: 'succeeded', exitCode: 0, changedPaths: ['src\\view.ts'] },
+      { state: 'succeeded', exitCode: 0, changedPaths: ['src/line\nbreak.ts'] },
+      { state: 'succeeded', exitCode: 0, changedPaths: ['src/view.ts', 'src/view.ts'] },
+    ]) {
+      expect((await request(`${actionPath}/report`, f.member.credential,
+        { deviceId: f.request.deviceId, ...invalid })).status).toBe(400);
+    }
+    expect((await request(cardPath, f.owner.credential).then((response) => response.json()) as
+      { run: { state: string } }).run.state).toBe('dispatching');
     const running = await request(`${actionPath}/report`, f.member.credential,
       { deviceId: f.request.deviceId, state: 'running' });
     expect(running.status).toBe(200);

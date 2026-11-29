@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
+import { shareableTeamMemberPath } from './team-member-changes';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
@@ -267,11 +268,16 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
   runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
   exitCode?: number | null; changedPaths?: string[] }): TeamMemberRun {
   if (!['running', 'succeeded', 'failed'].includes(input.state) ||
+    (input.state === 'succeeded' && input.exitCode !== 0) ||
+    (input.state === 'running' &&
+      (input.exitCode !== undefined && input.exitCode !== null || input.changedPaths?.length)) ||
     (input.exitCode !== undefined && input.exitCode !== null && (!Number.isSafeInteger(input.exitCode) || input.exitCode < 0 || input.exitCode > 255)) ||
     (input.changedPaths !== undefined && (!Array.isArray(input.changedPaths) || input.changedPaths.length > 100 ||
+      new Set(input.changedPaths).size !== input.changedPaths.length ||
       input.changedPaths.some((path) => typeof path !== 'string' || !path || path.length > 300 ||
         path.startsWith('/') || path.startsWith('\\') || /^[a-z]:/i.test(path) ||
-        path.split(/[\\/]/).some((part) => part === '..' || part === '.' || !part)))))
+        path.split(/[\\/]/).some((part) => part === '..' || part === '.' || !part) ||
+        shareableTeamMemberPath(path) !== path))))
     throw new Error('Invalid team member run report.');
   return store.db.transaction(() => {
     const row = ownedMemberRun(store.db, input);
