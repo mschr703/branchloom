@@ -39,10 +39,33 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     try {
       const next = await window.studio.listTeamProjectMessages({ workspaceId, projectId });
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
+      const saved = await window.studio.pendingTeamProjectMessages({ workspaceId, projectId });
+      if (scope !== generation.current || sequence !== fetchSequence.current) return;
+      const queued = saved[0] ?? null;
+      const confirmed = queued && next.some((message) => message.mutationId === queued.mutationId &&
+        message.authorId === memberId && message.body === queued.body);
+      let reconciled = false;
+      if (confirmed) {
+        try {
+          await window.studio.discardTeamProjectMessage({ workspaceId, projectId, mutationId: queued.mutationId });
+          reconciled = true;
+        } catch {
+          // An in-flight POST owns this ID. Keep the authorized transcript visible;
+          // a later refresh can clear the outbox after that POST settles.
+        }
+        if (scope !== generation.current || sequence !== fetchSequence.current) return;
+      }
       setMessages(next); setLoading(false); setReadError('');
-      const uncertain = pendingRef.current;
-      if (uncertain && next.some((message) => message.mutationId === uncertain.mutationId &&
-        message.authorId === memberId && message.body === uncertain.body)) {
+      window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
+        detail: { workspaceId, projectId, memberId, messageIds: next.map((message) => message.id) },
+      }));
+      if (reconciled) {
+        pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
+        setNotice('Nachricht auf dem Team-Host bestätigt.');
+      } else if (queued) {
+        pendingRef.current = queued; setPending(queued); setBody(queued.body);
+      } else if (pendingRef.current && next.some((message) => message.mutationId === pendingRef.current!.mutationId &&
+        message.authorId === memberId && message.body === pendingRef.current!.body)) {
         pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
         setNotice('Nachricht auf dem Team-Host bestätigt.');
       }
@@ -50,6 +73,8 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       // A revoked project must not keep showing cached conversation text.
       setMessages([]); setLoading(false); setReadError(`Teamgespräch nicht erreichbar: ${errorText(reason)}`);
+      // Preserve the member's own local draft across a transient outage. The
+      // composer cannot send again until an authorized read succeeds.
     }
   }, [workspaceId, projectId, memberId]);
 
@@ -75,7 +100,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
 
   async function send(event?: FormEvent) {
     event?.preventDefault();
-    if (!canPost || busy) return;
+    if (!canPost || busy || loading || readError) return;
     const current = pendingRef.current;
     const text = current?.body ?? body.trim();
     if (!text || text.length > MAX_BODY) return;
@@ -117,18 +142,23 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     {canPost ? <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
       <label htmlFor="team-discussion-body">Nachricht an das Team</label>
       <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
-        placeholder="Was sollen wir gemeinsam klären?" disabled={busy || Boolean(pending)}
+        placeholder="Was sollen wir gemeinsam klären?" disabled={busy || loading || Boolean(readError) || Boolean(pending)}
         onChange={(event) => { setBody(event.currentTarget.value); setError(''); setNotice(''); }}
         onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void send(); } }} />
       <div className="team-discussion-compose-actions"><span>{body.length} / {MAX_BODY} · Strg/⌘ + Enter</span>
-        <button type="submit" disabled={busy || Boolean(pending) || !trimmed || trimmed.length > MAX_BODY}>
+        <button type="submit" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? 'Sendet…' : 'Senden'}</button></div>
       {pending ? <div className="team-discussion-pending" role="status"><p>Die Antwort ist noch unklar. Diese Nachricht wurde nicht als gesendet markiert.</p>
         <div><button type="button" disabled={busy} onClick={() => void load()}>Verlauf prüfen</button>
-          <button type="button" disabled={busy} onClick={() => void send()}>Dieselbe Nachricht erneut senden</button>
+          <button type="button" disabled={busy || Boolean(readError)} onClick={() => void send()}>Dieselbe Nachricht erneut senden</button>
           {discardConfirm ? <><button type="button" disabled={busy} className="team-discussion-discard" onClick={() => {
-            pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
-            setNotice('Nur der lokale Entwurf wurde verworfen. Eine bereits gesendete Nachricht bleibt auf dem Host.');
+            setBusy(true);
+            void window.studio.discardTeamProjectMessage({ workspaceId, projectId, mutationId: pending.mutationId })
+              .then(() => {
+                if (pendingRef.current?.mutationId !== pending.mutationId) return;
+                pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
+                setNotice('Nur der lokale Entwurf wurde verworfen. Eine bereits gesendete Nachricht bleibt auf dem Host.');
+              }).catch((reason) => setError(errorText(reason))).finally(() => setBusy(false));
           }}>Lokal endgültig verwerfen</button><button type="button" onClick={() => setDiscardConfirm(false)}>Abbrechen</button></>
             : <button type="button" disabled={busy} onClick={() => setDiscardConfirm(true)}>Lokal verwerfen…</button>}</div></div> : null}
       {error ? <p className="team-discussion-error" role="alert">{error}</p> : null}

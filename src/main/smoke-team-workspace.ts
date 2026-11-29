@@ -7,6 +7,7 @@ import { TeamConnectionStore } from './team-connection-store';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamRemoteClient } from './team-remote-client';
+import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
 import type { TeamLocalService } from './team-local-service';
 import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
 
@@ -210,7 +211,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const guestRoot = join(projectPath, 'team-guest');
   mkdirSync(guestRoot);
   const guest = new TeamRemoteClient(new TeamConnectionStore(guestRoot, safeStorage),
-    new TeamJoinAttemptStore(guestRoot, safeStorage));
+    new TeamJoinAttemptStore(guestRoot, safeStorage), fetch, undefined, undefined, undefined,
+    new TeamProjectMessageOutboxStore(guestRoot,
+      new TeamSecretStorage(guestRoot, safeStorage, 'team-project-message-outbox')));
   const joined = await guest.beginJoin({ coordinatorUrl: result.coordinatorUrl,
     inviteSecret: result.secret, displayName: 'Guest' });
   if (joined.workspaceId !== result.workspaceId) throw new Error('Guest joined another workspace.');
@@ -771,6 +774,36 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const offlineWhiteboardMutationId = randomUUID();
   const offlineWhiteboardTitle = 'Offline Whiteboard recovery note';
   await host.close();
+  const offlineMessage = 'Keep this message for an explicit retry.';
+  const offlineMessageMutationId = await window.webContents.executeJavaScript(`(async () => {
+    const area = document.querySelector('.team-project-discussion');
+    const textarea = area?.querySelector('textarea');
+    if (!(textarea instanceof HTMLTextAreaElement) || area?.parentElement?.hidden)
+      throw new Error('The visible team discussion composer is unavailable before the outage send.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('The team discussion input setter is unavailable.');
+    setter.call(textarea, ${JSON.stringify(offlineMessage)});
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const send = area.querySelector('.team-discussion-compose button[type="submit"]');
+      if (send instanceof HTMLButtonElement && !send.disabled) { send.click(); break; }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const pending = await window.studio.pendingTeamProjectMessages({
+        workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+      if (pending.length === 1 && pending[0].body === ${JSON.stringify(offlineMessage)})
+        return pending[0].mutationId;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The offline team message was not sealed before the network attempt.');
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (offlineMessageMutationId && typeof offlineMessageMutationId === 'object' && 'smokeError' in offlineMessageMutationId)
+    throw new Error(String(offlineMessageMutationId.smokeError));
+  if (typeof offlineMessageMutationId !== 'string') throw new Error('Missing pending team message ID.');
+  if ((store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages WHERE project_id = ? AND body = ?')
+    .get(project.id, offlineMessage) as { count: number }).count !== 0)
+    throw new Error('Offline team message reached the stopped coordinator.');
   const offlineWhiteboardError = await window.webContents.executeJavaScript(`window.studio.mutateTeamWhiteboard({
     workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     mutationId: ${JSON.stringify(offlineWhiteboardMutationId)},
@@ -861,14 +894,40 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     for (let attempt = 0; attempt < 160; attempt += 1) {
       const area = document.querySelector('.team-project-discussion');
       const transcript = area?.querySelector('.team-discussion-messages');
+      const pending = area?.querySelector('.team-discussion-pending');
+      const pendingBody = area?.querySelector('textarea')?.value;
       if (!area?.parentElement?.hidden && transcript?.textContent?.includes(${JSON.stringify(ownerMessage)}) &&
-        transcript.textContent.includes(${JSON.stringify(guestMessage)})) return true;
+        transcript.textContent.includes(${JSON.stringify(guestMessage)}) &&
+        pending && pendingBody === ${JSON.stringify(offlineMessage)}) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('The two-member discussion was not restored after renderer reload.');
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
   if (persistedDiscussion && typeof persistedDiscussion === 'object' && 'smokeError' in persistedDiscussion)
     throw new Error(String(persistedDiscussion.smokeError));
+  if ((store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages WHERE project_id = ? AND body = ?')
+    .get(project.id, offlineMessage) as { count: number }).count !== 0)
+    throw new Error('Reload silently replayed an uncertain team message.');
+  const messageRetried = await window.webContents.executeJavaScript(`(async () => {
+    const retry = [...document.querySelectorAll('.team-discussion-pending button')]
+      .find((button) => button.textContent?.includes('erneut senden'));
+    if (!(retry instanceof HTMLButtonElement) || retry.disabled)
+      throw new Error('The pending team message has no manual retry.');
+    retry.click();
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      const pending = await window.studio.pendingTeamProjectMessages({
+        workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+      const transcript = document.querySelector('.team-discussion-messages');
+      if (!pending.length && transcript?.textContent?.includes(${JSON.stringify(offlineMessage)})) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The manual team message retry did not finish.');
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (messageRetried && typeof messageRetried === 'object' && 'smokeError' in messageRetried)
+    throw new Error(String(messageRetried.smokeError));
+  if ((store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages WHERE project_id = ? AND mutation_id = ?')
+    .get(project.id, offlineMessageMutationId) as { count: number }).count !== 1)
+    throw new Error('The manual team message retry did not create exactly one host row.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.secret)})`);
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');

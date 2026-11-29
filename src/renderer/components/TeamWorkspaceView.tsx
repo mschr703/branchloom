@@ -131,7 +131,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   </section>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; token: number } | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [connections, setConnections] = useState<SavedTeamConnection[]>([]);
@@ -149,6 +149,13 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest }: 
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
   const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion'>('cards');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusDiscussion) return;
+    setWorkspaceId(focusDiscussion.workspaceId);
+    setRemoteProjectId(focusDiscussion.projectId);
+    setWorkArea('discussion');
+  }, [focusDiscussion?.token]);
 
   useEffect(() => {
     let active = true;

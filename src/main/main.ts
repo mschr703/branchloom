@@ -20,6 +20,7 @@ import { TeamConnectionStore } from './team-connection-store';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
+import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
 import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
 import { TeamMemberResultSharing } from './team-member-result-sharing';
@@ -236,7 +237,9 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-draft-outbox')),
     undefined,
     new TeamWhiteboardOutboxStore(userDataDirectory,
-      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-whiteboard-outbox')));
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-whiteboard-outbox')),
+    new TeamProjectMessageOutboxStore(userDataDirectory,
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')));
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -442,6 +445,10 @@ function installIpc(): void {
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
   bind('postTeamProjectMessage', (input: Parameters<StudioAPI['postTeamProjectMessage']>[0]) => teamRemoteClient.postProjectMessage(input));
+  bind('pendingTeamProjectMessages', (input: Parameters<StudioAPI['pendingTeamProjectMessages']>[0]) =>
+    teamRemoteClient.pendingProjectMessages(input));
+  bind('discardTeamProjectMessage', (input: Parameters<StudioAPI['discardTeamProjectMessage']>[0]) =>
+    teamRemoteClient.discardProjectMessage(input));
   bind('submitTeamPlanRequest', (input: Parameters<StudioAPI['submitTeamPlanRequest']>[0]) => teamRemoteClient.submitPlanRequest(input));
   bind('decideTeamPlanRequest', (input: Parameters<StudioAPI['decideTeamPlanRequest']>[0]) => teamRemoteClient.decidePlanRequest(input));
   bind('mutateTeamWhiteboard', (input: Parameters<StudioAPI['mutateTeamWhiteboard']>[0]) => teamRemoteClient.mutateWhiteboard(input));

@@ -10,6 +10,8 @@ export interface TeamMemberCollisionAssessment {
   state: 'pending' | 'reported';
   comparedRuns: number;
   incomplete: boolean;
+  /** An unresolved run from another card uses a different Git base and cannot be path-compared here. */
+  differentBasePending?: boolean;
   matches: Array<{ runId: string; cardId: string; paths: string[] }>;
 }
 
@@ -36,9 +38,14 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
   ) AS resolved FROM team_member_runs run WHERE run.id = ? AND run.project_id = ? AND run.workspace_id = ?`)
     .get(input.runId, input.projectId, actor.workspaceId) as RunRow | undefined;
   if (!target) throw new Error('Team member run is unavailable.');
+  const differentBasePending = Boolean(db.prepare(`SELECT 1 FROM team_member_runs run
+    WHERE run.workspace_id = ? AND run.project_id = ? AND run.card_id <> ?
+      AND run.base_commit <> ? AND run.state IN ('reserved', 'dispatching', 'running', 'succeeded', 'failed')
+      AND NOT EXISTS (SELECT 1 FROM team_member_run_resolutions resolution WHERE resolution.run_id = run.id)
+    LIMIT 1`).get(actor.workspaceId, input.projectId, target.card_id, target.base_commit));
   const paths = reportedPaths(target);
   if (!paths) return { runId: target.id, source: 'member-reported-paths', state: 'pending',
-    comparedRuns: 0, incomplete: true, matches: [] };
+    comparedRuns: 0, incomplete: true, differentBasePending, matches: [] };
   const rows = db.prepare(`SELECT run.*, EXISTS(
     SELECT 1 FROM team_member_run_resolutions resolution WHERE resolution.run_id = run.id
   ) AS resolved FROM team_member_runs run
@@ -47,7 +54,7 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
     ORDER BY run.created_at DESC, run.id DESC LIMIT 501`)
     .all(actor.workspaceId, input.projectId, target.card_id, target.base_commit) as RunRow[];
   const own = new Set(paths);
-  let incomplete = rows.length > 500;
+  let incomplete = rows.length > 500 || differentBasePending;
   let comparedRuns = 0;
   const matches: TeamMemberCollisionAssessment['matches'] = [];
   for (const row of rows.slice(0, 500)) {
@@ -63,5 +70,5 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
     }
   }
   return { runId: target.id, source: 'member-reported-paths', state: 'reported',
-    comparedRuns, incomplete, matches };
+    comparedRuns, incomplete, differentBasePending, matches };
 }

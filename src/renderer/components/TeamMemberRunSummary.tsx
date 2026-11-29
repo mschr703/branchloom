@@ -37,7 +37,9 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
       <p>Andere Mitgliederläufe meldeten dieselben Pfade. Ob sich der Code widerspricht, lässt sich erst beim Diff-Review beurteilen.</p>
       <ul>{collisions.matches.map((match) => <li key={match.runId}>Karte #{match.cardId.slice(0, 6)}: {match.paths.map((path, index) =>
         <span key={path}>{index ? ', ' : ''}<code>{path}</code></span>)}</li>)}</ul>
-      {collisions.incomplete ? <small>Weitere Läufe konnten nicht verglichen werden.</small> : null}
-    </aside> : collisions?.incomplete ? <p className="team-member-run-collision-note">Der Pfadvergleich ist noch unvollständig; daraus folgt keine Konfliktfreiheit.</p> : null}
+      {collisions.differentBasePending ? <small>Mindestens ein offener Lauf nutzt eine andere Git-Basis. Dessen Dateien müssen beim Review gesondert verglichen werden.</small>
+        : collisions.incomplete ? <small>Weitere Läufe konnten nicht verglichen werden.</small> : null}
+    </aside> : collisions?.differentBasePending ? <p className="team-member-run-collision-note">Mindestens ein offener Lauf nutzt eine andere Git-Basis. Dessen Dateien wurden hier nicht verglichen; ein Konflikt ist weder bestätigt noch ausgeschlossen.</p>
+      : collisions?.incomplete ? <p className="team-member-run-collision-note">Der Pfadvergleich ist noch unvollständig; daraus folgt keine Konfliktfreiheit.</p> : null}
   </section>;
 }

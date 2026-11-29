@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../src/shared/global-inbox';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
-import { NotificationCenter, hasActionableUpdate, notificationFingerprint, readSeenNotifications, recordSeenNotifications, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
+import { NotificationCenter, hasActionableUpdate, loadTeamDiscussionNotices, notificationFingerprint, readSeenNotifications, readSeenTeamMessages, readTeamBaselines, recordSeenNotifications, teamNoticeFingerprint, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
 
 const item: GlobalInboxItem = {
   id: 'guest:sample', kind: 'guest', category: 'review', projectId: 'p', projectName: 'Synthetic',
@@ -12,10 +12,200 @@ const item: GlobalInboxItem = {
 };
 const page: GlobalInboxPage = { items: [item], hasMore: false, limitReached: false };
 const current: ReleaseUpdateState = { phase: 'current', currentVersion: '0.1.3', availableVersion: null, percent: null, message: null };
+const workspaceId = '11111111-1111-4111-8111-111111111111';
+const projectId = '22222222-2222-4222-8222-222222222222';
+const memberId = '33333333-3333-4333-8333-333333333333';
+const peerId = '44444444-4444-4444-8444-444444444444';
+const message = (id: string, authorId = peerId) => ({ id, projectId,
+  mutationId: '55555555-5555-4555-8555-555555555555', authorId, authorName: authorId === memberId ? 'Me' : 'Peer',
+  body: 'Review the plan', createdAt: '2026-11-29T05:00:00.000Z' });
 
 afterEach(() => { document.body.replaceChildren(); window.localStorage.clear(); });
 
 describe('notification center', () => {
+  it('only loads authenticated peer messages for the selected project', async () => {
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages: vi.fn().mockResolvedValue([message('66666666-6666-4666-8666-666666666666'),
+        message('77777777-7777-4777-8777-777777777777', memberId)]),
+    } });
+    try {
+      const result = await loadTeamDiscussionNotices(projectId);
+      expect(result.limited).toBe(false);
+      expect(result.scopes).toEqual([{ workspaceId, projectId, memberId }]);
+      expect(result.items.map((item) => item.message.id)).toEqual(['66666666-6666-4666-8666-666666666666']);
+      expect(teamNoticeFingerprint(result.items[0]!)).toContain(memberId);
+      (window.studio.teamWorkspace as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ member: { id: peerId },
+        projects: [{ id: projectId, name: 'Sample project' }] });
+      const switched = await loadTeamDiscussionNotices(projectId);
+      expect(switched.items).toEqual([]);
+      expect(switched.scopes).toEqual([]);
+    } finally {
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+    }
+  });
+
+  it('starts from a read baseline, then shows new peer messages and clears revoked access', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onOpenTeamDiscussion = vi.fn();
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const first = message('66666666-6666-4666-8666-666666666666');
+    const second = message('88888888-8888-4888-8888-888888888888');
+    const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([first])
+      .mockResolvedValueOnce([first, second]).mockRejectedValueOnce(new Error('Access revoked'));
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(readTeamBaselines(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}`);
+      expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${first.id}`);
+      expect(host.querySelector('.notification-count')).toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      expect(host.textContent).toContain('Team · aktuelles Projekt');
+      expect(host.textContent).not.toContain('Review the plan');
+      await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
+        detail: { workspaceId, projectId, memberId, messageIds: [first.id, second.id] },
+      })); });
+      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${second.id}`);
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.textContent).not.toContain('Team · aktuelles Projekt');
+      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(onOpenTeamDiscussion).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('rechecks team read access before opening a message and marks the project read', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onOpenTeamDiscussion = vi.fn();
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const first = message('66666666-6666-4666-8666-666666666666');
+    const second = message('88888888-8888-4888-8888-888888888888');
+    const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([first])
+      .mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first, second]);
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      const notice = host.querySelector<HTMLButtonElement>('.notification-item');
+      expect(notice?.textContent).toContain('Team · aktuelles Projekt');
+      await act(async () => { notice!.click(); });
+      expect(listTeamProjectMessages).toHaveBeenCalledTimes(3);
+      expect(onOpenTeamDiscussion).toHaveBeenCalledWith({ workspaceId, projectId });
+      expect(host.querySelector('.notification-panel')).toBeNull();
+      expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${second.id}`);
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('never renders a prior project notice after the selected project changes', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const onOpenTeamDiscussion = vi.fn();
+    window.localStorage.setItem('branchloom:team-discussion-baseline:v1',
+      JSON.stringify([`${workspaceId}:${memberId}:${projectId}`]));
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages: vi.fn().mockResolvedValue([message('88888888-8888-4888-8888-888888888888')]),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.textContent).toContain('Team · aktuelles Projekt');
+      await act(async () => { root.render(<NotificationCenter activeProjectId="99999999-9999-4999-8999-999999999999"
+        onOpenTeamDiscussion={onOpenTeamDiscussion} onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(host.textContent).not.toContain('Team · aktuelles Projekt');
+      expect(host.textContent).not.toContain('Review the plan');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('does not navigate to a message missing from the fresh authorized read', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const onOpenTeamDiscussion = vi.fn();
+    const incoming = message('88888888-8888-4888-8888-888888888888');
+    window.localStorage.setItem('branchloom:team-discussion-baseline:v1',
+      JSON.stringify([`${workspaceId}:${memberId}:${projectId}`]));
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages: vi.fn().mockResolvedValueOnce([incoming]).mockResolvedValueOnce([incoming]).mockResolvedValueOnce([]),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-item')!.click(); });
+      expect(onOpenTeamDiscussion).not.toHaveBeenCalled();
+      expect(host.querySelector('.notification-item')).toBeNull();
+      expect(host.textContent).toContain('nicht mehr im aktuellen Verlauf');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
   it('counts only unseen persisted source versions and real actionable updates', () => {
     expect(unreadRecentCount(page, [])).toBe(1);
     const seen = recordSeenNotifications(window.localStorage, [], [item]);
