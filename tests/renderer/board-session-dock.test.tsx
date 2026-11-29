@@ -7,6 +7,7 @@ import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/compo
 import { observedSessionActivity } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
+import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
 
 const startedAt = '2026-01-01T12:30:00.000Z';
 const session: Session = { id: 'run', projectId: 'p', cardId: 'card', agentId: 'agent', state: 'running', startedAt, endedAt: null, exitCode: null, output: '' };
@@ -59,6 +60,50 @@ it('limits the dock preview to the latest three readable lines', () => {
   expect(sessionOutputPreview('old\nsecond\nthird\nfourth\n')).toBe('second\nthird\nfourth');
   expect(sessionOutputPreview('x'.repeat(600))).toHaveLength(480);
   expect(sessionOutputPreview('read file.ts\n{"type":"item.updated","private":"data"}\nedit file.ts')).toBe('read file.ts\nedit file.ts');
+});
+
+it('keeps local output separate from owner-visible coordinator member reports', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenSession = vi.fn();
+  const onOpenMemberCard = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const memberActivity: HostedTeamMemberActivity = { ownerMemberId: 'owner', observedAt: startedAt,
+    truncated: false, runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member',
+      actorName: 'Colleague', state: 'running', updatedAt: startedAt }] };
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: 'edited local.ts' }] }}
+      memberActivity={memberActivity} onOpenSession={onOpenSession} onOpenMemberCard={onOpenMemberCard} />); });
+    expect(host.textContent).toContain('1 lokal aktiv · 1 Team-Meldung');
+    expect(host.textContent).toContain('edited local.ts');
+    expect(host.textContent).toContain('Colleague');
+    expect(host.querySelector('.board-session-member-reports')?.textContent).not.toContain('edited local.ts');
+    expect(host.querySelector('.board-session-member-marker')).not.toBeNull();
+    expect(host.querySelector('.board-session-member-reports .board-session-running')).toBeNull();
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('.board-session-scope button')[2]!.click(); });
+    expect(host.querySelector('.board-session-layout')).toBeNull();
+    expect(host.textContent).toContain('Laufend gemeldet');
+    expect(host.textContent).toContain('keinen Live-Heartbeat');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-member-row')!.click(); });
+    expect(onOpenMemberCard).toHaveBeenCalledWith('card');
+    expect(onOpenSession).not.toHaveBeenCalled();
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('.board-session-scope button')[1]!.click(); });
+    expect(host.querySelector('.board-session-member-reports')).toBeNull();
+    expect(host.querySelector('.board-session-layout')).not.toBeNull();
+    await act(async () => { root.render(<BoardSessionDock snapshot={base} memberActivity={null}
+      memberActivityError onOpenSession={onOpenSession} onOpenMemberCard={onOpenMemberCard} />); });
+    expect(host.textContent).not.toContain('Colleague');
+    expect(host.textContent).toContain('Team-Meldungen sind derzeit nicht verfügbar');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(host.querySelector<HTMLButtonElement>('.board-session-toggle')?.textContent)
+      .toContain('Team-Meldungen nicht verfügbar');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
 });
 
 it('filters real running sessions by agent and opens the selected exact run', async () => {

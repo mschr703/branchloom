@@ -70,6 +70,22 @@ it('warns only for overlapping reported files from distinct cards at the same Gi
   } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
+it('marks a path-capped report incomplete from either side of a comparison', () => {
+  const f = fixture();
+  try {
+    const first = f.start(f.first.id);
+    const cappedPaths = Array.from({ length: 100 }, (_, index) => `src/file-${index}.ts`);
+    f.finish(first.id, cappedPaths);
+    const second = f.start(f.second.id);
+    f.finish(second.id, ['src/other.ts']);
+    for (const runId of [first.id, second.id]) {
+      expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+        projectId: f.project.id, runId })).toMatchObject({ state: 'reported', comparedRuns: 1,
+        incomplete: true, matches: [] });
+    }
+  } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
 it('does not compare changed Git bases or claim clean coverage for invalid path reports', () => {
   const f = fixture();
   try {
