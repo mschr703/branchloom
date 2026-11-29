@@ -19,6 +19,11 @@ import { TeamConnectionStore } from './team-connection-store';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
+import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
+import { TeamMemberResultSharing } from './team-member-result-sharing';
+import { TeamMemberTransferStore } from './team-member-transfer-store';
+import { importTeamMemberResultForReview } from './team-member-review-import';
+import { hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
@@ -226,6 +231,12 @@ function installIpc(): void {
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
+  const memberBundleOutbox = new TeamMemberBundleOutboxStore(userDataDirectory,
+    new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-bundle-outbox'));
+  const memberResultSharing = new TeamMemberResultSharing({ connections: teamConnections,
+    device: teamMemberDevice, outbox: memberBundleOutbox, remote: teamRemoteClient,
+    worktreeBase: db.worktreeBase, appDataDirectory: userDataDirectory });
+  const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;
   const replayPendingMemberReports = async (): Promise<void> => {
     if (memberReportRecoveryActive) return;
@@ -286,6 +297,14 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
+  bind('hostedTeamMemberReceipts', (projectId: string) => hostedMemberReceipts(projectId,
+    (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore));
+  bind('openHostedTeamMemberReview', async (input: Parameters<StudioAPI['openHostedTeamMemberReview']>[0]) => {
+    return openHostedMemberReview(input, (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore,
+      () => importTeamMemberResultForReview({ transferStore: memberTransferStore,
+      transferId: input.transferId, hostCheckoutPath: db.project(input.projectId).path,
+      appDataDirectory: userDataDirectory }), (path) => shell.openPath(path));
+  });
   bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
     teamLocalService!.memberRunForCard(input.projectId, input.cardId));
   bind('hostedTeamMemberRunCollisions', (input: Parameters<StudioAPI['hostedTeamMemberRunCollisions']>[0]) =>
@@ -339,6 +358,16 @@ function installIpc(): void {
       deviceId: teamMemberDevice.deviceId(), worktreeBase: db.worktreeBase,
       readRun: (target) => teamRemoteClient.memberRunForCard(target) });
   });
+  bind('prepareTeamMemberResultShare', (input: Parameters<StudioAPI['prepareTeamMemberResultShare']>[0]) =>
+    memberResultSharing.prepare(input));
+  bind('pendingTeamMemberResultShare', (input: Parameters<StudioAPI['pendingTeamMemberResultShare']>[0]) =>
+    memberResultSharing.pending(input));
+  bind('sendTeamMemberResultShare', (input: Parameters<StudioAPI['sendTeamMemberResultShare']>[0]) =>
+    memberResultSharing.send(input));
+  bind('checkTeamMemberResultShareReceipt', (input: Parameters<StudioAPI['checkTeamMemberResultShareReceipt']>[0]) =>
+    memberResultSharing.checkReceipt(input));
+  bind('cancelTeamMemberResultShare', (input: Parameters<StudioAPI['cancelTeamMemberResultShare']>[0]) =>
+    memberResultSharing.cancel(input));
   bind('pendingTeamMemberReportForCard', async (input: Parameters<StudioAPI['pendingTeamMemberReportForCard']>[0]) => {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (![input.workspaceId, input.projectId, input.cardId].every((value) => uuid.test(value)))

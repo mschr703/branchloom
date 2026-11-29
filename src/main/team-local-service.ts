@@ -1,5 +1,6 @@
 import type { StudioStore } from './store';
-import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection } from './team-connection-store';
+import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection,
+  type TeamConnectionSecret } from './team-connection-store';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
@@ -65,7 +66,10 @@ export class TeamLocalService {
     return this.start();
   }
 
-  async hostedProject(projectId: string): Promise<HostedTeamWorkspace | null> {
+  /** Check the saved owner against live local credentials without starting a listener. */
+  private async ownedProject(projectId: string): Promise<{
+    row: { id: string; name: string }; connection: TeamConnectionSecret;
+  } | null> {
     const row = this.store.db.prepare(`SELECT workspace.id, workspace.name FROM team_projects linked
       JOIN team_workspaces workspace ON workspace.id = linked.workspace_id WHERE linked.project_id = ?`)
       .get(projectId) as { id: string; name: string } | undefined;
@@ -75,9 +79,22 @@ export class TeamLocalService {
       throw new Error('This device does not hold the team workspace owner credential.');
     }
     const owner = authenticateTeamMember(this.store.db, connection.credential);
-    if (owner.id !== connection.memberId || owner.workspaceId !== row.id) {
+    if (owner.id !== connection.memberId || owner.workspaceId !== row.id || owner.role !== 'owner') {
       throw new Error('This device does not hold the team workspace owner credential.');
     }
+    return { row, connection };
+  }
+
+  /** Owner-only receipt access must not resume a coordinator deliberately stopped by the user. */
+  async hostedProjectOwner(projectId: string): Promise<{ workspaceId: string } | null> {
+    const owned = await this.ownedProject(projectId);
+    return owned ? { workspaceId: owned.row.id } : null;
+  }
+
+  async hostedProject(projectId: string): Promise<HostedTeamWorkspace | null> {
+    const owned = await this.ownedProject(projectId);
+    if (!owned) return null;
+    const { row, connection } = owned;
     const coordinatorUrl = await this.start();
     if (connection.coordinatorUrl !== coordinatorUrl) await this.connections.save({ ...connection, coordinatorUrl });
     const projectDefault = this.store.db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')

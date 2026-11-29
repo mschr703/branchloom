@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { SavedTeamConnection } from './team-connection-store';
 import { TeamConnectionStore, teamCoordinatorTransport } from './team-connection-store';
 import { activeTailnetIPv4 } from './team-review-tailnet';
@@ -6,6 +7,7 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
+import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
@@ -16,6 +18,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
 const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
+const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
+const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+const SHA256 = /^[0-9a-f]{64}$/i;
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number;
@@ -39,6 +45,53 @@ export type TeamDraftStreamEvent =
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function checkedMemberTransferManifest(value: unknown): MemberTransferManifest {
+  const item = record(value);
+  const keys = ['baseCommit', 'bundleBytes', 'bundleSha256', 'cardId', 'changedPaths',
+    'createdAt', 'deviceId', 'headCommit', 'memberId', 'projectId', 'protocolVersion',
+    'runId', 'transferId', 'workspaceId'];
+  if (!item || JSON.stringify(Object.keys(item).sort()) !== JSON.stringify(keys.sort()) ||
+    item.protocolVersion !== 1 ||
+    ['transferId', 'workspaceId', 'projectId', 'cardId', 'runId', 'memberId', 'deviceId']
+      .some((key) => typeof item[key] !== 'string' || !UUID.test(item[key] as string)) ||
+    typeof item.baseCommit !== 'string' || !COMMIT.test(item.baseCommit) ||
+    typeof item.headCommit !== 'string' || !COMMIT.test(item.headCommit) ||
+    item.baseCommit.length !== item.headCommit.length || item.baseCommit.toLowerCase() === item.headCommit.toLowerCase() ||
+    !Number.isSafeInteger(item.bundleBytes) || Number(item.bundleBytes) < 1 || Number(item.bundleBytes) > MAX_MEMBER_BUNDLE ||
+    typeof item.bundleSha256 !== 'string' || !SHA256.test(item.bundleSha256) ||
+    !Array.isArray(item.changedPaths) || item.changedPaths.length < 1 || item.changedPaths.length > 100 ||
+    item.changedPaths.some((path: unknown) => typeof path !== 'string' || !path || path.length > 300 ||
+      path.startsWith('/') || path.startsWith('\\') || /^[a-z]:/i.test(path) ||
+      /[\\\x00-\x1f\x7f\ufffd]/.test(path) ||
+      path.split('/').some((part) => !part || part === '.' || part === '..')) ||
+    typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
+    new Date(item.createdAt).toISOString() !== item.createdAt) {
+    throw new Error('Invalid member result transfer manifest.');
+  }
+  return item as unknown as MemberTransferManifest;
+}
+
+function checkedMemberTransferReceipt(value: unknown): MemberTransferReceipt {
+  const item = record(value);
+  if (!item || item.state !== 'quarantined' || typeof item.receivedAt !== 'string' ||
+    !Number.isFinite(Date.parse(item.receivedAt)) || !item.manifest) {
+    throw new Error('Coordinator returned an invalid member result receipt.');
+  }
+  return { manifest: checkedMemberTransferManifest(item.manifest), state: 'quarantined',
+    receivedAt: item.receivedAt };
+}
+
+function sameMemberTransfer(left: MemberTransferManifest, right: MemberTransferManifest): boolean {
+  return left.protocolVersion === right.protocolVersion && left.transferId === right.transferId &&
+    left.workspaceId === right.workspaceId && left.projectId === right.projectId &&
+    left.cardId === right.cardId && left.runId === right.runId && left.memberId === right.memberId &&
+    left.deviceId === right.deviceId && left.baseCommit === right.baseCommit &&
+    left.headCommit === right.headCommit && left.bundleBytes === right.bundleBytes &&
+    left.bundleSha256 === right.bundleSha256 && left.createdAt === right.createdAt &&
+    left.changedPaths.length === right.changedPaths.length &&
+    left.changedPaths.every((path, index) => path === right.changedPaths[index]);
 }
 
 function checkedMember(value: unknown): TeamMember {
@@ -245,7 +298,7 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean }> }> {
+  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean }> }> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -263,11 +316,13 @@ export class TeamRemoteClient {
       const project = record(item);
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
-        typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean') {
+        typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
+        typeof project.canShareResult !== 'boolean') {
         throw new Error('Coordinator returned an invalid project.');
       }
       return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
-        canManageTask: project.canManageTask, canStartAgent: project.canStartAgent };
+        canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
+        canShareResult: project.canShareResult };
     });
     return { member, projects };
   }
@@ -308,6 +363,71 @@ export class TeamRemoteClient {
     if (!UUID.test(input.projectId) || !UUID.test(input.runId)) throw new Error('Invalid member collision target.');
     return checkedMemberCollisions(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/collisions`), input.runId);
+  }
+
+  /** Upload bytes only after the caller deliberately prepared and approved this exact package. */
+  async uploadMemberResult(input: { workspaceId: string; manifest: MemberTransferManifest;
+    bundle: Buffer }): Promise<MemberTransferReceipt> {
+    const manifest = checkedMemberTransferManifest(input.manifest);
+    if (manifest.workspaceId !== input.workspaceId || !Buffer.isBuffer(input.bundle) ||
+      input.bundle.length !== manifest.bundleBytes ||
+      createHash('sha256').update(input.bundle).digest('hex') !== manifest.bundleSha256) {
+      throw new Error('Member result bundle does not match its approved manifest.');
+    }
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection || connection.memberId !== manifest.memberId) {
+      throw new Error('This member cannot share that result from this device.');
+    }
+    const encoded = Buffer.from(JSON.stringify(manifest)).toString('base64url');
+    if (encoded.length > MAX_MEMBER_MANIFEST_HEADER) throw new Error('Member result manifest is too large.');
+    const target = `${connection.coordinatorUrl}/v1/projects/${manifest.projectId}/member-results/${manifest.transferId}`;
+    let response: Response;
+    try {
+      response = await this.guardedRequest(target, {
+        method: 'PUT', headers: { Authorization: `Bearer ${connection.credential}`,
+          'Content-Type': 'application/octet-stream', 'X-Branchloom-Manifest': encoded },
+        body: new Uint8Array(input.bundle), signal: AbortSignal.timeout(120_000),
+      });
+    } catch {
+      throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.');
+    }
+    if (response.status === 401 || response.status === 403) throw new Error('Team result sharing was revoked or denied.');
+    if (response.status === 409) throw new Error('Member result transfer conflicts with an existing transfer or changed run.');
+    if (response.status >= 500) throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.');
+    if (!response.ok) throw new Error(`Coordinator rejected the member result (HTTP ${response.status}).`);
+    let receipt: MemberTransferReceipt;
+    try { receipt = checkedMemberTransferReceipt(await limitedJson(response)); }
+    catch { throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.'); }
+    if (!sameMemberTransfer(receipt.manifest, manifest)) {
+      throw new Error('Coordinator returned a receipt for a different member result. Check this transfer ID before retrying.');
+    }
+    return receipt;
+  }
+
+  /** An uncertain upload must be resolved by this exact ID before another upload attempt. */
+  async memberResultReceipt(input: { workspaceId: string; projectId: string;
+    transferId: string }): Promise<MemberTransferReceipt | null> {
+    if (![input.workspaceId, input.projectId, input.transferId].every((id) => UUID.test(id))) {
+      throw new Error('Invalid member result receipt target.');
+    }
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    let response: Response;
+    try {
+      response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${input.projectId}/member-results/${input.transferId}`, {
+        method: 'GET', headers: { Authorization: `Bearer ${connection.credential}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch { throw new Error('Coordinator is unavailable. The member result receipt remains uncertain.'); }
+    if (response.status === 404) return null;
+    if (response.status === 401 || response.status === 403) throw new Error('Team result sharing was revoked or denied.');
+    if (!response.ok) throw new Error(`Coordinator receipt request failed (HTTP ${response.status}).`);
+    const receipt = checkedMemberTransferReceipt(await limitedJson(response));
+    if (receipt.manifest.workspaceId !== input.workspaceId || receipt.manifest.projectId !== input.projectId ||
+      receipt.manifest.transferId !== input.transferId || receipt.manifest.memberId !== connection.memberId) {
+      throw new Error('Coordinator returned a receipt for another member result.');
+    }
+    return receipt;
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }):

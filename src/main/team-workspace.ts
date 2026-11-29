@@ -6,9 +6,9 @@ import type { StudioStore } from './store';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
-  'start_agent' | 'integrate' | 'manage_members';
+  'start_agent' | 'share_result' | 'integrate' | 'manage_members';
 const CAPABILITIES: readonly TeamCapability[] = ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task',
-  'start_agent', 'integrate', 'manage_members'];
+  'start_agent', 'share_result', 'integrate', 'manage_members'];
 
 export interface TeamMember {
   id: string;
@@ -474,7 +474,7 @@ export function authenticateTeamMember(db: Database.Database, credential: string
 
 function allowed(role: TeamRole, capability: TeamCapability): boolean {
   if (role === 'owner') return true;
-  if (role === 'admin') return ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task', 'start_agent'].includes(capability);
+  if (role === 'admin') return ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task', 'start_agent', 'share_result'].includes(capability);
   if (role === 'editor') return ['read', 'edit', 'edit_draft', 'propose_plan'].includes(capability);
   if (role === 'developer') return ['read', 'edit_draft'].includes(capability);
   return capability === 'read';
@@ -493,7 +493,8 @@ export function requireTeamProjectCapability(db: Database.Database, credential: 
   const permittedByProject = actor.role === 'owner' || effectiveAccess === 'edit' ||
     (effectiveAccess === 'read' && capability === 'read');
   const granted = storeGrant(db, projectId, actor.id, capability);
-  if (!linked || !permittedByProject || (!allowed(actor.role, capability) && !granted)) throw new Error('Team member is not permitted for this project action.');
+  if (!linked || !permittedByProject || (capability === 'share_result' && actor.role === 'viewer') ||
+    (!allowed(actor.role, capability) && !granted)) throw new Error('Team member is not permitted for this project action.');
   return actor;
 }
 
@@ -590,7 +591,8 @@ export function setTeamCapabilityGrant(db: Database.Database, ownerCredential: s
   db.transaction(() => {
     const target = db.prepare('SELECT workspace_id, role, revoked_at FROM team_members WHERE id = ?')
       .get(memberId) as Pick<MemberRow, 'workspace_id' | 'role' | 'revoked_at'> | undefined;
-    if (!target || target.workspace_id !== actor.workspaceId || target.revoked_at || target.role === 'owner') {
+    if (!target || target.workspace_id !== actor.workspaceId || target.revoked_at || target.role === 'owner' ||
+      (capability === 'share_result' && target.role === 'viewer')) {
       throw new Error('Team member is unavailable for a capability grant.');
     }
     if (grant) db.prepare('INSERT OR IGNORE INTO team_project_capability_grants (project_id, member_id, capability) VALUES (?, ?, ?)')

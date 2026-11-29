@@ -25,10 +25,10 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-function setup(canManageTask: boolean, canStartAgent = false) {
+function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false) {
   const teamBoard = vi.fn().mockResolvedValue(board);
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { displayName: 'Sam', role: 'viewer' },
-    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent }] });
+    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
   const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
     exitCode: 0, changedPaths: ['src/view.ts'], worktreePath: 'synthetic', reportConfirmed: true });
@@ -36,6 +36,13 @@ function setup(canManageTask: boolean, canStartAgent = false) {
   const pendingTeamMemberReportForCard = vi.fn().mockResolvedValue(null);
   const teamMemberRunCollisions = vi.fn().mockResolvedValue(null);
   const previewTeamMemberResult = vi.fn().mockResolvedValue(null);
+  const teamConnections = vi.fn().mockResolvedValue([{ workspaceId, memberId: uuid('000000000097'), displayName: 'Ada',
+    role: 'developer', coordinatorUrl: 'http://127.0.0.1:1234' }]);
+  const pendingTeamMemberResultShare = vi.fn().mockResolvedValue(null);
+  const prepareTeamMemberResultShare = vi.fn();
+  const sendTeamMemberResultShare = vi.fn();
+  const checkTeamMemberResultShareReceipt = vi.fn().mockResolvedValue(null);
+  const cancelTeamMemberResultShare = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers: vi.fn().mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
@@ -43,8 +50,9 @@ function setup(canManageTask: boolean, canStartAgent = false) {
       canManageTask: false, canStartAgent: true }]),
     teamMemberRunForCard, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
       kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId: uuid('000000000097'), displayName: 'Ada',
-      role: 'developer', coordinatorUrl: 'http://127.0.0.1:1234' }]), previewTeamMemberResult,
+    teamConnections, previewTeamMemberResult,
+    pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
+    checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
     onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), startTeamMemberAgent,
     chooseTeamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     stopTeamMemberAgent: vi.fn().mockResolvedValue(true) } });
@@ -52,7 +60,9 @@ function setup(canManageTask: boolean, canStartAgent = false) {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, startTeamMemberAgent, teamMemberRunForCard,
-    pendingTeamMemberReportForCard, teamMemberRunCollisions, previewTeamMemberResult,
+    pendingTeamMemberReportForCard, teamMemberRunCollisions, previewTeamMemberResult, teamConnections,
+    pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
+    checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -111,6 +121,8 @@ it('labels an active member-owned run on the shared board without inventing prog
 
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
+  view.teamConnections.mockResolvedValue([{ workspaceId, memberId: uuid('000000000092'), displayName: 'Sam',
+    role: 'viewer', coordinatorUrl: 'http://127.0.0.1:1234' }]);
   const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,
     actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
     cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
@@ -162,8 +174,50 @@ it('inspects a completed own run only after an explicit click and labels the loc
     expect(view.host.textContent).toContain('aaaaaaaa → bbbbbbbb');
     expect(view.host.textContent).toContain('Add sign-in view');
     expect(view.host.textContent).toContain('src/sign-in.tsx');
-    expect(view.host.textContent).toContain('kein Upload, Review oder Merge');
+    expect(view.host.textContent).toContain('weder Review noch Merge');
     expect(view.host.textContent).toContain('Inhalte und Diff sind nicht geprüft');
+  } finally { await view.cleanup(); }
+});
+
+it('prepares and sends a member result only after separate clicks and a diff confirmation', async () => {
+  const view = setup(false, false, true);
+  const runId = uuid('000000000099');
+  view.teamMemberRunForCard.mockResolvedValue({ id: runId, workspaceId, projectId, cardId,
+    actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    exitCode: 0, changedPaths: ['src/sign-in.tsx'] });
+  view.previewTeamMemberResult.mockResolvedValue({ runId, cardId, baseCommit: 'a'.repeat(40),
+    headCommit: 'b'.repeat(40), branch: `branchloom/member-${runId}`, commitCount: 1,
+    commits: [{ hash: 'b'.repeat(40), subject: 'Add sign-in view' }], commitsTruncated: false,
+    changedPaths: ['src/sign-in.tsx'], pathsTruncated: false, blockers: [], eligibleForContentReview: true });
+  const manifest = { protocolVersion: 1, transferId: uuid('000000000091'), workspaceId, projectId, cardId,
+    runId, memberId: uuid('000000000097'), deviceId: uuid('000000000096'), baseCommit: 'a'.repeat(40),
+    headCommit: 'b'.repeat(40), bundleBytes: 2048, bundleSha256: 'c'.repeat(64),
+    changedPaths: ['src/sign-in.tsx'], createdAt: new Date().toISOString() };
+  view.prepareTeamMemberResultShare.mockResolvedValue(manifest);
+  view.sendTeamMemberResultShare.mockResolvedValue({ manifest, state: 'quarantined', receivedAt: new Date().toISOString() });
+  const button = (text: string) => [...view.host.querySelectorAll<HTMLButtonElement>('button')]
+    .find((item) => item.textContent?.includes(text));
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.pendingTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId });
+    expect(view.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+    await act(async () => { button('Ergebnis ansehen')!.click(); });
+    expect(button('Weitergabe vorbereiten')).toBeTruthy();
+    expect(view.sendTeamMemberResultShare).not.toHaveBeenCalled();
+    await act(async () => { button('Weitergabe vorbereiten')!.click(); });
+    expect(view.prepareTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+      runId, confirmedHeadCommit: manifest.headCommit });
+    expect(button('Dieses Paket senden')?.disabled).toBe(true);
+    await act(async () => { view.host.querySelector<HTMLInputElement>('.team-member-result-share-check input')!.click(); });
+    expect(button('Dieses Paket senden')?.disabled).toBe(false);
+    await act(async () => { button('Dieses Paket senden')!.click(); });
+    expect(view.sendTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+      runId, transferId: manifest.transferId });
+    expect(view.host.textContent).toContain('beim Team-Host eingegangen');
+    expect(view.host.textContent).toContain('kein Merge wurde gestartet');
   } finally { await view.cleanup(); }
 });
 

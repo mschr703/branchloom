@@ -187,6 +187,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     inputSetter.call(inputs[1], 'Owner'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
     form.requestSubmit();
     await wait(() => section.querySelector('.team-workspace-hosted'), 'hosted workspace');
+    await wait(() => document.querySelector('.team-member-review-inbox')?.textContent
+      ?.includes('Noch kein Ergebnis wurde ausdrücklich geteilt.'), 'empty owner result inbox');
     const hosted = await window.studio.hostedTeamProject(${JSON.stringify(project.id)});
     if (hosted.name !== 'Synthetic team' || hosted.members.length !== 1) throw new Error('Team creation was not persisted.');
     const inviteButton = [...section.querySelectorAll('button')].find((button) => button.textContent === 'Einladung erstellen');

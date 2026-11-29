@@ -45,7 +45,7 @@ function sensitivePath(path: string): boolean {
     /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|keystore)|credentials(?:\..*)?|secrets?(?:\..*)?)$/i.test(part));
 }
 
-function knownCredential(text: string): boolean {
+export function containsKnownCredential(text: string): boolean {
   return /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i.test(text) ||
     /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/.test(text) ||
     /\b(?:OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN)\s*[:=]\s*["']?[^\s"'#]{16,}/i.test(text) ||
@@ -166,7 +166,7 @@ export function scanTeamMemberCommittedContent(input: {
       if (content.startsWith('version https://git-lfs.github.com/spec/v1\n')) {
         for (const path of paths) add(path, 'lfs-pointer');
       }
-      if (knownCredential(content)) for (const path of paths) add(path, 'credential');
+      if (containsKnownCredential(content)) for (const path of paths) add(path, 'credential');
     }
   } catch {
     add('[content]', 'inspection-limit');

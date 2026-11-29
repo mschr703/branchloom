@@ -6,6 +6,8 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
+  hostedTeamMemberReceipts: (projectId) => invoke('hostedTeamMemberReceipts', projectId),
+  openHostedTeamMemberReview: (input) => invoke('openHostedTeamMemberReview', input),
   hostedTeamMemberRunForCard: (input) => invoke('hostedTeamMemberRunForCard', input),
   hostedTeamMemberRunCollisions: (input) => invoke('hostedTeamMemberRunCollisions', input),
   resolveHostedTeamMemberRun: (input) => invoke('resolveHostedTeamMemberRun', input),
@@ -35,6 +37,11 @@ const studio: StudioAPI = {
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
   teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),
   previewTeamMemberResult: (input) => invoke('previewTeamMemberResult', input),
+  prepareTeamMemberResultShare: (input) => invoke('prepareTeamMemberResultShare', input),
+  pendingTeamMemberResultShare: (input) => invoke('pendingTeamMemberResultShare', input),
+  sendTeamMemberResultShare: (input) => invoke('sendTeamMemberResultShare', input),
+  checkTeamMemberResultShareReceipt: (input) => invoke('checkTeamMemberResultShareReceipt', input),
+  cancelTeamMemberResultShare: (input) => invoke('cancelTeamMemberResultShare', input),
   pendingTeamMemberReportForCard: (input) => invoke('pendingTeamMemberReportForCard', input),
   teamMemberRunCollisions: (input) => invoke('teamMemberRunCollisions', input),
   startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),

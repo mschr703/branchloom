@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { dirname } from 'node:path';
 import type { StudioStore } from './store';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
@@ -13,9 +14,12 @@ import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
+import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
 
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 4_096;
+const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
+const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const PRESENCE_TTL_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
@@ -63,6 +67,44 @@ async function body(request: IncomingMessage, maxLength = MAX_BODY): Promise<Rec
   return value as Record<string, unknown>;
 }
 
+/** The bundle body is never parsed as JSON or written to the project checkout. */
+async function memberBundleBody(request: IncomingMessage, expectedBytes: number): Promise<Buffer> {
+  const length = request.headers['content-length'];
+  if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/octet-stream' ||
+    typeof length !== 'string' || !/^\d+$/.test(length) || Number(length) !== expectedBytes ||
+    !Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > MAX_MEMBER_BUNDLE) {
+    throw new Error('Invalid member result bundle.');
+  }
+  const parts: Buffer[] = [];
+  let size = 0;
+  const deadline = setTimeout(() => request.destroy(new Error('Member result upload timed out.')), 45_000);
+  try {
+    for await (const chunk of request) {
+      const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += part.length;
+      if (size > expectedBytes || size > MAX_MEMBER_BUNDLE) throw new Error('Invalid member result bundle.');
+      parts.push(part);
+    }
+  } finally { clearTimeout(deadline); }
+  if (size !== expectedBytes) throw new Error('Invalid member result bundle.');
+  return Buffer.concat(parts, size);
+}
+
+function memberManifestHeader(request: IncomingMessage): MemberTransferManifest {
+  const header = request.headers['x-branchloom-manifest'];
+  if (typeof header !== 'string' || !header || header.length > MAX_MEMBER_MANIFEST_HEADER ||
+    !/^[A-Za-z0-9_-]+$/.test(header)) throw new Error('Invalid member transfer manifest.');
+  const bytes = Buffer.from(header, 'base64url');
+  if (bytes.length > MAX_MEMBER_MANIFEST_HEADER) throw new Error('Invalid member transfer manifest.');
+  let manifest: unknown;
+  try { manifest = JSON.parse(bytes.toString('utf8')) as unknown; }
+  catch { throw new Error('Invalid member transfer manifest.'); }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('Invalid member transfer manifest.');
+  }
+  return manifest as MemberTransferManifest;
+}
+
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
 export class TeamCoordinatorHttp {
   private server: Server | null = null;
@@ -70,11 +112,34 @@ export class TeamCoordinatorHttp {
   private heartbeat: NodeJS.Timeout | null = null;
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
+  private readonly memberTransfers: TeamMemberTransferStore;
 
   constructor(private readonly store: StudioStore,
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
     private readonly now: () => number = Date.now,
-    private readonly liveState = new TeamCoordinatorLiveState()) {}
+    private readonly liveState = new TeamCoordinatorLiveState()) {
+    this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
+  }
+
+  /** Recheck live rights and the exact completed run before and after receiving bytes. */
+  private assertMemberTransfer(credentialValue: string, projectId: string,
+    transferId: string, manifest: MemberTransferManifest): void {
+    const actor = requireTeamProjectCapability(this.store.db, credentialValue, projectId, 'share_result');
+    if (manifest.transferId !== transferId || manifest.projectId !== projectId ||
+      manifest.workspaceId !== actor.workspaceId || manifest.memberId !== actor.id) {
+      throw new Error('Member result does not belong to this project member.');
+    }
+    const row = this.store.db.prepare(`SELECT workspace_id, card_id, actor_id, device_id, base_commit,
+      state, exit_code FROM team_member_runs WHERE id = ? AND project_id = ?`)
+      .get(manifest.runId, projectId) as { workspace_id: string; card_id: string;
+        actor_id: string; device_id: string; base_commit: string; state: string;
+        exit_code: number | null } | undefined;
+    if (!row || row.workspace_id !== actor.workspaceId || row.card_id !== manifest.cardId ||
+      row.actor_id !== actor.id || row.device_id !== manifest.deviceId ||
+      row.base_commit !== manifest.baseCommit || row.state !== 'succeeded' || row.exit_code !== 0) {
+      throw new Error('Member result is not confirmed for this run.');
+    }
+  }
 
   async start(preferredPort = 0, host = LOOPBACK): Promise<string> {
     if (this.server) throw new Error('Team coordinator is already running.');
@@ -132,6 +197,26 @@ export class TeamCoordinatorHttp {
         return reply(response, 201, { member });
       }
       const actorCredential = credential(request);
+      const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);
+      if (memberResult && UUID.test(memberResult[1]!) && UUID.test(memberResult[2]!) &&
+        (request.method === 'PUT' || request.method === 'GET')) {
+        const projectId = memberResult[1]!;
+        const transferId = memberResult[2]!;
+        // The extra grant is independent from start_agent. A revoked member cannot inspect or send a result.
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'share_result');
+        if (request.method === 'GET') {
+          const receipt = this.memberTransfers.receipt(transferId);
+          if (!receipt) return reply(response, 404, { error: 'Member result transfer not found' });
+          this.assertMemberTransfer(actorCredential, projectId, transferId, receipt.manifest);
+          return reply(response, 200, receipt);
+        }
+        const manifest = memberManifestHeader(request);
+        this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
+        const bytes = await memberBundleBody(request, manifest.bundleBytes);
+        this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
+        const receipt = this.memberTransfers.receive(manifest, bytes);
+        return reply(response, 201, receipt);
+      }
       if (request.method === 'POST' && path === '/v1/workspace/invitations') {
         const actor = authenticateTeamMember(this.store.db, actorCredential);
         const value = await body(request);
@@ -170,13 +255,16 @@ export class TeamCoordinatorHttp {
           let canEditDraft = true;
           let canManageTask = true;
           let canStartAgent = true;
+          let canShareResult = true;
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'edit_draft'); }
           catch { canEditDraft = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'manage_task'); }
           catch { canManageTask = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'start_agent'); }
           catch { canStartAgent = false; }
-          return { ...project, canEditDraft, canManageTask, canStartAgent };
+          try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'share_result'); }
+          catch { canShareResult = false; }
+          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult };
         }) });
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);

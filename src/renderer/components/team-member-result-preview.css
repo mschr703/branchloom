@@ -21,4 +21,12 @@
 .team-member-result-preview-check{margin:12px 0;color:var(--muted)}
 .team-member-result-preview-boundary{margin:15px 0 0;color:var(--muted);font-size:12px}
 .team-member-result-preview button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.team-member-result-share{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+.team-member-result-share>strong{font-size:13px}
+.team-member-result-share p{margin:5px 0 10px;color:var(--muted);line-height:1.45}
+.team-member-result-share-check{display:flex;align-items:flex-start;gap:8px;line-height:1.4;margin:12px 0}
+.team-member-result-share-check input{flex:none;margin-top:3px;accent-color:var(--accent)}
+.team-member-result-share-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.team-member-result-share-actions span{color:var(--muted)}
+.team-member-result-share-receipt{margin:14px 0;color:var(--muted);line-height:1.45}
 @media(max-width:430px){.team-member-result-preview-entry{align-items:flex-start;flex-direction:column}.team-member-result-preview-meta{grid-template-columns:1fr}}
