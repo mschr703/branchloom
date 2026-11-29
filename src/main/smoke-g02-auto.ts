@@ -104,7 +104,12 @@ export async function runG02AutoSmoke(window: BrowserWindow, store: StudioStore,
   // Enable the tested policy while paused, so no worker tick can race the F07 assertion.
   setProjectRunPause(store, { projectId: project.id, paused: true });
   await window.webContents.executeJavaScript(`(async () => {
-    const toggle = document.querySelector('.card-drawer .integration-policy input[type="checkbox"]');
+    let toggle;
+    for (let i = 0; i < 200; i++) {
+      toggle = document.querySelector('.card-drawer .integration-policy input[type="checkbox"]');
+      if (toggle instanceof HTMLInputElement && !toggle.checked && !toggle.disabled) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     if (!(toggle instanceof HTMLInputElement) || toggle.checked || toggle.disabled) throw new Error('G02 policy toggle unavailable after test.');
     toggle.click();
     for (let i = 0; i < 100; i++) {
