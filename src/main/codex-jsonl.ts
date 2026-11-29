@@ -1,12 +1,20 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
+const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
 
 /** Decode the Codex CLI's JSONL event stream without trusting agent text as a thread identifier. */
 export class CodexJsonlOutput {
   private pending = '';
+  private droppingOversizedLine = false;
   private threadId: string | null = null;
 
   feed(chunk: string): { display: string; threadId: string | null } {
+    if (this.droppingOversizedLine) {
+      const end = chunk.indexOf('\n');
+      if (end === -1) return { display: '', threadId: null };
+      this.droppingOversizedLine = false;
+      chunk = chunk.slice(end + 1);
+    }
     this.pending += chunk;
     let display = '';
     let discovered: string | null = null;
@@ -14,19 +22,27 @@ export class CodexJsonlOutput {
     while (newline !== -1) {
       const line = this.pending.slice(0, newline).replace(/\r$/, '');
       this.pending = this.pending.slice(newline + 1);
-      const result = this.line(line);
+      const result = line.length > MAX_PENDING
+        ? { display: OVERSIZE_MESSAGE, threadId: null }
+        : this.line(line);
       display += result.display;
       if (result.threadId) discovered = result.threadId;
       newline = this.pending.indexOf('\n');
     }
     if (this.pending.length > MAX_PENDING) {
-      display += '[Codex-Ausgabezeile ohne Zeilenende wurde gekürzt.]\r\n';
+      display += OVERSIZE_MESSAGE;
       this.pending = '';
+      this.droppingOversizedLine = true;
     }
     return { display, threadId: discovered };
   }
 
   flush(): { display: string; threadId: string | null } {
+    if (this.droppingOversizedLine) {
+      this.droppingOversizedLine = false;
+      this.pending = '';
+      return { display: '', threadId: null };
+    }
     if (!this.pending) return { display: '', threadId: null };
     const value = this.line(this.pending.replace(/\r$/, ''));
     this.pending = '';
