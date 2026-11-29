@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, create
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { clickablePoint } from './installed-update-ui.mjs';
 
 const REPOSITORY = 'mschr703/branchloom';
 const EVIDENCE = join(process.cwd(), 'update-acceptance-evidence');
@@ -218,10 +219,25 @@ async function connectPage(port, timeoutMs = 40_000) {
   return {
     evaluate,
     async click(text) {
-      const point = await evaluate(`(() => { const button = [...document.querySelectorAll('.release-update-actions button')].find((item) => item.textContent?.trim() === ${JSON.stringify(text)}); if (!button || button.disabled) return null; const r = button.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-      if (!point) fail(`The visible update button "${text}" is missing or disabled.`);
-      await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-      await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+      const locate = (selector, label = null) => evaluate(`(${clickablePoint.toString()})(document, ${JSON.stringify(selector)}, ${JSON.stringify(label)})`);
+      const dispatch = async (point) => {
+        await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+        await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+      };
+      let point = await locate('.release-update-notice .release-update-actions button', text);
+      if (!point) {
+        // Current releases keep the update notice inside the notification popover.
+        // Older releases may still show it directly; in that case point exists above.
+        const bell = await locate('.notification-trigger[aria-expanded="false"]');
+        if (bell) await dispatch(bell);
+        const until = Date.now() + 10_000;
+        while (!point && Date.now() < until) {
+          await delay(200);
+          point = await locate('.release-update-notice .release-update-actions button', text);
+        }
+      }
+      if (!point) fail(`The visible update button "${text}" did not appear after opening notifications.`);
+      await dispatch(point);
     },
     async screenshot(name) {
       const result = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
