@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { expect, it } from 'vitest';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
@@ -75,6 +75,94 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     expect(setTeamCardPriority(store, { credential: owner.credential, projectId: project.id,
       cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('runs two members on separate cards with personal CLIs and independent worktrees', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-two-member-workers-'));
+  if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Synthetic team root escaped the temp folder.');
+  const hostPath = join(root, 'host');
+  const firstCheckout = join(root, 'first-checkout');
+  const secondCheckout = join(root, 'second-checkout');
+  mkdirSync(hostPath);
+  git(hostPath, ['init', '-q']);
+  git(hostPath, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '--allow-empty', '-qm', 'base']);
+  const hostHead = git(hostPath, ['rev-parse', 'HEAD']);
+  git(root, ['clone', '-q', hostPath, firstCheckout]);
+  git(root, ['clone', '-q', hostPath, secondCheckout]);
+  const firstScript = join(root, 'first-cli.cjs');
+  const secondScript = join(root, 'second-cli.cjs');
+  writeFileSync(firstScript, "require('node:fs').writeFileSync('first-result.txt', 'first member');");
+  writeFileSync(secondScript, "require('node:fs').writeFileSync('second-result.txt', 'second member');");
+  const store = new StudioStore(join(root, 'host.sqlite'));
+  const project = store.createProject({ name: 'Two local agents', path: hostPath });
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const firstCard = store.createCard({ projectId: project.id, columnId, title: 'First independent task',
+    description: 'Use the first synthetic CLI.' });
+  const secondCard = store.createCard({ projectId: project.id, columnId, title: 'Second independent task',
+    description: 'Use the second synthetic CLI.' });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Two-member team', projectId: project.id, ownerName: 'Owner' });
+  const first = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret, 'First member');
+  const second = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret, 'Second member');
+  for (const member of [first, second]) {
+    setTeamCapabilityGrant(store.db, owner.credential, project.id, member.member.id, 'start_agent', true);
+  }
+  const coordinator = new TeamCoordinatorHttp(store);
+  try {
+    const origin = await coordinator.start();
+    const call = async (credential: string, path: string, payload?: Record<string, unknown>) => {
+      const response = await fetch(`${origin}${path}`, { method: payload ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${credential}`,
+          ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        ...(payload ? { body: JSON.stringify(payload) } : {}) });
+      if (!response.ok) throw new Error(`Coordinator rejected independent member run: ${response.status}`);
+      return response.json();
+    };
+    const remoteFor = (credential: string): TeamMemberRunRemote => ({
+      reserveMemberRun: (input) => call(credential,
+        `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`, input),
+      claimMemberRun: (input) => call(credential,
+        `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, input),
+      reportMemberRun: async (input) => (await call(credential,
+        `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
+      cancelMemberRun: async (input) => (await call(credential,
+        `/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, input)).run,
+    });
+    const worker = (member: typeof first, cardId: string, checkoutPath: string, script: string) =>
+      runTeamMemberWorker({ remote: remoteFor(member.credential), workspaceId: owner.workspaceId,
+        projectId: project.id, cardId, expectedRevision: 0, mutationId: randomUUID(), deviceId: randomUUID(),
+        checkoutPath, worktreeBase: join(root, `worktrees-${member.member.id}`),
+        agent: { id: randomUUID(), name: `Personal CLI ${member.member.displayName}`, kind: 'custom',
+          command: process.execPath, args: [script, '{prompt}'], model: null, enabled: true } });
+    const [firstResult, secondResult] = await Promise.all([
+      worker(first, firstCard.id, firstCheckout, firstScript),
+      worker(second, secondCard.id, secondCheckout, secondScript),
+    ]);
+    expect(firstResult).toMatchObject({ state: 'succeeded', reportConfirmed: true,
+      changedPaths: ['first-result.txt'] });
+    expect(secondResult).toMatchObject({ state: 'succeeded', reportConfirmed: true,
+      changedPaths: ['second-result.txt'] });
+    expect(firstResult.runId).not.toBe(secondResult.runId);
+    const firstVisible = (await call(owner.credential,
+      `/v1/projects/${project.id}/cards/${firstCard.id}/member-runs`)).run;
+    const secondVisible = (await call(owner.credential,
+      `/v1/projects/${project.id}/cards/${secondCard.id}/member-runs`)).run;
+    expect(firstVisible).toMatchObject({ id: firstResult.runId, actorId: first.member.id,
+      cardId: firstCard.id, state: 'succeeded', changedPaths: ['first-result.txt'] });
+    expect(secondVisible).toMatchObject({ id: secondResult.runId, actorId: second.member.id,
+      cardId: secondCard.id, state: 'succeeded', changedPaths: ['second-result.txt'] });
+    const collision = await call(owner.credential,
+      `/v1/projects/${project.id}/member-runs/${firstResult.runId}/collisions`);
+    expect(collision).toMatchObject({ comparedRuns: 1, incomplete: false, matches: [] });
+    expect(git(hostPath, ['rev-parse', 'HEAD'])).toBe(hostHead);
+    expect(git(hostPath, ['status', '--porcelain'])).toBe('');
+  } finally {
+    await coordinator.close(); store.close();
+    if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Synthetic team cleanup escaped the temp folder.');
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it('does not repeat a local CLI after a lost claim or final-report response', async () => {
