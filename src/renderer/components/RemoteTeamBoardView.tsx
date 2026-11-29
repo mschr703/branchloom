@@ -9,6 +9,7 @@ import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
+import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
@@ -45,22 +46,34 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => { setSelectedId(null); }, [workspaceId, projectId]);
 
   useEffect(() => {
-    if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setMembers(null); setRosterError(''); setWorkerOutput(''); setWorkerError('');
-    let rosterPending = false;
+    let pending = false;
+    setMembers(null); setMemberNames({}); setRosterError('');
     const loadRoster = async () => {
-      if (rosterPending || !live) return;
-      rosterPending = true;
+      if (pending || !live) return;
+      pending = true;
       try {
         const value = await window.studio.teamProjectMembers({ workspaceId, projectId });
-        if (live) { setMembers(value); setRosterError('');
-          setMemberNames(Object.fromEntries(value.map((member) => [member.id, member.displayName]))); }
+        if (live) {
+          setMembers(value); setRosterError('');
+          setMemberNames(Object.fromEntries(value.map((member) => [member.id, member.displayName])));
+        }
       } catch (reason) {
+        // An expired permission must not leave a previously resolved name visible.
         if (live) { setMembers(null); setMemberNames({}); setRosterError(errorText(reason)); }
-      } finally { rosterPending = false; }
+      } finally { pending = false; }
     };
     void loadRoster();
+    const timer = setInterval(() => { if (!document.hidden) void loadRoster(); }, 5_000);
+    const onVisibility = () => { if (!document.hidden) void loadRoster(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [workspaceId, projectId]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let live = true;
+    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setWorkerOutput(''); setWorkerError('');
     const load = async () => {
       try {
         const [checkout, available, run, pending] = await Promise.all([
@@ -93,8 +106,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           runId: run.id }).catch(() => null) : null;
         if (live) { setMemberRun(run); setPendingReport(pending); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
-    const rosterTimer = setInterval(() => { if (!document.hidden) void loadRoster(); }, 3_000);
-    return () => { live = false; clearInterval(timer); clearInterval(rosterTimer); unsubscribe(); };
+    return () => { live = false; clearInterval(timer); unsubscribe(); };
   }, [workspaceId, projectId, selectedId]);
 
   useEffect(() => {
@@ -161,8 +173,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       const cards = matching.filter((card) => card.columnId === column.id);
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
-        <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${card.runningSince || card.memberRun ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
-          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state">{card.memberRun ? `${card.memberRun.actorName} · ${card.memberRun.state === 'running' ? 'Laufend gemeldet' : 'Start gemeldet'}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span></span>
+        <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${card.runningSince || card.memberRun ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={card.assigneeMemberId ? `team-card-assignee-${card.id}` : undefined} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
+          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state">{card.memberRun ? `${card.memberRun.actorName} · ${card.memberRun.state === 'running' ? 'Laufend gemeldet' : 'Start gemeldet'}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
     })}</div><TeamMemberActivityDock cards={board.cards} ownMemberId={ownMemberId} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />

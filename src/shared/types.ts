@@ -126,6 +126,7 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 export interface StudioAPI {
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
   hostedTeamMemberActivity(projectId: string): Promise<import('../main/team-local-service').HostedTeamMemberActivity | null>;
+  hostedProjectMembers(projectId: string): Promise<import('../main/team-remote-client').TeamProjectMember[] | null>;
   hostedCardAssigneeOptions(input: { projectId: string; cardId: string }): Promise<import('../main/team-local-service').HostedCardAssigneeOptions | null>;
   assignHostedCard(input: { projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;

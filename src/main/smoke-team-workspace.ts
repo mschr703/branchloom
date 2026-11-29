@@ -368,6 +368,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       ?.assigneeMemberId === ${JSON.stringify(joined.memberId)}, 'persisted human assignee');
     await wait(() => document.querySelector('.team-card-assignee-current')?.textContent?.includes('Guest'),
       'visible human assignee');
+    await wait(() => board.querySelector('.team-workspace-card .team-card-assignee-identity')?.textContent?.includes('Guest'),
+      'human assignee on the shared card');
     const priority = await wait(() => document.querySelector('select[aria-label="Teamkarten-Priorität"]'), 'priority control');
     const prioritySetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     prioritySetter.call(priority, 'high'); priority.dispatchEvent(new Event('change', { bubbles: true }));

@@ -118,6 +118,12 @@ export class TeamLocalService {
       members: listTeamProjectMembers(this.store.db, owned.connection.credential, projectId) };
   }
 
+  /** Resolve card assignees for the local board without starting a stopped coordinator. */
+  async hostedProjectMembers(projectId: string): Promise<TeamProjectMember[] | null> {
+    const owned = await this.ownedProject(projectId);
+    return owned ? listTeamProjectMembers(this.store.db, owned.connection.credential, projectId) : null;
+  }
+
   async assignHostedCard(input: { projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<ReturnType<typeof assignTeamCard>> {
     const owned = await this.ownedProject(input.projectId);

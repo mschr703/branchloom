@@ -19,6 +19,7 @@ export function TeamCardAssigneeControl({ workspaceId, projectId, card, members,
   const [error, setError] = useState('');
   const pending = useRef<{ assigneeMemberId: string | null; mutationId: string } | null>(null);
   const currentMember = members?.find((member) => member.id === card.assigneeMemberId);
+  const selectedMemberAvailable = !choice || Boolean(members?.some((member) => member.id === choice));
   const currentLabel = !card.assigneeMemberId ? 'Keine Person zugewiesen'
     : currentMember ? currentMember.displayName
       : members ? 'Zugewiesenes Mitglied nicht mehr verfügbar' : 'Zugewiesenes Mitglied derzeit nicht auflösbar';
@@ -51,9 +52,11 @@ export function TeamCardAssigneeControl({ workspaceId, projectId, card, members,
         onChange={(event) => { setChoice(event.currentTarget.value); pending.current = null; setError(''); }}>
         <option value="">Niemand</option>
         {card.assigneeMemberId && !currentMember ? <option value={card.assigneeMemberId} disabled>Mitglied nicht mehr verfügbar</option> : null}
+        {choice && choice !== card.assigneeMemberId && !selectedMemberAvailable
+          ? <option value={choice} disabled>Auswahl nicht mehr verfügbar</option> : null}
         {members.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}
       </select></label>
-      <button type="button" className="text-button" disabled={busy || (choice || null) === card.assigneeMemberId}
+      <button type="button" className="text-button" disabled={busy || !selectedMemberAvailable || (choice || null) === card.assigneeMemberId}
         onClick={() => void apply()}>{busy ? 'Speichert…' : 'Zuweisen'}</button>
     </div> : null}
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"

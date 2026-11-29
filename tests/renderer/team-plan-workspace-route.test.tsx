@@ -38,3 +38,36 @@ it('opens a plan request in its linked workspace when another saved workspace is
     expect(selectors[1]?.value).toBe('project-2');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('removes previously visible shared cards after a later authorized board read fails', async () => {
+  const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Private project', projectId: 'project',
+    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
+    cards: [{ id: 'card', columnId: 'todo', title: 'Sensitive task title', priority: 'none',
+      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
+    observedAt: '2026-11-29T00:00:00.000Z', truncated: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
+      role: 'member', memberId: 'member' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
+      projects: [{ id: 'project', name: 'Private project', canEditDraft: false, canManageTask: false,
+        canProposePlan: false, canAcceptPlan: false }] }),
+    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
+    teamProjectPresence: vi.fn().mockResolvedValue([]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
+    expect(host.textContent).toContain('Sensitive task title');
+    teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
+      .mockRejectedValue(new Error('No longer authorized for this project.'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamBoard).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('Sensitive task title');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamBoard).toHaveBeenCalledTimes(3);
+    expect(host.textContent).not.toContain('Sensitive task title');
+    expect(host.querySelector('.team-workspace-board')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

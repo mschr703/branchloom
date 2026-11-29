@@ -312,6 +312,7 @@ function installIpc(): void {
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
   bind('hostedTeamMemberActivity', (projectId: string) => teamLocalService!.hostedMemberActivity(projectId));
+  bind('hostedProjectMembers', (projectId: string) => teamLocalService!.hostedProjectMembers(projectId));
   bind('hostedCardAssigneeOptions', (input: Parameters<StudioAPI['hostedCardAssigneeOptions']>[0]) =>
     teamLocalService!.hostedCardAssigneeOptions(input.projectId, input.cardId));
   bind('assignHostedCard', (input: Parameters<StudioAPI['assignHostedCard']>[0]) => teamLocalService!.assignHostedCard(input));
