@@ -844,6 +844,7 @@ function installIpc(): void {
   bind('projectMemoryMapSources', (projectId: string) => projectMemoryMapSources(db, projectId));
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
+  bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
   bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => sessionRunEvidence(db, input));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));

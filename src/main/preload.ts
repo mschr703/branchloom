@@ -288,6 +288,7 @@ const studio: StudioAPI = {
   projectMemoryMapSources: (projectId) => invoke('projectMemoryMapSources', projectId),
   readProjectMemorySource: (input) => invoke('readProjectMemorySource', input),
   sessionForProject: (input) => invoke('sessionForProject', input),
+  sessionRawLog: (input) => invoke('sessionRawLog', input),
   sessionRunEvidence: (input) => invoke('sessionRunEvidence', input),
   linkSessionQa: (input) => invoke('linkSessionQa', input),
   unlinkSessionQa: (input) => invoke('unlinkSessionQa', input),

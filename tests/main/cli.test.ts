@@ -30,6 +30,27 @@ function fixture() {
 }
 
 describe('real CLI PTY', () => {
+  it('keeps synthetic Codex JSONL events separately from the readable transcript', async () => {
+    const { store, card } = fixture();
+    const script = join(roots[roots.length - 1]!, 'codex-fixture.cjs');
+    const shim = join(roots[roots.length - 1]!, 'codex.cmd');
+    writeFileSync(script, 'console.log(JSON.stringify({type:"turn.started",private_prompt:"synthetic secret"})); console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Visible result"}}));');
+    writeFileSync(shim, '@ECHO off\r\n"%_prog%" "%dp0%\\codex-fixture.cjs" %*\r\n');
+    const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: shim, args: [], model: null, enabled: true });
+    let finish!: (id: string) => void;
+    const ended = new Promise<string>((resolve) => { finish = resolve; });
+    const runner = new SessionRunner(store, () => undefined, (session) => finish(session.id));
+    try {
+      const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic task' });
+      await Promise.race([ended, new Promise<string>((_, reject) => setTimeout(() => reject(new Error('Codex fixture did not exit')), 10_000))]);
+      const saved = store.session(session.id);
+      const raw = store.sessionRawLogForProject(card.projectId, card.id, session.id)!;
+      expect(saved.output).toContain('Visible result');
+      expect(saved.output).not.toContain('synthetic secret');
+      expect(raw.text).toContain('synthetic secret');
+      expect(raw.truncatedCharacters).toBe(0);
+    } finally { runner.dispose(); store.close(); }
+  }, 15_000);
   it('streams output, persists it, and records a successful exit', async () => {
     const { store, card } = fixture();
     const agent = store.saveAgent({ name: 'Node fixture', kind: 'custom', command: process.execPath, args: ['-e', 'console.log("REAL_PTY_OK")'], model: null, enabled: true });

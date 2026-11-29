@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { AgentCapability, AgentCapabilityEvidence, AgentPreset, BulkCardAction, Card, CardAttachment, CardPriority, Column, ColumnEffort, ColumnTint, CommandShell, CommandTerminal, InterruptedSessionReview, MemoryNote, Project, ProjectOrganization, ProjectQueue, ProjectSnapshot, ProjectSort, QueueState, Session, SessionSearchHit, SessionState, TrelloImportPreview, TrelloImportResult, Workflow, WorkflowAgentSettings, WorkflowProposal, WorkflowState, WorkflowStep } from '../shared/types';
+import type { AgentCapability, AgentCapabilityEvidence, AgentPreset, BulkCardAction, Card, CardAttachment, CardPriority, Column, ColumnEffort, ColumnTint, CommandShell, CommandTerminal, InterruptedSessionReview, MemoryNote, Project, ProjectOrganization, ProjectQueue, ProjectSnapshot, ProjectSort, QueueState, Session, SessionRawLog, SessionSearchHit, SessionState, TrelloImportPreview, TrelloImportResult, Workflow, WorkflowAgentSettings, WorkflowProposal, WorkflowState, WorkflowStep } from '../shared/types';
 import type { UsageSessionPage } from '../shared/usage';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
@@ -65,6 +65,7 @@ import { installWireframeComponents } from './wireframe-components';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
 
 const now = (): string => new Date().toISOString();
+export const MAX_SESSION_RAW_LOG_CHARACTERS = 524_288;
 const asBool = (value: number): boolean => value === 1;
 const json = (value: unknown): string => JSON.stringify(value);
 const parseArray = <T>(value: string): T[] => JSON.parse(value) as T[];
@@ -134,6 +135,7 @@ export class StudioStore {
       CREATE INDEX IF NOT EXISTS idx_card_schedule_events_card ON card_schedule_events(card_id, recorded_at DESC);
       CREATE TABLE IF NOT EXISTS card_attachments (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, added_at TEXT NOT NULL, UNIQUE(card_id, path));
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, agent_id TEXT NOT NULL REFERENCES agents(id), state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS session_raw_logs (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, format TEXT NOT NULL CHECK (format = 'codex-jsonl'), raw_text TEXT NOT NULL DEFAULT '', truncated_characters INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS command_terminals (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, shell TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, card_ids_json TEXT NOT NULL, steps_json TEXT NOT NULL, state TEXT NOT NULL, current_step INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workflow_progress (workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, step_index INTEGER NOT NULL, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, session_id TEXT REFERENCES sessions(id), state TEXT NOT NULL, PRIMARY KEY (workflow_id, step_index, card_id));
@@ -945,6 +947,32 @@ export class StudioStore {
     const row = this.db.prepare('SELECT * FROM sessions WHERE id = ? AND project_id = ?').get(sessionId, projectId) as SessionRow | undefined;
     if (!row) throw new Error('Sitzung gehört zu einem anderen Projekt oder wurde entfernt.');
     return session(row);
+  }
+  startCodexRawLog(sessionId: string): void {
+    const row = this.session(sessionId);
+    if (row.state !== 'running' || this.agent(row.agentId).kind !== 'codex') throw new Error('Raw JSONL requires a running Codex session.');
+    this.db.prepare("INSERT OR IGNORE INTO session_raw_logs (session_id, format) VALUES (?, 'codex-jsonl')").run(sessionId);
+  }
+  appendCodexRawLog(sessionId: string, text: string): void {
+    if (!text) return;
+    // JS length handles embedded NULs; SQLite length(TEXT) stops at the first NUL.
+    this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT l.raw_text FROM session_raw_logs l
+        JOIN sessions s ON s.id = l.session_id WHERE l.session_id = ? AND s.state = 'running'`)
+        .get(sessionId) as { raw_text: string } | undefined;
+      if (!row) return;
+      const combined = row.raw_text + text;
+      const removed = Math.max(0, combined.length - MAX_SESSION_RAW_LOG_CHARACTERS);
+      this.db.prepare('UPDATE session_raw_logs SET raw_text = ?, truncated_characters = truncated_characters + ? WHERE session_id = ?')
+        .run(removed ? combined.slice(removed) : combined, removed, sessionId);
+    })();
+  }
+  sessionRawLogForProject(projectId: string, cardId: string, sessionId: string): SessionRawLog | null {
+    const row = this.db.prepare(`SELECT l.raw_text, l.truncated_characters FROM sessions s
+      LEFT JOIN session_raw_logs l ON l.session_id = s.id
+      WHERE s.id = ? AND s.project_id = ? AND s.card_id = ?`).get(sessionId, projectId, cardId) as { raw_text: string | null; truncated_characters: number | null } | undefined;
+    if (!row) throw new Error('Session does not belong to the selected project and card.');
+    return row.raw_text === null ? null : { projectId, cardId, sessionId, format: 'codex-jsonl', text: row.raw_text, truncatedCharacters: row.truncated_characters ?? 0 };
   }
   interruptedSessions(projectId: string): InterruptedSessionReview[] {
     this.project(projectId);

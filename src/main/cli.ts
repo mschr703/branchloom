@@ -453,11 +453,13 @@ export class SessionRunner {
 
   private attachProcess(row: Session, child: IPty, codexJson = false): void {
     const decoder = codexJson ? new CodexJsonlOutput() : null;
+    if (decoder) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
     this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: 'Agent started', state: 'running' });
     this.recordCapability(row.id, 'start');
     child.onData((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
+      if (decoder) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
       if (parsed?.threadId) {
         try { this.store.linkCodexThread(row.id, parsed.threadId); }
