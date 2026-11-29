@@ -149,8 +149,8 @@ export function previewTeamMemberReviewDiff(input: {
   if ([reviews, reviewFolder, expectedCheckout, hooks].some((path) => lstatSync(path).isSymbolicLink()) ||
     !lstatSync(hooks).isDirectory() || readdirSync(hooks).length !== 0 ||
     !lstatSync(expectedCheckout).isDirectory() ||
-    canonical(realpathSync.native(expectedCheckout)) !== canonical(realpathSync.native(input.imported.reviewPath)) ||
-    canonical(resolve(input.imported.reviewPath)) !== canonical(resolve(expectedCheckout))) {
+    checkedReviewFile(() => lstatSync(input.imported.reviewPath)).isSymbolicLink() ||
+    canonical(realpathSync.native(expectedCheckout)) !== canonical(realpathSync.native(input.imported.reviewPath))) {
     throw new Error('The imported member result checkout is unavailable or unsafe.');
   }
   const checkout = realpathSync.native(expectedCheckout);
