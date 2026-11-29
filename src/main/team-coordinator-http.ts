@@ -25,9 +25,10 @@ const MAX_BODY = 4_096;
 const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
 const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const PRESENCE_TTL_MS = 15_000;
+const DRAFT_EDIT_TTL_MS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
-  displayName: string; projectId: string; cardId: string };
+  displayName: string; projectId: string; cardId: string; lastEditedAt?: number };
 type WhiteboardSubscriber = { response: ServerResponse; credential: string; memberId: string;
   projectId: string; clientId: string; listenerId: string };
 type PresenceRecord = TeamPresenceMember & { lastSeen: number; projectId: string; listenerId: string };
@@ -532,8 +533,16 @@ export class TeamCoordinatorHttp {
         const saved = applyTeamCardDraftUpdate(this.store.db, { credential: actorCredential,
           projectId: draft[1]!, cardId: draft[2]!, mutationId: value.mutationId as string,
           update: value.update as string });
-        reply(response, 200, saved);
-        if (!saved.repeated) this.broadcastDraft(draft[1]!, draft[2]!, saved.revision);
+        const { changed, ...receipt } = saved;
+        reply(response, 200, receipt);
+        if (changed) {
+          const actor = authenticateTeamMember(this.store.db, actorCredential);
+          for (const subscriber of this.matching(draft[1]!, draft[2]!)) {
+            if (subscriber.memberId === actor.id && this.authorized(subscriber)) subscriber.lastEditedAt = this.now();
+          }
+          this.broadcastDraft(draft[1]!, draft[2]!, saved.revision);
+          this.refreshPresence();
+        }
         return;
       }
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
@@ -702,11 +711,18 @@ export class TeamCoordinatorHttp {
   private refreshPresence(): void {
     this.expirePresence();
     const targets = new Set([...this.liveState.subscribers].map((item) => `${item.projectId}:${item.cardId}`));
+    const editingCutoff = this.now() - DRAFT_EDIT_TTL_MS;
     for (const target of targets) {
       const [projectId, cardId] = target.split(':') as [string, string];
       const subscribers = this.matching(projectId, cardId).filter((item) => this.authorized(item));
-      const members = [...new Map(subscribers.map((item) => [item.memberId,
-        { memberId: item.memberId, displayName: item.displayName }])).values()];
+      const membersById = new Map<string, { memberId: string; displayName: string; editing?: true }>();
+      for (const subscriber of subscribers) {
+        const member: { memberId: string; displayName: string; editing?: true } = membersById.get(subscriber.memberId) ??
+          { memberId: subscriber.memberId, displayName: subscriber.displayName };
+        if (subscriber.lastEditedAt !== undefined && subscriber.lastEditedAt > editingCutoff) member.editing = true;
+        membersById.set(subscriber.memberId, member);
+      }
+      const members = [...membersById.values()];
       for (const subscriber of subscribers) this.send(subscriber, 'presence', { members });
     }
   }

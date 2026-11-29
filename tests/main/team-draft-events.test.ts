@@ -34,17 +34,24 @@ function eventReader(reader: ReadableStreamDefaultReader<Uint8Array>) {
 it('pushes authenticated draft and presence events and ends a revoked member stream', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-events-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
-  const coordinator = new TeamCoordinatorHttp(store);
-  const controllers = [new AbortController(), new AbortController()];
+  let now = Date.now();
+  const coordinator = new TeamCoordinatorHttp(store, undefined, () => now);
+  const controllers = [new AbortController(), new AbortController(), new AbortController()];
   try {
     const project = store.createProject({ name: 'Synthetic team', path: root });
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
       title: 'Plan together', description: 'Accepted version' });
+    const otherCard = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+      title: 'Different draft' });
     const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id, ownerName: 'Owner' });
     const invite = createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor');
     const colleagueCredential = randomBytes(32).toString('base64url');
     const colleague = claimTeamMemberInvite(store.db, { inviteSecret: invite.secret, displayName: 'Colleague',
       credential: colleagueCredential, requestId: randomUUID() });
+    const viewerInvite = createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer');
+    const viewerCredential = randomBytes(32).toString('base64url');
+    claimTeamMemberInvite(store.db, { inviteSecret: viewerInvite.secret, displayName: 'Viewer',
+      credential: viewerCredential, requestId: randomUUID() });
     const base = await coordinator.start();
     const eventsUrl = `${base}/v1/projects/${project.id}/cards/${card.id}/draft/events`;
     const connect = (credential: string, index: number) => fetch(eventsUrl, {
@@ -66,16 +73,60 @@ it('pushes authenticated draft and presence events and ends a revoked member str
       { memberId: colleague.id, displayName: 'Colleague' },
     ]));
     expect((await nextSecond('presence')).members).toEqual(twoMembers);
+    const other = await fetch(`${base}/v1/projects/${project.id}/cards/${otherCard.id}/draft/events`, {
+      headers: { Authorization: `Bearer ${owner.credential}` }, signal: controllers[2]!.signal,
+    });
+    const nextOther = eventReader(other.body!.getReader());
+    await nextFirst('presence'); await nextSecond('presence');
+    expect((await nextOther('presence')).members).toEqual([{ memberId: owner.owner.id, displayName: 'Owner' }]);
     const draft = new Y.Doc();
     draft.getText('body').insert(0, 'Discuss the first release.');
     const update = Buffer.from(Y.encodeStateAsUpdate(draft)).toString('base64');
+    const mutationId = randomUUID();
+    const blocked = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
+      method: 'POST', headers: { Authorization: `Bearer ${viewerCredential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mutationId: randomUUID(), update }),
+    });
+    expect(blocked.status).toBe(403);
+    expect((await (await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
+      headers: { Authorization: `Bearer ${owner.credential}` },
+    })).json() as { revision: number }).revision).toBe(0);
     const changed = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
       method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mutationId: randomUUID(), update }),
+      body: JSON.stringify({ mutationId: mutationId, update }),
     });
     expect(changed.status).toBe(200);
     expect((await nextFirst('draft')).revision).toBe(1);
     expect((await nextSecond('draft')).revision).toBe(1);
+    expect((await nextFirst('presence')).members).toEqual(expect.arrayContaining([
+      { memberId: colleague.id, displayName: 'Colleague', editing: true },
+      { memberId: owner.owner.id, displayName: 'Owner' },
+    ]));
+    expect((await nextSecond('presence')).members).toEqual(expect.arrayContaining([
+      { memberId: colleague.id, displayName: 'Colleague', editing: true },
+    ]));
+    expect((await nextOther('presence')).members).toEqual([{ memberId: owner.owner.id, displayName: 'Owner' }]);
+    now += 11_000;
+    const repeat = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
+      method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mutationId, update }),
+    });
+    expect((await repeat.json() as { repeated: boolean }).repeated).toBe(true);
+    const noOp = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
+      method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mutationId: randomUUID(), update }),
+    });
+    expect((await noOp.json() as { repeated: boolean; revision: number })).toMatchObject({ repeated: false, revision: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 5_200));
+    const uneditedPresence = async (next: ReturnType<typeof eventReader>) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const members = (await next('presence')).members as Array<{ memberId: string; editing?: boolean }>;
+        if (!members.find((member) => member.memberId === colleague.id)?.editing) return members;
+      }
+      throw new Error('A replay or no-op kept the edit indicator active after its expiry.');
+    };
+    expect((await uneditedPresence(nextFirst)).find((member) => member.memberId === colleague.id)?.editing).toBeUndefined();
+    await uneditedPresence(nextSecond);
     expect(store.snapshot(project.id).cards.find((item) => item.id === card.id)?.description).toBe('Accepted version');
     const priority = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/priority`, {
       method: 'POST', headers: { Authorization: `Bearer ${owner.credential}`, 'Content-Type': 'application/json' },
@@ -91,8 +142,18 @@ it('pushes authenticated draft and presence events and ends a revoked member str
     expect(moved.status).toBe(200);
     expect((await nextSecond('card')).revision).toBe(2);
     expect(store.card(card.id).columnId).toBe(columnId);
+    draft.getText('body').insert(draft.getText('body').length, ' Ready for review.');
+    const recentEdit = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
+      method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mutationId: randomUUID(), update: Buffer.from(Y.encodeStateAsUpdate(draft)).toString('base64') }),
+    });
+    expect(recentEdit.status).toBe(200);
+    expect((await nextFirst('draft')).revision).toBe(2);
+    expect((await nextSecond('draft')).revision).toBe(2);
+    expect((await nextFirst('presence')).members).toContainEqual({ memberId: colleague.id, displayName: 'Colleague', editing: true });
+    expect((await nextSecond('presence')).members).toContainEqual({ memberId: colleague.id, displayName: 'Colleague', editing: true });
     revokeTeamMember(store.db, owner.credential, colleague.id);
-    // A periodic authorization check closes an already-open stream after revocation.
+    // Revocation clears a still-active edit signal, before its TTL expires.
     await new Promise((resolve) => setTimeout(resolve, 5_200));
     await expect(secondReader.read()).resolves.toMatchObject({ done: true });
     expect((await nextFirst('presence')).members).toEqual([{ memberId: owner.owner.id, displayName: 'Owner' }]);
@@ -102,4 +163,4 @@ it('pushes authenticated draft and presence events and ends a revoked member str
     await coordinator.close(); store.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 20_000);
+}, 30_000);

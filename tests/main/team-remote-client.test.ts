@@ -110,13 +110,25 @@ it('merges two authenticated clients on one card draft and reconnects after host
       .rejects.toThrow('changed');
     const nextColumn = store.snapshot(project.id).columns[1]!;
     const streamAbort = new AbortController();
+    const firstStreamAbort = new AbortController();
     let streamReady: () => void = () => undefined;
+    let firstStreamReady: () => void = () => undefined;
     let cardChanged: (revision: number) => void = () => undefined;
+    let editorSeen: (memberId: string) => void = () => undefined;
     const readyEvent = new Promise<void>((resolve) => { streamReady = resolve; });
+    const firstReadyEvent = new Promise<void>((resolve) => { firstStreamReady = resolve; });
     const changedEvent = new Promise<number>((resolve) => { cardChanged = resolve; });
+    const editingEvent = new Promise<string>((resolve) => { editorSeen = resolve; });
+    const firstStreamTask = first.streamCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
+      cardId: card.id }, (event) => { if (event.type === 'presence') firstStreamReady(); }, firstStreamAbort.signal);
+    await firstReadyEvent;
     const streamTask = second.streamCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id }, (event) => {
-      if (event.type === 'presence') streamReady();
+      if (event.type === 'presence') {
+        streamReady();
+        const editor = event.members.find((member) => member.editing);
+        if (editor) editorSeen(editor.memberId);
+      }
       if (event.type === 'card') cardChanged(event.revision);
     }, streamAbort.signal);
     await readyEvent;
@@ -126,8 +138,6 @@ it('merges two authenticated clients on one card draft and reconnects after host
     expect((await ownerClient.moveCard({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id, columnId: nextColumn.id, expectedRevision: 1, mutationId: randomUUID() })).revision).toBe(2);
     expect(await changedEvent).toBe(2);
-    streamAbort.abort();
-    await streamTask;
     expect((await second.board({ workspaceId: workspace.workspaceId, projectId: project.id })).cards[0])
       .toMatchObject({ columnId: nextColumn.id, revision: 2 });
     await expect(ownerClient.moveCard({ workspaceId: workspace.workspaceId, projectId: project.id,
@@ -140,8 +150,11 @@ it('merges two authenticated clients on one card draft and reconnects after host
     const secondUpdate = Buffer.from(Y.encodeStateAsUpdate(sam)).toString('base64');
     expect((await first.updateCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: firstUpdate })).revision).toBe(1);
+    expect(await editingEvent).toBe(firstJoined.memberId);
     expect((await second.updateCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: secondUpdate })).revision).toBe(2);
+    firstStreamAbort.abort(); streamAbort.abort();
+    await Promise.all([firstStreamTask, streamTask]);
     const merged = await first.cardDraft({ workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id });
     Y.applyUpdate(alex, Buffer.from(merged.update, 'base64'));
     expect(alex.getText('body').toString()).toContain('Review the empty state.');

@@ -47,7 +47,7 @@ export function readTeamCardDraft(db: Database.Database, input: {
 /** Only draft text changes here. Accepting it as a card plan is a separate permissioned command. */
 export function applyTeamCardDraftUpdate(db: Database.Database, input: {
   credential: string; projectId: string; cardId: string; mutationId: string; update: string;
-}): TeamCardDraft & { repeated: boolean } {
+}): TeamCardDraft & { repeated: boolean; changed: boolean } {
   if (typeof input.mutationId !== 'string' || !UUID.test(input.mutationId) ||
     typeof input.update !== 'string' || input.update.length > Math.ceil(MAX_UPDATE * 4 / 3) + 4) {
     throw new Error('Invalid team draft update.');
@@ -66,7 +66,7 @@ export function applyTeamCardDraftUpdate(db: Database.Database, input: {
       if (previous.project_id !== input.projectId || previous.card_id !== input.cardId || previous.update_hash !== hash) {
         throw new Error('Team draft mutation ID was already used for another update.');
       }
-      return { ...snapshot(input.projectId, input.cardId, row(db, input.cardId)), repeated: true };
+      return { ...snapshot(input.projectId, input.cardId, row(db, input.cardId)), repeated: true, changed: false };
     }
     const before = row(db, input.cardId);
     const document = new Y.Doc();
@@ -91,6 +91,6 @@ export function applyTeamCardDraftUpdate(db: Database.Database, input: {
     db.prepare(`INSERT INTO team_card_draft_mutations
       (workspace_id, mutation_id, project_id, card_id, update_hash, revision) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(actor.workspaceId, input.mutationId, input.projectId, input.cardId, hash, revision);
-    return { ...snapshot(input.projectId, input.cardId, row(db, input.cardId)), repeated: false };
+    return { ...snapshot(input.projectId, input.cardId, row(db, input.cardId)), repeated: false, changed };
   }).immediate();
 }

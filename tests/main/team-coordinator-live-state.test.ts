@@ -108,6 +108,9 @@ it('shares authenticated presence and card events across two listeners without c
     });
     expect(saved.status).toBe(200);
     expect((await nextOwner('draft')).revision).toBe(1);
+    expect((await nextOwner('presence')).members).toEqual(expect.arrayContaining([
+      { memberId: colleague.id, displayName: 'Colleague', editing: true },
+    ]));
     const priority = await fetch(`${firstBase}/v1/projects/${project.id}/cards/${card.id}/priority`, {
       method: 'POST', headers: { Authorization: `Bearer ${owner.credential}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mutationId: randomUUID(), expectedRevision: 0, priority: 'high' }),
