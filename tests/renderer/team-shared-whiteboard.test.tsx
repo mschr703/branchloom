@@ -35,6 +35,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const start = vi.fn().mockResolvedValue(undefined);
   const load = vi.fn().mockResolvedValue(snapshot);
   const mutate = vi.fn().mockResolvedValue({ projectId: 'p', revision: 2, repeated: false });
+  const listOutbox = vi.fn().mockResolvedValue([]);
+  const discardOutbox = vi.fn().mockResolvedValue(undefined);
   const selection = vi.fn().mockResolvedValue(undefined);
   const preview = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1, targetColumnId: 'c',
     title: 'draft', description: '', previewToken: 'token' });
@@ -45,6 +47,7 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
     decidedById: null, decidedByName: null, decidedAt: null, reason: null, cardId: null }, repeated: false });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
+    pendingTeamWhiteboardMutations: listOutbox, discardTeamWhiteboardMutation: discardOutbox,
     previewTeamWhiteboardPromotion: preview, acceptTeamWhiteboardPromotion: accept,
     listTeamPlanRequests: listRequests, submitTeamPlanRequest: submitRequest,
     startTeamWhiteboardWatch: start, stopTeamWhiteboardWatch: vi.fn().mockResolvedValue(undefined),
@@ -58,7 +61,7 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
-  return { host, render, emit, cleanup, load, mutate, selection, preview, accept, listRequests, submitRequest, start };
+  return { host, render, emit, cleanup, load, mutate, listOutbox, discardOutbox, selection, preview, accept, listRequests, submitRequest, start };
 }
 
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
@@ -78,7 +81,7 @@ it('retains an uncertain mutation ID for deliberate retry and refreshes from coo
   try { await view.render();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    expect(view.host.textContent).toContain('Der Entwurf bleibt lokal');
+    expect(view.host.textContent).toContain('Eine geschützte lokale Kopie ist nicht bestätigt');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
     expect(view.host.textContent).toContain('Es gibt einen nicht gespeicherten Entwurf');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
@@ -87,6 +90,55 @@ it('retains an uncertain mutation ID for deliberate retry and refreshes from coo
     expect(view.mutate).toHaveBeenCalledTimes(2);
     expect(view.mutate.mock.calls[1][0].mutationId).toBe(view.mutate.mock.calls[0][0].mutationId);
     expect(view.load.mock.calls.length).toBeGreaterThan(1);
+  } finally { await view.cleanup(); }
+});
+
+it('restores a protected uncertain mutation after remount and retries only on an explicit click', async () => {
+  const stored: Array<{ workspaceId: string; projectId: string; mutationId: string; operation: unknown; state: string }> = [];
+  const first = setup();
+  first.listOutbox.mockImplementation(async () => [...stored]);
+  first.mutate.mockImplementationOnce(async (input) => { stored.push({ ...input, state: 'uncertain' }); throw new Error('Network lost'); });
+  try { await first.render();
+    await act(async () => first.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    await act(async () => first.host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(stored).toHaveLength(1);
+    expect(first.host.textContent).toContain('Antwort unklar');
+    expect(first.host.textContent).toContain('geschützten lokalen Warteliste');
+  } finally { await first.cleanup(); }
+
+  const second = setup();
+  second.listOutbox.mockImplementation(async () => [...stored]);
+  second.mutate.mockImplementation(async () => { stored.length = 0; return { projectId: 'p', revision: 2, repeated: true }; });
+  try { await second.render();
+    expect(second.host.textContent).toContain('Antwort unklar');
+    expect(second.mutate).not.toHaveBeenCalled();
+    await act(async () => second.emit({ type: 'connected' }));
+    await act(async () => second.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions button')!.click());
+    expect(second.mutate).toHaveBeenCalledWith(expect.objectContaining({ mutationId: first.mutate.mock.calls[0][0].mutationId }));
+    expect(second.host.textContent).toContain('Host hat die Änderung bestätigt');
+    expect(second.host.textContent).not.toContain('Antwort unklar');
+  } finally { await second.cleanup(); }
+});
+
+it('keeps a conflicting mutation local until explicit retry or two-step discard', async () => {
+  const item = { workspaceId: 'w', projectId: 'p', mutationId: '4b19a70c-01e2-4e4a-8c11-9acd3a62b1b2',
+    operation: { kind: 'update-node' as const, id: 'draft', expectedRevision: 1, title: 'New title' }, state: 'conflict' as const };
+  const view = setup();
+  view.listOutbox.mockResolvedValue([item]);
+  view.mutate.mockRejectedValue(new Error('409 revision conflict'));
+  try { await view.render();
+    expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
+    expect(view.mutate).not.toHaveBeenCalled();
+    await act(async () => view.emit({ type: 'connected' }));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions button')!.click());
+    expect(view.mutate).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', mutationId: item.mutationId, operation: item.operation });
+    expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
+    expect(view.host.textContent).not.toContain('Host hat die Änderung bestätigt');
+    const discard = [...view.host.querySelectorAll<HTMLButtonElement>('.team-wb-outbox-actions button')].find((button) => button.textContent?.includes('Lokal verwerfen'))!;
+    await act(async () => discard.click());
+    expect(view.discardOutbox).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions .team-wb-danger')!.click());
+    expect(view.discardOutbox).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', mutationId: item.mutationId });
   } finally { await view.cleanup(); }
 });
 

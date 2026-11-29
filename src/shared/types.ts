@@ -187,6 +187,9 @@ export interface StudioAPI {
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
     operation: import('./team-whiteboard').TeamWhiteboardOperation }): Promise<import('./team-whiteboard').TeamWhiteboardMutationResult>;
+  pendingTeamWhiteboardMutations(input: { workspaceId: string; projectId: string }):
+    Promise<import('../main/team-whiteboard-outbox').PendingTeamWhiteboardMutation[]>;
+  discardTeamWhiteboardMutation(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
   previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
   acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
