@@ -98,6 +98,10 @@ export function MemoryGitSourcePanel({ projectId, noteId }: Props) {
       <strong>{source.subject}</strong>
       <code title={source.hash}>{source.hash}</code>
       <small>{new Date(source.committedAt).toLocaleString('de-DE')} · {stateText[source.state]}</small>
+      {source.state === 'in-history' && source.fileReview === 'changed' ? <small role="status">Dateien dieses Commits haben sich im aktuellen Git-Stand geändert. Notizaussage bitte prüfen.</small> : null}
+      {source.state === 'in-history' && source.fileReview === 'unchanged' ? <small>Die damals geänderten Dateien sind im aktuellen Git-Stand unverändert. Der Notizinhalt wurde nicht geprüft.</small> : null}
+      {source.state === 'in-history' && source.fileReview === 'missing-files' ? <small role="status">Mindestens eine Datei dieser Quelle fehlt im aktuellen Git-Stand. Die Notizaussage ist erneut zu prüfen.</small> : null}
+      {source.state === 'in-history' && source.fileReview === 'unavailable' ? <small>Dateiänderungen seit diesem Commit konnten nicht geprüft werden.</small> : null}
     </div> : null}
     {candidates ? <div className="memory-git-source-chooser">
       <p>Nur Commits aus der aktuellen HEAD-Historie. Die Auswahl wird vor dem Speichern erneut geprüft.</p>

@@ -46,16 +46,75 @@ describe('explicit Memory Git source', () => {
       expect(candidates[0]?.subject).toBe('Improve synthetic memory');
       expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id })).toBeNull();
       const source = await attachMemoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id, commit: item.firstHash });
-      expect(source).toMatchObject({ hash: item.firstHash, state: 'in-history', subject: 'Initial synthetic work' });
+      expect(source).toMatchObject({ hash: item.firstHash, state: 'in-history', fileReview: 'changed', subject: 'Initial synthetic work' });
       item.store.close();
       const reopened = new StudioStore(item.database);
       try {
-        expect(await memoryGitSource(reopened, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ hash: item.firstHash, state: 'in-history', subject: 'Initial synthetic work' });
+        expect(await memoryGitSource(reopened, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ hash: item.firstHash, state: 'in-history', fileReview: 'changed', subject: 'Initial synthetic work' });
         expect(reopened.note(item.note.id).body).toBe('Only local test data');
         removeMemoryGitSource(reopened, { projectId: item.project.id, noteId: item.note.id });
         expect(await memoryGitSource(reopened, { projectId: item.project.id, noteId: item.note.id })).toBeNull();
       } finally { reopened.close(); }
     } finally { if (item.store.db.open) item.store.close(); }
+  });
+
+  it('compares only cited committed files and treats a removed cited file as uncheckable', async () => {
+    const item = fixture();
+    try {
+      await attachMemoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id, commit: item.latestHash });
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ fileReview: 'unchanged' });
+      writeFileSync(join(item.repository, 'unrelated.ts'), 'export const value = 1;\n');
+      git(item.repository, 'add', 'unrelated.ts');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Unrelated source');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ fileReview: 'unchanged' });
+      writeFileSync(join(item.repository, 'README.md'), 'Uncommitted edit\n');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ fileReview: 'unchanged' });
+      git(item.repository, 'checkout', '--', 'README.md');
+      git(item.repository, 'rm', '-q', 'README.md');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Remove cited file');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id })).toMatchObject({ fileReview: 'missing-files' });
+    } finally { item.store.close(); }
+  });
+
+  it('does not call a file missing when the cited commit already removed it', async () => {
+    const item = fixture();
+    try {
+      git(item.repository, 'rm', '-q', 'README.md');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Remove obsolete documentation');
+      const deletionHash = git(item.repository, 'rev-parse', 'HEAD');
+      expect(await attachMemoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id, commit: deletionHash }))
+        .toMatchObject({ fileReview: 'unchanged' });
+      writeFileSync(join(item.repository, 'README.md'), 'Reintroduced documentation\n');
+      git(item.repository, 'add', 'README.md');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Restore documentation');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id }))
+        .toMatchObject({ fileReview: 'changed' });
+    } finally { item.store.close(); }
+  });
+
+  it('compares a cited filename with Git pathspec characters literally', async () => {
+    const item = fixture();
+    try {
+      writeFileSync(join(item.repository, 'a1.ts'), 'export const other = 1;\n');
+      git(item.repository, 'add', '--all');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Add plain filename');
+      writeFileSync(join(item.repository, 'a[1].ts'), 'export const literal = 1;\n');
+      git(item.repository, 'add', '--all');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Add bracketed filename');
+      const citedHash = git(item.repository, 'rev-parse', 'HEAD');
+      expect(await attachMemoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id, commit: citedHash }))
+        .toMatchObject({ fileReview: 'unchanged' });
+      writeFileSync(join(item.repository, 'a1.ts'), 'export const other = 2;\n');
+      git(item.repository, 'add', '--all');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Change only plain filename');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id }))
+        .toMatchObject({ fileReview: 'unchanged' });
+      writeFileSync(join(item.repository, 'a[1].ts'), 'export const literal = 2;\n');
+      git(item.repository, 'add', '--all');
+      git(item.repository, '-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Change bracketed filename');
+      expect(await memoryGitSource(item.store, { projectId: item.project.id, noteId: item.note.id }))
+        .toMatchObject({ fileReview: 'changed' });
+    } finally { item.store.close(); }
   });
 
   it('marks an existing commit outside current HEAD history, then a missing commit after repository replacement', async () => {
