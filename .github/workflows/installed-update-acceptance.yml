@@ -1,9 +1,21 @@
 name: Installed update acceptance
+run-name: Installed update ${{ inputs.old_version }} to ${{ inputs.new_version }}
 
 # This spends one fresh Windows runner and installs two public releases. It is
 # intentionally separate from push, PR, and release workflows.
 on:
   workflow_dispatch:
+    inputs:
+      old_version:
+        description: Published version already installed on the fresh runner
+        required: true
+        type: string
+        default: '0.1.7'
+      new_version:
+        description: Latest published version to install through the app
+        required: true
+        type: string
+        default: '0.1.8'
 
 permissions:
   contents: read
@@ -13,6 +25,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'mschr703/branchloom'
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      BRANCHLOOM_UPDATE_FROM: ${{ inputs.old_version }}
+      BRANCHLOOM_UPDATE_TO: ${{ inputs.new_version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,9 +35,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Validate release version pair
+        run: node scripts/accept-installed-update.mjs --check-version-inputs
       - name: Check process query with one present and one absent name
         run: node scripts/accept-installed-update.mjs --test-process-query
-      - name: Exercise installed 0.1.0 to 0.1.2 update
+      - name: Exercise installed update
         run: node scripts/accept-installed-update.mjs
       - name: Upload synthetic UI evidence
         if: always()
