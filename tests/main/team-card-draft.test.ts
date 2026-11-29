@@ -29,13 +29,17 @@ it('merges concurrent member text without changing the authoritative card and su
     const secondUpdate = Buffer.from(Y.encodeStateAsUpdate(right)).toString('base64');
     const firstId = randomUUID();
     expect(applyTeamCardDraftUpdate(store.db, { credential: owner.credential, projectId: project.id,
-      cardId: card.id, mutationId: firstId, update: firstUpdate }).revision).toBe(1);
+      cardId: card.id, mutationId: firstId, update: firstUpdate })).toMatchObject({ revision: 1, changed: true });
     expect(applyTeamCardDraftUpdate(store.db, { credential: editor.credential, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: secondUpdate }).revision).toBe(2);
     const repeat = applyTeamCardDraftUpdate(store.db, { credential: owner.credential, projectId: project.id,
       cardId: card.id, mutationId: firstId, update: firstUpdate });
     expect(repeat.repeated).toBe(true);
+    expect(repeat.changed).toBe(false);
     expect(repeat.revision).toBe(2);
+    expect(applyTeamCardDraftUpdate(store.db, { credential: owner.credential, projectId: project.id,
+      cardId: card.id, mutationId: randomUUID(), update: firstUpdate }))
+      .toMatchObject({ repeated: false, changed: false, revision: 2 });
     const merged = new Y.Doc();
     Y.applyUpdate(merged, Buffer.from(readTeamCardDraft(store.db, { credential: editor.credential,
       projectId: project.id, cardId: card.id }).update, 'base64'));

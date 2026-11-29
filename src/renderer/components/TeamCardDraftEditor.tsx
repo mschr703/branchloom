@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import './team-workspace-view.css';
 
 type PendingUpdate = { mutationId: string; update: string };
-type PresentMember = { memberId: string; displayName: string };
+type PresentMember = { memberId: string; displayName: string; editing?: true };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 /** Collaborative text is still a proposal; this editor never changes the accepted card. */
@@ -163,13 +163,17 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     setText(value);
   };
 
+  const editors = members.filter((member) => member.editing);
+  const viewers = members.filter((member) => !member.editing);
+
   return <section className="team-card-draft" aria-label={`Gemeinsamer Entwurf für ${cardTitle}`}>
     <div className="team-card-draft-heading"><div><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></div>
       <span className="team-card-save-state" data-state={error ? 'error' : status === 'Synchronisiert' ? 'saved' : 'pending'} role="status">{status}{revision ? ` · Stand ${revision}` : ''}</span></div>
     <div className="team-card-presence" aria-live="polite">
       <span className="team-card-presence-state" data-state={streamStatus}>
         {streamStatus === 'live' ? 'Live verbunden' : streamStatus === 'connecting' ? 'Live-Verbindung wird aufgebaut…' : 'Live-Verbindung unterbrochen'}</span>
-      {streamStatus === 'live' && members.length ? <span>Geöffnet von: {members.map((member) => member.displayName).join(', ')}</span> : null}
+      {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing">Bearbeitet gerade: {editors.map((member) => member.displayName).join(', ')}</span> : null}
+      {streamStatus === 'live' && viewers.length ? <span>Geöffnet von: {viewers.map((member) => member.displayName).join(', ')}</span> : null}
       {streamStatus === 'interrupted' ? <span>Der regelmäßige Abgleich versucht weiter zu verbinden.</span> : null}
     </div>
     <textarea value={text} onChange={(event) => edit(event.currentTarget.value)} disabled={!ready} readOnly={!canEdit} maxLength={20_000}

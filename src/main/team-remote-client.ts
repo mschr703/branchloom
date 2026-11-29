@@ -46,7 +46,7 @@ export interface TeamProjectMember {
 }
 
 export type TeamDraftStreamEvent =
-  | { type: 'presence'; members: Array<{ memberId: string; displayName: string }> }
+  | { type: 'presence'; members: Array<{ memberId: string; displayName: string; editing?: true }> }
   | { type: 'draft' | 'card'; revision: number };
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -907,10 +907,12 @@ export class TeamRemoteClient {
               const members = body.members.map((item) => {
                 const member = record(item);
                 if (!member || typeof member.memberId !== 'string' || !UUID.test(member.memberId) ||
-                  typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80) {
+                  typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 ||
+                  (member.editing !== undefined && member.editing !== true)) {
                   throw new Error('Coordinator event is invalid.');
                 }
-                return { memberId: member.memberId, displayName: member.displayName };
+                return { memberId: member.memberId, displayName: member.displayName,
+                  ...(member.editing === true ? { editing: true as const } : {}) };
               });
               onEvent({ type: 'presence', members });
             }

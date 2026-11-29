@@ -48,6 +48,17 @@ it('shows only authenticated current viewers while the live card stream is conne
     ] } }); });
     expect(view.host.textContent).toContain('Geöffnet von: Alex, Sam');
     expect(view.host.textContent).toContain('Live verbunden');
+    await act(async () => { view.emit({ event: { type: 'presence', members: [
+      { memberId: 'member-a', displayName: 'Alex', editing: true },
+      { memberId: 'member-b', displayName: 'Sam' },
+    ] } }); });
+    expect(view.host.textContent).toContain('Bearbeitet gerade: Alex');
+    expect(view.host.textContent).toContain('Geöffnet von: Sam');
+    expect(view.host.textContent).not.toContain('Geöffnet von: Alex');
+    await act(async () => { view.emit({ event: { type: 'presence', members: [
+      { memberId: 'member-a', displayName: 'Alex' }, { memberId: 'member-b', displayName: 'Sam' },
+    ] } }); });
+    expect(view.host.textContent).not.toContain('Bearbeitet gerade');
     await act(async () => { view.emit({ type: 'error', message: 'Connection lost' }); });
     expect(view.host.textContent).not.toContain('Geöffnet von: Alex, Sam');
     expect(view.host.textContent).toContain('Live-Verbindung unterbrochen');
