@@ -35,7 +35,7 @@ function fixture() {
     cardRevision: 0, baseCommit: git(['rev-parse', 'HEAD']), cardTitle: 'Build a view',
     cardBrief: 'Use sample data.', state: 'reserved', createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 60_000).toISOString(), updatedAt: new Date().toISOString(),
-    exitCode: null, changedPaths: [] };
+    exitCode: null, stopRequestedAt: null, changedPaths: [] };
   const calls: string[] = [];
   let state = run;
   const remote: TeamMemberRunRemote = {
@@ -135,6 +135,55 @@ it.skipIf(process.platform !== 'win32')('stops a local member process tree after
     else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
   }
 }, 20_000);
+
+it.skipIf(process.platform !== 'win32')('stops the exact local process tree once after an authenticated stop heartbeat', async () => {
+  const f = fixture();
+  const childPidFile = join(f.root, 'stop-child.pid');
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const { spawn } = require('node:child_process');
+    const fs = require('node:fs');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
+    setInterval(() => {}, 1000);`);
+  const remote = { ...f.remote, async reportMemberRun(report: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    const result = await f.remote.reportMemberRun(report);
+    if (report.state === 'running') {
+      const deadline = Date.now() + 3_000;
+      while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+      return { ...result, stopRequestedAt: new Date().toISOString() };
+    }
+    return result;
+  } };
+  const events: string[] = [];
+  let parentPid = 0;
+  let childPid = 0;
+  try {
+    const result = await runTeamMemberWorker({ ...f.input, remote,
+      onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
+    ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
+    expect(f.calls).toEqual(['reserve', 'claim', 'running', 'failed']);
+    expect(events).toContain('Coordinator requested a stop; stopping this local agent.');
+    expect(() => process.kill(childPid, 0)).toThrow();
+  } finally {
+    if (!parentPid && existsSync(childPidFile)) {
+      ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    }
+    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
+    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
+  }
+}, 20_000);
+
+it('does not launch a local process if the claim already carries a stop request', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async claimMemberRun() {
+    f.calls.push('claim'); return { run: { ...f.run, state: 'dispatching' as const,
+      stopRequestedAt: new Date().toISOString() }, claimed: true };
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
+  expect(f.calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(false);
+});
 
 it('cancels before claim when the member checkout does not match the host Git base', async () => {
   const f = fixture();

@@ -21,4 +21,9 @@ describe('member run coordinator freshness', () => {
     expect(memberRunReportLabel('reserved', reportAt, '2026-11-29T12:30:00.000Z')).toBe('Start reserviert');
     expect(memberRunReportLabel('dispatching', reportAt, '2026-11-29T12:30:00.000Z')).toBe('Start wird gemeldet');
   });
+
+  it('keeps a stop request pending even when the previous heartbeat is stale', () => {
+    expect(memberRunReportLabel('running', reportAt, '2026-11-29T12:30:00.000Z', reportAt))
+      .toBe('Stopp angefordert · wartet auf Mitglied');
+  });
 });

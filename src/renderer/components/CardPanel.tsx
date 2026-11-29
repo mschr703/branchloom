@@ -281,7 +281,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId} />} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title} />
-        <CardMemberRunSection projectId={card.projectId} cardId={card.id} />
+        <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />
         <form className="stacked-form" onSubmit={(event) => void saveCard(event)}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
           <label>Titel<input value={title} required maxLength={160} onChange={(event) => setTitle(event.target.value)} /></label>
           <label>Beschreibung<textarea rows={5} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Ziel, Kontext und gewünschtes Ergebnis…" /></label>

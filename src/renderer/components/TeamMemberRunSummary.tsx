@@ -21,11 +21,12 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
   run: VisibleRun; actorName?: string; collisionAssessment?: TeamMemberCollisionAssessment | null;
 }) {
   const active = run.state === 'reserved' || run.state === 'dispatching' || run.state === 'running';
+  const stopPending = (run.state === 'dispatching' || run.state === 'running') && Boolean(run.stopRequestedAt);
   const collisions = collisionAssessment?.runId === run.id ? collisionAssessment : null;
   return <section className="team-member-run-summary" aria-label="Mitgliederlauf">
     <div className="team-member-run-summary-line"><span className={`team-member-run-signal${active ? ' is-active' : ''}`} aria-hidden="true" />
-      <strong>{teamMemberRunStateLabel(run.state)}</strong><span>{actorName || `Mitglied ${run.actorId.slice(0, 8)}`} · Gerät {run.deviceId.slice(0, 8)}</span></div>
-    <p>{active ? 'Status zuletzt vom Koordinator bestätigt; bei Verbindungsabbruch kann der lokale Lauf weiterarbeiten.' :
+      <strong>{stopPending ? 'Stopp angefordert · wartet auf Mitglied' : teamMemberRunStateLabel(run.state)}</strong><span>{actorName || `Mitglied ${run.actorId.slice(0, 8)}`} · Gerät {run.deviceId.slice(0, 8)}</span></div>
+    <p>{stopPending ? 'Die Anfrage ist beim Koordinator gespeichert. Der lokale Prozess ist noch nicht als beendet bestätigt; die Karte bleibt belegt.' : active ? 'Status zuletzt vom Koordinator bestätigt; bei Verbindungsabbruch kann der lokale Lauf weiterarbeiten.' :
       'Der Laufstatus ist gemeldet. Code und Tests wurden hier noch nicht übernommen oder geprüft.'}</p>
     {run.exitCode !== null ? <small>Exit-Code {run.exitCode}</small> : null}
     {run.changedPaths.length > 0 ? <details className="team-member-run-paths"><summary>{run.changedPaths.length} gemeldete {run.changedPaths.length === 1 ? 'Datei' : 'Dateien'} ansehen</summary>

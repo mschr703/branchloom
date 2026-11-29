@@ -8,7 +8,7 @@ import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } fr
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
-  reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, teamMemberRunForCard,
+  reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
@@ -462,16 +462,17 @@ export class TeamCoordinatorHttp {
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
-              run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt
+              run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
+              run.stop_requested_at AS stopRequestedAt
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
               AND (run.state != 'reserved' OR run.expires_at > ?)`)
             .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ runId: string; cardId: string;
-              actorId: string; actorName: string; updatedAt: string;
+              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null;
               state: 'reserved' | 'dispatching' | 'running' }>;
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
-              state: item.state, updatedAt: item.updatedAt }]));
+              state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt }]));
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             assigneeMemberId: assignees.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null })) };
@@ -495,6 +496,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, assessTeamMemberRunCollisions(this.store.db, {
           credential: actorCredential, projectId: memberRunCollisions[1]!, runId: memberRunCollisions[2]!,
         }));
+      }
+      const stopRequest = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/stop-request$/.exec(path);
+      if (stopRequest && request.method === 'POST') {
+        const value = await body(request);
+        const result = requestTeamMemberRunStop(this.store, { credential: actorCredential,
+          projectId: stopRequest[1]!, runId: stopRequest[2]!, mutationId: value.mutationId as string });
+        const { cardBrief: _privateBrief, ...run } = result.run;
+        return reply(response, result.repeated ? 200 : 201, { run, repeated: result.repeated });
       }
       const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
       if (memberRunAction && request.method === 'POST') {

@@ -342,6 +342,8 @@ function installIpc(): void {
     teamLocalService!.memberRunCollisions(input.projectId, input.runId));
   bind('resolveHostedTeamMemberRun', (input: Parameters<StudioAPI['resolveHostedTeamMemberRun']>[0]) =>
     teamLocalService!.resolveMemberRun(input.projectId, input.runId, input.reason));
+  bind('requestHostedTeamMemberRunStop', (input: Parameters<StudioAPI['requestHostedTeamMemberRunStop']>[0]) =>
+    teamLocalService!.requestMemberRunStop(input.projectId, input.runId, input.mutationId));
   bind('createLocalTeamWorkspace', (input: Parameters<StudioAPI['createLocalTeamWorkspace']>[0]) => teamLocalService!.create(input));
   bind('ownedTeamWorkspaces', () => teamLocalService!.ownedWorkspaces());
   bind('addProjectToTeamWorkspace', (input: Parameters<StudioAPI['addProjectToTeamWorkspace']>[0]) => teamLocalService!.addProject(input.projectId, input.workspaceId));
@@ -381,6 +383,8 @@ function installIpc(): void {
   });
   bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
     teamRemoteClient.memberRunForCard(input));
+  bind('requestTeamMemberRunStop', (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) =>
+    teamRemoteClient.requestMemberRunStop(input));
   bind('previewTeamMemberResult', async (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) => {
     if (!input || typeof input !== 'object') throw new Error('Invalid member result preview target.');
     const connection = await teamConnections.get(input.workspaceId);

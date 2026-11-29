@@ -9,7 +9,8 @@ import { SessionRunner } from '../../src/main/cli';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   moveTeamCard, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardPriority,
-  revokeTeamMember, claimTeamMemberRun, reportTeamMemberRun, resolveTeamMemberRun } from '../../src/main/team-workspace';
+  revokeTeamMember, claimTeamMemberRun, reportTeamMemberRun, resolveTeamMemberRun,
+  requestTeamMemberRunStop } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -250,5 +251,91 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     expect((await request(`${actionPath}/report`, f.member.credential,
       { deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0,
         changedPaths: ['src/other.ts'] })).status).toBe(400);
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('keeps a claimed slot occupied across an offline stop request and restart until a real terminal report', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    const worker = { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId };
+    expect(claimTeamMemberRun(f.store, worker).claimed).toBe(true);
+    const mutationId = randomUUID();
+    const stop = requestTeamMemberRunStop(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, runId: run.id, mutationId });
+    expect(stop).toMatchObject({ repeated: false, run: { id: run.id, state: 'dispatching' } });
+    expect(stop.run.stopRequestedAt).toBeTruthy();
+    expect(requestTeamMemberRunStop(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, runId: run.id, mutationId })).toMatchObject({ repeated: true,
+      run: { stopRequestedAt: stop.run.stopRequestedAt } });
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() })).toThrow('reserved');
+    f.store.close();
+    const reopened = new StudioStore(join(f.root, 'studio.sqlite'));
+    try {
+      expect(reportTeamMemberRun(reopened, { ...worker, state: 'running' }).stopRequestedAt)
+        .toBe(stop.run.stopRequestedAt);
+      expect(() => reportTeamMemberRun(reopened, { ...worker, state: 'succeeded', exitCode: 0 }))
+        .toThrow('cannot report success');
+      expect(reportTeamMemberRun(reopened, { ...worker, state: 'failed' }).state).toBe('failed');
+      expect(() => requestTeamMemberRunStop(reopened, { credential: f.owner.credential,
+        projectId: f.project.id, runId: run.id, mutationId: randomUUID() })).toThrow('claimed member run');
+    } finally { reopened.close(); }
+  } finally { try { f.store.close(); } catch { /* Closed before reopening. */ } }
+});
+
+it('allows only an active owner or project admin with manage_task to request a stop', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    const worker = { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId };
+    claimTeamMemberRun(f.store, worker);
+    const request = { projectId: f.project.id, runId: run.id, mutationId: randomUUID() };
+    expect(() => requestTeamMemberRunStop(f.store, { ...request, credential: f.member.credential }))
+      .toThrow('not permitted');
+    expect(() => requestTeamMemberRunStop(f.store, { ...request, credential: f.owner.credential,
+      projectId: randomUUID() })).toThrow('not permitted');
+    const admin = acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'admin').secret, 'Admin');
+    expect(requestTeamMemberRunStop(f.store, { ...request, credential: admin.credential }).run.id).toBe(run.id);
+    expect(() => requestTeamMemberRunStop(f.store, { ...request, credential: f.owner.credential }))
+      .toThrow('Mutation ID');
+    revokeTeamMember(f.store.db, f.owner.credential, admin.member.id);
+    expect(() => requestTeamMemberRunStop(f.store, { ...request, credential: admin.credential }))
+      .toThrow('unavailable');
+  } finally { f.store.close(); }
+});
+
+it('delivers a stop request through the authenticated coordinator without exposing the card brief', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId });
+    const base = await coordinator.start();
+    const url = `${base}/v1/projects/${f.project.id}/member-runs/${run.id}/stop-request`;
+    const post = (credential: string, mutationId: string) => fetch(url, { method: 'POST',
+      headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mutationId }) });
+    const mutationId = randomUUID();
+    expect((await post(f.member.credential, mutationId)).status).toBe(403);
+    const first = await post(f.owner.credential, mutationId);
+    expect(first.status).toBe(201);
+    const body = await first.json() as { run: { stopRequestedAt: string }; repeated: boolean };
+    expect(body.repeated).toBe(false);
+    expect(body.run.stopRequestedAt).toBeTruthy();
+    expect(JSON.stringify(body)).not.toContain('Use sample data.');
+    const repeated = await post(f.owner.credential, mutationId);
+    expect(repeated.status).toBe(200);
+    expect((await repeated.json() as { repeated: boolean }).repeated).toBe(true);
+    const board = await fetch(`${base}/v1/projects/${f.project.id}/board`,
+      { headers: { Authorization: `Bearer ${f.member.credential}` } });
+    expect((await board.json() as { cards: Array<{ memberRun: { stopRequestedAt: string } | null }> })
+      .cards.find((card) => card.memberRun)?.memberRun?.stopRequestedAt).toBe(body.run.stopRequestedAt);
   } finally { await coordinator.close(); f.store.close(); }
 });

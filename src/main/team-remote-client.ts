@@ -41,7 +41,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
-      state: 'reserved' | 'dispatching' | 'running'; updatedAt: string } | null }>;
+      state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
 }
 
 export interface TeamProjectMember {
@@ -199,7 +199,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       typeof run.actorId !== 'string' || !UUID.test(run.actorId) ||
       typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
       !['reserved', 'dispatching', 'running'].includes(String(run.state)) ||
-      typeof run.updatedAt !== 'string' || !Number.isFinite(Date.parse(run.updatedAt)))) {
+      typeof run.updatedAt !== 'string' || !Number.isFinite(Date.parse(run.updatedAt)) ||
+      (run.stopRequestedAt != null && (typeof run.stopRequestedAt !== 'string' || !Number.isFinite(Date.parse(run.stopRequestedAt)))))) {
       throw new Error('Coordinator returned an invalid team board.');
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
@@ -208,7 +209,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
         actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
-        updatedAt: run.updatedAt as string } : null };
+        updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null } : null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     queueState: item.queueState as TeamBoardSnapshot['queueState'], truncated: item.truncated };
@@ -243,11 +244,13 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     includeBrief && (typeof item.cardBrief !== 'string' || item.cardBrief.length > 100_000) ||
     !['reserved', 'dispatching', 'running', 'succeeded', 'failed', 'cancelled', 'expired'].includes(String(item.state)) ||
     !['createdAt', 'expiresAt', 'updatedAt'].every((key) => typeof item[key] === 'string' && !Number.isNaN(Date.parse(item[key] as string))) ||
+    (item.stopRequestedAt != null && (typeof item.stopRequestedAt !== 'string' || !Number.isFinite(Date.parse(item.stopRequestedAt)))) ||
     item.exitCode !== null && (!Number.isSafeInteger(item.exitCode) || Number(item.exitCode) < 0 || Number(item.exitCode) > 255) ||
     !Array.isArray(item.changedPaths) || item.changedPaths.length > 100 ||
     item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
     throw new Error('Coordinator returned an invalid team member run.');
   }
+  item.stopRequestedAt ??= null;
   if (includeBrief) return item as unknown as TeamMemberRun;
   const { cardBrief: _ignored, ...visible } = item;
   return visible as unknown as Omit<TeamMemberRun, 'cardBrief'>;
@@ -638,6 +641,18 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
     if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
     return value.run === null ? null : checkedMemberRun(value.run, input.projectId, false);
+  }
+
+  async requestMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }):
+    Promise<{ run: Omit<TeamMemberRun, 'cardBrief'>; repeated: boolean }> {
+    if (![input.projectId, input.runId, input.mutationId].every((value) => UUID.test(value)))
+      throw new Error('Invalid member run stop request.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/stop-request`, { mutationId: input.mutationId }));
+    if (!value || typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid stop request.');
+    const run = checkedMemberRun(value.run, input.projectId, false);
+    if (run.id !== input.runId || !run.stopRequestedAt) throw new Error('Coordinator returned an invalid stop request.');
+    return { run, repeated: value.repeated };
   }
 
   async memberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }):

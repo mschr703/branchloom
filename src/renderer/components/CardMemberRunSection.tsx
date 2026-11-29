@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { TeamMemberRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import { TeamMemberRunSummary, teamMemberRunStateLabel } from './TeamMemberRunSummary';
+import { TeamMemberStopControl } from './TeamMemberStopControl';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -40,12 +41,15 @@ export function CardMemberRunSection({ projectId, cardId }: { projectId: string;
     return () => { active = false; clearInterval(timer); };
   }, [projectId, run?.id]);
 
-  if (!run) return null;
+  if (!run || run.projectId !== projectId || run.cardId !== cardId) return null;
   const uncertain = run.state === 'dispatching' || run.state === 'running';
   return <details className="card-detail-group"><summary>Agent auf Mitgliedergerät · {teamMemberRunStateLabel(run.state)}</summary>
     <div className="card-detail-group-content">
       <TeamMemberRunSummary run={run} collisionAssessment={collisions} />
-      {uncertain ? <><p>Falls die Verbindung ausfiel: Vor dem Freigeben beim Mitglied prüfen, ob der lokale Prozess wirklich beendet ist. Branchloom stoppt den fremden Prozess nicht.</p>
+      <TeamMemberStopControl run={run} canRequest requestStop={(runId, mutationId) =>
+        window.studio.requestHostedTeamMemberRunStop({ projectId, runId, mutationId })}
+        onRequested={setRun} />
+      {uncertain ? <><p>Eine Stoppanfrage erreicht das Mitgliedergerät erst beim nächsten Kontakt mit dem Koordinator. Vor dem Freigeben beim Mitglied prüfen, ob der lokale Prozess wirklich beendet ist.</p>
         <label>Prüfung dokumentieren<textarea value={reason} onChange={(event) => setReason(event.currentTarget.value)}
           placeholder="Wie wurde das Ende des Agentenlaufs geprüft?" maxLength={500} rows={2} /></label>
         <label><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.currentTarget.checked)} /> Ich habe bestätigt, dass der Mitgliederprozess beendet ist.</label>

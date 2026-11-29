@@ -107,7 +107,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         <div className="board-session-member-heading"><strong>Von Teammitgliedern gemeldet</strong><span>Stand {new Date(memberActivity!.observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
         {memberRuns.length ? <div className="board-session-member-list">{memberRuns.map((run) => {
           const card = snapshot.cards.find((item) => item.id === run.cardId);
-          const state = memberRunReportLabel(run.state, run.updatedAt, memberActivity!.observedAt);
+          const state = memberRunReportLabel(run.state, run.updatedAt, memberActivity!.observedAt, run.stopRequestedAt);
           const freshness = memberRunFreshness(run.state, run.updatedAt, memberActivity!.observedAt);
           const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';

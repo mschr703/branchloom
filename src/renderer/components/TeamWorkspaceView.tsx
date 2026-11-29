@@ -142,7 +142,7 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   return <button type="button" className={selected ? 'team-workspace-card selected' : 'team-workspace-card'}
     onClick={onSelect} aria-pressed={selected}><span className="team-workspace-card-main"><strong>{card.title}</strong>
       <TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>
-    <small>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, observedAt)}` : card.runningSince ? 'Hostlauf gemeldet'
+    <small>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet'
       : card.priority === 'none' ? 'Ohne Priorität' : card.priority}</small>
   </button>;
 }

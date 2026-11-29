@@ -41,6 +41,7 @@ export interface TeamMemberRun {
   mutationId: string; cardRevision: number; baseCommit: string; cardTitle: string; cardBrief: string;
   state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
   createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
+  stopRequestedAt: string | null;
   changedPaths: string[];
 }
 
@@ -126,6 +127,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     state TEXT NOT NULL CHECK(state IN ('reserved','dispatching','running','succeeded','failed','cancelled','expired')),
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     exit_code INTEGER, changed_paths_json TEXT NOT NULL DEFAULT '[]',
+    stop_requested_at TEXT, stop_requested_by TEXT, stop_mutation_id TEXT,
     UNIQUE(workspace_id, mutation_id)
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_runs_active_card ON team_member_runs(card_id)
@@ -162,19 +164,29 @@ export function installTeamWorkspaces(db: Database.Database): void {
   if (!memberColumns.some((column) => column.name === 'role_revision')) {
     db.exec('ALTER TABLE team_members ADD COLUMN role_revision INTEGER NOT NULL DEFAULT 0');
   }
+  const runColumns = db.pragma('table_info(team_member_runs)') as Array<{ name: string }>;
+  if (!runColumns.some((column) => column.name === 'stop_requested_at'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_requested_at TEXT');
+  if (!runColumns.some((column) => column.name === 'stop_requested_by'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_requested_by TEXT');
+  if (!runColumns.some((column) => column.name === 'stop_mutation_id'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_mutation_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
 }
 
 type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string;
   card_title: string; card_brief: string; state: TeamMemberRun['state']; created_at: string;
-  expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string };
+  expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
+  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null };
 
 function memberRun(row: TeamMemberRunRow): TeamMemberRun {
   return { id: row.id, workspaceId: row.workspace_id, projectId: row.project_id, cardId: row.card_id,
     actorId: row.actor_id, deviceId: row.device_id, mutationId: row.mutation_id,
     cardRevision: row.card_revision, baseCommit: row.base_commit, cardTitle: row.card_title,
     cardBrief: row.card_brief, state: row.state, createdAt: row.created_at, expiresAt: row.expires_at,
-    updatedAt: row.updated_at, exitCode: row.exit_code, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
+    updatedAt: row.updated_at, exitCode: row.exit_code,
+    stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
 }
 
 function expireMemberReservations(db: Database.Database, now: string): void {
@@ -283,6 +295,8 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     const row = ownedMemberRun(store.db, input);
     if (store.db.prepare('SELECT 1 FROM team_member_run_resolutions WHERE run_id = ?').get(row.id))
       throw new Error('Owner resolved this uncertain member run. Review before reporting again.');
+    if (row.stop_requested_at && input.state === 'succeeded')
+      throw new Error('A stop-requested member run cannot report success. Review the local result.');
     if (row.state === input.state) {
       if (input.state !== 'running' && (row.exit_code !== (input.exitCode ?? null) ||
         row.changed_paths_json !== JSON.stringify(input.changedPaths ?? [])))
@@ -306,6 +320,37 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
       .run(input.state, new Date().toISOString(), input.exitCode ?? null, JSON.stringify(paths), row.id);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+  }).immediate();
+}
+
+/** A durable request, not proof that another device has stopped its process. */
+export function requestTeamMemberRunStop(store: StudioStore, input: { credential: string;
+  projectId: string; runId: string; mutationId: string }): { run: TeamMemberRun; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!input || ![input.projectId, input.runId, input.mutationId].every((value) =>
+    typeof value === 'string' && uuid.test(value))) throw new Error('Invalid member run stop request.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    if (actor.role !== 'owner' && actor.role !== 'admin')
+      throw new Error('Only a project admin may request a member run stop.');
+    const previous = store.db.prepare('SELECT * FROM team_member_runs WHERE workspace_id = ? AND stop_mutation_id = ?')
+      .get(actor.workspaceId, input.mutationId) as TeamMemberRunRow | undefined;
+    if (previous) {
+      if (previous.project_id !== input.projectId || previous.id !== input.runId ||
+        previous.stop_requested_by !== actor.id) throw new Error('Mutation ID was already used for another action.');
+      return { run: memberRun(previous), repeated: true };
+    }
+    const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')
+      .get(input.runId, input.projectId) as TeamMemberRunRow | undefined;
+    if (!row || row.workspace_id !== actor.workspaceId) throw new Error('Team member run is unavailable.');
+    if (row.state !== 'running' && row.state !== 'dispatching')
+      throw new Error('Only a claimed member run can receive a stop request.');
+    if (row.stop_requested_at) return { run: memberRun(row), repeated: true };
+    const requestedAt = new Date().toISOString();
+    store.db.prepare(`UPDATE team_member_runs SET stop_requested_at = ?, stop_requested_by = ?,
+      stop_mutation_id = ? WHERE id = ? AND stop_requested_at IS NULL`)
+      .run(requestedAt, actor.id, input.mutationId, row.id);
+    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), repeated: false };
   }).immediate();
 }
 
