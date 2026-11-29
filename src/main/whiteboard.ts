@@ -27,6 +27,8 @@ export function installWhiteboard(db: Database.Database): void {
       width INTEGER CHECK (width BETWEEN 140 AND 1000), height INTEGER CHECK (height BETWEEN 72 AND 700),
       shape TEXT NOT NULL DEFAULT 'card' CHECK (shape IN ('card', 'step', 'decision')),
       visual_kind TEXT CHECK (visual_kind IN ('card', 'step', 'decision', 'terminator', 'document', 'data', 'note', 'text')),
+      content_revision INTEGER NOT NULL DEFAULT 0,
+      plan_state TEXT NOT NULL DEFAULT 'accepted' CHECK (plan_state IN ('draft', 'accepted')),
       reference_kind TEXT, card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
       folder_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
@@ -36,6 +38,8 @@ export function installWhiteboard(db: Database.Database): void {
       target_id TEXT NOT NULL REFERENCES whiteboard_nodes(id) ON DELETE CASCADE,
       label TEXT NOT NULL, line_style TEXT NOT NULL DEFAULT 'solid' CHECK (line_style IN ('solid', 'dashed')),
       end_marker TEXT NOT NULL DEFAULT 'none' CHECK (end_marker IN ('none', 'arrow')),
+      content_revision INTEGER NOT NULL DEFAULT 0,
+      plan_state TEXT NOT NULL DEFAULT 'accepted' CHECK (plan_state IN ('draft', 'accepted')),
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '',
       UNIQUE(project_id, source_id, target_id)
     );
@@ -64,6 +68,10 @@ export function installWhiteboard(db: Database.Database): void {
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN width INTEGER CHECK (width BETWEEN 140 AND 1000)');
   if (!columns.some((column) => column.name === 'height'))
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN height INTEGER CHECK (height BETWEEN 72 AND 700)');
+  if (!columns.some((column) => column.name === 'content_revision'))
+    db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0');
+  if (!columns.some((column) => column.name === 'plan_state'))
+    db.exec("ALTER TABLE whiteboard_nodes ADD COLUMN plan_state TEXT NOT NULL DEFAULT 'accepted' CHECK (plan_state IN ('draft', 'accepted'))");
   const edgeColumns = db.prepare('PRAGMA table_info(whiteboard_edges)').all() as Array<{ name: string }>;
   if (!edgeColumns.some((column) => column.name === 'line_style'))
     db.exec("ALTER TABLE whiteboard_edges ADD COLUMN line_style TEXT NOT NULL DEFAULT 'solid' CHECK (line_style IN ('solid', 'dashed'))");
@@ -71,6 +79,10 @@ export function installWhiteboard(db: Database.Database): void {
     db.exec("ALTER TABLE whiteboard_edges ADD COLUMN end_marker TEXT NOT NULL DEFAULT 'none' CHECK (end_marker IN ('none', 'arrow'))");
   if (!edgeColumns.some((column) => column.name === 'updated_at'))
     db.exec("ALTER TABLE whiteboard_edges ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+  if (!edgeColumns.some((column) => column.name === 'content_revision'))
+    db.exec('ALTER TABLE whiteboard_edges ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0');
+  if (!edgeColumns.some((column) => column.name === 'plan_state'))
+    db.exec("ALTER TABLE whiteboard_edges ADD COLUMN plan_state TEXT NOT NULL DEFAULT 'accepted' CHECK (plan_state IN ('draft', 'accepted'))");
   db.exec("UPDATE whiteboard_edges SET updated_at = created_at WHERE updated_at = ''");
 }
 
@@ -155,7 +167,7 @@ export function whiteboardSnapshot(store: StudioStore, projectId: string): White
   return { nodes: nodes.map(node), edges: edges.map(edge) };
 }
 
-export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null }): WhiteboardNode {
+export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; planState?: 'draft' | 'accepted' }): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
@@ -165,8 +177,8 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
-  store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, reference_kind, card_id, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, input.projectId, title, description, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, stamp, stamp);
+  store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, input.projectId, title, description, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, input.planState ?? 'accepted', reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, stamp, stamp);
   return requiredNode(store, id);
 }
 
@@ -176,7 +188,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt) throw new Error('Whiteboard-Box wurde seit dem Entwurf geändert. Neu laden und erneut prüfen.');
   const reference = input.reference === undefined ? existing.reference : checkedReference(store, existing.projectId, input.reference);
   const shape = checkedShape(input.shape ?? existing.shape);
-  store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, folder_path = ?, updated_at = ? WHERE id = ?')
+  store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, folder_path = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ?')
     .run(input.title === undefined ? existing.title : label(input.title, 'Titel', 120),
       input.description === undefined ? existing.description : label(input.description, 'Beschreibung', 2000, true),
       input.x === undefined ? existing.x : position(input.x), input.y === undefined ? existing.y : position(input.y),
@@ -192,12 +204,17 @@ export function deleteWhiteboardNode(store: StudioStore, input: { projectId: str
   store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
 }
 
-export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string }): WhiteboardEdge {
+export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' }): WhiteboardEdge {
   store.project(input.projectId);
   if (input.sourceId === input.targetId) throw new Error('Eine Box kann nicht mit sich selbst verbunden werden.');
   const source = requiredNode(store, input.sourceId);
   const target = requiredNode(store, input.targetId);
   if (source.projectId !== input.projectId || target.projectId !== input.projectId) throw new Error('Verbindung überschreitet die Projektgrenze.');
+  if ((input.planState ?? 'accepted') === 'accepted') {
+    const accepted = store.db.prepare("SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ? AND id IN (?, ?) AND plan_state = 'accepted'")
+      .get(input.projectId, input.sourceId, input.targetId) as { count: number };
+    if (accepted.count !== 2) throw new Error('An accepted connection requires accepted Whiteboard boxes.');
+  }
   if (input.expectedSourceUpdatedAt !== undefined && input.expectedSourceUpdatedAt !== source.updatedAt
     || input.expectedTargetUpdatedAt !== undefined && input.expectedTargetUpdatedAt !== target.updatedAt)
     throw new Error('Eine Box wurde seit dem Verbindungsentwurf geändert. Neu laden und erneut prüfen.');
@@ -206,9 +223,9 @@ export function createWhiteboardEdge(store: StudioStore, input: { projectId: str
   const id = randomUUID();
   try {
     const stamp = new Date().toISOString();
-    store.db.prepare('INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, line_style, end_marker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    store.db.prepare('INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, line_style, end_marker, plan_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, input.projectId, input.sourceId, input.targetId, label(input.label ?? '', 'Verbindungsname', 120, true),
-        checkedLineStyle(input.lineStyle ?? 'solid'), checkedEndMarker(input.endMarker ?? 'none'), stamp, stamp);
+        checkedLineStyle(input.lineStyle ?? 'solid'), checkedEndMarker(input.endMarker ?? 'none'), input.planState ?? 'accepted', stamp, stamp);
   } catch (error) {
     if ((error as Error).message.includes('UNIQUE constraint')) throw new Error('Diese Verbindung existiert bereits.');
     throw error;
@@ -222,7 +239,7 @@ export function updateWhiteboardEdge(store: StudioStore, input: { projectId: str
   if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updated_at)
     throw new Error('Whiteboard-Verbindung wurde seit dem Entwurf geändert. Neu laden und erneut prüfen.');
   const updatedAt = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
-  store.db.prepare('UPDATE whiteboard_edges SET label = ?, line_style = ?, end_marker = ?, updated_at = ? WHERE id = ? AND project_id = ?')
+  store.db.prepare('UPDATE whiteboard_edges SET label = ?, line_style = ?, end_marker = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ?')
     .run(input.label === undefined ? existing.label : label(input.label, 'Verbindungsname', 120, true),
       input.lineStyle === undefined ? existing.line_style : checkedLineStyle(input.lineStyle),
       input.endMarker === undefined ? existing.end_marker : checkedEndMarker(input.endMarker), updatedAt, input.id, input.projectId);
@@ -248,6 +265,12 @@ export function createCardFromWhiteboardEdge(store: StudioStore, input: { projec
     store.project(input.projectId);
     const row = store.db.prepare('SELECT * FROM whiteboard_edges WHERE id = ? AND project_id = ?').get(input.edgeId, input.projectId) as EdgeRow | undefined;
     if (!row) throw new Error('Whiteboard-Verbindung nicht gefunden oder gehört zu einem anderen Projekt.');
+    const accepted = store.db.prepare("SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ? AND id IN (?, ?) AND plan_state = 'accepted'")
+      .get(input.projectId, row.source_id, row.target_id) as { count: number };
+    const edgeState = store.db.prepare('SELECT plan_state FROM whiteboard_edges WHERE id = ?')
+      .get(row.id) as { plan_state: string };
+    if (edgeState.plan_state !== 'accepted' || accepted.count !== 2)
+      throw new Error('Draft Whiteboard connections require plan acceptance before creating a task.');
     const existing = store.db.prepare('SELECT card_id FROM whiteboard_edge_cards WHERE edge_id = ?').get(row.id) as { card_id: string } | undefined;
     if (existing) return store.card(existing.card_id);
     const column = store.column(input.columnId);

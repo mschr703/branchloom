@@ -19,6 +19,7 @@ export interface WhiteboardDiscussionSource {
   reference: string | null;
   cardStatus: string | null;
   updatedAt: string;
+  planState: 'draft' | 'accepted';
 }
 
 export interface WhiteboardDiscussionReply {

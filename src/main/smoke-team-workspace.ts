@@ -555,6 +555,125 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     }
     window.hide();
   }
+  const whiteboardScreenshot = process.env.BRANCHLOOM_TEAM_WHITEBOARD_SCREENSHOT;
+  {
+    const ownerCreated = await window.webContents.executeJavaScript(`(async () => {
+      const wait = async (predicate, label) => {
+        for (let attempt = 0; attempt < 120; attempt += 1) {
+          const value = predicate(); if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Shared Whiteboard smoke timed out: ' + label);
+      };
+      const team = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+        .find((button) => button.getAttribute('aria-label') === 'Team');
+      if (!team) throw new Error('Team navigation is missing.');
+      team.click();
+      const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
+        .find((button) => button.textContent === 'Whiteboard'), 'Whiteboard tab');
+      tab.click();
+      await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live canvas');
+      const add = [...document.querySelectorAll('.team-wb-toolbar button')]
+        .find((button) => button.textContent?.includes('Bereich'));
+      if (!(add instanceof HTMLButtonElement)) throw new Error('New area tool is missing.');
+      add.click();
+      const title = await wait(() => document.querySelector('.team-wb-inspector input'), 'new area title');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!(title instanceof HTMLInputElement) || !setter) throw new Error('New area input is missing.');
+      setter.call(title, 'Shared product direction'); title.dispatchEvent(new Event('input', { bubbles: true }));
+      const save = await wait(() => [...document.querySelectorAll('.team-wb-inspector button')]
+        .find((button) => button.textContent?.includes('Entwurf speichern') && !button.disabled), 'save draft');
+      save.click();
+      await wait(() => document.querySelector('.team-wb-node')?.textContent?.includes('Shared product direction'), 'saved draft node');
+      const nodes = await window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+      const first = nodes.nodes.find((node) => node.title === 'Shared product direction');
+      if (!first || first.planState !== 'draft') throw new Error('The visible sketch was not stored as a draft.');
+      return first.id;
+    })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+    if (ownerCreated && typeof ownerCreated === 'object' && 'smokeError' in ownerCreated) throw new Error(String(ownerCreated.smokeError));
+    const firstNodeId = String(ownerCreated);
+    const second = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id, mutationId: randomUUID(),
+      operation: { kind: 'create-node', title: 'Review the sketch together', x: 400, y: 180, shape: 'step' } });
+    if (!second.node || second.node.planState !== 'draft') throw new Error('Guest sketch was not stored as a draft.');
+    await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if ([...document.querySelectorAll('.team-wb-node')].some((node) => node.textContent?.includes('Review the sketch together'))) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Second member sketch did not reach the visible owner canvas.');
+    })()`);
+    const whiteboardWatch = new AbortController();
+    const guestClientId = randomUUID();
+    let watchReady!: () => void;
+    const ready = new Promise<void>((resolve) => { watchReady = resolve; });
+    const watch = guest.streamWhiteboard({ workspaceId: result.workspaceId, projectId: project.id, clientId: guestClientId },
+      () => watchReady(), whiteboardWatch.signal);
+    try {
+      await Promise.race([ready, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Guest Whiteboard watch did not connect.')), 5_000))]);
+      await guest.setWhiteboardSelection({ workspaceId: result.workspaceId, projectId: project.id,
+        clientId: guestClientId, nodeIds: [firstNodeId] });
+      await window.webContents.executeJavaScript(`(async () => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if (document.querySelector('.team-wb-presence')?.textContent?.includes('Guest')) return true;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Guest selection is not visible on owner canvas.');
+      })()`);
+      if (whiteboardScreenshot) {
+        const originalSize = window.getSize();
+        try {
+          window.setSize(1440, 900);
+          window.showInactive();
+          await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          writeFileSync(whiteboardScreenshot, (await window.capturePage()).toPNG());
+        } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
+      }
+    } finally { whiteboardWatch.abort(); await watch.catch(() => undefined); }
+    await window.webContents.executeJavaScript(`(async () => {
+      const node = [...document.querySelectorAll('.team-wb-node')]
+        .find((item) => item.textContent?.includes('Shared product direction'));
+      if (!(node instanceof HTMLElement)) throw new Error('Promotion source is not visible.');
+      node.click();
+      let selection;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        selection = document.querySelector('.team-wb-promotion select');
+        if (selection) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!(selection instanceof HTMLSelectElement)) throw new Error('Owner promotion control is missing.');
+      const target = [...selection.options].find((option) => option.value);
+      if (!target) throw new Error('No target column is available for promotion.');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (!setter) throw new Error('Promotion selector is unavailable.');
+      setter.call(selection, target.value); selection.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const preview = document.querySelector('.team-wb-preview-button');
+        if (preview instanceof HTMLButtonElement && !preview.disabled) { preview.click(); break; }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const confirm = [...document.querySelectorAll('.team-wb-promotion-preview button')]
+          .find((button) => button.textContent?.includes('Als Karte übernehmen'));
+        if (confirm instanceof HTMLButtonElement && !confirm.disabled) { confirm.click(); return true; }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Explicit promotion preview did not become available.');
+    })()`);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const board = store.snapshot(project.id);
+      const promoted = board.cards.find((card) => card.title === 'Shared product direction');
+      if (promoted) {
+        const linked = await window.webContents.executeJavaScript(`window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} })`);
+        if (!linked.nodes.some((node: { id: string; planState: string; reference: { kind: string; cardId: string } | null }) =>
+          node.id === firstNodeId && node.planState === 'accepted' && node.reference?.kind === 'card' && node.reference.cardId === promoted.id))
+          throw new Error('Promoted task is not linked to the accepted Whiteboard node.');
+        if (store.activeSessionForProject(project.id)) throw new Error('Whiteboard promotion started an agent.');
+        break;
+      }
+      if (attempt === 99) throw new Error('Confirmed Whiteboard promotion did not create the task.');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.secret)})`);
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');

@@ -1,0 +1,50 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
+import type { ProjectSnapshot } from '../../shared/types';
+import type { Mutate } from './shared';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
+
+const LocalWhiteboardView = lazy(() => import('./WhiteboardView').then((module) => ({ default: module.WhiteboardView })));
+type Hosted = { workspaceId: string; canEdit: boolean; canAcceptPlan: boolean; board: CollaborativeTeamBoard | null };
+type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
+
+/** A hosted project must never enter the local-only Whiteboard editor. */
+export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: {
+  snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; openNodeId?: string | null;
+}) {
+  const projectId = snapshot.project.id;
+  const [route, setRoute] = useState<Route>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setRoute({ kind: 'loading' });
+    void (async () => {
+      try {
+        const linked = await window.studio.teamProjectLink(projectId);
+        if (!active) return;
+        if (!linked) { setRoute({ kind: 'local' }); return; }
+        const hosted = await window.studio.hostedTeamProject(projectId);
+        if (!hosted || hosted.workspaceId !== linked.workspaceId) throw new Error('Team-Verknüpfung kann nicht bestätigt werden. Bitte Workspace-Zugang erneuern.');
+        const [workspace, board] = await Promise.all([
+          window.studio.teamWorkspace(hosted.workspaceId),
+          window.studio.teamBoard({ workspaceId: hosted.workspaceId, projectId }),
+        ]);
+        if (!active) return;
+        const project = workspace.projects.find((item) => item.id === projectId);
+        if (!project) throw new Error('Projektzugang nicht verfügbar.');
+        setRoute({ kind: 'hosted', value: { workspaceId: hosted.workspaceId, canEdit: project.canEditDraft,
+          canAcceptPlan: project.canAcceptPlan, board } });
+      } catch (reason) { if (active) setRoute({ kind: 'error', message: reason instanceof Error ? reason.message : String(reason) }); }
+    })();
+    return () => { active = false; };
+  }, [projectId, attempt]);
+  if (route.kind === 'loading') return <p className="content-message" role="status">Whiteboard wird geöffnet…</p>;
+  if (route.kind === 'error') return <div className="content-message" role="alert"><p>Gemeinsames Whiteboard nicht erreichbar: {route.message}</p>
+    <button type="button" className="secondary-button" onClick={() => setAttempt((value) => value + 1)}>Erneut versuchen</button></div>;
+  if (route.kind === 'hosted') return <TeamSharedWhiteboard key={`${route.value.workspaceId}:${projectId}`} workspaceId={route.value.workspaceId}
+    projectId={projectId} board={route.value.board} canEdit={route.value.canEdit} canAcceptPlan={route.value.canAcceptPlan}
+    onOpenCard={onOpenCard} openNodeId={openNodeId} />;
+  return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
+    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} openNodeId={openNodeId} />
+  </Suspense>;
+}

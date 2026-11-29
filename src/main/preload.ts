@@ -6,6 +6,7 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
+  teamProjectLink: (projectId) => invoke('teamProjectLink', projectId),
   hostedTeamMemberReceipts: (projectId) => invoke('hostedTeamMemberReceipts', projectId),
   previewHostedTeamMemberReviewDiff: (input) => invoke('previewHostedTeamMemberReviewDiff', input),
   openHostedTeamMemberReview: (input) => invoke('openHostedTeamMemberReview', input),
@@ -56,6 +57,18 @@ const studio: StudioAPI = {
   setTeamCardPriority: (input) => invoke('setTeamCardPriority', input),
   moveTeamCard: (input) => invoke('moveTeamCard', input),
   teamCardDraft: (input) => invoke('teamCardDraft', input),
+  teamWhiteboard: (input) => invoke('teamWhiteboard', input),
+  mutateTeamWhiteboard: (input) => invoke('mutateTeamWhiteboard', input),
+  previewTeamWhiteboardPromotion: (input) => invoke('previewTeamWhiteboardPromotion', input),
+  acceptTeamWhiteboardPromotion: (input) => invoke('acceptTeamWhiteboardPromotion', input),
+  setTeamWhiteboardSelection: (input) => invoke('setTeamWhiteboardSelection', input),
+  startTeamWhiteboardWatch: (input) => invoke('startTeamWhiteboardWatch', input),
+  stopTeamWhiteboardWatch: (watchId) => invoke('stopTeamWhiteboardWatch', watchId),
+  onTeamWhiteboardEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]): void => callback(payload);
+    ipcRenderer.on('studio:team-whiteboard-event', listener);
+    return () => ipcRenderer.removeListener('studio:team-whiteboard-event', listener);
+  },
   updateTeamCardDraft: (input) => invoke('updateTeamCardDraft', input),
   pendingTeamCardDraftUpdates: (input) => invoke('pendingTeamCardDraftUpdates', input),
   resumeTeamCardDraftUpdates: (input) => invoke('resumeTeamCardDraftUpdates', input),

@@ -39,7 +39,7 @@ import './project-chat-dock.css';
 import './first-run.css';
 import './signals.css';
 
-const WhiteboardView = lazy(() => import('./components/WhiteboardView').then((module) => ({ default: module.WhiteboardView })));
+const WhiteboardView = lazy(() => import('./components/ProjectWhiteboardView').then((module) => ({ default: module.ProjectWhiteboardView })));
 const WorkflowView = lazy(() => import('./components/WorkflowView').then((module) => ({ default: module.WorkflowView })));
 const MemoryView = lazy(() => import('./components/MemoryView').then((module) => ({ default: module.MemoryView })));
 const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) => ({ default: module.ProjectChat })));
@@ -507,6 +507,10 @@ export function App() {
           navigateToEntity('card', card.id);
         }} onSaveCanvas={async (title, description) => {
           const sourceProjectId = snapshot.project.id;
+          const linked = await window.studio.teamProjectLink(sourceProjectId);
+          if (linked) {
+            throw new Error('Öffne das gemeinsame Whiteboard und speichere den Entwurf dort. Projektgespräch kann Team-Skizzen noch nicht sicher einreihen.');
+          }
           const node = await savePreparedChatCanvasNode(window.studio, sourceProjectId, title, description,
             () => activeProjectId.current === sourceProjectId);
           if (activeProjectId.current !== sourceProjectId) return;
