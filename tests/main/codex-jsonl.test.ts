@@ -38,7 +38,20 @@ describe('Codex JSONL output', () => {
   it('does not expose a huge unfinished machine event', () => {
     const output = new CodexJsonlOutput();
     const result = output.feed('{"type":"item.updated","private":"' + 'secret'.repeat(11_000));
-    expect(result.display).toContain('ohne Zeilenende wurde gekürzt');
+    expect(result.display).toContain('wegen ihrer Länge verworfen');
+    expect(result.display).not.toContain('secret');
+    expect(output.feed('more-private-data')).toEqual({ display: '', threadId: null });
+    const next = output.feed('last-private-data"}\n{"type":"turn.completed"}\n');
+    expect(next.display).toBe('Codex-Durchlauf beendet.\r\n');
+    expect(next.display).not.toContain('private-data');
+  });
+
+  it('discards a complete oversized JSONL event before processing the next line', () => {
+    const output = new CodexJsonlOutput();
+    const result = output.feed('{"type":"item.updated","private":"' + 'secret'.repeat(11_000)
+      + '"}\n{"type":"turn.started"}\n');
+    expect(result.display).toContain('wegen ihrer Länge verworfen');
+    expect(result.display).toContain('Codex bearbeitet den Auftrag.');
     expect(result.display).not.toContain('secret');
   });
 
