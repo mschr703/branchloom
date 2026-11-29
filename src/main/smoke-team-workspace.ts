@@ -711,6 +711,93 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
+  // The real renderer must expose a protected, unconfirmed Whiteboard edit after
+  // its coordinator disappears, then retry it only when the member asks.
+  const offlineWhiteboardMutationId = randomUUID();
+  const offlineWhiteboardTitle = 'Offline Whiteboard recovery note';
+  await host.close();
+  const offlineWhiteboardError = await window.webContents.executeJavaScript(`window.studio.mutateTeamWhiteboard({
+    workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    mutationId: ${JSON.stringify(offlineWhiteboardMutationId)},
+    operation: { kind: 'create-node', shape: 'note', title: ${JSON.stringify(offlineWhiteboardTitle)}, x: 580, y: 250 }
+  }).then(() => '', (error) => String(error))`) as string;
+  if (!offlineWhiteboardError) throw new Error('The offline Whiteboard mutation unexpectedly reached the coordinator.');
+  const queuedWhiteboard = await window.webContents.executeJavaScript(`window.studio.pendingTeamWhiteboardMutations({
+    workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} })`) as
+    Array<{ mutationId: string; state: string; operation: { title?: string } }>;
+  if (queuedWhiteboard.length !== 1 || queuedWhiteboard[0]?.mutationId !== offlineWhiteboardMutationId ||
+    queuedWhiteboard[0]?.operation.title !== offlineWhiteboardTitle || queuedWhiteboard[0]?.state !== 'uncertain') {
+    throw new Error('The offline Whiteboard edit was not retained with its original mutation ID.');
+  }
+  if (await host.resumeSavedHost() !== result.coordinatorUrl)
+    throw new Error('Whiteboard recovery restarted the coordinator on a different address.');
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  const visiblePending = await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const value = predicate(); if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Whiteboard outbox smoke timed out: ' + label);
+    };
+    const projectSwitch = await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger'),
+      'project switcher after reload');
+    projectSwitch.click();
+    const originalProject = await wait(() => [...document.querySelectorAll('.project-switcher-project button')]
+      .find((button) => button.querySelectorAll('span')[1]?.textContent?.trim() === ${JSON.stringify(projectName)}), 'original project option');
+    originalProject.click();
+    await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')
+      ?.textContent?.trim() === ${JSON.stringify(projectName)}, 'selected project after reload');
+    const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.getAttribute('aria-label') === 'Team'), 'Team navigation');
+    team.click();
+    const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
+      .find((button) => button.textContent === 'Whiteboard'), 'Whiteboard tab');
+    tab.click();
+    await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live Whiteboard');
+    let row;
+    try {
+      row = await wait(() => [...document.querySelectorAll('.team-wb-outbox li')]
+        .find((item) => item.textContent?.includes(${JSON.stringify(offlineWhiteboardTitle)})), 'persisted pending operation');
+    } catch (error) {
+      const pending = await window.studio.pendingTeamWhiteboardMutations({
+        workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+      throw new Error(String(error) + '; pending=' + JSON.stringify(pending.map((item) => ({
+        id: item.mutationId, state: item.state, title: item.operation.title
+      }))) + '; canvas=' + document.querySelector('.team-shared-whiteboard')?.textContent?.slice(0, 700));
+    }
+    if (!row.textContent?.includes('Antwort unklar')) throw new Error('The pending Whiteboard status is not visible.');
+    return true;
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (visiblePending && typeof visiblePending === 'object' && 'smokeError' in visiblePending)
+    throw new Error(String(visiblePending.smokeError));
+  // One live poll after reconnect must not replay a Whiteboard change silently.
+  await new Promise((resolve) => setTimeout(resolve, 5_300));
+  if ((await guest.whiteboard({ workspaceId: result.workspaceId, projectId: project.id })).nodes
+    .some((node) => node.title === offlineWhiteboardTitle))
+    throw new Error('The outbox replayed the Whiteboard edit without explicit user action.');
+  const retryPending = await window.webContents.executeJavaScript(`(async () => {
+    const row = [...document.querySelectorAll('.team-wb-outbox li')]
+      .find((item) => item.textContent?.includes(${JSON.stringify(offlineWhiteboardTitle)}));
+    const retry = [...(row?.querySelectorAll('button') ?? [])]
+      .find((button) => button.textContent?.includes('Erneut senden'));
+    if (!(retry instanceof HTMLButtonElement) || retry.disabled)
+      throw new Error('The manual Whiteboard retry is unavailable.');
+    retry.click();
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const pending = await window.studio.pendingTeamWhiteboardMutations({
+        workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+      if (!pending.length && [...document.querySelectorAll('.team-wb-node')]
+        .some((node) => node.textContent?.includes(${JSON.stringify(offlineWhiteboardTitle)}))) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The manual Whiteboard retry did not reach the visible canvas.');
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (retryPending && typeof retryPending === 'object' && 'smokeError' in retryPending)
+    throw new Error(String(retryPending.smokeError));
+  if ((await guest.whiteboard({ workspaceId: result.workspaceId, projectId: project.id })).nodes
+    .filter((node) => node.title === offlineWhiteboardTitle).length !== 1)
+    throw new Error('Manual Whiteboard retry did not create exactly one host node.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.secret)})`);
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');
