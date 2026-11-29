@@ -4665,9 +4665,14 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
               const probe = button('Zugang prüfen');
               if (!probe || probe.disabled) throw new Error('F08 identity-check button did not become ready after login.');
               probe.click();
-              for (let attempt = 0; attempt < 200 && !panel()?.textContent?.includes('Konto und Rolle bestätigt'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const save = button('Anmeldung für Neustart speichern');
-              if (!save || save.disabled) throw new Error('F08 protected-login opt-in did not become available after identity verification: ' + panel()?.textContent?.slice(0, 500));
+              let save;
+              for (let attempt = 0; attempt < 600; attempt++) {
+                save = button('Anmeldung für Neustart speichern');
+                if (panel()?.textContent?.includes('Konto und Rolle bestätigt') && save && !save.disabled) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if (!panel()?.textContent?.includes('Konto und Rolle bestätigt') || !save || save.disabled)
+                throw new Error('F08 protected-login opt-in did not become available after identity verification: ' + panel()?.textContent?.slice(0, 500));
               save.click();
               for (let attempt = 0; attempt < 200 && !panel()?.textContent?.includes('Login-Cookies dieses Kontos geschützt'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!panel()?.textContent?.includes('Login-Cookies dieses Kontos geschützt')) throw new Error('F08 protected-login save did not report success: ' + panel()?.textContent?.slice(0, 500));
