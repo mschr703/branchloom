@@ -9,6 +9,9 @@ import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
+import type { TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
+  TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
+  TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { CardPriority } from '../shared/types';
@@ -229,7 +232,7 @@ function checkedMemberCollisions(value: unknown, runId: string): TeamMemberColli
     comparedRuns: item.comparedRuns as number, incomplete: item.incomplete, matches };
 }
 
-async function limitedJson(response: Response): Promise<unknown> {
+async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise<unknown> {
   if (!response.body) throw new Error('Coordinator returned no response.');
   const reader = response.body.getReader();
   const parts: Uint8Array[] = [];
@@ -238,7 +241,7 @@ async function limitedJson(response: Response): Promise<unknown> {
     const item = await reader.read();
     if (item.done) break;
     size += item.value.byteLength;
-    if (size > MAX_RESPONSE) { await reader.cancel(); throw new Error('Coordinator response is too large.'); }
+    if (size > maxBytes) { await reader.cancel(); throw new Error('Coordinator response is too large.'); }
     parts.push(item.value);
   }
   const raw = Buffer.concat(parts).toString('utf8');
@@ -298,7 +301,7 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean }> }> {
+  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canAcceptPlan: boolean }> }> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -317,12 +320,12 @@ export class TeamRemoteClient {
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
         typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
-        typeof project.canShareResult !== 'boolean') {
+        typeof project.canShareResult !== 'boolean' || typeof project.canAcceptPlan !== 'boolean') {
         throw new Error('Coordinator returned an invalid project.');
       }
       return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
         canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
-        canShareResult: project.canShareResult };
+        canShareResult: project.canShareResult, canAcceptPlan: project.canAcceptPlan };
     });
     return { member, projects };
   }
@@ -331,6 +334,82 @@ export class TeamRemoteClient {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId)) throw new Error('Invalid team draft target.');
     return checkedDraft(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/draft`), input.projectId, input.cardId);
+  }
+
+  async whiteboard(input: { workspaceId: string; projectId: string }): Promise<TeamWhiteboardSnapshot> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team Whiteboard target.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/whiteboard`, undefined, 2 * 1024 * 1024 + 1024));
+    if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
+      !Array.isArray(value.nodes) || value.nodes.length > 500 ||
+      !Array.isArray(value.edges) || value.edges.length > 1000 ||
+      value.nodes.some((node: unknown) => !record(node) || !UUID.test(String(record(node)?.id)) ||
+        !['draft', 'accepted'].includes(String(record(node)?.planState)) ||
+        !Number.isSafeInteger(record(node)?.revision)) ||
+      value.edges.some((edge: unknown) => !record(edge) || !UUID.test(String(record(edge)?.id)) ||
+        !['draft', 'accepted'].includes(String(record(edge)?.planState)) ||
+        !Number.isSafeInteger(record(edge)?.revision)))
+      throw new Error('Coordinator returned an invalid team Whiteboard.');
+    return value as unknown as TeamWhiteboardSnapshot;
+  }
+
+  async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+    operation: TeamWhiteboardOperation }): Promise<TeamWhiteboardMutationResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/whiteboard/mutations`,
+      { mutationId: input.mutationId, operation: input.operation }));
+    if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
+      typeof value.repeated !== 'boolean' ||
+      !['node', 'edge', 'deletedId'].some((key) => Object.hasOwn(value, key)))
+      throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
+    return value as unknown as TeamWhiteboardMutationResult;
+  }
+
+  async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string }): Promise<TeamWhiteboardPromotionPreview> {
+    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)))
+      throw new Error('Invalid Whiteboard promotion.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/whiteboard/promotions/preview`,
+      { nodeId: input.nodeId, targetColumnId: input.targetColumnId }));
+    if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
+      value.targetColumnId !== input.targetColumnId || !Number.isSafeInteger(value.sourceRevision) ||
+      typeof value.title !== 'string' || typeof value.description !== 'string' ||
+      typeof value.previewToken !== 'string' || !SHA256.test(value.previewToken))
+      throw new Error('Coordinator returned an invalid Whiteboard promotion preview.');
+    return value as unknown as TeamWhiteboardPromotionPreview;
+  }
+
+  async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string; previewToken: string; mutationId: string }): Promise<TeamWhiteboardPromotionResult> {
+    if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
+      !SHA256.test(input.previewToken)) throw new Error('Invalid Whiteboard promotion.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/whiteboard/promotions`, {
+        nodeId: input.nodeId, targetColumnId: input.targetColumnId,
+        previewToken: input.previewToken, mutationId: input.mutationId,
+      }));
+    if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
+      typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
+      !Number.isSafeInteger(value.revision) || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid Whiteboard promotion result.');
+    return value as unknown as TeamWhiteboardPromotionResult;
+  }
+
+  async setWhiteboardSelection(input: { workspaceId: string; projectId: string; clientId: string;
+    nodeIds: string[] }): Promise<TeamWhiteboardSelectionMember[]> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.clientId) ||
+      !Array.isArray(input.nodeIds) || input.nodeIds.length > 20 || input.nodeIds.some((id) => !UUID.test(id)))
+      throw new Error('Invalid Whiteboard selection.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/whiteboard/selection`,
+      { clientId: input.clientId, nodeIds: input.nodeIds }));
+    if (!value || !Array.isArray(value.members) || value.members.length > 100 ||
+      value.members.some((member: unknown) => !record(member) ||
+        !UUID.test(String(record(member)?.memberId)) || !UUID.test(String(record(member)?.clientId)) ||
+        !Array.isArray(record(member)?.nodeIds))) throw new Error('Coordinator returned an invalid Whiteboard selection.');
+    return value.members as TeamWhiteboardSelectionMember[];
   }
 
   async board(input: { workspaceId: string; projectId: string }): Promise<CollaborativeTeamBoard> {
@@ -659,7 +738,81 @@ export class TeamRemoteClient {
     if (!signal.aborted) throw new Error('Coordinator event stream closed.');
   }
 
-  private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>): Promise<unknown> {
+  /** Reconnect is owned by the main-process watch loop; every event is validated before UI delivery. */
+  async streamWhiteboard(input: { workspaceId: string; projectId: string; clientId: string },
+    onEvent: (event: TeamWhiteboardStreamEvent) => void, signal: AbortSignal): Promise<void> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.clientId)) throw new Error('Invalid team Whiteboard watch.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const idle = new AbortController();
+    let timer = setTimeout(() => idle.abort(), 15_000);
+    const refresh = () => { clearTimeout(timer); timer = setTimeout(() => idle.abort(), 15_000); };
+    let response: Response;
+    try {
+      response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${input.projectId}/whiteboard/events?clientId=${input.clientId}`, {
+        headers: { Authorization: `Bearer ${connection.credential}` }, signal: AbortSignal.any([signal, idle.signal]),
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      if (signal.aborted) return;
+      throw new Error('Coordinator Whiteboard stream is unavailable.', { cause: error });
+    }
+    if (response.status === 401 || response.status === 403) {
+      clearTimeout(timer);
+      throw new Error('Team access was revoked or is unavailable.');
+    }
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      clearTimeout(timer);
+      throw new Error('Coordinator returned an invalid Whiteboard stream.');
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffered = '';
+    try {
+      while (!signal.aborted) {
+        const item = await reader.read();
+        if (item.done) break;
+        refresh();
+        buffered += decoder.decode(item.value, { stream: true });
+        // 100 live clients may each select 20 IDs; keep a finite bound above that valid frame.
+        if (buffered.length > 128 * 1024) throw new Error('Coordinator Whiteboard event is too large.');
+        let boundary = buffered.indexOf('\n\n');
+        while (boundary >= 0) {
+          const frame = buffered.slice(0, boundary);
+          buffered = buffered.slice(boundary + 2);
+          const type = /^event: (.+)$/m.exec(frame)?.[1];
+          const data = /^data: (.+)$/m.exec(frame)?.[1];
+          if (type && data) {
+            let value: unknown;
+            try { value = JSON.parse(data) as unknown; } catch { throw new Error('Invalid Whiteboard event.'); }
+            const item = record(value);
+            if (type === 'revision') {
+              if (!item || !Number.isSafeInteger(item.revision) || Number(item.revision) < 0)
+                throw new Error('Invalid Whiteboard event.');
+              onEvent({ type: 'revision', revision: item.revision as number });
+            } else if (type === 'selection') {
+              if (!item || !Array.isArray(item.members) || item.members.length > 100 ||
+                item.members.some((member: unknown) => !record(member) ||
+                  !UUID.test(String(record(member)?.memberId)) || !UUID.test(String(record(member)?.clientId)) ||
+                  typeof record(member)?.displayName !== 'string' ||
+                  !Array.isArray(record(member)?.nodeIds) ||
+                  (record(member)?.nodeIds as unknown[]).length > 20 ||
+                  (record(member)?.nodeIds as unknown[]).some((id) => typeof id !== 'string' || !UUID.test(id))))
+                throw new Error('Invalid Whiteboard event.');
+              onEvent({ type: 'selection', members: item.members as TeamWhiteboardSelectionMember[] });
+            }
+          }
+          boundary = buffered.indexOf('\n\n');
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally { clearTimeout(timer); await reader.cancel().catch(() => undefined); }
+    if (!signal.aborted) throw new Error('Coordinator Whiteboard stream closed.');
+  }
+
+  private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
+    maxResponse = MAX_RESPONSE): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -673,9 +826,12 @@ export class TeamRemoteClient {
     if (response.status === 401) throw new Error('Team access was revoked or is unavailable.');
     if (response.status === 403) throw new Error('Team action is not permitted for this project.');
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
+    if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
+    if (response.status === 423 && path.endsWith('/whiteboard/promotions'))
+      throw new Error('Pause the project queue before promoting a Whiteboard draft.');
     if (response.status === 423) throw new Error('Pause the project queue and finish the active run before moving this card.');
     if (response.status === 503) throw new Error('Team agent worker is unavailable.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
-    return limitedJson(response);
+    return limitedJson(response, maxResponse);
   }
 }

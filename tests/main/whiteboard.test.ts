@@ -45,6 +45,10 @@ describe('project whiteboard', () => {
     legacy.prepare('INSERT INTO whiteboard_edges VALUES (?, ?, ?, ?, ?, ?)').run('link', 'project', 'one', 'two', 'old link', stamp);
     legacy.close();
     const store = new StudioStore(file);
+    expect(store.db.prepare('SELECT plan_state AS planState FROM whiteboard_nodes WHERE id = ?').get('one'))
+      .toEqual({ planState: 'accepted' });
+    expect(store.db.prepare('SELECT plan_state AS planState FROM whiteboard_edges WHERE id = ?').get('link'))
+      .toEqual({ planState: 'accepted' });
     expect(whiteboardSnapshot(store, 'project').edges[0]).toMatchObject({ id: 'link', sourceId: 'one', targetId: 'two', lineStyle: 'solid', endMarker: 'none', updatedAt: stamp });
     const changed = updateWhiteboardEdge(store, { projectId: 'project', id: 'link', lineStyle: 'dashed', endMarker: 'arrow', expectedUpdatedAt: stamp });
     expect(changed).toMatchObject({ label: 'old link', lineStyle: 'dashed', endMarker: 'arrow' });

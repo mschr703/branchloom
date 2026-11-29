@@ -11,10 +11,11 @@ import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
+import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-type RemoteWorkspace = { member: { displayName: string; role: string }; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean }> };
+type RemoteWorkspace = { member: { displayName: string; role: string }; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canAcceptPlan: boolean }> };
 
 const roleNames: Record<string, string> = { owner: 'Owner', admin: 'Admin', editor: 'Mitglied', developer: 'Entwicklung', viewer: 'Ansicht' };
 const accessNames: Record<string, string> = { none: 'Kein Projektzugang', read: 'Nur lesen', edit: 'Mitarbeiten' };
@@ -144,6 +145,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
   const [actionNotice, setActionNotice] = useState('');
   const [presence, setPresence] = useState<TeamPresenceMember[]>([]);
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
+  const [workArea, setWorkArea] = useState<'cards' | 'whiteboard'>('cards');
 
   useEffect(() => {
     let active = true;
@@ -241,6 +243,16 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
       {workspace ? <TeamMemberOverview hosted={hosted} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} /> : null}
+      {workspace && remoteProjectId ? <nav className="team-work-area-switch" aria-label="Gemeinsame Arbeit">
+        <button type="button" aria-current={workArea === 'cards' ? 'page' : undefined} onClick={() => setWorkArea('cards')}>Karten</button>
+        <button type="button" aria-current={workArea === 'whiteboard' ? 'page' : undefined} onClick={() => setWorkArea('whiteboard')}>Whiteboard</button>
+      </nav> : null}
+      {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}`}
+        workspaceId={workspaceId} projectId={remoteProjectId} board={board}
+        canEdit={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
+        canAcceptPlan={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
+        onOpenCard={(targetCardId) => { setCardId(targetCardId); setWorkArea('cards'); }} /> : null}
+      {workArea === 'cards' ? <>
       {hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ?
         <TeamMemberReviewInbox key={`${workspaceId}:${remoteProjectId}`} hosted={hosted} board={board} /> : null}
       {workspace && remoteProjectId ? <section className="team-live-location" aria-label="Zuletzt gemeldete Projektansichten">
@@ -281,7 +293,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
               setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }));
             }} /> : null}</>
           : <p>Wähle eine Karte, um den gemeinsamen Entwurf zu öffnen.</p>}</div></div> : null}
-      {!board && !error ? <p className="team-workspace-muted">Gemeinsame Arbeit wird geladen…</p> : null}
+      {!board && !error ? <p className="team-workspace-muted">Gemeinsame Arbeit wird geladen…</p> : null}</> : null}
     </div> : null}
     <details ref={settingsRef} className="team-workspace-setup" open={!connections.length ? true : undefined}>
       <summary>{connections.length ? 'Workspace verwalten oder beitreten' : 'Workspace erstellen oder Einladung annehmen'}</summary>

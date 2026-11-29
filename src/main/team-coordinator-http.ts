@@ -13,6 +13,9 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
 import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
+import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, previewTeamWhiteboardPromotion,
+  readTeamWhiteboard } from './team-whiteboard';
+import type { TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
 
@@ -24,12 +27,19 @@ const PRESENCE_TTL_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
   displayName: string; projectId: string; cardId: string };
+type WhiteboardSubscriber = { response: ServerResponse; credential: string; memberId: string;
+  projectId: string; clientId: string; listenerId: string };
 type PresenceRecord = TeamPresenceMember & { lastSeen: number; projectId: string; listenerId: string };
+type WhiteboardSelectionRecord = TeamWhiteboardSelectionMember & { credential: string; projectId: string;
+  listenerId: string; lastSeen: number };
 
 /** In-memory state shared by the listeners of one local host, never persisted or exported. */
 export class TeamCoordinatorLiveState {
   readonly subscribers = new Set<DraftSubscriber>();
   readonly presence = new Map<string, PresenceRecord>();
+  readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
+  readonly whiteboardSelections = new Map<string, WhiteboardSelectionRecord>();
+  readonly whiteboardLastRevision = new Map<string, number>();
 }
 
 /** Keep this boundary independent of the UI and caller-selected transport. */
@@ -109,6 +119,7 @@ function memberManifestHeader(request: IncomingMessage): MemberTransferManifest 
 export class TeamCoordinatorHttp {
   private server: Server | null = null;
   private readonly subscribers = new Set<DraftSubscriber>();
+  private readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   private heartbeat: NodeJS.Timeout | null = null;
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
@@ -154,7 +165,7 @@ export class TeamCoordinatorHttp {
       });
     } catch (error) { server.close(); throw error; }
     this.server = server;
-    this.heartbeat = setInterval(() => this.refreshPresence(), 5_000);
+    this.heartbeat = setInterval(() => { this.refreshPresence(); this.refreshWhiteboard(); }, 5_000);
     this.heartbeat.unref();
     this.address = `http://${host}:${(server.address() as AddressInfo).port}`;
     return this.address;
@@ -168,6 +179,14 @@ export class TeamCoordinatorHttp {
       subscriber.response.end();
     }
     this.subscribers.clear();
+    for (const subscriber of this.whiteboardSubscribers) {
+      this.liveState.whiteboardSubscribers.delete(subscriber);
+      subscriber.response.end();
+    }
+    this.whiteboardSubscribers.clear();
+    for (const [key, item] of this.liveState.whiteboardSelections) {
+      if (item.listenerId === this.instance) this.liveState.whiteboardSelections.delete(key);
+    }
     for (const [key, item] of this.liveState.presence) {
       if (item.listenerId === this.instance) this.liveState.presence.delete(key);
     }
@@ -185,7 +204,8 @@ export class TeamCoordinatorHttp {
       if (!this.address || request.headers.host !== new URL(this.address).host) {
         return reply(response, 421, { error: 'Unexpected coordinator host' });
       }
-      const path = new URL(request.url ?? '/', `http://${LOOPBACK}`).pathname;
+      const requestUrl = new URL(request.url ?? '/', `http://${LOOPBACK}`);
+      const path = requestUrl.pathname;
       if (request.method === 'GET' && path === '/v1/instance') {
         return reply(response, 200, { instance: this.instance });
       }
@@ -230,6 +250,9 @@ export class TeamCoordinatorHttp {
         for (const subscriber of this.liveState.subscribers) {
           if (subscriber.memberId === memberRevoke[1]) subscriber.response.end();
         }
+        for (const subscriber of this.liveState.whiteboardSubscribers) {
+          if (subscriber.memberId === memberRevoke[1]) subscriber.response.end();
+        }
         return reply(response, 200, { revoked: true });
       }
       const memberRole = /^\/v1\/workspace\/members\/([0-9a-f-]{36})\/role$/.exec(path);
@@ -256,6 +279,7 @@ export class TeamCoordinatorHttp {
           let canManageTask = true;
           let canStartAgent = true;
           let canShareResult = true;
+          let canAcceptPlan = actor.role === 'owner' || actor.role === 'admin';
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'edit_draft'); }
           catch { canEditDraft = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'manage_task'); }
@@ -264,7 +288,9 @@ export class TeamCoordinatorHttp {
           catch { canStartAgent = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'share_result'); }
           catch { canShareResult = false; }
-          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult };
+          try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'accept_plan'); }
+          catch { canAcceptPlan = false; }
+          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canAcceptPlan };
         }) });
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
@@ -291,6 +317,95 @@ export class TeamCoordinatorHttp {
           }
         }
         return reply(response, 200, { members: this.projectPresence(projectId, actorCredential) });
+      }
+      const whiteboard = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard$/.exec(path);
+      const whiteboardMutations = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/mutations$/.exec(path);
+      const whiteboardEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/events$/.exec(path);
+      const whiteboardSelection = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/selection$/.exec(path);
+      const whiteboardPromotionPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions\/preview$/.exec(path);
+      const whiteboardPromotion = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions$/.exec(path);
+      if (whiteboard && request.method === 'GET') {
+        return reply(response, 200, readTeamWhiteboard(this.store,
+          { credential: actorCredential, projectId: whiteboard[1]! }));
+      }
+      if (whiteboardMutations && request.method === 'POST') {
+        // A valid 2,000-character note may occupy 8 KiB in UTF-8 before JSON framing.
+        const value = await body(request, 16 * 1024);
+        const result = applyTeamWhiteboardMutation(this.store, { credential: actorCredential,
+          projectId: whiteboardMutations[1]!, mutationId: value.mutationId as string,
+          operation: value.operation });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardMutations[1]!, result.revision);
+        return;
+      }
+      if (whiteboardPromotionPreview && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, previewTeamWhiteboardPromotion(this.store, { credential: actorCredential,
+          projectId: whiteboardPromotionPreview[1]!, nodeId: value.nodeId as string,
+          targetColumnId: value.targetColumnId as string }));
+      }
+      if (whiteboardPromotion && request.method === 'POST') {
+        const value = await body(request);
+        const result = acceptTeamWhiteboardPromotion(this.store, { credential: actorCredential,
+          projectId: whiteboardPromotion[1]!, nodeId: value.nodeId as string,
+          targetColumnId: value.targetColumnId as string, previewToken: value.previewToken as string,
+          mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardPromotion[1]!, result.revision);
+        return;
+      }
+      if (whiteboardEvents && request.method === 'GET') {
+        const projectId = whiteboardEvents[1]!;
+        const clientId = requestUrl.searchParams.get('clientId');
+        if (!clientId || !UUID.test(clientId)) return reply(response, 400, { error: 'Invalid Whiteboard client ID' });
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const current = readTeamWhiteboard(this.store, { credential: actorCredential, projectId });
+        if (this.liveState.whiteboardSubscribers.size >= 100)
+          return reply(response, 429, { error: 'Too many open team Whiteboard streams' });
+        const subscriber: WhiteboardSubscriber = { response, credential: actorCredential,
+          memberId: actor.id, projectId, clientId, listenerId: this.instance };
+        response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
+        this.whiteboardSubscribers.add(subscriber);
+        this.liveState.whiteboardSubscribers.add(subscriber);
+        response.on('close', () => {
+          this.whiteboardSubscribers.delete(subscriber);
+          this.liveState.whiteboardSubscribers.delete(subscriber);
+          const key = this.whiteboardSelectionKey(projectId, actor.id, clientId);
+          const replacement = [...this.liveState.whiteboardSubscribers].some((other) =>
+            other.projectId === projectId && other.memberId === actor.id && other.clientId === clientId);
+          if (!replacement) this.liveState.whiteboardSelections.delete(key);
+          this.refreshWhiteboard();
+        });
+        this.sendWhiteboard(subscriber, 'revision', { revision: current.revision });
+        this.refreshWhiteboard();
+        return;
+      }
+      if (whiteboardSelection && request.method === 'POST') {
+        const projectId = whiteboardSelection[1]!;
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const value = await body(request);
+        if (typeof value.clientId !== 'string' || !UUID.test(value.clientId) ||
+          !Array.isArray(value.nodeIds) || value.nodeIds.length > 20 ||
+          value.nodeIds.some((id: unknown) => typeof id !== 'string' || !UUID.test(id)))
+          return reply(response, 400, { error: 'Invalid Whiteboard selection' });
+        const ids = value.nodeIds as string[];
+        if (new Set(ids).size !== ids.length || ids.some((id) => !this.store.db.prepare(
+          'SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND id = ?').get(projectId, id)))
+          return reply(response, 400, { error: 'Invalid Whiteboard selection' });
+        const key = this.whiteboardSelectionKey(projectId, actor.id, value.clientId);
+        this.whiteboardSelections(projectId);
+        if (![...this.liveState.whiteboardSubscribers].some((subscriber) =>
+          subscriber.projectId === projectId && subscriber.memberId === actor.id &&
+          subscriber.clientId === value.clientId && !subscriber.response.writableEnded))
+          return reply(response, 409, { error: 'Whiteboard selection requires an open team stream' });
+        if (!this.liveState.whiteboardSelections.has(key) && this.liveState.whiteboardSelections.size >= 100)
+          return reply(response, 429, { error: 'Too many live Whiteboard selections' });
+        this.liveState.whiteboardSelections.set(key, { projectId, listenerId: this.instance,
+          credential: actorCredential, memberId: actor.id, clientId: value.clientId,
+          displayName: actor.displayName, nodeIds: ids, lastSeen: this.now() });
+        this.refreshWhiteboard();
+        return reply(response, 200, { members: this.whiteboardSelections(projectId) });
       }
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
       if (request.method === 'GET' && board) {
@@ -412,7 +527,17 @@ export class TeamCoordinatorHttp {
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (message === 'Card changed. Reload before applying this team action.') {
+      if (message === 'Whiteboard object changed. Reload before retrying.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'Whiteboard snapshot is too large for team preview.') {
+        reply(response, 413, { error: message });
+      } else if (message === 'Only a project owner or admin may accept a Whiteboard plan.' ||
+        message === 'Accepted Whiteboard objects cannot be changed through a draft edit.' ||
+        message.startsWith('Linked task')) {
+        reply(response, 403, { error: message });
+      } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
+        reply(response, 423, { error: message });
+      } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
@@ -432,7 +557,8 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
         message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
-        message.startsWith('Invalid team role')) {
+        message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
+        message.startsWith('Invalid Whiteboard promotion')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });
@@ -446,6 +572,63 @@ export class TeamCoordinatorHttp {
     if (!subscriber.response.destroyed && !subscriber.response.writableEnded) {
       if (subscriber.response.writableLength > 64 * 1024) { subscriber.response.end(); return; }
       subscriber.response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+    }
+  }
+
+  private whiteboardSelectionKey(projectId: string, memberId: string, clientId: string): string {
+    return `${projectId}:${memberId}:${clientId}`;
+  }
+
+  private whiteboardAuthorized(subscriber: WhiteboardSubscriber): boolean {
+    try {
+      requireTeamProjectCapability(this.store.db, subscriber.credential, subscriber.projectId, 'read');
+      return true;
+    } catch {
+      subscriber.response.end();
+      return false;
+    }
+  }
+
+  private sendWhiteboard(subscriber: WhiteboardSubscriber, event: string, value: unknown): void {
+    if (!this.whiteboardAuthorized(subscriber) || subscriber.response.destroyed || subscriber.response.writableEnded) return;
+    if (subscriber.response.writableLength > 64 * 1024) { subscriber.response.end(); return; }
+    subscriber.response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+  }
+
+  private whiteboardSelections(projectId: string): TeamWhiteboardSelectionMember[] {
+    const cutoff = this.now() - PRESENCE_TTL_MS;
+    const members: TeamWhiteboardSelectionMember[] = [];
+    for (const [key, item] of this.liveState.whiteboardSelections) {
+      if (item.lastSeen < cutoff) { this.liveState.whiteboardSelections.delete(key); continue; }
+      try { requireTeamProjectCapability(this.store.db, item.credential, item.projectId, 'read'); }
+      catch { this.liveState.whiteboardSelections.delete(key); continue; }
+      if (item.projectId === projectId) members.push({ memberId: item.memberId, clientId: item.clientId,
+        displayName: item.displayName, nodeIds: item.nodeIds });
+    }
+    return members.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.clientId.localeCompare(b.clientId));
+  }
+
+  private refreshWhiteboard(): void {
+    const projects = new Set([...this.liveState.whiteboardSubscribers].map((item) => item.projectId));
+    for (const projectId of projects) {
+      const rows = this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+        .get(projectId) as { revision: number } | undefined;
+      const revision = rows?.revision ?? 0;
+      const old = this.liveState.whiteboardLastRevision.get(projectId);
+      this.liveState.whiteboardLastRevision.set(projectId, revision);
+      const selection = this.whiteboardSelections(projectId);
+      for (const subscriber of this.liveState.whiteboardSubscribers) {
+        if (subscriber.projectId !== projectId) continue;
+        if (old !== undefined && old !== revision) this.sendWhiteboard(subscriber, 'revision', { revision });
+        this.sendWhiteboard(subscriber, 'selection', { members: selection });
+      }
+    }
+  }
+
+  private broadcastWhiteboardRevision(projectId: string, revision: number): void {
+    this.liveState.whiteboardLastRevision.set(projectId, revision);
+    for (const subscriber of this.liveState.whiteboardSubscribers) {
+      if (subscriber.projectId === projectId) this.sendWhiteboard(subscriber, 'revision', { revision });
     }
   }
 

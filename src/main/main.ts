@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
+import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
@@ -135,9 +136,12 @@ let tailnetReviewIp: string | null = null;
 let teamBoardHttp: TeamBoardHttp | null = null;
 let teamLocalService: TeamLocalService | null = null;
 const teamDraftWatches = new Map<string, AbortController>();
+const teamWhiteboardWatches = new Map<string, AbortController>();
 function stopAllTeamDraftWatches(): void {
   for (const controller of teamDraftWatches.values()) controller.abort();
   teamDraftWatches.clear();
+  for (const controller of teamWhiteboardWatches.values()) controller.abort();
+  teamWhiteboardWatches.clear();
 }
 let tailnetBoardHttp: TeamBoardHttp | null = null;
 let tailnetBoardIp: string | null = null;
@@ -298,6 +302,11 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
+  bind('teamProjectLink', (projectId: string) => {
+    const row = db.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
+      .get(projectId) as { workspaceId: string } | undefined;
+    return row ?? null;
+  });
   bind('hostedTeamMemberReceipts', (projectId: string) => hostedMemberReceipts(projectId,
     (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore));
   bind('openHostedTeamMemberReview', async (input: Parameters<StudioAPI['openHostedTeamMemberReview']>[0]) => {
@@ -425,6 +434,51 @@ function installIpc(): void {
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
+  bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
+  bind('mutateTeamWhiteboard', (input: Parameters<StudioAPI['mutateTeamWhiteboard']>[0]) => teamRemoteClient.mutateWhiteboard(input));
+  bind('previewTeamWhiteboardPromotion', (input: Parameters<StudioAPI['previewTeamWhiteboardPromotion']>[0]) =>
+    teamRemoteClient.previewWhiteboardPromotion(input));
+  bind('acceptTeamWhiteboardPromotion', (input: Parameters<StudioAPI['acceptTeamWhiteboardPromotion']>[0]) =>
+    teamRemoteClient.acceptWhiteboardPromotion(input));
+  bind('setTeamWhiteboardSelection', (input: Parameters<StudioAPI['setTeamWhiteboardSelection']>[0]) =>
+    teamRemoteClient.setWhiteboardSelection(input));
+  bind('startTeamWhiteboardWatch', (input: Parameters<StudioAPI['startTeamWhiteboardWatch']>[0]) => {
+    if (!input || typeof input.watchId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.watchId) ||
+      teamWhiteboardWatches.has(input.watchId) || teamWhiteboardWatches.size >= 20)
+      throw new Error('Invalid team Whiteboard watch.');
+    const controller = new AbortController();
+    teamWhiteboardWatches.set(input.watchId, controller);
+    const send = (payload: TeamWhiteboardWindowEvent) => {
+      if (window && !window.isDestroyed()) window.webContents.send('studio:team-whiteboard-event', payload);
+    };
+    void (async () => {
+      while (!controller.signal.aborted) {
+        try {
+          let connected = false;
+          await teamRemoteClient.streamWhiteboard(input, (event) => {
+            if (!connected) { connected = true; send({ watchId: input.watchId, type: 'connected' }); }
+            send({ watchId: input.watchId, event });
+          }, controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) break;
+          const message = error instanceof Error ? error.message : 'Team Whiteboard stream is unavailable.';
+          send({ watchId: input.watchId, type: 'error', message });
+          const lower = message.toLowerCase();
+          if (lower.includes('revoked') || lower.includes('not saved') || lower.includes('invalid')) break;
+        }
+        if (controller.signal.aborted) break;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2_000);
+          controller.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+      }
+      teamWhiteboardWatches.delete(input.watchId);
+    })();
+  });
+  bind('stopTeamWhiteboardWatch', (watchId: string) => {
+    teamWhiteboardWatches.get(watchId)?.abort();
+    teamWhiteboardWatches.delete(watchId);
+  });
   bind('updateTeamCardDraft', (input: Parameters<StudioAPI['updateTeamCardDraft']>[0]) => teamRemoteClient.updateCardDraft(input));
   bind('pendingTeamCardDraftUpdates', (input: Parameters<StudioAPI['pendingTeamCardDraftUpdates']>[0]) => teamRemoteClient.pendingCardDraftUpdates(input));
   bind('resumeTeamCardDraftUpdates', (input: Parameters<StudioAPI['resumeTeamCardDraftUpdates']>[0]) => teamRemoteClient.resumeCardDraftUpdates(input));

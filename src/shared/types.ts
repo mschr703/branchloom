@@ -125,6 +125,7 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 
 export interface StudioAPI {
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
+  teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;
   previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;
   openHostedTeamMemberReview(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-import').TeamMemberReviewImport>;
@@ -147,7 +148,7 @@ export interface StudioAPI {
   joinTeam(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canAcceptPlan: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
@@ -178,6 +179,18 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
+  teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+    operation: import('./team-whiteboard').TeamWhiteboardOperation }): Promise<import('./team-whiteboard').TeamWhiteboardMutationResult>;
+  previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
+  acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string; previewToken: string; mutationId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionResult>;
+  setTeamWhiteboardSelection(input: { workspaceId: string; projectId: string; clientId: string;
+    nodeIds: string[] }): Promise<import('./team-whiteboard').TeamWhiteboardSelectionMember[]>;
+  startTeamWhiteboardWatch(input: { watchId: string; workspaceId: string; projectId: string; clientId: string }): Promise<void>;
+  stopTeamWhiteboardWatch(watchId: string): Promise<void>;
+  onTeamWhiteboardEvent(callback: (event: import('./team-whiteboard').TeamWhiteboardWindowEvent) => void): () => void;
   updateTeamCardDraft(input: { workspaceId: string; projectId: string; cardId: string; mutationId: string; update: string }): Promise<import('../main/team-card-draft').TeamCardDraft & { repeated: boolean }>;
   pendingTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-draft-outbox').PendingTeamDraftUpdate[]>;
   resumeTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<number>;

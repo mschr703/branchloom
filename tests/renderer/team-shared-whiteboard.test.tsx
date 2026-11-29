@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
+import type { TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
+import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
+
+vi.mock('@xyflow/react', () => ({
+  MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
+  Background: () => null, Controls: () => null, Handle: () => null,
+  useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
+  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, children }: {
+    nodes: Array<{ id: string; data: { label: string }; position: { x: number; y: number } }>;
+    edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
+    onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
+    children: unknown;
+  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id}
+    onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
+    {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}{children}</div>,
+}));
+
+const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+const previousHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+  if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  if (previousHidden) Object.defineProperty(document, 'hidden', previousHidden);
+  vi.useRealTimers(); });
+
+const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
+  width: null, height: null, shape: 'card' as const, reference: null, createdAt: '', updatedAt: '', revision: 1, planState });
+function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1, nodes: [node('draft'), node('accepted', 'accepted')], edges: [] }) {
+  let listener: ((event: TeamWhiteboardWindowEvent) => void) | null = null;
+  const start = vi.fn().mockResolvedValue(undefined);
+  const load = vi.fn().mockResolvedValue(snapshot);
+  const mutate = vi.fn().mockResolvedValue({ projectId: 'p', revision: 2, repeated: false });
+  const selection = vi.fn().mockResolvedValue(undefined);
+  const preview = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1, targetColumnId: 'c',
+    title: 'draft', description: '', previewToken: 'token' });
+  const accept = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
+    previewTeamWhiteboardPromotion: preview, acceptTeamWhiteboardPromotion: accept,
+    startTeamWhiteboardWatch: start, stopTeamWhiteboardWatch: vi.fn().mockResolvedValue(undefined),
+    onTeamWhiteboardEvent: (callback: (event: TeamWhiteboardWindowEvent) => void) => { listener = callback; return () => { listener = null; }; },
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const board = { columns: [{ id: 'c', name: 'To Do' }], cards: [] } as unknown as CollaborativeTeamBoard;
+  const render = async (canEdit = true, canAcceptPlan = false) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} />); }); };
+  const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
+    if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
+  const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
+  return { host, render, emit, cleanup, load, mutate, selection, preview, accept, start };
+}
+
+it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
+  const view = setup();
+  try { await view.render();
+    expect(view.host.textContent).toContain('Entwürfe fließen erst nach separater Freigabe');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
+    expect(view.host.textContent).toContain('Freigegeben');
+    expect(view.host.querySelector<HTMLButtonElement>('button[type="submit"]')).toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(view.host.textContent).toContain('Entwurf speichern');
+  } finally { await view.cleanup(); }
+});
+
+it('retains an uncertain mutation ID for deliberate retry and refreshes from coordinator', async () => {
+  const view = setup(); view.mutate.mockRejectedValueOnce(new Error('Network lost')).mockResolvedValueOnce({ revision: 2, repeated: true });
+  try { await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(view.host.textContent).toContain('Der Entwurf bleibt lokal');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
+    expect(view.host.textContent).toContain('Es gibt einen nicht gespeicherten Entwurf');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(view.host.textContent).toContain('Änderung nicht bestätigt');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-unsaved button')!.click());
+    expect(view.mutate).toHaveBeenCalledTimes(2);
+    expect(view.mutate.mock.calls[1][0].mutationId).toBe(view.mutate.mock.calls[0][0].mutationId);
+    expect(view.load.mock.calls.length).toBeGreaterThan(1);
+  } finally { await view.cleanup(); }
+});
+
+it('does not starve a slow initial snapshot when polling happens before it resolves', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  const view = setup();
+  let resolveFirst!: (value: TeamWhiteboardSnapshot) => void;
+  const first = new Promise<TeamWhiteboardSnapshot>((resolve) => { resolveFirst = resolve; });
+  const data: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1, nodes: [node('slow')], edges: [] };
+  view.load.mockReset().mockReturnValueOnce(first).mockResolvedValue(data);
+  try {
+    vi.useFakeTimers();
+    await view.render();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_100); });
+    expect(view.load).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveFirst(data); await Promise.resolve(); });
+    expect(view.host.textContent).toContain('slow');
+    expect(view.load).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); await view.cleanup(); }
+});
+
+it('shows explicit admin preview and confirmation, while an editor has no promotion control', async () => {
+  const editor = setup();
+  try { await editor.render(true, false);
+    await act(async () => editor.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(editor.host.textContent).not.toContain('Als Aufgabe übernehmen');
+  } finally { await editor.cleanup(); }
+  const admin = setup();
+  try { await admin.render(true, true);
+    await act(async () => admin.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const target = admin.host.querySelector<HTMLSelectElement>('.team-wb-promotion select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => admin.host.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    expect(admin.preview).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', nodeId: 'draft', targetColumnId: 'c' });
+    expect(admin.accept).not.toHaveBeenCalled();
+    await act(async () => admin.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(admin.accept).toHaveBeenCalledTimes(1);
+    expect(admin.host.textContent).toContain('Kein Agent wurde gestartet');
+  } finally { await admin.cleanup(); }
+});
+
+it('retries an uncertain admin acceptance using the same mutation ID', async () => {
+  const view = setup(); view.accept.mockRejectedValueOnce(new Error('Coordinator unavailable'))
+    .mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: true });
+  try { await view.render(true, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const target = view.host.querySelector<HTMLSelectElement>('.team-wb-promotion select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(view.host.textContent).toContain('Kartenfreigabe noch ungeklärt');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
+    expect(view.host.textContent).toContain('nicht gespeicherten Entwurf');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(view.accept).toHaveBeenCalledTimes(2);
+    expect(view.accept.mock.calls[1][0].mutationId).toBe(view.accept.mock.calls[0][0].mutationId);
+  } finally { await view.cleanup(); }
+});
+
+it('keeps live remote selection visible and heartbeats a stationary selection', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  const view = setup();
+  try { vi.useFakeTimers(); await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    await act(async () => view.emit({ type: 'connected' }));
+    await act(async () => view.emit({ event: { type: 'selection', members: [{ memberId: 'other', clientId: 'other-window', displayName: 'Alex', nodeIds: ['draft'] }] } }));
+    expect(view.host.textContent).toContain('Auch ausgewählt von Alex');
+    const before = view.selection.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(view.selection.mock.calls.length).toBeGreaterThan(before);
+    expect(view.selection.mock.lastCall?.[0].nodeIds).toEqual(['draft']);
+  } finally { vi.useRealTimers(); await view.cleanup(); }
+});

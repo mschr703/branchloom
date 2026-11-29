@@ -35,6 +35,7 @@ import { installDevEnvironments } from './dev-environment';
 import { installDevAccounts } from './dev-account';
 import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD_ATTACHMENTS } from './card-attachments';
 import { installWhiteboard } from './whiteboard';
+import { installTeamWhiteboard } from './team-whiteboard';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
@@ -206,6 +207,7 @@ export class StudioStore {
     installTeamReview(this.db);
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
+    installTeamWhiteboard(this.db);
     installBugReplay(this.db);
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
