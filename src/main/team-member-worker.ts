@@ -71,7 +71,8 @@ function checkoutRoot(path: string): string {
 
 function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
   if (!run || !UUID.test(run.id) || run.workspaceId !== input.workspaceId || run.projectId !== input.projectId ||
-    run.cardId !== input.cardId || run.deviceId !== input.deviceId || run.mutationId !== input.mutationId ||
+    run.cardId !== input.cardId || !UUID.test(run.actorId) || run.deviceId !== input.deviceId ||
+    run.mutationId !== input.mutationId ||
     run.cardRevision !== input.expectedRevision || !HASH.test(run.baseCommit) ||
     typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
     typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000) {
@@ -191,8 +192,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       ...buildAgentArgs(input.agent, prompt, 'one-shot', undefined, undefined, 'workspace')];
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
     const response = await input.remote.claimMemberRun(target);
+    confirmedRun(response.run, input);
     if (!response.claimed || response.run.id !== run.id || response.run.state !== 'dispatching') {
       throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');
+    }
+    if (response.run.actorId !== run.actorId || response.run.baseCommit !== run.baseCommit ||
+      response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief) {
+      throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;
     emit('state', 'Local agent starting in an isolated worktree.');

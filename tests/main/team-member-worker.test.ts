@@ -80,6 +80,29 @@ it('never launches a second process when the claim is already consumed', async (
   expect(existsSync(join(f.input.worktreeBase, f.input.projectId, f.run.id, 'src', 'member.txt'))).toBe(false);
 });
 
+it('does not launch when the coordinator changes the card brief between reservation and claim', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async claimMemberRun() {
+    f.calls.push('claim');
+    return { run: { ...f.run, state: 'dispatching' as const,
+      cardBrief: 'A different task than the one reserved.' }, claimed: true };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('changed between reservation and claim');
+  expect(f.calls).not.toContain('running');
+  expect(existsSync(join(f.input.worktreeBase, f.input.projectId, f.run.id, 'src', 'member.txt'))).toBe(false);
+});
+
+it('rejects a reservation without a valid member identity before creating a worktree', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async reserveMemberRun() {
+    f.calls.push('reserve');
+    return { run: { ...f.run, actorId: 'invalid' }, repeated: false };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('invalid member run');
+  expect(f.calls).toEqual(['reserve']);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
 it('does not reserve when stopped before start and does not accept a worktree inside the checkout', async () => {
   const f = fixture();
   const controller = new AbortController();
