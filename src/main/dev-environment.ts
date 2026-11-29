@@ -250,7 +250,7 @@ export class DevEnvironmentRunner {
     while (!this.disposed && this.children.get(id) === child && Date.now() < deadline) {
       if (await pageHasMarker(port, profile.healthPath, profile.healthMarker)) {
         if (this.children.get(id) !== child || this.row(id).state !== 'starting') return;
-        const ownership = previewListenerOwnership(port, child.pid!);
+        const ownership = await previewListenerOwnershipAsync(port, child.pid!);
         if (ownership === 'unverified') { listenerUnverified = true; await new Promise((resolve) => setTimeout(resolve, 300)); continue; }
         if (ownership === 'foreign') {
           this.append(id, '\n[Another process owns the preview listener; the matching HTTP text is not proof of this card server.]\n');
@@ -263,6 +263,27 @@ export class DevEnvironmentRunner {
             this.append(id, '[Owned process tree could not be stopped. Inspect it in Task Manager.]\n');
           }
           return;
+        }
+        // A port can change owner between the HTTP response and the OS snapshot.
+        // Require a second independent ownership observation before calling it ready.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const confirmed = await previewListenerOwnershipAsync(port, child.pid!);
+        if (this.children.get(id) !== child || this.row(id).state !== 'starting') return;
+        if (confirmed === 'foreign') {
+          this.append(id, '\n[Another process owns the preview listener; the matching HTTP text is not proof of this card server.]\n');
+          try {
+            terminateOwnedTree(child);
+            this.update(id, 'failed');
+            this.children.delete(id);
+          } catch {
+            this.uncertainTermination.add(id);
+            this.append(id, '[Owned process tree could not be stopped. Inspect it in Task Manager.]\n');
+          }
+          return;
+        }
+        if (confirmed === 'unverified' || confirmed !== ownership || Date.now() >= deadline) {
+          listenerUnverified = true;
+          continue;
         }
         this.store.db.prepare("UPDATE dev_environment_runs SET state = 'ready', ready_at = ? WHERE id = ? AND state = 'starting'").run(stamp(), id);
         return;
