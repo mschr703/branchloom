@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/components/BoardSessionDock';
-import { observedSessionActivity } from '../../src/renderer/activity-transcript';
+import { observedSessionActivity, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
 import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
@@ -146,6 +146,13 @@ it('quotes the latest observed output without treating an event payload as progr
   expect(observedSessionActivity('\u001b[32m> npm test\u001b[0m\r\n')).toBe('> npm test');
   expect(observedSessionActivity('{"type":"item.updated","private":"data"}\n')).toBeNull();
   expect(observedSessionActivity('  \r\n')).toBeNull();
+});
+
+it('applies terminal backspaces in saved output and the observed activity quote', () => {
+  const output = 'Working\b\b\b\b\b\b\bDone\r\n\tNext\b!';
+  expect(readableSessionOutput(output)).toBe('Done\n\tNex!');
+  expect(observedSessionActivity(output)).toBe('Nex!');
+  expect(readableSessionOutput('First\n\bSecond')).toBe('First\nSecond');
 });
 
 it('shows the selected run when a card has multiple saved sessions', () => {
