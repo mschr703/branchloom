@@ -1,0 +1,33 @@
+import type { AgentPreset, Card, Column, Session } from '../../shared/types';
+
+interface Props {
+  card: Card;
+  column: Column | undefined;
+  columnAgent: AgentPreset | undefined;
+  latestSession: Session | null;
+}
+
+export function CardOverview({ card, column, columnAgent, latestSession }: Props) {
+  const stage = column?.name ?? 'Spalte unbekannt';
+  const runState = latestSession?.state === 'running' ? 'Agent läuft'
+    : latestSession?.state === 'failed' ? 'Letzter Lauf fehlgeschlagen'
+      : latestSession?.state === 'stopped' ? 'Letzter Lauf gestoppt'
+        : latestSession?.state === 'exited' ? 'Letzter Lauf beendet' : null;
+  const nextStep = card.archivedAt ? 'Karte wiederherstellen, wenn die Arbeit weitergehen soll.'
+    : latestSession?.state === 'running' ? 'Lauf und aktuelle Ausgabe prüfen.'
+      : latestSession?.state === 'failed' ? 'Fehler im letzten Lauf prüfen und nächste Aktion wählen.'
+        : latestSession?.state === 'stopped' ? 'Gestoppten Lauf und bisherige Änderungen prüfen.'
+          : latestSession?.state === 'exited' ? 'Ergebnis, Änderungen und Nachweise prüfen.'
+            : !card.description.trim() ? 'Ziel und gewünschtes Ergebnis beschreiben.'
+              : columnAgent ? 'Auftrag und Startvoraussetzungen des Spaltenagenten prüfen.'
+                : 'Nächsten Arbeitsschritt planen; für einen Agentenlauf einen Agenten einrichten.';
+
+  return <section className="card-overview" aria-label="Kartenüberblick">
+    <p className="card-overview-purpose">{card.description.trim() || 'Noch kein Ziel beschrieben.'}</p>
+    <dl className="card-overview-facts">
+      <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
+      <div><dt>Zuständigkeit</dt><dd>Keine Person zugewiesen{columnAgent ? <small>Spaltenagent für einen Start: {columnAgent.name}</small> : null}</dd></div>
+      <div><dt>Nächster Hinweis</dt><dd>{nextStep}</dd></div>
+    </dl>
+  </section>;
+}

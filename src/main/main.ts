@@ -2520,10 +2520,17 @@ function createWindow(): void {
               if (!contextForm || !contextInput) throw new Error('Karten-Kontextformular fehlt.');
               qaValueSetter.call(contextInput, 'context.md');
               contextInput.dispatchEvent(new Event('input', { bubbles: true }));
-              const contextButton = contextForm.querySelector('button[type="submit"]');
-              for (let attempt = 0; attempt < 100 && contextButton?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!contextButton || contextButton.disabled) throw new Error('Karten-Kontextschaltfläche wurde nicht aktiv.');
-              contextButton.click();
+              const submitReadyContext = async (label) => {
+                let button;
+                for (let attempt = 0; attempt < 100; attempt++) {
+                  button = contextForm.querySelector('button[type="submit"]');
+                  if (button && button.isConnected && !button.disabled) break;
+                  await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                if (!button || !button.isConnected || button.disabled) throw new Error('Karten-Kontextschaltfläche wurde nicht aktiv: ' + label + ' / ' + (contextForm.closest('.card-context')?.querySelector('[role="alert"]')?.textContent ?? contextForm.textContent?.slice(-200) ?? ''));
+                button.click();
+              };
+              await submitReadyContext('Projektdatei');
               let contextRefs;
               for (let attempt = 0; attempt < 100; attempt++) {
                 contextRefs = await window.studio.cardContextReferences(qaCard.id);
@@ -2556,7 +2563,7 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && contextInput.value !== 'drop.md'; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (contextInput.value !== 'drop.md' || !dropTarget.textContent?.includes('Projektdatei „drop.md“ vorbereitet')) throw new Error('Drag-and-drop füllte den geprüften Kontextentwurf nicht.');
               if ((await window.studio.cardContextReferences(qaCard.id)).length !== 1) throw new Error('Drop speicherte den Kontext ohne Bestätigung.');
-              contextButton.click();
+              await submitReadyContext('Anhang');
               for (let attempt = 0; attempt < 100 && (await window.studio.cardContextReferences(qaCard.id)).length !== 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!(await window.studio.cardContextReferences(qaCard.id)).some((item) => item.target === 'drop.md')) throw new Error('Bestätigter Drop wurde nicht als Kartenkontext gespeichert.');
               const whiteboardContextNode = await window.studio.createWhiteboardNode({ projectId: boardProject.id, title: 'Smoke-Dateibox', x: 30, y: 30, reference: { kind: 'file', path: 'src/widget.ts' } });
@@ -2577,7 +2584,7 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && contextInput.value !== 'src/widget.ts'; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (contextInput.value !== 'src/widget.ts' || !dropTarget.textContent?.includes('Whiteboard-Datei „src/widget.ts“ vorbereitet')) throw new Error('Whiteboard-Drop füllte den geprüften Dateientwurf nicht.');
               if ((await window.studio.cardContextReferences(qaCard.id)).length !== 2) throw new Error('Whiteboard-Drop speicherte ohne Bestätigung.');
-              contextButton.click();
+              await submitReadyContext('Whiteboard-Datei');
               for (let attempt = 0; attempt < 100 && (await window.studio.cardContextReferences(qaCard.id)).length !== 3; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!(await window.studio.cardContextReferences(qaCard.id)).some((item) => item.target === 'src/widget.ts')) throw new Error('Bestätigte Whiteboard-Datei wurde nicht gespeichert.');
               const whiteboardKeyboardButton = [...whiteboardDetails.querySelectorAll('button')].find((item) => item.textContent?.includes('Vorbereiten'));
@@ -2601,10 +2608,14 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && (contextInput.value !== 'src' || !dropTarget.textContent?.includes('Whiteboard-Ordner „src“ vorbereitet')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (contextInput.value !== 'src' || !dropTarget.textContent?.includes('Whiteboard-Ordner „src“ vorbereitet') || dropTarget.querySelector('select')?.value !== 'folder') throw new Error('Ordner-Drop füllte den geprüften Entwurf nicht.');
               if ((await window.studio.cardContextReferences(qaCard.id)).length !== 3) throw new Error('Ordner-Drop speicherte ohne Bestätigung.');
-              contextButton.click();
+              await submitReadyContext('Whiteboard-Ordner');
               for (let attempt = 0; attempt < 100 && (await window.studio.cardContextReferences(qaCard.id)).length !== 4; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const folderRef = (await window.studio.cardContextReferences(qaCard.id)).find((item) => item.kind === 'folder' && item.target === 'src');
-              if (!folderRef?.available) throw new Error('Bestätigte Whiteboard-Ordnerquelle wurde nicht gespeichert.');
+              const folderRefs = await window.studio.cardContextReferences(qaCard.id);
+              const folderRef = folderRefs.find((item) => item.kind === 'folder' && item.target === 'src');
+              if (!folderRef?.available) throw new Error('Bestätigte Whiteboard-Ordnerquelle wurde nicht gespeichert: ' + JSON.stringify({
+                refs: folderRefs.map((item) => ({ kind: item.kind, target: item.target, available: item.available })),
+                formError: dropTarget.querySelector('[role="alert"]')?.textContent?.slice(0, 240) ?? null,
+              }));
               const folderListItem = [...dropTarget.querySelectorAll('.card-context-list li')].find((item) => item.textContent?.includes('Projektordner, Inhalt nicht gelesen'));
               folderListItem?.querySelector('button.secondary-button')?.click();
               for (let attempt = 0; attempt < 100 && !folderListItem?.textContent?.includes('Inhalte wurden nicht gelesen'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2633,7 +2644,7 @@ function createWindow(): void {
               if ((await window.studio.cardContextReferences(qaCard.id)).length !== 4) throw new Error('Design-Drop speicherte ohne Bestätigung.');
               qaValueSetter.call(designContextNote, 'Smoke-Auftrag am Knopf'); designContextNote.dispatchEvent(new Event('input', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && contextForm.querySelector('input[placeholder="Was soll am Element geändert werden?"]')?.value !== 'Smoke-Auftrag am Knopf'; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              contextButton.click();
+              await submitReadyContext('Design-Beleg');
               for (let attempt = 0; attempt < 100 && (await window.studio.cardContextReferences(qaCard.id)).length !== 5; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const designContextRef = (await window.studio.cardContextReferences(qaCard.id)).find((item) => item.kind === 'design');
               if (!designContextRef?.available || designContextRef.target !== ${JSON.stringify(designContextSelection.id)} || designContextRef.note !== 'Smoke-Auftrag am Knopf') throw new Error('Design-Beleg oder editierte Notiz wurde nicht bestätigt.');
