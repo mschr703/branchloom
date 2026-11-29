@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
@@ -76,7 +76,8 @@ it('imports a verified member bundle into a separate review checkout and repeats
   expect(result).toMatchObject({ transferId: receipt.manifest.transferId,
     baseCommit: hostHead, headCommit: memberHead, hostHeadAtImport: hostHead,
     hostHeadNow: hostHead, hostAdvancedSinceBase: false });
-  expect(result.reviewPath.startsWith(f.hostData)).toBe(true);
+  expect(relative(realpathSync.native(f.hostData), realpathSync.native(result.reviewPath)))
+    .toMatch(/^team-member-reviews[\\/]/i);
   expect(f.git(result.reviewPath, 'rev-parse', 'HEAD')).toBe(memberHead);
   expect(readFileSync(join(result.reviewPath, 'src', 'page.ts'), 'utf8'))
     .toBe('export const reviewed = true;\n');

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
@@ -108,7 +108,8 @@ it('hands a committed member result through HTTP to isolated host review without
       appDataDirectory: hostData });
     expect(review.headCommit).toBe(memberHead);
     expect(review.hostAdvancedSinceBase).toBe(false);
-    expect(review.reviewPath.startsWith(hostData)).toBe(true);
+    expect(relative(realpathSync.native(hostData), realpathSync.native(review.reviewPath)))
+      .toMatch(/^team-member-reviews[\\/]/i);
     expect(git(review.reviewPath, 'rev-parse', 'HEAD')).toBe(memberHead);
     expect(readFileSync(join(review.reviewPath, 'src', 'example.ts'), 'utf8'))
       .toBe('export const answer = 42;\n');

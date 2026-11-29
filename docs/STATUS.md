@@ -4,6 +4,8 @@ Stand: 29.11.2026 (Europe/Berlin). Dies ist ein Entwicklungsstand, keine vollst�
 
 ## Quellstand nach v0.1.6 (noch kein neues Installer-Release)
 
+- CI für `e805d2d` erreichte 1.328 bestandene und acht übersprungene Tests, scheiterte aber an zwei Windows-Pfadvergleichen in den neuen Review-Tests: Ein kanonischer Review-Pfad hatte auf dem Runner nicht dieselbe Schreibweise wie der ursprüngliche Temp-Pfad. Die Tests vergleichen jetzt die kanonisierten Pfade relativ zum App-Profil. Die Produktprüfung und die isolierte Importgrenze sind unverändert; der erneute vollständige CI-Lauf steht aus.
+
 - S03i-Owner-Diff im aktuellen Quellstand: Nach dem ausdrücklichen isolierten Import zeigt **Team → Eingegangene Ergebnisse** einen lesenden Code-Diff bis 256 KiB. Vor jedem Abruf werden Owner-Berechtigung, exakte Quittung, gespeicherter Import, unverändertes Review-Checkout und Git-Basis erneut geprüft. Der Vergleich zeigt, ob der Host noch an der reservierten Basis steht, inzwischen weitergelaufen ist oder von ihr abweicht. Zu große Diffs und fehlende Importdateien erscheinen als Fehler ohne lokalen Pfad; der Review-Checkout bleibt für die vollständige manuelle Prüfung zugänglich. UI-Antworten eines alten Projekts können eine neue Projektansicht nicht überschreiben. **Kein Merge, Testnachweis oder QA-Freigabe.** Gezielte Backend- und UI-Tests sowie Typprüfung bestanden; Gesamtsuite und CI für diesen Nachtrag stehen aus.
 
 - [Main-CI 46202604694](https://github.com/mschr703/branchloom/actions/runs/46202604694) bestand für `7dfd54a` vollständig: Quelltests, Typprüfung, Build, Electron-Smokes, portables Windows-Paket und Installer. Der darunter beschriebene neue Codeübergabe-Stand ist darin noch nicht enthalten.
