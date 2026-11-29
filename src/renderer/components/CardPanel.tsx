@@ -29,6 +29,7 @@ import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { CardTeamDraftSection } from './CardTeamDraftSection';
 import { CardMemberRunSection } from './CardMemberRunSection';
+import { CardOverview } from './CardOverview';
 import { ManualRevisionPanel } from './ManualRevisionPanel';
 import { DevAccountPanel } from './DevAccountPanel';
 import { startConflictRadarRefresh } from '../conflict-radar-schedule';
@@ -122,6 +123,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
   const enabledAgents = snapshot.agents.filter((item) => item.enabled);
   const cardColumn = snapshot.columns.find((column) => column.id === card.columnId);
   const columnAgent = enabledAgents.find((item) => item.id === cardColumn?.agentId);
+  const overviewSession = sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
   const defaultAgentId = columnAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
@@ -274,6 +276,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small>KARTE · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={onClose}><X size={19} /></button></header>
       <div className="drawer-content">
+        <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title} />
         <CardMemberRunSection projectId={card.projectId} cardId={card.id} />

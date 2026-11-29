@@ -20,6 +20,12 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-labelledby="card-dialog-title-synthetic-card"');
     expect(html).toContain('<h2 id="card-dialog-title-synthetic-card">Accessible card</h2>');
+    expect(html).toContain('aria-label="Kartenüberblick"');
+    expect(html).toContain('Noch kein Ziel beschrieben.');
+    expect(html).toContain('<dt>Stand</dt><dd>To Do</dd>');
+    expect(html).toContain('<dt>Zuständigkeit</dt><dd>Keine Person zugewiesen</dd>');
+    expect(html).toContain('Ziel und gewünschtes Ergebnis beschreiben.');
+    expect(html.indexOf('aria-label="Kartenüberblick"')).toBeLessThan(html.indexOf('<label>Titel<input'));
     expect(html).toContain('aria-label="Karte schließen"');
     expect(html).toContain('Karte löschen');
     expect(html).toContain('<summary>Planung, Kontext und Nachweise</summary>');
@@ -40,8 +46,31 @@ describe('card dialog accessibility', () => {
     };
     const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withAgent, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
     expect(html).toContain('ist Synthetic CLI eingestellt');
+    expect(html).toContain('Keine Person zugewiesen<small>Spaltenagent für einen Start: Synthetic CLI</small>');
     expect(html).toContain('<summary>Agent wechseln · aktuell Synthetic CLI</summary>');
     expect(html).toContain('Agent nur für diesen Start');
+  });
+
+  it('distinguishes a running agent from board stage and points to the live run', () => {
+    const withRun: ProjectSnapshot = { ...snapshot, sessions: [{
+      id: 'run', projectId: card.projectId, cardId: card.id, agentId: 'unknown', state: 'running',
+      startedAt: stamp, endedAt: null, exitCode: null, output: '',
+    }] };
+    const html = renderToStaticMarkup(createElement(CardPanel, { card: { ...card, description: 'Review the navigation flow.' }, snapshot: withRun, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
+    expect(html).toContain('Review the navigation flow.');
+    expect(html).toContain('<dt>Stand</dt><dd>To Do · Agent läuft</dd>');
+    expect(html).toContain('Lauf und aktuelle Ausgabe prüfen.');
+    expect(html).toContain('Keine Person zugewiesen');
+  });
+
+  it('does not present a finished agent process as a finished card', () => {
+    const withRun: ProjectSnapshot = { ...snapshot, sessions: [{
+      id: 'run', projectId: card.projectId, cardId: card.id, agentId: 'unknown', state: 'exited',
+      startedAt: stamp, endedAt: stamp, exitCode: 0, output: '',
+    }] };
+    const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withRun, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
+    expect(html).toContain('<dt>Stand</dt><dd>To Do · Letzter Lauf beendet</dd>');
+    expect(html).toContain('Ergebnis, Änderungen und Nachweise prüfen.');
   });
 
   it('shows a reached workflow haltpoint beside the affected card session history', () => {

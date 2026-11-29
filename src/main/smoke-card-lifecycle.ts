@@ -5,7 +5,7 @@ import type { StudioStore } from './store';
 export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
   const project = store.createProject({ name: 'Card lifecycle smoke', path: root });
   const columnId = store.snapshot(project.id).columns[0]!.id;
-  const unused = store.createCard({ projectId: project.id, columnId, title: 'Unused disposable card' });
+  const unused = store.createCard({ projectId: project.id, columnId, title: 'Unused disposable card', description: 'Check the card overview before deleting this disposable task.' });
   const used = store.createCard({ projectId: project.id, columnId, title: 'Card with retained work' });
   const session = store.createSession({ cardId: used.id, agentId: store.agents()[0]!.id });
   store.finishSession(session.id, 'exited', 0);
@@ -34,8 +34,16 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     const unusedCard = await wait(() => document.getElementById('board-card-' + unusedId), 'unused card');
     unusedCard.click();
     const drawer = await wait(() => document.querySelector('.card-drawer'), 'card drawer');
-    if (!drawer.querySelector('button.card-delete-action') || drawer.querySelector('details.card-metadata-group')?.open
-      || [...drawer.querySelectorAll('details.card-detail-group')].find((item) => item.querySelector('summary')?.textContent?.includes('Planung, Kontext und Nachweise'))?.open)
+    const overview = drawer.querySelector('[aria-label="Kartenüberblick"]');
+    if (!overview || !overview.textContent?.includes('Check the card overview before deleting this disposable task.')
+      || !overview.textContent?.includes('Stand') || !overview.textContent?.includes('Zuständigkeit')
+      || !overview.textContent?.includes('Nächster Hinweis')
+      || !(overview.compareDocumentPosition(drawer.querySelector('details.card-metadata-group')) & Node.DOCUMENT_POSITION_FOLLOWING))
+      throw new Error('The card overview does not precede advanced details.');
+    const metadata = drawer.querySelector('details.card-metadata-group');
+    const planning = [...drawer.querySelectorAll('details.card-detail-group')]
+      .find((item) => item.querySelector('summary')?.textContent?.includes('Planung, Kontext und Nachweise'));
+    if (!drawer.querySelector('button.card-delete-action') || !metadata || !planning || metadata.open || planning.open)
       throw new Error('Delete action or compact card details are missing.');
     let confirmations = 0;
     window.confirm = () => { confirmations++; return false; };
@@ -95,6 +103,9 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     window.confirm = () => true;
     drawer.querySelector('.archive-controls button.secondary-button')?.click();
     await wait(async () => !(await window.studio.snapshot(projectId)).cards.find((card) => card.id === usedId)?.archivedAt, 'restored card');
+    setter.call(filter, 'active');
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => document.getElementById('board-card-' + usedId), 'restored card in active Board');
     return true;
   })()`);
   if (store.snapshot(project.id).cards.some((card) => card.id === unused.id)
