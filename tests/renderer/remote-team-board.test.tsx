@@ -27,7 +27,7 @@ afterEach(() => {
 
 function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false) {
   const teamBoard = vi.fn().mockResolvedValue(board);
-  const teamWorkspace = vi.fn().mockResolvedValue({ member: { displayName: 'Sam', role: 'viewer' },
+  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role: 'viewer' },
     projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
   const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
@@ -111,18 +111,22 @@ it('offers the member-owned agent only with the project capability and uses the 
 it('labels an active member-owned run on the shared board without inventing progress', async () => {
   const view = setup(false);
   view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
-    memberRun: { actorName: 'Ada', state: 'running' } }] });
+    memberRun: { runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada',
+      state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } }] });
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
-    expect(view.host.textContent).toContain('Ada · Agent arbeitet');
-    expect(view.host.textContent).toContain('1 Agent aktiv');
+    expect(view.host.textContent).toContain('Ada · Laufend gemeldet');
+    expect(view.host.textContent).toContain('1 Agentenlauf gemeldet');
+    expect(view.host.textContent).toContain('Agentenläufe im Team');
+    expect(view.host.textContent).toContain('Laufend gemeldet');
   } finally { await view.cleanup(); }
 });
 
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
-  view.teamConnections.mockResolvedValue([{ workspaceId, memberId: uuid('000000000092'), displayName: 'Sam',
-    role: 'viewer', coordinatorUrl: 'http://127.0.0.1:1234' }]);
+  view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), displayName: 'Sam', role: 'viewer' },
+    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask: false,
+      canStartAgent: false, canShareResult: false }] });
   const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,
     actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
     cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
@@ -258,14 +262,20 @@ it('keeps a device-level preview rejection visible without showing result detail
 
 it('drops a cached board when the coordinator rejects a later access check', async () => {
   const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], memberRun: {
+    runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada',
+    state: 'running', updatedAt: '2026-11-29T10:30:00.000Z',
+  } }] });
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     expect(view.host.textContent).toContain('Build sign-in');
+    expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).not.toBeNull();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     view.teamBoard.mockRejectedValueOnce(new Error('Access revoked.'));
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
     expect(view.host.textContent).not.toContain('Build sign-in');
+    expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     expect(view.host.textContent).toContain('Access revoked.');
   } finally { await view.cleanup(); }

@@ -31,7 +31,8 @@ const SHA256 = /^[0-9a-f]{64}$/i;
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number;
-    memberRun: { actorName: string; state: 'reserved' | 'dispatching' | 'running' } | null }>;
+    memberRun: { runId: string; actorId: string; actorName: string;
+      state: 'reserved' | 'dispatching' | 'running'; updatedAt: string } | null }>;
 }
 
 export interface TeamProjectMember {
@@ -154,7 +155,7 @@ function checkedDraft(value: unknown, projectId: string, cardId: string): TeamCa
   return { projectId, cardId, revision: item.revision, update: item.update, updatedAt: item.updatedAt as string | null };
 }
 
-function checkedBoard(value: unknown): CollaborativeTeamBoard {
+export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   const item = record(value);
   if (!item || typeof item.projectName !== 'string' || item.projectName.length > 200 ||
     typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt)) ||
@@ -183,15 +184,19 @@ function checkedBoard(value: unknown): CollaborativeTeamBoard {
     }
     const run = card.memberRun === undefined || card.memberRun === null ? null : record(card.memberRun);
     if (card.memberRun !== undefined && card.memberRun !== null && (!run ||
+      typeof run.runId !== 'string' || !UUID.test(run.runId) ||
+      typeof run.actorId !== 'string' || !UUID.test(run.actorId) ||
       typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
-      !['reserved', 'dispatching', 'running'].includes(String(run.state)))) {
+      !['reserved', 'dispatching', 'running'].includes(String(run.state)) ||
+      typeof run.updatedAt !== 'string' || !Number.isFinite(Date.parse(run.updatedAt)))) {
       throw new Error('Coordinator returned an invalid team board.');
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
       runningSince: card.runningSince as string | null, revision: card.revision,
-      memberRun: run ? { actorName: run.actorName as string,
-        state: run.state as 'reserved' | 'dispatching' | 'running' } : null };
+      memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
+        actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
+        updatedAt: run.updatedAt as string } : null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     queueState: item.queueState as TeamBoardSnapshot['queueState'], truncated: item.truncated };

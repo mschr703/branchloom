@@ -1,0 +1,15 @@
+:root[data-theme] .team-member-activity-dock{margin:12px 0 0;border-bottom:1px solid var(--border)}
+:root[data-theme] .team-member-activity-content{padding:0 10px 8px}
+:root[data-theme] .team-member-activity-content .board-session-scope{min-height:34px;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+:root[data-theme] .team-member-activity-list{max-height:min(220px,30vh);overflow:auto}
+:root[data-theme] .team-member-activity-marker{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+:root[data-theme] .team-member-activity-row{display:grid;grid-template-columns:7px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 3px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+:root[data-theme] .team-member-activity-row:hover{background:var(--surface-2)}
+:root[data-theme] .team-member-activity-row:last-child{border-bottom:0}
+:root[data-theme] .team-member-activity-work,:root[data-theme] .team-member-activity-report{display:grid;gap:2px;min-width:0}
+:root[data-theme] .team-member-activity-work strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+:root[data-theme] .team-member-activity-work small,:root[data-theme] .team-member-activity-report time{color:var(--muted);font-size:10px}
+:root[data-theme] .team-member-activity-report{text-align:right;font-size:11px;white-space:nowrap}
+:root[data-theme] .team-member-activity-limit{margin:7px 0 0;color:var(--muted);font-size:10px;line-height:1.4}
+:root[data-theme] .team-member-activity-row:focus-visible,:root[data-theme] .team-member-activity-content .board-session-scope button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+@media(max-width:600px){:root[data-theme] .team-member-activity-report time{display:none}}

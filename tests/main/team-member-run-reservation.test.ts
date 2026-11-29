@@ -151,6 +151,15 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     expect(reservation.status).toBe(201);
     const reserved = await reservation.json() as { run: { id: string; cardBrief: string } };
     expect(reserved.run.cardBrief).toBe('Use sample data.');
+    const boardPath = `/v1/projects/${f.project.id}/board`;
+    const activeBoard = await request(boardPath, f.owner.credential);
+    expect(activeBoard.status).toBe(200);
+    expect((await activeBoard.json() as { cards: Array<{ id: string; memberRun: unknown }> }).cards
+      .find((item) => item.id === f.card.id)?.memberRun).toMatchObject({
+        runId: reserved.run.id, actorId: f.member.member.id, actorName: 'Member', state: 'reserved',
+        updatedAt: expect.any(String),
+      });
+    expect((await request(boardPath, 'invalid')).status).toBe(401);
     const visible = await request(cardPath, f.owner.credential);
     expect(JSON.stringify(await visible.json())).not.toContain('Use sample data.');
     expect((await request(cardPath, f.member.credential, {
@@ -161,6 +170,9 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     const claimed = await request(`${actionPath}/claim`, f.member.credential, { deviceId: f.request.deviceId });
     expect(claimed.status).toBe(200);
     expect((await claimed.json() as { claimed: boolean }).claimed).toBe(true);
+    expect((await request(boardPath, f.owner.credential).then((response) => response.json()) as
+      { cards: Array<{ id: string; memberRun: { state: string } | null }> }).cards
+      .find((item) => item.id === f.card.id)?.memberRun?.state).toBe('dispatching');
     for (const invalid of [
       { state: 'running', changedPaths: ['src/claimed.ts'] },
       { state: 'succeeded' },
@@ -179,9 +191,15 @@ it('exposes an authenticated member-run protocol without leaking the task brief 
     const running = await request(`${actionPath}/report`, f.member.credential,
       { deviceId: f.request.deviceId, state: 'running' });
     expect(running.status).toBe(200);
+    expect((await request(boardPath, f.owner.credential).then((response) => response.json()) as
+      { cards: Array<{ id: string; memberRun: { state: string } | null }> }).cards
+      .find((item) => item.id === f.card.id)?.memberRun?.state).toBe('running');
     const completed = await request(`${actionPath}/report`, f.member.credential,
       { deviceId: f.request.deviceId, state: 'succeeded', exitCode: 0, changedPaths: ['src/view.ts'] });
     expect(completed.status).toBe(200);
+    expect((await request(boardPath, f.owner.credential).then((response) => response.json()) as
+      { cards: Array<{ id: string; memberRun: unknown }> }).cards.find((item) => item.id === f.card.id)?.memberRun)
+      .toBeNull();
     expect((await completed.json() as { run: { state: string; changedPaths: string[] } }).run)
       .toMatchObject({ state: 'succeeded', changedPaths: ['src/view.ts'] });
     expect((await request(`${actionPath}/report`, f.member.credential,
