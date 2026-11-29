@@ -33,6 +33,14 @@ export interface OwnedTeamWorkspace {
 
 export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | null }
 
+export interface HostedTeamMemberActivity {
+  ownerMemberId: string;
+  observedAt: string;
+  truncated: boolean;
+  runs: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
+    state: 'reserved' | 'dispatching' | 'running'; updatedAt: string }>;
+}
+
 /** Loopback is always the default; tailnet hosting requires a separate explicit action. */
 export class TeamLocalService {
   private readonly liveState = new TeamCoordinatorLiveState();
@@ -89,6 +97,26 @@ export class TeamLocalService {
   async hostedProjectOwner(projectId: string): Promise<{ workspaceId: string } | null> {
     const owned = await this.ownedProject(projectId);
     return owned ? { workspaceId: owned.row.id } : null;
+  }
+
+  /** Read only confirmed coordinator reports; do not restart a deliberately stopped listener. */
+  async hostedMemberActivity(projectId: string): Promise<HostedTeamMemberActivity | null> {
+    const owned = await this.ownedProject(projectId);
+    if (!owned) return null;
+    const observedAt = new Date().toISOString();
+    const rows = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
+        run.actor_id AS actorId, member.display_name AS actorName,
+        run.state, run.updated_at AS updatedAt
+      FROM team_member_runs run
+      JOIN team_members member ON member.id = run.actor_id
+      JOIN cards card ON card.id = run.card_id AND card.project_id = run.project_id
+      WHERE run.workspace_id = ? AND run.project_id = ? AND card.archived_at IS NULL
+        AND run.state IN ('reserved','dispatching','running')
+        AND (run.state != 'reserved' OR run.expires_at > ?)
+      ORDER BY run.updated_at DESC, run.id DESC LIMIT 201`)
+      .all(owned.row.id, projectId, observedAt) as HostedTeamMemberActivity['runs'];
+    return { ownerMemberId: owned.connection.memberId, observedAt,
+      runs: rows.slice(0, 200), truncated: rows.length > 200 };
   }
 
   async hostedProject(projectId: string): Promise<HostedTeamWorkspace | null> {

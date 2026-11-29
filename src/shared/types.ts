@@ -125,6 +125,7 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 
 export interface StudioAPI {
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
+  hostedTeamMemberActivity(projectId: string): Promise<import('../main/team-local-service').HostedTeamMemberActivity | null>;
   teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;
   previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;

@@ -309,6 +309,7 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
+  bind('hostedTeamMemberActivity', (projectId: string) => teamLocalService!.hostedMemberActivity(projectId));
   bind('teamProjectLink', (projectId: string) => {
     const row = db.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
       .get(projectId) as { workspaceId: string } | undefined;

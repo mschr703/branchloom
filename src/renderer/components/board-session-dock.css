@@ -7,6 +7,28 @@
   padding: 0 10px 10px;
 }
 
+:root[data-theme] .board-session-list.has-member-reports {
+  display: flex;
+  flex-direction: column;
+  max-height: min(450px, 55vh);
+  overflow: auto;
+}
+:root[data-theme] .board-session-list.has-member-reports .board-session-layout { flex: none; min-height: 116px; max-height: 235px; }
+:root[data-theme] .board-session-member-reports { border-top: 1px solid var(--border); padding: 8px 0 2px; }
+:root[data-theme] .board-session-member-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 6px 5px; color: var(--muted); font-size: 12px; }
+:root[data-theme] .board-session-member-heading strong { color: var(--text); font-size: 12px; font-weight: 600; }
+:root[data-theme] .board-session-member-list { max-height: 130px; overflow: auto; }
+:root[data-theme] .board-session-member-row { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 5px 6px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+:root[data-theme] .board-session-member-row:hover { background: var(--surface-2); }
+:root[data-theme] .board-session-member-row:disabled { cursor: default; opacity: .65; }
+:root[data-theme] .board-session-member-marker { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+:root[data-theme] .board-session-member-copy, :root[data-theme] .board-session-member-state { display: grid; gap: 2px; min-width: 0; }
+:root[data-theme] .board-session-member-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+:root[data-theme] .board-session-member-copy small, :root[data-theme] .board-session-member-state small { color: var(--muted); font-size: 11px; }
+:root[data-theme] .board-session-member-state { text-align: right; font-size: 12px; white-space: nowrap; }
+:root[data-theme] .board-session-member-note { margin: 5px 6px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+:root[data-theme] .board-session-member-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
 :root[data-theme] .board-session-filters {
   display: flex;
   align-items: center;
@@ -113,4 +135,7 @@
   :root[data-theme] .board-session-scope-note { display: none; }
   :root[data-theme] .board-session-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(55px, 105px) minmax(90px, 1fr); }
   :root[data-theme] .board-session-list.board-session-workspace { max-height: min(390px, 50vh); }
+}
+@media (max-width: 520px) {
+  :root[data-theme] .board-session-member-state small { display: none; }
 }

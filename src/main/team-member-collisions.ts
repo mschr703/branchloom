@@ -54,12 +54,15 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
     ORDER BY run.created_at DESC, run.id DESC LIMIT 501`)
     .all(actor.workspaceId, input.projectId, target.card_id, target.base_commit) as RunRow[];
   const own = new Set(paths);
-  let incomplete = rows.length > 500 || differentBasePending;
+  // The worker stops collecting at 100 paths without a separate truncation flag.
+  // A full report may therefore omit additional paths, even when no overlap is found.
+  let incomplete = rows.length > 500 || differentBasePending || paths.length >= 100;
   let comparedRuns = 0;
   const matches: TeamMemberCollisionAssessment['matches'] = [];
   for (const row of rows.slice(0, 500)) {
     const other = reportedPaths(row);
     if (!other) { incomplete = true; continue; }
+    if (other.length >= 100) incomplete = true;
     comparedRuns += 1;
     const overlap = other.filter((path) => own.has(path));
     if (overlap.length) {

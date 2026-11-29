@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, Copy, FileJson2, FolderOpen, GripVertical, Layers2, MessageCircle, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Terminal, X } from 'lucide-react';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
+import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { COLUMN_EFFORTS } from '../../shared/column-settings';
@@ -82,6 +83,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const [workflowEvidence, setWorkflowEvidence] = useState<Record<string, WorkflowRunEvidence>>({});
   const [workflowEvidenceError, setWorkflowEvidenceError] = useState(false);
   const [workflowEvidenceRetry, setWorkflowEvidenceRetry] = useState(0);
+  const [memberActivity, setMemberActivity] = useState<HostedTeamMemberActivity | null>(null);
+  const [memberActivityError, setMemberActivityError] = useState(false);
   const focusBeforeDrawer = useRef<HTMLElement | null>(null);
   const activeWorkflows = snapshot.workflows.filter((item) => item.state === 'running' || item.state === 'paused');
   const workflowEvidenceKey = JSON.stringify([activeWorkflows.map((item) => [item.id, item.state, item.updatedAt, item.currentStep]), snapshot.sessions.map((item) => [item.id, item.state])]);
@@ -113,6 +116,24 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const bulkPriorityCount = bulkPriority ? selectedBulkCards.filter((card) => card.priority !== bulkPriority).length : 0;
 
   useEffect(() => { if (filterLabel && !labels.some((label) => label.toLocaleLowerCase('de-DE') === filterLabel.toLocaleLowerCase('de-DE'))) setFilterLabel(''); }, [labels, filterLabel]);
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    setMemberActivity(null); setMemberActivityError(false);
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const next = await window.studio.hostedTeamMemberActivity(snapshot.project.id);
+        if (active) { setMemberActivity(next); setMemberActivityError(false); }
+      } catch {
+        if (active) { setMemberActivity(null); setMemberActivityError(true); }
+      } finally { loading = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 3_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [snapshot.project.id]);
   useEffect(() => { setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }, [snapshot.project.id, query, filterColumnId, visibility, filterPriority, filterLabel]);
   useEffect(() => { setBulkIds((previous) => new Set([...previous].filter((id) => selectableCards.some((card) => card.id === id)))); setConfirmBulkPriority(null); }, [snapshot.cards]);
   useEffect(() => { if (!columns.some((column) => column.id === bulkDestinationId)) setBulkDestinationId(columns[0]?.id ?? ''); }, [columns, bulkDestinationId]);
@@ -488,7 +509,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> Spalte hinzufügen</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder="Spaltenname" aria-label="Neue Spalte" maxLength={80} required /><button className="secondary-button small" type="submit">Erstellen</button></form> : null}
     </div></div>
     <BoardDependencyTrace projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
-    <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)} />
+    <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
+      memberActivityError={memberActivityError}
+      onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)}
+      onOpenMemberCard={(cardId) => openBoardCard(cardId)} />
     {selected ? <CardPanel card={selected} snapshot={snapshot} mutate={mutate} onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenDesign={onOpenDesign} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
     {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
     {showImport ? <TrelloImportPanel key={snapshot.project.id} projectId={snapshot.project.id} columns={columns} mutate={mutate} destination="ideas" onIdeasImported={async () => { importedIdeas.current = true; }} onBoardImported={() => { importedIdeas.current = false; setShowImport(false); }} onClose={() => { setShowImport(false); const goToIdeas = importedIdeas.current; importedIdeas.current = false; if (goToIdeas) onNavigate?.('ideas'); }} /> : null}
