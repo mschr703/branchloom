@@ -1,0 +1,241 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { TeamMemberTransferStore } from '../../src/main/team-member-transfer-store';
+import { importTeamMemberResultForReview } from '../../src/main/team-member-review-import';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueMemberIntegration,
+  integrationQueue, prepareIntegration, reconcileIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
+import { memberIntegrationSource } from '../../src/main/member-integration-source';
+import { attestIntegrationReview, previewIntegrationTestScript, runIntegrationTest,
+  setIntegrationTestScript } from '../../src/main/integration-evidence';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new Error(String(result.stderr || result.error));
+  return result.stdout.trim();
+}
+
+function commit(cwd: string, message: string): string {
+  git(cwd, 'add', '-A');
+  git(cwd, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '-qm', message);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+function fixture(options: { attributes?: string; ignoredFeature?: boolean; reviewDependencies?: boolean;
+  rogueNpm?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-integration-'));
+  roots.push(root);
+  const host = join(root, 'host');
+  const member = join(root, 'member');
+  const appData = join(root, 'app-data');
+  mkdirSync(host); mkdirSync(appData);
+  git(host, 'init', '-q');
+  writeFileSync(join(host, 'package.json'), JSON.stringify({ name: 'synthetic-review', version: '1.0.0',
+    scripts: { 'test:review': options.reviewDependencies
+      ? 'node -e "require(\'node:fs\').writeFileSync(\'node_modules/sentinel.txt\',\'review\')"'
+      : 'node -e "process.exit(0)"' },
+    ...(options.reviewDependencies ? { dependencies: { 'fixture-package': '1.0.0' } } : {}) }));
+  if (options.reviewDependencies) {
+    writeFileSync(join(host, '.gitignore'), 'node_modules/\n');
+    writeFileSync(join(host, 'package-lock.json'), JSON.stringify({ name: 'synthetic-review', version: '1.0.0',
+      lockfileVersion: 3, packages: { '': { name: 'synthetic-review', version: '1.0.0',
+        dependencies: { 'fixture-package': '1.0.0' } },
+      'node_modules/fixture-package': { version: '1.0.0', resolved: 'https://example.invalid/fixture.tgz',
+        integrity: 'sha512-synthetic' } } }));
+  }
+  writeFileSync(join(host, 'base.txt'), 'base\n');
+  if (options.attributes) writeFileSync(join(host, '.gitattributes'), options.attributes);
+  if (options.ignoredFeature) writeFileSync(join(host, '.gitignore'),
+    options.reviewDependencies ? 'node_modules/\nfeature.txt\n' : 'feature.txt\n');
+  const baseCommit = commit(host, 'base');
+  git(root, 'clone', '-q', host, member);
+  const store = new StudioStore(join(appData, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic team project', path: host });
+  const card = store.createCard({ projectId: project.id,
+    columnId: store.snapshot(project.id).columns[0]!.id, title: 'Review member result' });
+  const runId = randomUUID();
+  const transferId = randomUUID();
+  const branch = `branchloom/member-${runId}`;
+  git(member, 'checkout', '-q', '-b', branch);
+  writeFileSync(join(member, 'feature.txt'), 'member result\n');
+  if (options.rogueNpm) writeFileSync(join(member, 'npm.cmd'),
+    `@echo off\r\necho rogue>"${join(root, 'rogue-marker.txt')}"\r\nexit /b 23\r\n`);
+  if (options.ignoredFeature) git(member, 'add', '-f', 'feature.txt');
+  const headCommit = commit(member, 'member feature');
+  const bundlePath = join(root, 'result.bundle');
+  git(member, 'bundle', 'create', bundlePath, `refs/heads/${branch}`, `^${baseCommit}`);
+  const bundle = readFileSync(bundlePath);
+  const transferStore = new TeamMemberTransferStore(store.db, appData);
+  const receipt = transferStore.receive({ protocolVersion: 1, transferId,
+    workspaceId: randomUUID(), projectId: project.id, cardId: card.id, runId,
+    memberId: randomUUID(), deviceId: randomUUID(), baseCommit, headCommit,
+    bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex'),
+    changedPaths: ['feature.txt', ...(options.rogueNpm ? ['npm.cmd'] : [])],
+    createdAt: new Date().toISOString() }, bundle);
+  const imported = importTeamMemberResultForReview({ transferStore, transferId,
+    hostCheckoutPath: host, appDataDirectory: appData });
+  return { root, host, member, appData, store, project, card, runId, transferId, baseCommit,
+    headCommit, receipt, imported, transferStore };
+}
+
+it('requires exact review and explicit passing npm test before a member fast-forward', async () => {
+  const f = fixture({ attributes: '* text=auto\n' });
+  try {
+    const queued = enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    expect(queued).toMatchObject({ sourceKind: 'member-transfer', transferId: f.transferId,
+      state: 'queued', sourceHead: f.headCommit });
+    const ready = prepareIntegration(f.store, f.card.id);
+    const expectedMember = { transferId: f.transferId, previewToken: ready.previewToken!,
+      sourceHead: f.headCommit };
+    expect(ready.state).toBe('ready');
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    expect(() => attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true,
+      expectedMember: { ...expectedMember, previewToken: 'stale' } })).toThrow('member result changed');
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true,
+      expectedMember: { ...expectedMember, transferId: randomUUID() } })).toThrow('member result changed');
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Review');
+    attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Configure');
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test:review' });
+    const script = previewIntegrationTestScript(f.store, f.card.id);
+    expect(script).toMatchObject({ scriptName: 'test:review', transferId: f.transferId,
+      sourceHead: f.headCommit, targetHead: f.baseCommit });
+    await expect(runIntegrationTest(f.store, f.card.id, undefined, undefined, undefined, expectedMember)).rejects.toThrow('Preview');
+    await expect(runIntegrationTest(f.store, f.card.id, undefined, script.scriptHash, undefined,
+      { ...expectedMember, sourceHead: f.baseCommit })).rejects.toThrow('member result changed');
+    const test = await runIntegrationTest(f.store, f.card.id, undefined, script.scriptHash, undefined, expectedMember);
+    expect(test).toMatchObject({ state: 'passed', current: true });
+    f.store.db.prepare('UPDATE integration_reviews SET transfer_id = ? WHERE item_id = ?')
+      .run(randomUUID(), ready.id);
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Review');
+    f.store.db.prepare('UPDATE integration_reviews SET transfer_id = ? WHERE item_id = ?')
+      .run(f.transferId, ready.id);
+    f.store.db.prepare('UPDATE integration_test_runs SET manifest_sha256 = ? WHERE item_id = ?')
+      .run('0'.repeat(64), ready.id);
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('configured test');
+    f.store.db.prepare('UPDATE integration_test_runs SET manifest_sha256 = ? WHERE item_id = ?')
+      .run(ready.manifestSha256, ready.id);
+    setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);
+    expect(approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toMatchObject({
+      state: 'integrated', sourceKind: 'member-transfer', integratedHead: f.headCommit,
+      approvalMode: 'manual' });
+    expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.headCommit);
+    expect(readFileSync(join(f.host, 'feature.txt'), 'utf8').replace(/\r\n/g, '\n')).toBe('member result\n');
+    expect(integrationQueue(f.store, f.project.id)[0]?.transferId).toBe(f.transferId);
+  } finally { f.store.close(); }
+});
+
+it('tests with review dependencies only and leaves host node_modules untouched', async () => {
+  const f = fixture({ reviewDependencies: true });
+  try {
+    const hostModules = join(f.host, 'node_modules');
+    mkdirSync(hostModules);
+    writeFileSync(join(hostModules, 'sentinel.txt'), 'host');
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    const ready = prepareIntegration(f.store, f.card.id);
+    const expectedMember = { transferId: f.transferId, previewToken: ready.previewToken!,
+      sourceHead: f.headCommit };
+    attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test:review' });
+    const script = previewIntegrationTestScript(f.store, f.card.id);
+    await expect(runIntegrationTest(f.store, f.card.id, undefined, script.scriptHash, undefined, expectedMember))
+      .rejects.toThrow('Install the reviewed npm dependencies');
+    const reviewModules = join(f.imported.reviewPath, 'node_modules');
+    mkdirSync(reviewModules);
+    writeFileSync(join(reviewModules, '.package-lock.json'), JSON.stringify({ packages: {
+      'node_modules/fixture-package': { version: '1.0.0',
+        resolved: 'https://example.invalid/fixture.tgz', integrity: 'sha512-synthetic' },
+    } }));
+    const result = await runIntegrationTest(f.store, f.card.id, undefined, script.scriptHash, undefined, expectedMember);
+    expect(result.state, result.outputTail).toBe('passed');
+    expect(result.current).toBe(true);
+    expect(readFileSync(join(hostModules, 'sentinel.txt'), 'utf8')).toBe('host');
+    expect(readFileSync(join(reviewModules, 'sentinel.txt'), 'utf8')).toBe('review');
+  } finally { f.store.close(); }
+});
+
+it('uses npm from an absolute PATH entry instead of a member-controlled npm.cmd', async () => {
+  const f = fixture({ rogueNpm: true });
+  try {
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    const ready = prepareIntegration(f.store, f.card.id);
+    const expectedMember = { transferId: f.transferId, previewToken: ready.previewToken!,
+      sourceHead: f.headCommit };
+    attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test:review' });
+    const script = previewIntegrationTestScript(f.store, f.card.id);
+    const result = await runIntegrationTest(f.store, f.card.id, undefined, script.scriptHash, undefined, expectedMember);
+    expect(result.state, result.outputTail).toBe('passed');
+    expect(existsSync(join(f.root, 'rogue-marker.txt'))).toBe(false);
+  } finally { f.store.close(); }
+});
+
+it('blocks a swapped manifest identity, advanced host and ignored local collision', () => {
+  const f = fixture();
+  try {
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    const ready = prepareIntegration(f.store, f.card.id);
+    const expectedMember = { transferId: f.transferId, previewToken: ready.previewToken!,
+      sourceHead: f.headCommit };
+    attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
+    f.store.db.prepare('UPDATE integration_items SET manifest_sha256 = ? WHERE card_id = ?')
+      .run('0'.repeat(64), f.card.id);
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('member result changed');
+    expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);
+  } finally { f.store.close(); }
+  const advanced = fixture();
+  try {
+    writeFileSync(join(advanced.host, 'unrelated.txt'), 'host change\n');
+    commit(advanced.host, 'host advanced');
+    expect(() => enqueueMemberIntegration(advanced.store,
+      { projectId: advanced.project.id, transferId: advanced.transferId })).toThrow('advanced or diverged');
+  } finally { advanced.store.close(); }
+  const ignored = fixture({ ignoredFeature: true });
+  try {
+    writeFileSync(join(ignored.host, 'feature.txt'), 'local ignored content\n');
+    expect(() => enqueueMemberIntegration(ignored.store,
+      { projectId: ignored.project.id, transferId: ignored.transferId })).toThrow('overwrite');
+    expect(readFileSync(join(ignored.host, 'feature.txt'), 'utf8')).toBe('local ignored content\n');
+  } finally { ignored.store.close(); }
+});
+
+it('does not mistake a Git replacement ref for a completed interrupted merge', () => {
+  const f = fixture();
+  try {
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    prepareIntegration(f.store, f.card.id);
+    git(f.host, 'fetch', '--no-tags', join(f.root, 'result.bundle'), f.headCommit);
+    git(f.host, 'replace', f.headCommit, f.baseCommit);
+    f.store.db.prepare("UPDATE integration_items SET state = 'integrating', owner_pid = NULL WHERE card_id = ?")
+      .run(f.card.id);
+    expect(reconcileIntegration(f.store, f.card.id)).toMatchObject({ state: 'blocked', integratedHead: null });
+    expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);
+  } finally { f.store.close(); }
+});
+
+it('permits benign attributes but blocks a Git filter driver before queueing', () => {
+  const safe = fixture({ attributes: '* text=auto\n' });
+  try { expect(memberIntegrationSource(safe.store, safe.transferId).sourceHead).toBe(safe.headCommit); }
+  finally { safe.store.close(); }
+  const filter = fixture({ attributes: '*.txt filter=synthetic\n' });
+  try {
+    expect(() => memberIntegrationSource(filter.store, filter.transferId)).toThrow('filter or merge drivers');
+  } finally { filter.store.close(); }
+  const ignoredLocal = fixture({ ignoredFeature: true });
+  try {
+    writeFileSync(join(ignoredLocal.host, '.git', 'info', 'exclude'), '.gitattributes\n');
+    writeFileSync(join(ignoredLocal.host, '.gitattributes'), '*.txt filter=synthetic\n');
+    expect(() => memberIntegrationSource(ignoredLocal.store, ignoredLocal.transferId))
+      .toThrow('filter or merge driver');
+  } finally { ignoredLocal.store.close(); }
+});

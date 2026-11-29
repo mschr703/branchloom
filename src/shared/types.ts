@@ -455,17 +455,24 @@ export interface StudioAPI {
     choice: 'manual' | 'agent' | 'custom' | null; customText?: string }): Promise<import('./manual-revision').ManualMergePreview>;
   applyManualRevision(input: { revisionId: string; previewToken: string; resolutionToken?: string; confirm: boolean }): Promise<import('./manual-revision').ManualRevision>;
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
+  enqueueHostedTeamMemberIntegration(input: { projectId: string; transferId: string }): Promise<IntegrationItem>;
   prepareIntegration(cardId: string): Promise<IntegrationItem>;
   divergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration | null>;
   startDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
   retryMissingDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
   divergentIntegrationDiff(cardId: string): Promise<string>;
   openDivergentIntegration(cardId: string): Promise<void>;
-  approveIntegration(input: { cardId: string; confirm: boolean }): Promise<IntegrationItem>;
+  approveIntegration(input: { cardId: string; confirm: boolean;
+    expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<IntegrationItem>;
   integrationEvidence(cardId: string): Promise<import('./integration-evidence').IntegrationEvidence>;
   setIntegrationTestScript(input: { projectId: string; scriptName: string }): Promise<string | null>;
-  attestIntegrationReview(input: { cardId: string; confirm: boolean }): Promise<import('./integration-evidence').IntegrationEvidence>;
-  runIntegrationTest(cardId: string): Promise<import('./integration-evidence').IntegrationTestEvidence>;
+  attestIntegrationReview(input: { cardId: string; confirm: boolean;
+    expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<import('./integration-evidence').IntegrationEvidence>;
+  previewIntegrationTestScript(cardId: string): Promise<{ scriptName: string; scriptBody: string;
+    preScript: string | null; postScript: string | null;
+    scriptHash: string; sourceHead: string; targetHead: string; transferId: string | null }>;
+  runIntegrationTest(cardId: string, expectedScriptHash?: string,
+    expectedMember?: import('./integration-queue').ExpectedMemberIntegration): Promise<import('./integration-evidence').IntegrationTestEvidence>;
   saveNote(input: { projectId: string; id?: string; title: string; body: string; tags: string[]; links: string[] }): Promise<MemoryNote>;
   memoryGitCandidates(projectId: string): Promise<import('./memory-git-source').MemoryGitCommit[]>;
   memoryGitSource(input: { projectId: string; noteId: string }): Promise<import('./memory-git-source').MemoryGitSource | null>;

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { approveIntegration, enqueueIntegration, installIntegrationQueue, integrationQueue, prepareIntegration } from '../../src/main/integration-queue';
-import { attestIntegrationReview } from '../../src/main/integration-evidence';
+import { attestIntegrationReview, integrationEvidence } from '../../src/main/integration-evidence';
 import { StudioStore } from '../../src/main/store';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 
@@ -45,6 +45,30 @@ function fixture() {
 }
 
 describe('persistent integration queue', () => {
+  it('migrates a saved local queue and review without changing their provenance', () => {
+    const { store, project, card, finish, dbPath } = fixture();
+    const task = card('Legacy local result');
+    finish(task.id, 'legacy.txt');
+    enqueueIntegration(store, task.id);
+    prepareIntegration(store, task.id);
+    attestIntegrationReview(store, { cardId: task.id, confirm: true });
+    expect(integrationEvidence(store, task.id).review?.current).toBe(true);
+    store.db.exec(`ALTER TABLE integration_items DROP COLUMN source_kind;
+      ALTER TABLE integration_items DROP COLUMN transfer_id;
+      ALTER TABLE integration_items DROP COLUMN manifest_sha256;
+      ALTER TABLE integration_reviews DROP COLUMN transfer_id;
+      ALTER TABLE integration_reviews DROP COLUMN manifest_sha256;
+      ALTER TABLE integration_test_runs DROP COLUMN transfer_id;
+      ALTER TABLE integration_test_runs DROP COLUMN manifest_sha256;`);
+    store.close();
+    const reopened = new StudioStore(dbPath);
+    try {
+      expect(integrationQueue(reopened, project.id)[0]).toMatchObject({ sourceKind: 'local-run',
+        transferId: null, manifestSha256: null, state: 'ready' });
+      expect(integrationEvidence(reopened, task.id).review?.current).toBe(true);
+    } finally { reopened.close(); }
+  });
+
   it('migrates an existing integration table before reserving an owner', () => {
     const { store } = fixture();
     try {
@@ -58,6 +82,9 @@ describe('persistent integration queue', () => {
       installIntegrationQueue(store);
       const columns = store.db.prepare('PRAGMA table_info(integration_items)').all() as Array<{ name: string }>;
       expect(columns.some((column) => column.name === 'owner_pid')).toBe(true);
+      expect(columns.some((column) => column.name === 'source_kind')).toBe(true);
+      expect(columns.some((column) => column.name === 'transfer_id')).toBe(true);
+      expect(columns.some((column) => column.name === 'manifest_sha256')).toBe(true);
     } finally { store.close(); }
   });
 

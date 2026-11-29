@@ -8,6 +8,7 @@ import { TeamSecretStorage } from './team-secret-storage';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamRemoteClient } from './team-remote-client';
 import type { TeamLocalService } from './team-local-service';
+import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
 
@@ -559,4 +560,5 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');
   const connections = await window.webContents.executeJavaScript('window.studio.teamConnections()') as Array<{ workspaceId: string }>;
   if (!connections.some((item) => item.workspaceId === result.workspaceId)) throw new Error('Encrypted owner connection was not retained.');
+  await runTeamMemberIntegrationVisibleSmoke(window, store, projectPath, host, result.workspaceId, joined.memberId);
 }

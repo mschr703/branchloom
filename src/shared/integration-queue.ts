@@ -4,6 +4,10 @@ export interface IntegrationItem {
   id: number;
   projectId: string;
   cardId: string;
+  sourceKind: 'local-run' | 'member-transfer';
+  transferId: string | null;
+  manifestSha256: string | null;
+  previewToken: string | null;
   targetBranch: string;
   sourceHead: string;
   targetHead: string;
@@ -14,6 +18,13 @@ export interface IntegrationItem {
   updatedAt: string;
   integratedHead: string | null;
   approvalMode: 'manual' | 'automatic' | null;
+}
+
+/** The exact member result displayed when the owner gave consent. */
+export interface ExpectedMemberIntegration {
+  transferId: string;
+  previewToken: string;
+  sourceHead: string;
 }
 
 export interface IntegrationPolicy {
