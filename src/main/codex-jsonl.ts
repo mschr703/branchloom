@@ -72,7 +72,10 @@ export class CodexJsonlOutput {
       }
     }
     if (record.type === 'error' || record.type === 'turn.failed') {
-      const message = typeof record.message === 'string' ? record.message : record.error && typeof record.error === 'object' && 'message' in record.error && typeof record.error.message === 'string' ? record.error.message : line;
+      const direct = typeof record.message === 'string' ? record.message.trim() : '';
+      const nested = record.error && typeof record.error === 'object' && 'message' in record.error && typeof record.error.message === 'string'
+        ? record.error.message.trim() : '';
+      const message = direct || nested || 'Keine lesbare Fehlermeldung vorhanden.';
       return { display: `Codex-Fehler: ${message.slice(0, 4_000)}\r\n`, threadId: null };
     }
     // Codex emits many machine-readable bookkeeping events. Never dump their
