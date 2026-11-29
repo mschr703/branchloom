@@ -24,11 +24,12 @@ const g02Auto = process.argv.includes('--g02-auto');
 const usage = process.argv.includes('--usage');
 const changelog = process.argv.includes('--changelog');
 const whiteboard = process.argv.includes('--whiteboard');
+const cardLifecycle = process.argv.includes('--card-lifecycle');
 const chatCanvas = process.argv.includes('--chat-canvas');
 const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
 const designPreview = process.argv.includes('--design-preview');
-if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
+if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
 const mobilePreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT ?? join(previewDirectory, 'narrow.png') : null;
@@ -37,7 +38,7 @@ const executable = explicitExecutable ?? (packaged
   : require('electron'));
 if (!existsSync(executable)) throw new Error(`Electron-Binary fehlt: ${executable}`);
 const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02'
-  : g02Auto ? '--studio-smoke-g02-auto' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
+  : g02Auto ? '--studio-smoke-g02-auto' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
 const child = spawn(executable, args, {
@@ -59,7 +60,7 @@ child.on('error', (error) => {
 child.on('exit', (code) => {
   clearTimeout(timeout);
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK'
-    : g02Auto ? 'G02_AUTO_SMOKE_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
+    : g02Auto ? 'G02_AUTO_SMOKE_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
   if (code === 0 && stdout.includes(marker) && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
     if (designPreview) {
@@ -74,6 +75,7 @@ child.on('exit', (code) => {
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
       : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog integration receipt, Git ancestry, review/test snapshot, card link and saved-session link passed.`
       : whiteboard ? `${packaged ? 'Paket' : 'Quellbuild'}: saved Whiteboard, tracked-source preview, keyboard evidence and unchanged board passed.`
+      : cardLifecycle ? `${packaged ? 'Package' : 'Source build'}: card deletion cancel/confirm, history rejection, archive and reload persistence passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: project chat history after reload, explicit canvas save and persisted Whiteboard node passed.`
       : memoryLink ? `${packaged ? 'Package' : 'Source build'}: saved run, same-project Memory note, graph edge, provenance inspector and note navigation passed.`
       : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned card controls, shared Whiteboard drafts and selection, owner promotion, member plan request with explicit admin approval, two-member human project discussion with encrypted offline send, reload, no automatic replay, explicit single retry and no agent run, protected Whiteboard outbox after reload with explicit retry, offline card-draft replay, coordinator reconnect and retained owner credential passed.`
