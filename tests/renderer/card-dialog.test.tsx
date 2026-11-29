@@ -23,7 +23,7 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('aria-label="Kartenüberblick"');
     expect(html).toContain('Noch kein Ziel beschrieben.');
     expect(html).toContain('<dt>Stand</dt><dd>To Do</dd>');
-    expect(html).toContain('<dt>Zuständigkeit</dt><dd>Keine Person zugewiesen</dd>');
+    expect(html).toContain('<dt>Zuständigkeit</dt><dd><div class="hosted-card-assignee"><span>Keine Person zugewiesen</span>');
     expect(html).toContain('Ziel und gewünschtes Ergebnis beschreiben.');
     expect(html.indexOf('aria-label="Kartenüberblick"')).toBeLessThan(html.indexOf('<label>Titel<input'));
     expect(html).toContain('aria-label="Karte schließen"');
@@ -46,7 +46,7 @@ describe('card dialog accessibility', () => {
     };
     const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withAgent, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
     expect(html).toContain('ist Synthetic CLI eingestellt');
-    expect(html).toContain('Keine Person zugewiesen<small>Spaltenagent für einen Start: Synthetic CLI</small>');
+    expect(html).toContain('Keine Person zugewiesen</span></div><small>Spaltenagent für einen Start: Synthetic CLI</small>');
     expect(html).toContain('<summary>Agent wechseln · aktuell Synthetic CLI</summary>');
     expect(html).toContain('Agent nur für diesen Start');
   });

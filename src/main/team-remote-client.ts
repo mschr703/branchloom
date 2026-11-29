@@ -30,7 +30,7 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
-  cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number;
+  cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string } | null }>;
 }
@@ -179,7 +179,9 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       !columnIds.has(card.columnId) || typeof card.title !== 'string' || card.title.length > 200 ||
       typeof card.priority !== 'string' || !PRIORITIES.includes(card.priority) ||
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
-      typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0) {
+      typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
+      (card.assigneeMemberId !== null &&
+        (typeof card.assigneeMemberId !== 'string' || !UUID.test(card.assigneeMemberId)))) {
       throw new Error('Coordinator returned an invalid team board.');
     }
     const run = card.memberRun === undefined || card.memberRun === null ? null : record(card.memberRun);
@@ -194,6 +196,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     return { id: card.id, columnId: card.columnId, title: card.title,
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
       runningSince: card.runningSince as string | null, revision: card.revision,
+      assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
         actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
         updatedAt: run.updatedAt as string } : null };
@@ -795,6 +798,27 @@ export class TeamRemoteClient {
       throw new Error('Coordinator returned an invalid card priority result.');
     }
     return { cardId: input.cardId, revision: value.revision as number, priority: input.priority, repeated: value.repeated };
+  }
+
+  async assignCard(input: { workspaceId: string; projectId: string; cardId: string;
+    assigneeMemberId: string | null; expectedRevision: number; mutationId: string }): Promise<{
+    cardId: string; assigneeMemberId: string | null; revision: number; repeated: boolean;
+  }> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
+      (input.assigneeMemberId !== null && !UUID.test(input.assigneeMemberId)) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
+      throw new Error('Invalid team card assignment.');
+    }
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/assignee`, {
+        assigneeMemberId: input.assigneeMemberId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+      }));
+    if (!value || value.cardId !== input.cardId || value.assigneeMemberId !== input.assigneeMemberId ||
+      !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean') {
+      throw new Error('Coordinator returned an invalid card assignment result.');
+    }
+    return { cardId: input.cardId, assigneeMemberId: input.assigneeMemberId,
+      revision: value.revision as number, repeated: value.repeated };
   }
 
   async moveCard(input: { workspaceId: string; projectId: string; cardId: string;

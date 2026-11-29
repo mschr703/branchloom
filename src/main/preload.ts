@@ -7,6 +7,8 @@ const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipc
 const studio: StudioAPI = {
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
   hostedTeamMemberActivity: (projectId) => invoke('hostedTeamMemberActivity', projectId),
+  hostedCardAssigneeOptions: (input) => invoke('hostedCardAssigneeOptions', input),
+  assignHostedCard: (input) => invoke('assignHostedCard', input),
   teamProjectLink: (projectId) => invoke('teamProjectLink', projectId),
   hostedTeamMemberReceipts: (projectId) => invoke('hostedTeamMemberReceipts', projectId),
   previewHostedTeamMemberReviewDiff: (input) => invoke('previewHostedTeamMemberReviewDiff', input),
@@ -56,6 +58,7 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:team-member-worker-event', listener);
   },
   setTeamCardPriority: (input) => invoke('setTeamCardPriority', input),
+  assignTeamCard: (input) => invoke('assignTeamCard', input),
   moveTeamCard: (input) => invoke('moveTeamCard', input),
   teamCardDraft: (input) => invoke('teamCardDraft', input),
   teamWhiteboard: (input) => invoke('teamWhiteboard', input),

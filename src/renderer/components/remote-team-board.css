@@ -17,3 +17,9 @@
 .remote-member-worker-checkout,.remote-member-worker-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}.remote-member-worker-checkout span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .remote-member-worker-agent{display:grid;gap:5px}.remote-member-worker-agent select{width:100%;min-height:36px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
 .remote-member-worker-output{max-height:180px;overflow:auto;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.team-card-assignee{padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid var(--border);font-size:13px}
+.team-card-assignee-current{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.team-card-assignee-current strong{font-size:12px;color:var(--muted);font-weight:500}
+.team-card-assignee-edit{display:flex;align-items:end;gap:8px;margin-top:8px}
+.team-card-assignee-edit label{flex:1;display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.team-card-assignee-edit select{min-width:0;min-height:32px;padding:5px 8px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text);font-size:13px}

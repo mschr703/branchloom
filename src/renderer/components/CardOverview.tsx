@@ -1,13 +1,15 @@
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
+import type { ReactNode } from 'react';
 
 interface Props {
   card: Card;
   column: Column | undefined;
   columnAgent: AgentPreset | undefined;
   latestSession: Session | null;
+  assigneeContent: ReactNode;
 }
 
-export function CardOverview({ card, column, columnAgent, latestSession }: Props) {
+export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent }: Props) {
   const stage = column?.name ?? 'Spalte unbekannt';
   const runState = latestSession?.state === 'running' ? 'Agent läuft'
     : latestSession?.state === 'failed' ? 'Letzter Lauf fehlgeschlagen'
@@ -26,7 +28,7 @@ export function CardOverview({ card, column, columnAgent, latestSession }: Props
     <p className="card-overview-purpose">{card.description.trim() || 'Noch kein Ziel beschrieben.'}</p>
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
-      <div><dt>Zuständigkeit</dt><dd>Keine Person zugewiesen{columnAgent ? <small>Spaltenagent für einen Start: {columnAgent.name}</small> : null}</dd></div>
+      <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: {columnAgent.name}</small> : null}</dd></div>
       <div><dt>Nächster Hinweis</dt><dd>{nextStep}</dd></div>
     </dl>
   </section>;

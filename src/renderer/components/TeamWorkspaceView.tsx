@@ -8,6 +8,7 @@ import { viewName } from './WorkspaceNavigation';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
+import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
@@ -208,7 +209,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
   }, [workspaceId, remoteProjectId, connections, refreshToken]);
 
   useEffect(() => {
-    if (!workspaceId || !remoteProjectId || connections.find((item) => item.workspaceId === workspaceId)?.role === 'owner') {
+    if (!workspaceId || !remoteProjectId) {
       setProjectMembers(null); setRosterError(''); return;
     }
     let active = true;
@@ -298,6 +299,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>
           {actionNotice ? <p className="inline-note" role="status">{actionNotice}</p> : null}
+          <TeamCardAssigneeControl key={`assignee:${selectedCard.id}:${selectedCard.revision}`}
+            workspaceId={workspaceId} projectId={remoteProjectId} card={selectedCard}
+            members={projectMembers} rosterError={rosterError}
+            canManageTask={workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
+            onReload={async () => { setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })); }} />
           <TeamCardDraftEditor key={`${workspaceId}:${remoteProjectId}:${selectedCard.id}`}
             workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id} cardTitle={selectedCard.title}
             canEdit={workspace?.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
