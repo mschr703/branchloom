@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { HostedCardAssigneeControl } from '../../src/renderer/components/HostedCardAssigneeControl';
+
+const uuid = (end: string) => `00000000-0000-4000-8000-${end}`;
+const projectId = uuid('000000000001');
+const cardId = uuid('000000000002');
+const memberId = uuid('000000000003');
+const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+
+afterEach(() => {
+  vi.useRealTimers();
+  if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+  else Reflect.deleteProperty(window, 'studio');
+  Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+});
+
+async function refreshInterval() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+}
+
+function setup(initialAssignee: string | null = null) {
+  const options = { revision: 4, assigneeMemberId: initialAssignee,
+    members: [{ id: memberId, displayName: 'Sam', role: 'developer', roleRevision: 0,
+      projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }] };
+  const hostedCardAssigneeOptions = vi.fn().mockResolvedValue(options);
+  const assignHostedCard = vi.fn().mockResolvedValue({ cardId, assigneeMemberId: memberId, revision: 5, repeated: false });
+  const hostedTeamProject = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    hostedCardAssigneeOptions, assignHostedCard, hostedTeamProject,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  return { host, root, options, hostedCardAssigneeOptions, assignHostedCard, hostedTeamProject,
+    async render() { await act(async () => { root.render(<HostedCardAssigneeControl projectId={projectId} cardId={cardId} assigneeMemberId={initialAssignee} />); }); },
+    async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
+}
+
+it('reads owner assignment without starting the coordinator, then persists a human assignee', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    expect(view.hostedCardAssigneeOptions).toHaveBeenCalledWith({ projectId, cardId });
+    expect(view.hostedTeamProject).not.toHaveBeenCalled();
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5, assigneeMemberId: memberId });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    expect(view.assignHostedCard).toHaveBeenCalledWith({ projectId, cardId, assigneeMemberId: memberId,
+      expectedRevision: 4, mutationId: expect.any(String) });
+    expect(view.host.textContent).toContain('Sam');
+  } finally { await view.cleanup(); }
+});
+
+it('shows a missing historical member honestly and allows an authorized owner to clear it', async () => {
+  const view = setup(uuid('000000000099'));
+  try {
+    await view.render();
+    expect(view.host.textContent).toContain('Zugewiesenes Mitglied nicht mehr verfügbar');
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    expect(view.assignHostedCard).toHaveBeenCalledWith(expect.objectContaining({ assigneeMemberId: null, expectedRevision: 4 }));
+  } finally { await view.cleanup(); }
+});
+
+it('keeps assignment controls unavailable when no host team is configured', async () => {
+  const view = setup();
+  view.hostedCardAssigneeOptions.mockResolvedValue(null);
+  try {
+    await view.render();
+    expect(view.host.textContent).toContain('Keine Person zugewiesen');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('refreshes a card left open after another member changes its assignee', async () => {
+  vi.useFakeTimers();
+  const view = setup();
+  const otherId = uuid('000000000004');
+  try {
+    await view.render();
+    view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5, assigneeMemberId: otherId,
+      members: [...view.options.members, { ...view.options.members[0], id: otherId, displayName: 'Alex' }] });
+    await refreshInterval();
+    expect(view.host.textContent).toContain('Alex');
+    expect(view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')?.value).toBe(otherId);
+    expect(view.hostedTeamProject).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('preserves an unsaved selection while refreshing the authoritative assignee', async () => {
+  vi.useFakeTimers();
+  const view = setup();
+  const otherId = uuid('000000000004');
+  try {
+    await view.render();
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5, assigneeMemberId: otherId,
+      members: [...view.options.members, { ...view.options.members[0], id: otherId, displayName: 'Alex' }] });
+    await refreshInterval();
+    expect(view.host.textContent).toContain('Alex');
+    expect(view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')?.value).toBe(memberId);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    expect(view.assignHostedCard).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 5, assigneeMemberId: memberId }));
+  } finally { await view.cleanup(); }
+});
+
+it('clears stale owner names and edit controls on failed or revoked reads', async () => {
+  vi.useFakeTimers();
+  const view = setup(memberId);
+  try {
+    await view.render();
+    expect(view.host.textContent).toContain('Sam');
+    view.hostedCardAssigneeOptions.mockRejectedValueOnce(new Error('Access revoked'));
+    await refreshInterval();
+    expect(view.host.textContent).not.toContain('Sam');
+    expect(view.host.textContent).toContain('Zuständigkeit derzeit nicht auflösbar');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+    view.hostedCardAssigneeOptions.mockResolvedValue(null);
+    await refreshInterval();
+    expect(view.host.textContent).not.toContain('Sam');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});

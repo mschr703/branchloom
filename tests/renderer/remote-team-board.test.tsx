@@ -15,7 +15,7 @@ const columnId = uuid('000000000003');
 const cardId = uuid('000000000004');
 const board = { projectName: 'Synthetic app', observedAt: new Date().toISOString(), queueState: 'off', truncated: false,
   columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
-  cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null, revision: 0 }] };
+  cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null, revision: 0, assigneeMemberId: null }] };
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 
@@ -30,6 +30,10 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role: 'viewer' },
     projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
+  const assignTeamCard = vi.fn().mockResolvedValue({ cardId, assigneeMemberId: uuid('000000000097'), revision: 1, repeated: false });
+  const teamProjectMembers = vi.fn().mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
+    role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
+    canManageTask: false, canStartAgent: true }]);
   const startTeamMemberAgent = vi.fn().mockResolvedValue({ runId: uuid('000000000099'), state: 'succeeded',
     exitCode: 0, changedPaths: ['src/view.ts'], worktreePath: 'synthetic', reportConfirmed: true });
   const teamMemberRunForCard = vi.fn().mockResolvedValue(null);
@@ -43,11 +47,9 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const sendTeamMemberResultShare = vi.fn();
   const checkTeamMemberResultShareReceipt = vi.fn().mockResolvedValue(null);
   const cancelTeamMemberResultShare = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority,
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
-    teamProjectMembers: vi.fn().mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
-      role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
-      canManageTask: false, canStartAgent: true }]),
+    teamProjectMembers,
     teamMemberRunForCard, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
       kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
     teamConnections, previewTeamMemberResult,
@@ -59,7 +61,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, startTeamMemberAgent, teamMemberRunForCard,
+  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
@@ -305,5 +307,67 @@ it('uses the authorized, revisioned coordinator command for a priority change', 
     await act(async () => { select.value = 'high'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-priority button')!.click(); });
     expect(view.setTeamCardPriority).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId, cardId, priority: 'high', expectedRevision: 0 }));
+  } finally { await view.cleanup(); }
+});
+
+it('assigns and clears a human member through revisioned coordinator commands', async () => {
+  const view = setup(true);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    expect(select).not.toBeNull();
+    await act(async () => { select.value = uuid('000000000097'); select.dispatchEvent(new Event('change', { bubbles: true })); });
+    view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], revision: 1, assigneeMemberId: uuid('000000000097') }] });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    expect(view.assignTeamCard).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+      assigneeMemberId: uuid('000000000097'), expectedRevision: 0, mutationId: expect.any(String) });
+    expect(view.host.querySelector('.team-card-assignee-current')?.textContent).toContain('Ada');
+    const unassign = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { unassign.value = ''; unassign.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    expect(view.assignTeamCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+      assigneeMemberId: null, expectedRevision: 1, mutationId: expect.any(String) });
+  } finally { await view.cleanup(); }
+});
+
+it('shows revoked assignees to viewers without offering assignment controls', async () => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000096') }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Zugewiesenes Mitglied nicht mehr verfügbar');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+    expect(view.assignTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('does not mistake a failed roster read for a revoked assignee or enable edits', async () => {
+  const view = setup(true);
+  view.teamProjectMembers.mockRejectedValue(new Error('Roster unavailable'));
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000097') }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Zugewiesenes Mitglied derzeit nicht auflösbar');
+    expect(view.host.textContent).toContain('Mitgliederliste nicht verfügbar: Roster unavailable');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('refreshes the roster while the same team card stays open', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000097') }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.querySelector('.team-card-assignee-current')?.textContent).toContain('Ada');
+    view.teamProjectMembers.mockResolvedValue([]);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 3_100)); });
+    expect(view.teamProjectMembers.mock.calls.length).toBeGreaterThan(1);
+    expect(view.host.querySelector('.team-card-assignee-current')?.textContent)
+      .toContain('Zugewiesenes Mitglied nicht mehr verfügbar');
+    expect(view.host.querySelector<HTMLSelectElement>('option[value="' + uuid('000000000097') + '"]')?.disabled).toBe(true);
   } finally { await view.cleanup(); }
 });

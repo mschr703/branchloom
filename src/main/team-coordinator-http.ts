@@ -7,7 +7,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
-  setTeamCardPriority, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, teamMemberRunForCard,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
@@ -457,9 +457,10 @@ export class TeamCoordinatorHttp {
         const view = this.store.db.transaction(() => {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!);
-          const rows = this.store.db.prepare(`SELECT id, content_revision FROM cards WHERE project_id = ? AND archived_at IS NULL
-            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number }>;
+          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id FROM cards WHERE project_id = ? AND archived_at IS NULL
+            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null }>;
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
+          const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
@@ -472,6 +473,7 @@ export class TeamCoordinatorHttp {
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
               state: item.state, updatedAt: item.updatedAt }]));
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+            assigneeMemberId: assignees.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null })) };
         })();
         return reply(response, 200, view);
@@ -558,6 +560,16 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(priority[1]!, priority[2]!, result.revision);
         return;
       }
+      const assignment = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/assignee$/.exec(path);
+      if (request.method === 'POST' && assignment) {
+        const value = await body(request);
+        const result = assignTeamCard(this.store, { credential: actorCredential,
+          projectId: assignment[1]!, cardId: assignment[2]!, assigneeMemberId: value.assigneeMemberId as string | null,
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
+        return;
+      }
       const move = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/column$/.exec(path);
       if (request.method === 'POST' && move) {
         const value = await body(request);
@@ -606,6 +618,11 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {
+        reply(response, 423, { error: message });
+      } else if (message === 'Assignee is unavailable or cannot access this project.' ||
+        message === 'Mutation ID was already used for another card assignment.') {
+        reply(response, 409, { error: message });
       } else if (message.includes('reserved this card') ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });
@@ -758,5 +775,10 @@ export class TeamCoordinatorHttp {
     for (const subscriber of this.matching(projectId, cardId)) {
       if (this.authorized(subscriber)) this.send(subscriber, 'card', { revision });
     }
+  }
+
+  /** Notify authenticated card subscribers after an owner-side SQLite change. */
+  notifyCardChanged(projectId: string, cardId: string, revision: number): void {
+    this.broadcastCard(projectId, cardId, revision);
   }
 }

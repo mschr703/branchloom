@@ -7,7 +7,8 @@ import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   resolveTeamMemberRun, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
-  type TeamCapability, type TeamMember, type TeamMemberRun, type TeamRole } from './team-workspace';
+  assignTeamCard, listTeamProjectMembers,
+  type TeamCapability, type TeamMember, type TeamMemberRun, type TeamProjectMember, type TeamRole } from './team-workspace';
 
 export interface HostedTeamMember extends TeamMember {
   roleRevision: number;
@@ -39,6 +40,12 @@ export interface HostedTeamMemberActivity {
   truncated: boolean;
   runs: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
     state: 'reserved' | 'dispatching' | 'running'; updatedAt: string }>;
+}
+
+export interface HostedCardAssigneeOptions {
+  revision: number;
+  assigneeMemberId: string | null;
+  members: TeamProjectMember[];
 }
 
 /** Loopback is always the default; tailnet hosting requires a separate explicit action. */
@@ -97,6 +104,28 @@ export class TeamLocalService {
   async hostedProjectOwner(projectId: string): Promise<{ workspaceId: string } | null> {
     const owned = await this.ownedProject(projectId);
     return owned ? { workspaceId: owned.row.id } : null;
+  }
+
+  /** Read and assign through the saved owner credential without starting a stopped coordinator. */
+  async hostedCardAssigneeOptions(projectId: string, cardId: string): Promise<HostedCardAssigneeOptions | null> {
+    const owned = await this.ownedProject(projectId);
+    if (!owned) return null;
+    const card = this.store.card(cardId);
+    if (card.projectId !== projectId) throw new Error('Team card is unavailable.');
+    const revision = this.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?')
+      .get(cardId) as { content_revision: number };
+    return { revision: revision.content_revision, assigneeMemberId: card.assigneeMemberId,
+      members: listTeamProjectMembers(this.store.db, owned.connection.credential, projectId) };
+  }
+
+  async assignHostedCard(input: { projectId: string; cardId: string; assigneeMemberId: string | null;
+    expectedRevision: number; mutationId: string }): Promise<ReturnType<typeof assignTeamCard>> {
+    const owned = await this.ownedProject(input.projectId);
+    if (!owned) throw new Error('This project has no team workspace.');
+    const result = assignTeamCard(this.store, { ...input, credential: owned.connection.credential });
+    if (!result.repeated) (this.coordinator ?? this.tailnetCoordinator)
+      ?.notifyCardChanged(input.projectId, input.cardId, result.revision);
+    return result;
   }
 
   /** Read only confirmed coordinator reports; do not restart a deliberately stopped listener. */

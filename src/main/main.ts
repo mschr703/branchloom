@@ -312,6 +312,9 @@ function installIpc(): void {
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
   bind('hostedTeamMemberActivity', (projectId: string) => teamLocalService!.hostedMemberActivity(projectId));
+  bind('hostedCardAssigneeOptions', (input: Parameters<StudioAPI['hostedCardAssigneeOptions']>[0]) =>
+    teamLocalService!.hostedCardAssigneeOptions(input.projectId, input.cardId));
+  bind('assignHostedCard', (input: Parameters<StudioAPI['assignHostedCard']>[0]) => teamLocalService!.assignHostedCard(input));
   bind('teamProjectLink', (projectId: string) => {
     const row = db.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
       .get(projectId) as { workspaceId: string } | undefined;
@@ -442,6 +445,7 @@ function installIpc(): void {
     return path;
   });
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
+  bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));

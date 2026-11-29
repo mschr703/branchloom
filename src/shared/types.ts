@@ -53,7 +53,7 @@ export interface WhiteboardFreeLine { id: string; projectId: string; x1: number;
 export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[] }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
-export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; plannedDueDate?: string | null; completedAt?: string | null }
+export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null }
 export type BulkCardAction = { projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority };
 export interface CardAttachment { id: string; cardId: string; name: string; size: number; addedAt: string; available: boolean; canOpen: boolean }
 export type CardContextKind = 'file' | 'folder' | 'url' | 'design';
@@ -126,6 +126,10 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 export interface StudioAPI {
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
   hostedTeamMemberActivity(projectId: string): Promise<import('../main/team-local-service').HostedTeamMemberActivity | null>;
+  hostedCardAssigneeOptions(input: { projectId: string; cardId: string }): Promise<import('../main/team-local-service').HostedCardAssigneeOptions | null>;
+  assignHostedCard(input: { projectId: string; cardId: string; assigneeMemberId: string | null;
+    expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
+    revision: number; repeated: boolean }>;
   teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;
   previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;
@@ -176,6 +180,9 @@ export interface StudioAPI {
     type: 'state' | 'output'; data: string }) => void): () => void;
   setTeamCardPriority(input: { workspaceId: string; projectId: string; cardId: string; priority: CardPriority;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; revision: number; priority: CardPriority; repeated: boolean }>;
+  assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
+    expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
+    revision: number; repeated: boolean }>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;

@@ -376,6 +376,51 @@ export function setTeamCardPriority(store: StudioStore, input: {
   }).immediate();
 }
 
+/** Assign a human team member; agent selection and run ownership remain separate. */
+export function assignTeamCard(store: StudioStore, input: {
+  credential: string; projectId: string; cardId: string; assigneeMemberId: string | null;
+  expectedRevision: number; mutationId: string;
+}): { cardId: string; assigneeMemberId: string | null; revision: number; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!input || ![input.projectId, input.cardId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
+    (input.assigneeMemberId !== null && (typeof input.assigneeMemberId !== 'string' || !uuid.test(input.assigneeMemberId))) ||
+    !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team card assignment.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    const payload = JSON.stringify({ assigneeMemberId: input.assigneeMemberId });
+    const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
+      FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
+        command: string; payload_json: string; base_revision: number; committed_revision: number } | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
+        previous.command !== 'assign_member' || previous.payload_json !== payload || previous.base_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another card assignment.');
+      return { cardId: input.cardId, assigneeMemberId: input.assigneeMemberId,
+        revision: previous.committed_revision, repeated: true };
+    }
+    const card = store.card(input.cardId);
+    if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    assertNoTeamMemberRun(store.db, card.id);
+    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id))
+      throw new Error('Team card has an active agent run. Finish it before assigning a member.');
+    const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+    if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
+    if (input.assigneeMemberId !== null &&
+      !teamMemberHasProjectCapability(store.db, input.assigneeMemberId, input.projectId, 'read'))
+      throw new Error('Assignee is unavailable or cannot access this project.');
+    const stamp = new Date().toISOString();
+    store.db.prepare('UPDATE cards SET assignee_member_id = ?, content_revision = content_revision + 1, updated_at = ? WHERE id = ?')
+      .run(input.assigneeMemberId, stamp, card.id);
+    const revision = current.content_revision + 1;
+    store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
+      command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'assign_member', payload,
+        current.content_revision, revision, stamp);
+    return { cardId: card.id, assigneeMemberId: input.assigneeMemberId, revision, repeated: false };
+  }).immediate();
+}
+
 export function teamAgentLaunch(db: Database.Database, workspaceId: string, mutationId: string): TeamAgentLaunch | null {
   const row = db.prepare(`SELECT state, agent_id AS agentId, session_id AS sessionId FROM team_agent_launches
     WHERE workspace_id = ? AND mutation_id = ?`).get(workspaceId, mutationId) as TeamAgentLaunch | undefined;

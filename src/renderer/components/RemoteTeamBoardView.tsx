@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
-import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import type { AgentPreset } from '../../shared/types';
@@ -8,6 +8,7 @@ import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
+import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
@@ -29,6 +30,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [pendingReport, setPendingReport] = useState<{ runId: string; state: 'succeeded' | 'failed' } | null>(null);
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
+  const [rosterError, setRosterError] = useState('');
   const [ownMemberId, setOwnMemberId] = useState<string | null>(null);
   const [workerBusy, setWorkerBusy] = useState(false);
   const [workerOutput, setWorkerOutput] = useState('');
@@ -44,18 +47,29 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setWorkerOutput(''); setWorkerError('');
+    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setMemberNames({}); setMembers(null); setRosterError(''); setWorkerOutput(''); setWorkerError('');
+    let rosterPending = false;
+    const loadRoster = async () => {
+      if (rosterPending || !live) return;
+      rosterPending = true;
+      try {
+        const value = await window.studio.teamProjectMembers({ workspaceId, projectId });
+        if (live) { setMembers(value); setRosterError('');
+          setMemberNames(Object.fromEntries(value.map((member) => [member.id, member.displayName]))); }
+      } catch (reason) {
+        if (live) { setMembers(null); setMemberNames({}); setRosterError(errorText(reason)); }
+      } finally { rosterPending = false; }
+    };
+    void loadRoster();
     const load = async () => {
       try {
-        const [checkout, available, run, members, pending] = await Promise.all([
+        const [checkout, available, run, pending] = await Promise.all([
           window.studio.teamMemberCheckout({ workspaceId, projectId }), window.studio.agents(),
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
-          window.studio.teamProjectMembers({ workspaceId, projectId }).catch(() => []),
           window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
         ]);
         if (!live) return;
         setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run); setPendingReport(pending);
-        setMemberNames(Object.fromEntries(members.map((member) => [member.id, member.displayName])));
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
             .catch(() => null);
@@ -79,7 +93,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           runId: run.id }).catch(() => null) : null;
         if (live) { setMemberRun(run); setPendingReport(pending); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
-    return () => { live = false; clearInterval(timer); unsubscribe(); };
+    const rosterTimer = setInterval(() => { if (!document.hidden) void loadRoster(); }, 3_000);
+    return () => { live = false; clearInterval(timer); clearInterval(rosterTimer); unsubscribe(); };
   }, [workspaceId, projectId, selectedId]);
 
   useEffect(() => {
@@ -119,8 +134,14 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   }, [workspaceId, projectId, reloadToken]);
 
   const reload = async () => {
-    const next = await window.studio.teamBoard({ workspaceId, projectId });
-    setBoard(next);
+    const [next, roster] = await Promise.all([
+      window.studio.teamBoard({ workspaceId, projectId }),
+      window.studio.teamProjectMembers({ workspaceId, projectId }).then(
+        (value) => ({ value, error: '' }),
+        (reason: unknown) => ({ value: null, error: errorText(reason) })),
+    ]);
+    setBoard(next); setMembers(roster.value); setRosterError(roster.error);
+    setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
   };
   const selected = board?.cards.find((card) => card.id === selectedId);
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
@@ -149,6 +170,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
+      <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
+        card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask} onReload={reload} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {memberRun ? <TeamMemberRunSummary run={memberRun} actorName={memberNames[memberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {memberRun?.state === 'succeeded' && memberRun.exitCode === 0 &&

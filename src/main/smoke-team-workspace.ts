@@ -353,6 +353,21 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (!board.textContent.includes(${JSON.stringify(card.title)})) throw new Error('Team card is absent from shared board.');
     board.querySelector('.team-workspace-card').click();
     const editor = await wait(() => document.querySelector('.team-card-draft textarea:not(:disabled)'), 'draft editor');
+    const assignee = await wait(() => document.querySelector('.team-card-assignee select[aria-label="Zuständige Person"]'),
+      'human assignee control').catch((reason) => { throw new Error(String(reason) + '; detail=' +
+        document.querySelector('.team-card-assignee')?.textContent?.slice(0, 400) + '; worker=' +
+        document.querySelector('.remote-member-worker-error')?.textContent?.slice(0, 200)); });
+    const assigneeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    assigneeSetter.call(assignee, ${JSON.stringify(joined.memberId)});
+    assignee.dispatchEvent(new Event('change', { bubbles: true }));
+    const assign = await wait(() => [...document.querySelectorAll('.team-card-assignee button')]
+      .find((button) => button.textContent?.includes('Zuweisen') && !button.disabled), 'assign member action');
+    assign.click();
+    await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})
+      ?.assigneeMemberId === ${JSON.stringify(joined.memberId)}, 'persisted human assignee');
+    await wait(() => document.querySelector('.team-card-assignee-current')?.textContent?.includes('Guest'),
+      'visible human assignee');
     const priority = await wait(() => document.querySelector('select[aria-label="Teamkarten-Priorität"]'), 'priority control');
     const prioritySetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     prioritySetter.call(priority, 'high'); priority.dispatchEvent(new Event('change', { bubbles: true }));

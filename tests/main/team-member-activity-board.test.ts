@@ -9,7 +9,7 @@ const run = { runId: uuid('000000000003'), actorId: uuid('000000000004'), actorN
 const board = { projectName: 'Synthetic project', observedAt: '2026-11-29T10:30:01.000Z',
   queueState: 'off', truncated: false, columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
   cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null,
-    revision: 0, memberRun: run }] };
+    revision: 0, assigneeMemberId: null, memberRun: run }] };
 
 it('keeps authenticated run identity and last report time in the parsed board', () => {
   expect(checkedBoard(board).cards[0]?.memberRun).toEqual(run);
