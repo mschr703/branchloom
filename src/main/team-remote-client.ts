@@ -9,7 +9,7 @@ import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
-import type { TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
+import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
@@ -48,6 +48,24 @@ export type TeamDraftStreamEvent =
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function checkedTeamPlanRequest(value: unknown, projectId: string): TeamPlanRequest {
+  const item = record(value);
+  if (!item || item.projectId !== projectId ||
+    ['id', 'requestMutationId', 'nodeId', 'targetColumnId', 'requesterId'].some((key) => !UUID.test(String(item[key]))) ||
+    !Number.isSafeInteger(item.sourceRevision) || !['pending', 'approved', 'rejected'].includes(String(item.status)) ||
+    typeof item.title !== 'string' || item.title.length > 200 ||
+    typeof item.description !== 'string' || item.description.length > 2000 ||
+    typeof item.requesterName !== 'string' || item.requesterName.length > 200 ||
+    typeof item.createdAt !== 'string' || item.createdAt.length > 40 ||
+    (item.decidedById !== null && !UUID.test(String(item.decidedById))) ||
+    (item.decidedByName !== null && (typeof item.decidedByName !== 'string' || item.decidedByName.length > 200)) ||
+    (item.decidedAt !== null && (typeof item.decidedAt !== 'string' || item.decidedAt.length > 40)) ||
+    (item.reason !== null && (typeof item.reason !== 'string' || item.reason.length > 1000)) ||
+    (item.cardId !== null && !UUID.test(String(item.cardId))))
+    throw new Error('Coordinator returned an invalid team plan request.');
+  return item as unknown as TeamPlanRequest;
 }
 
 function checkedMemberTransferManifest(value: unknown): MemberTransferManifest {
@@ -301,7 +319,7 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canAcceptPlan: boolean }> }> {
+  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -320,12 +338,14 @@ export class TeamRemoteClient {
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
         typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
-        typeof project.canShareResult !== 'boolean' || typeof project.canAcceptPlan !== 'boolean') {
+        typeof project.canShareResult !== 'boolean' || typeof project.canProposePlan !== 'boolean' ||
+        typeof project.canAcceptPlan !== 'boolean') {
         throw new Error('Coordinator returned an invalid project.');
       }
       return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
         canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
-        canShareResult: project.canShareResult, canAcceptPlan: project.canAcceptPlan };
+        canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
+        canAcceptPlan: project.canAcceptPlan };
     });
     return { member, projects };
   }
@@ -351,6 +371,41 @@ export class TeamRemoteClient {
         !Number.isSafeInteger(record(edge)?.revision)))
       throw new Error('Coordinator returned an invalid team Whiteboard.');
     return value as unknown as TeamWhiteboardSnapshot;
+  }
+
+  async listPlanRequests(input: { workspaceId: string; projectId: string }): Promise<TeamPlanRequest[]> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team plan request.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-requests`));
+    if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
+      throw new Error('Coordinator returned invalid team plan requests.');
+    return value.requests.map((request: unknown) => checkedTeamPlanRequest(request, input.projectId));
+  }
+
+  async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string; mutationId: string }): Promise<TeamPlanRequestResult> {
+    if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)))
+      throw new Error('Invalid team plan request.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-requests`, {
+        nodeId: input.nodeId, targetColumnId: input.targetColumnId, mutationId: input.mutationId }));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team plan request result.');
+    return { request: checkedTeamPlanRequest(value.request, input.projectId), repeated: value.repeated };
+  }
+
+  async decidePlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
+    decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<TeamPlanRequestResult> {
+    if (![input.projectId, input.requestId, input.mutationId].every((id) => UUID.test(id)) ||
+      !['approve', 'reject'].includes(input.decision) || typeof input.reason !== 'string' ||
+      (input.decision === 'reject' && !input.reason.trim()) || input.reason.length > 1000)
+      throw new Error('Invalid team plan decision.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-requests/${input.requestId}/decision`, {
+        decision: input.decision, reason: input.reason, mutationId: input.mutationId }));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team plan decision result.');
+    return { request: checkedTeamPlanRequest(value.request, input.projectId), repeated: value.repeated };
   }
 
   async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;

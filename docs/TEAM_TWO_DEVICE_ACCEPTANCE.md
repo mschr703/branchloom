@@ -27,7 +27,18 @@ This part requires a source build containing S03g on **both** devices. It is not
 5. Briefly disconnect the colleague while a Whiteboard edit is unsent. Reconnect and compare the confirmed server state with the local draft. Whiteboard edits have no durable offline outbox: the app must not report the unsent edit as saved or silently overwrite someone else's work. Deliberately retry a pending mutation using its original ID only after checking the result. Restart the owner app and verify that **confirmed** boxes and connectors return. The owner must re-enable its chosen remote listener as needed.
 6. Revoke the colleague's project access. Its Whiteboard read, write and active stream must lose access. Keep note of any stale presence lasting more than the documented 15-second expiry.
 
-This preview does not synchronize the separate free-line layer or the full local Whiteboard toolset. Ordinary members cannot directly promote a draft to a card; their request-to-admin flow is a later S03h feature. Record the Branchloom source commit, both devices' Windows versions, network route, exact errors and observed timings without sharing credentials.
+This preview does not synchronize the separate free-line layer or the full local Whiteboard toolset. Ordinary members cannot directly promote a draft to a card; the first request-to-admin flow is described below. Record the Branchloom source commit, both devices' Windows versions, network route, exact errors and observed timings without sharing credentials.
+
+## Optional plan request check (S03h source preview)
+
+This first S03h slice requires a source build containing the request and decision commands on both devices. It covers one saved Whiteboard task or step box at a time; multi-object plans, dependencies and AI discussion are still separate work.
+
+1. Sign in as a developer or editor on the second device. Select a saved draft task or step box, choose the destination column, review the exact box title and description, and submit the plan request. The owner should see the pending request in Team and the Decision Inbox. No Board card or agent should start yet. The right to propose never grants direct admin acceptance.
+2. On the owner device, open the request from the Decision Inbox. Confirm it leads to the exact workspace and project. Inspect the source box and destination, then approve it. Exactly one linked Board card should appear and the member should see the approved request after reconnecting or restarting. Repeating the same decision mutation must return the same card rather than create another one.
+3. Submit another draft and reject it with a reason. The member should see that reason and no new card. Change a box after requesting approval, revoke the requester, or remove the target column in separate attempts: approval must fail without changing the accepted Board. An admin must still be able to reject a stale or revoked request to clear the pending state.
+4. Try an ordinary member with an isolated `accept_plan` grant. Direct admin approval must remain unavailable. Repeat the flow after a short network interruption and app restart; record any uncertain response and retry with its original mutation ID only after checking the server state.
+
+Mark every result **not tried** until two real devices and two authenticated people have completed it. The local synthetic HTTP and Electron tests do not establish that this path works through another device's firewall or after a long outage.
 
 ## Record the result
 

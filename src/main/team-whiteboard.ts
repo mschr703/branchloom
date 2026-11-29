@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { TeamWhiteboardEdge, TeamWhiteboardMutationResult, TeamWhiteboardNode,
+import type { TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardEdge, TeamWhiteboardMutationResult, TeamWhiteboardNode,
   TeamWhiteboardPromotionPreview, TeamWhiteboardPromotionResult,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
-import { requireTeamProjectCapability } from './team-workspace';
+import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
   updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 
@@ -38,6 +38,30 @@ export function installTeamWhiteboard(db: Database.Database): void {
       preview_token TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY (workspace_id, mutation_id), UNIQUE (project_id, node_id));
+    CREATE TABLE IF NOT EXISTS team_plan_requests (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      node_id TEXT NOT NULL,
+      source_revision INTEGER NOT NULL,
+      target_column_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      preview_token TEXT NOT NULL,
+      requester_id TEXT NOT NULL REFERENCES team_members(id),
+      request_mutation_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
+      created_at TEXT NOT NULL,
+      decided_by_id TEXT REFERENCES team_members(id),
+      decided_at TEXT,
+      reason TEXT,
+      decision TEXT CHECK(decision IN ('approve','reject')),
+      decision_mutation_id TEXT,
+      card_id TEXT,
+      UNIQUE (workspace_id, request_mutation_id),
+      UNIQUE (workspace_id, decision_mutation_id));
+    CREATE UNIQUE INDEX IF NOT EXISTS team_plan_one_pending_per_node
+      ON team_plan_requests(project_id, node_id) WHERE status = 'pending';
     CREATE TRIGGER IF NOT EXISTS team_whiteboard_node_insert AFTER INSERT ON whiteboard_nodes BEGIN
       INSERT INTO team_whiteboard_state (project_id, revision) VALUES (NEW.project_id, 1)
       ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
@@ -298,5 +322,131 @@ export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { crede
         input.projectId, input.nodeId, input.targetColumnId, card.id, input.previewToken, new Date().toISOString());
     return { projectId: input.projectId, nodeId: input.nodeId, cardId: card.id,
       revision: revision(store, input.projectId), repeated: false };
+  }).immediate();
+}
+
+type PlanRequestRow = {
+  id: string; project_id: string; node_id: string; source_revision: number;
+  target_column_id: string; title: string; description: string; preview_token: string;
+  requester_id: string; requester_name: string; status: TeamPlanRequest['status']; created_at: string;
+  decided_by_id: string | null; decided_by_name: string | null; decided_at: string | null;
+  reason: string | null; card_id: string | null; request_mutation_id: string;
+  decision_mutation_id: string | null; decision: 'approve' | 'reject' | null;
+};
+
+const REQUEST_SELECT = `SELECT request.*, requester.display_name AS requester_name,
+  decider.display_name AS decided_by_name FROM team_plan_requests request
+  JOIN team_members requester ON requester.id = request.requester_id
+  LEFT JOIN team_members decider ON decider.id = request.decided_by_id`;
+
+function planRequest(row: PlanRequestRow): TeamPlanRequest {
+  return { id: row.id, requestMutationId: row.request_mutation_id,
+    projectId: row.project_id, nodeId: row.node_id,
+    sourceRevision: row.source_revision, targetColumnId: row.target_column_id,
+    title: row.title, description: row.description, requesterId: row.requester_id,
+    requesterName: row.requester_name, status: row.status, createdAt: row.created_at,
+    decidedById: row.decided_by_id, decidedByName: row.decided_by_name,
+    decidedAt: row.decided_at, reason: row.reason, cardId: row.card_id };
+}
+
+function bumpPlanRevision(store: StudioStore, projectId: string): void {
+  store.db.prepare(`INSERT INTO team_whiteboard_state (project_id, revision) VALUES (?, 1)
+    ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1`).run(projectId);
+}
+
+/** Admins see the project queue; other members can inspect only their own requests. */
+export function listTeamPlanRequests(store: StudioStore, input: { credential: string; projectId: string }): TeamPlanRequest[] {
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+    const mayReview = (actor.role === 'owner' || actor.role === 'admin') &&
+      teamMemberHasProjectCapability(store.db, actor.id, input.projectId, 'accept_plan');
+    const rows = store.db.prepare(`${REQUEST_SELECT}
+      WHERE request.project_id = ? AND request.workspace_id = ? ${mayReview ? '' : 'AND request.requester_id = ?'}
+      ORDER BY (request.status = 'pending') DESC, request.created_at DESC, request.id DESC LIMIT 100`)
+      .all(input.projectId, actor.workspaceId, ...(mayReview ? [] : [actor.id])) as PlanRequestRow[];
+    return rows.map(planRequest);
+  })();
+}
+
+/** Submission freezes the exact task-box contents but makes no accepted business change. */
+export function submitTeamPlanRequest(store: StudioStore, input: { credential: string;
+  projectId: string; nodeId: string; targetColumnId: string; mutationId: string }): TeamPlanRequestResult {
+  if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((value) => UUID.test(value)))
+    throw new Error('Invalid team plan request.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
+    const previous = store.db.prepare(`${REQUEST_SELECT}
+      WHERE request.workspace_id = ? AND request.request_mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as PlanRequestRow | undefined;
+    if (previous) {
+      if (previous.requester_id !== actor.id || previous.project_id !== input.projectId ||
+        previous.node_id !== input.nodeId || previous.target_column_id !== input.targetColumnId)
+        throw new Error('Team plan request ID was already used for another proposal.');
+      return { request: planRequest(previous), repeated: true };
+    }
+    const existing = store.db.prepare(`SELECT 1 FROM team_plan_requests
+      WHERE project_id = ? AND node_id = ? AND status = 'pending'`)
+      .get(input.projectId, input.nodeId);
+    if (existing) throw new Error('A plan request for this box is already pending.');
+    const preview = promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    store.db.prepare(`INSERT INTO team_plan_requests (id, workspace_id, project_id, node_id,
+      source_revision, target_column_id, title, description, preview_token, requester_id,
+      request_mutation_id, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(id, actor.workspaceId,
+        input.projectId, input.nodeId, preview.sourceRevision, input.targetColumnId,
+        preview.title, preview.description, preview.previewToken, actor.id, input.mutationId, createdAt);
+    bumpPlanRevision(store, input.projectId);
+    const saved = store.db.prepare(`${REQUEST_SELECT} WHERE request.id = ?`).get(id) as PlanRequestRow;
+    return { request: planRequest(saved), repeated: false };
+  }).immediate();
+}
+
+/** The decision and promotion commit atomically; stale sources and revoked requesters cannot be approved. */
+export function decideTeamPlanRequest(store: StudioStore, input: { credential: string; projectId: string;
+  requestId: string; decision: 'approve' | 'reject'; reason: string; mutationId: string }): TeamPlanRequestResult {
+  if (![input.projectId, input.requestId, input.mutationId].every((value) => UUID.test(value)) ||
+    !['approve', 'reject'].includes(input.decision) || typeof input.reason !== 'string' ||
+    (input.decision === 'reject' && !input.reason.trim()) || input.reason.length > 1000)
+    throw new Error('Invalid team plan decision.');
+  const reason = input.reason.trim();
+  return store.db.transaction(() => {
+    const actor = promotionActor(store, input.credential, input.projectId);
+    const used = store.db.prepare(`${REQUEST_SELECT}
+      WHERE request.workspace_id = ? AND request.decision_mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as PlanRequestRow | undefined;
+    if (used) {
+      if (used.id !== input.requestId || used.decided_by_id !== actor.id || used.decision !== input.decision ||
+        used.reason !== (reason || null)) throw new Error('Team plan decision ID was already used for another action.');
+      return { request: planRequest(used), repeated: true };
+    }
+    const row = store.db.prepare(`${REQUEST_SELECT}
+      WHERE request.id = ? AND request.workspace_id = ? AND request.project_id = ?`)
+      .get(input.requestId, actor.workspaceId, input.projectId) as PlanRequestRow | undefined;
+    if (!row) throw new Error('Team plan request not found.');
+    if (row.status !== 'pending') throw new Error('Team plan request has already been decided.');
+    let cardId: string | null = null;
+    if (input.decision === 'approve') {
+      if (!teamMemberHasProjectCapability(store.db, row.requester_id, input.projectId, 'propose_plan'))
+        throw new Error('Team plan requester no longer has project access.');
+      let current: TeamWhiteboardPromotionPreview;
+      try { current = promotionPreview(store, { workspaceId: actor.workspaceId,
+        projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id }); }
+      catch { throw new Error(CHANGED); }
+      if (current.previewToken !== row.preview_token || current.sourceRevision !== row.source_revision)
+        throw new Error(CHANGED);
+      const promoted = acceptTeamWhiteboardPromotion(store, { credential: input.credential,
+        projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id,
+        previewToken: row.preview_token, mutationId: input.mutationId });
+      cardId = promoted.cardId;
+    }
+    store.db.prepare(`UPDATE team_plan_requests SET status = ?, decided_by_id = ?, decided_at = ?,
+      reason = ?, decision = ?, decision_mutation_id = ?, card_id = ? WHERE id = ? AND status = 'pending'`)
+      .run(input.decision === 'approve' ? 'approved' : 'rejected', actor.id,
+        new Date().toISOString(), reason || null, input.decision, input.mutationId, cardId, input.requestId);
+    bumpPlanRevision(store, input.projectId);
+    const saved = store.db.prepare(`${REQUEST_SELECT} WHERE request.id = ?`).get(input.requestId) as PlanRequestRow;
+    return { request: planRequest(saved), repeated: false };
   }).immediate();
 }

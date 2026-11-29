@@ -435,6 +435,9 @@ function installIpc(): void {
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
+  bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
+  bind('submitTeamPlanRequest', (input: Parameters<StudioAPI['submitTeamPlanRequest']>[0]) => teamRemoteClient.submitPlanRequest(input));
+  bind('decideTeamPlanRequest', (input: Parameters<StudioAPI['decideTeamPlanRequest']>[0]) => teamRemoteClient.decidePlanRequest(input));
   bind('mutateTeamWhiteboard', (input: Parameters<StudioAPI['mutateTeamWhiteboard']>[0]) => teamRemoteClient.mutateWhiteboard(input));
   bind('previewTeamWhiteboardPromotion', (input: Parameters<StudioAPI['previewTeamWhiteboardPromotion']>[0]) =>
     teamRemoteClient.previewWhiteboardPromotion(input));

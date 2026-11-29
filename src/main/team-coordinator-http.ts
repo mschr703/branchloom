@@ -13,8 +13,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
 import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
-import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, previewTeamWhiteboardPromotion,
-  readTeamWhiteboard } from './team-whiteboard';
+import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, decideTeamPlanRequest,
+  listTeamPlanRequests, previewTeamWhiteboardPromotion, readTeamWhiteboard, submitTeamPlanRequest } from './team-whiteboard';
 import type { TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
@@ -279,6 +279,7 @@ export class TeamCoordinatorHttp {
           let canManageTask = true;
           let canStartAgent = true;
           let canShareResult = true;
+          let canProposePlan = true;
           let canAcceptPlan = actor.role === 'owner' || actor.role === 'admin';
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'edit_draft'); }
           catch { canEditDraft = false; }
@@ -288,9 +289,11 @@ export class TeamCoordinatorHttp {
           catch { canStartAgent = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'share_result'); }
           catch { canShareResult = false; }
+          try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'propose_plan'); }
+          catch { canProposePlan = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'accept_plan'); }
           catch { canAcceptPlan = false; }
-          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canAcceptPlan };
+          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canProposePlan, canAcceptPlan };
         }) });
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
@@ -324,6 +327,8 @@ export class TeamCoordinatorHttp {
       const whiteboardSelection = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/selection$/.exec(path);
       const whiteboardPromotionPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions\/preview$/.exec(path);
       const whiteboardPromotion = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions$/.exec(path);
+      const planRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests$/.exec(path);
+      const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,
           { credential: actorCredential, projectId: whiteboard[1]! }));
@@ -352,6 +357,33 @@ export class TeamCoordinatorHttp {
           mutationId: value.mutationId as string });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardPromotion[1]!, result.revision);
+        return;
+      }
+      if (planRequests && request.method === 'GET') {
+        return reply(response, 200, { requests: listTeamPlanRequests(this.store,
+          { credential: actorCredential, projectId: planRequests[1]! }) });
+      }
+      if (planRequests && request.method === 'POST') {
+        const value = await body(request);
+        const result = submitTeamPlanRequest(this.store, { credential: actorCredential,
+          projectId: planRequests[1]!, nodeId: value.nodeId as string,
+          targetColumnId: value.targetColumnId as string, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(planRequests[1]!,
+          (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+            .get(planRequests[1]!) as { revision: number }).revision);
+        return;
+      }
+      if (planDecision && request.method === 'POST') {
+        const value = await body(request);
+        const result = decideTeamPlanRequest(this.store, { credential: actorCredential,
+          projectId: planDecision[1]!, requestId: planDecision[2]!,
+          decision: value.decision as 'approve' | 'reject', reason: value.reason as string,
+          mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastWhiteboardRevision(planDecision[1]!,
+          (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')
+            .get(planDecision[1]!) as { revision: number }).revision);
         return;
       }
       if (whiteboardEvents && request.method === 'GET') {
@@ -527,7 +559,10 @@ export class TeamCoordinatorHttp {
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (message === 'Whiteboard object changed. Reload before retrying.') {
+      if (message === 'Whiteboard object changed. Reload before retrying.' ||
+        message === 'A plan request for this box is already pending.' ||
+        message === 'Team plan request has already been decided.' ||
+        message === 'Team plan requester no longer has project access.') {
         reply(response, 409, { error: message });
       } else if (message === 'Whiteboard snapshot is too large for team preview.') {
         reply(response, 413, { error: message });
@@ -558,7 +593,8 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
         message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
-        message.startsWith('Invalid Whiteboard promotion')) {
+        message.startsWith('Invalid Whiteboard promotion') ||
+        message.startsWith('Invalid team plan')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });

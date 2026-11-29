@@ -1,0 +1,32 @@
+.team-plan-requests { margin: 16px 0 20px; border-top: 1px solid var(--border, #d8d5ce); color: var(--ink, #25262a); }
+.team-plan-requests > header { display: flex; align-items: start; justify-content: space-between; gap: 20px; padding: 17px 0 13px; }
+.team-plan-requests h3 { margin: 0 0 3px; font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+.team-plan-requests header p { margin: 0; color: var(--muted, #74747d); font-size: 13px; }
+.team-plan-reload { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; cursor: pointer; }
+.team-plan-list, .team-plan-history ul { list-style: none; padding: 0; margin: 0; }
+.team-plan-list > li { padding: 16px 0; border-top: 1px solid var(--border, #d8d5ce); }
+.team-plan-row { display: flex; justify-content: space-between; gap: 20px; }
+.team-plan-row > div { display: grid; gap: 5px; min-width: 0; }
+.team-plan-row strong { font-size: 14px; overflow-wrap: anywhere; }
+.team-plan-row p { max-width: 65ch; margin: 0; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-plan-row small, .team-plan-meta, .team-plan-history span, .team-plan-history small { font-size: 12px; color: var(--muted, #74747d); }
+.team-plan-open { align-self: start; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 7px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.team-plan-decision { margin-top: 12px; max-width: 650px; }
+.team-plan-decision summary, .team-plan-history summary { font-size: 13px; cursor: pointer; }
+.team-plan-decision > p { margin: 12px 0; font-size: 13px; line-height: 1.5; }
+.team-plan-decision label { display: grid; gap: 6px; font-size: 12px; }
+.team-plan-decision textarea { min-height: 70px; width: 100%; resize: vertical; padding: 9px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; }
+.team-plan-decision-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.team-plan-decision-actions button { min-height: 36px; padding: 7px 11px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.team-plan-decision-actions button:first-child { background: var(--ink, #373b46); border-color: var(--ink, #373b46); color: var(--surface, #fff); }
+.team-plan-decision-actions button:disabled { opacity: .5; cursor: default; }
+.team-plan-history { border-top: 1px solid var(--border, #d8d5ce); padding: 12px 0 4px; }
+.team-plan-history li { display: flex; flex-wrap: wrap; gap: 5px 12px; padding: 9px 0; font-size: 13px; }
+.team-plan-history small { flex-basis: 100%; }
+.team-plan-muted, .team-plan-error, .team-plan-notice { margin: 8px 0 13px; font-size: 13px; }
+.team-plan-muted { color: var(--muted, #74747d); }
+.team-plan-error { color: #a0443d; }
+.team-plan-notice { color: #42644b; }
+.team-plan-requests button:focus-visible, .team-plan-requests summary:focus-visible, .team-plan-requests textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
+@media (max-width: 700px) { .team-plan-row { flex-direction: column; gap: 4px; } .team-plan-open { align-self: start; } }
+@media (pointer: coarse) { .team-plan-reload, .team-plan-open, .team-plan-decision-actions button { min-height: 44px; } }

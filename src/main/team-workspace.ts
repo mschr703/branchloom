@@ -476,7 +476,8 @@ function allowed(role: TeamRole, capability: TeamCapability): boolean {
   if (role === 'owner') return true;
   if (role === 'admin') return ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task', 'start_agent', 'share_result'].includes(capability);
   if (role === 'editor') return ['read', 'edit', 'edit_draft', 'propose_plan'].includes(capability);
-  if (role === 'developer') return ['read', 'edit_draft'].includes(capability);
+  // Developers can ask an admin to accept a draft, but cannot accept it themselves.
+  if (role === 'developer') return ['read', 'edit_draft', 'propose_plan'].includes(capability);
   return capability === 'read';
 }
 
@@ -501,6 +502,22 @@ export function requireTeamProjectCapability(db: Database.Database, credential: 
 function storeGrant(db: Database.Database, projectId: string, memberId: string, capability: TeamCapability): boolean {
   return Boolean(db.prepare('SELECT 1 FROM team_project_capability_grants WHERE project_id = ? AND member_id = ? AND capability = ?')
     .get(projectId, memberId, capability));
+}
+
+/** Rechecks a requester's current rights without retaining their plaintext credential. */
+export function teamMemberHasProjectCapability(db: Database.Database, memberId: string, projectId: string,
+  capability: TeamCapability): boolean {
+  const member = db.prepare('SELECT workspace_id, role, revoked_at FROM team_members WHERE id = ?')
+    .get(memberId) as { workspace_id: string; role: TeamRole; revoked_at: string | null } | undefined;
+  if (!member || member.revoked_at || !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?')
+    .get(projectId, member.workspace_id)) return false;
+  const override = db.prepare('SELECT access FROM team_project_permissions WHERE project_id = ? AND member_id = ?')
+    .get(projectId, memberId) as { access: 'none' | 'read' | 'edit' } | undefined;
+  const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
+    .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
+  const access = override?.access ?? projectDefault?.access ?? 'edit';
+  return (member.role === 'owner' || access === 'edit' || (access === 'read' && capability === 'read')) &&
+    (allowed(member.role, capability) || storeGrant(db, projectId, memberId, capability));
 }
 
 /** Only active members who can read this project are visible to its participants. */
