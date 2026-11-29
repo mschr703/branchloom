@@ -1,0 +1,299 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import type { TeamConnectionStore } from './team-connection-store';
+import type { TeamMemberDevice } from './team-member-device';
+import { discardPreparedMemberBundle, prepareTeamMemberBundle } from './team-member-bundle';
+import type { MemberBundleIdentity, PendingTeamMemberBundle, TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
+import { previewTeamMemberResult } from './team-member-result-preview';
+import type { TeamRemoteClient } from './team-remote-client';
+import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
+import type { TeamMemberRun } from './team-workspace';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH = /^[0-9a-f]{40,64}$/i;
+const MANIFEST_FIELDS: Array<keyof MemberTransferManifest> = [
+  'protocolVersion', 'transferId', 'workspaceId', 'projectId', 'cardId', 'runId',
+  'memberId', 'deviceId', 'baseCommit', 'headCommit', 'bundleBytes',
+  'bundleSha256', 'changedPaths', 'createdAt',
+];
+
+export interface MemberResultTarget {
+  workspaceId: string;
+  projectId: string;
+  cardId: string;
+  runId: string;
+}
+
+export interface MemberResultTransferTarget extends MemberResultTarget {
+  transferId: string;
+}
+
+export interface TeamMemberResultSharingDependencies {
+  connections: Pick<TeamConnectionStore, 'get'>;
+  device: Pick<TeamMemberDevice, 'deviceId'>;
+  outbox: Pick<TeamMemberBundleOutboxStore, 'list' | 'get' | 'enqueue' | 'acknowledge'>;
+  remote: Pick<TeamRemoteClient, 'workspace' | 'memberRunForCard' | 'memberResultReceipt' | 'uploadMemberResult'>;
+  worktreeBase: string;
+  appDataDirectory: string;
+  /** Optional seams for deterministic tests; production uses the Git helpers above. */
+  buildBundle?: typeof prepareTeamMemberBundle;
+  inspect?: typeof previewTeamMemberResult;
+  discardBundle?: typeof discardPreparedMemberBundle;
+  readBundle?: typeof readFile;
+}
+
+function checkedTarget(input: MemberResultTarget, transferId?: string): void {
+  if (!input || ![input.workspaceId, input.projectId, input.cardId, input.runId,
+    ...(transferId === undefined ? [] : [transferId])]
+    .every((id) => typeof id === 'string' && UUID.test(id))) {
+    throw new Error('Invalid member result sharing target.');
+  }
+}
+
+function sameManifest(left: MemberTransferManifest, right: MemberTransferManifest): boolean {
+  return MANIFEST_FIELDS.every((field) => JSON.stringify(left[field]) === JSON.stringify(right[field]));
+}
+
+/**
+ * Explicit local sharing only. It never starts an agent, recreates a saved
+ * package during retry, imports code, merges or pushes the project.
+ */
+export class TeamMemberResultSharing {
+  private readonly sends = new Map<string, Promise<MemberTransferReceipt>>();
+  private readonly preparations = new Map<string, { head: string; promise: Promise<MemberTransferManifest> }>();
+
+  constructor(private readonly deps: TeamMemberResultSharingDependencies) {}
+
+  private flightKey(input: MemberResultTransferTarget): string {
+    return `${input.workspaceId}:${input.projectId}:${input.cardId}:${input.runId}:${input.transferId}`;
+  }
+
+  private runKey(input: MemberResultTarget): string {
+    return `${input.workspaceId}:${input.projectId}:${input.cardId}:${input.runId}`;
+  }
+
+  private async localIdentity(input: MemberResultTarget): Promise<{ memberId: string; deviceId: string }> {
+    checkedTarget(input);
+    const connection = await this.deps.connections.get(input.workspaceId);
+    const deviceId = this.deps.device.deviceId();
+    if (!connection || connection.workspaceId !== input.workspaceId ||
+      !UUID.test(connection.memberId) || !UUID.test(deviceId)) {
+      throw new Error('This result is unavailable for the saved member and device.');
+    }
+    return { memberId: connection.memberId, deviceId };
+  }
+
+  private async currentGrant(input: MemberResultTarget): Promise<{ memberId: string; deviceId: string }> {
+    const local = await this.localIdentity(input);
+    const workspace = await this.deps.remote.workspace(input.workspaceId);
+    const project = workspace.projects.find((item) => item.id === input.projectId);
+    if (workspace.member.id !== local.memberId || workspace.member.workspaceId !== input.workspaceId ||
+      workspace.member.revokedAt || !project?.canShareResult) {
+      throw new Error('Sharing this member result is not permitted for this project.');
+    }
+    return local;
+  }
+
+  private async currentRun(input: MemberResultTarget): Promise<Omit<TeamMemberRun, 'cardBrief'>> {
+    const local = await this.currentGrant(input);
+    const run = await this.deps.remote.memberRunForCard(input);
+    if (!run || run.id !== input.runId || run.workspaceId !== input.workspaceId ||
+      run.projectId !== input.projectId || run.cardId !== input.cardId ||
+      run.actorId !== local.memberId || run.deviceId !== local.deviceId ||
+      run.state !== 'succeeded' || run.exitCode !== 0 ||
+      typeof run.baseCommit !== 'string' || !HASH.test(run.baseCommit)) {
+      throw new Error('This member result is not the current confirmed run on this device.');
+    }
+    return run;
+  }
+
+  private async saved(input: MemberResultTarget): Promise<PendingTeamMemberBundle | null> {
+    const local = await this.localIdentity(input);
+    const items = await this.deps.outbox.list({ workspaceId: input.workspaceId,
+      projectId: input.projectId, memberId: local.memberId, deviceId: local.deviceId });
+    return items.find((item) => item.manifest.cardId === input.cardId &&
+      item.manifest.runId === input.runId) ?? null;
+  }
+
+  private identity(input: MemberResultTransferTarget, memberId: string, deviceId: string): MemberBundleIdentity {
+    return { transferId: input.transferId, workspaceId: input.workspaceId,
+      projectId: input.projectId, cardId: input.cardId, runId: input.runId, memberId, deviceId };
+  }
+
+  /** Read only local protected metadata. A corrupt/missing bundle remains visible for cancellation. */
+  async pending(input: MemberResultTarget): Promise<MemberTransferManifest | null> {
+    checkedTarget(input);
+    return (await this.saved(input))?.manifest ?? null;
+  }
+
+  /** The first deliberate click packages the exact inspected HEAD and saves it before any upload. */
+  async prepare(input: MemberResultTarget & { confirmedHeadCommit: string }): Promise<MemberTransferManifest> {
+    checkedTarget(input);
+    if (typeof input.confirmedHeadCommit !== 'string' || !HASH.test(input.confirmedHeadCommit)) {
+      throw new Error('Invalid inspected member result HEAD.');
+    }
+    const key = this.runKey(input);
+    const active = this.preparations.get(key);
+    if (active) {
+      if (active.head !== input.confirmedHeadCommit) {
+        throw new Error('Wait for the current member package preparation before inspecting a changed HEAD.');
+      }
+      return active.promise;
+    }
+    const task = this.prepareOnce(input).finally(() => { this.preparations.delete(key); });
+    this.preparations.set(key, { head: input.confirmedHeadCommit, promise: task });
+    return task;
+  }
+
+  private async prepareOnce(input: MemberResultTarget & { confirmedHeadCommit: string }): Promise<MemberTransferManifest> {
+    const run = await this.currentRun(input);
+    const inspect = this.deps.inspect ?? previewTeamMemberResult;
+    const preview = inspect({ run, worktreeBase: this.deps.worktreeBase });
+    if (!preview.eligibleForContentReview || preview.headCommit !== input.confirmedHeadCommit) {
+      throw new Error('The local result changed after inspection. Inspect it again before sharing.');
+    }
+    const existing = await this.saved(input);
+    if (existing) {
+      if (existing.manifest.headCommit !== input.confirmedHeadCommit ||
+        existing.manifest.baseCommit !== run.baseCommit) {
+        throw new Error('Another package for this run is pending. Cancel it before preparing a changed result.');
+      }
+      const local = await this.localIdentity(input);
+      const checked = await this.deps.outbox.get(this.identity({ ...input,
+        transferId: existing.manifest.transferId }, local.memberId, local.deviceId));
+      if (!checked) throw new Error('The pending member package is unavailable.');
+      return checked.manifest;
+    }
+    const build = this.deps.buildBundle ?? prepareTeamMemberBundle;
+    const prepared = await build({ run, worktreeBase: this.deps.worktreeBase,
+      appDataDirectory: this.deps.appDataDirectory, confirmedHeadCommit: input.confirmedHeadCommit });
+    try {
+      const current = await this.currentRun(input);
+      const after = inspect({ run: current, worktreeBase: this.deps.worktreeBase });
+      if (current.baseCommit !== prepared.manifest.baseCommit ||
+        after.headCommit !== prepared.manifest.headCommit || !after.eligibleForContentReview ||
+        prepared.manifest.workspaceId !== input.workspaceId ||
+        prepared.manifest.projectId !== input.projectId ||
+        prepared.manifest.cardId !== input.cardId ||
+        prepared.manifest.runId !== input.runId ||
+        prepared.manifest.memberId !== current.actorId ||
+        prepared.manifest.deviceId !== current.deviceId) {
+        throw new Error('The member result changed while preparing the package.');
+      }
+      await this.deps.outbox.enqueue(prepared);
+      return prepared.manifest;
+    } catch (error) {
+      try { (this.deps.discardBundle ?? discardPreparedMemberBundle)({
+        appDataDirectory: this.deps.appDataDirectory, bundlePath: prepared.bundlePath }); }
+      catch { /* The package remains inside this local app profile; do not hide the original failure. */ }
+      throw error;
+    }
+  }
+
+  private async checkedPending(input: MemberResultTransferTarget): Promise<{
+    item: PendingTeamMemberBundle; identity: MemberBundleIdentity;
+  }> {
+    checkedTarget(input, input.transferId);
+    const local = await this.localIdentity(input);
+    const identity = this.identity(input, local.memberId, local.deviceId);
+    const item = await this.deps.outbox.get(identity);
+    if (!item) throw new Error('The pending member package is unavailable on this device.');
+    return { item, identity };
+  }
+
+  private async confirmedReceipt(input: MemberResultTransferTarget,
+    item: PendingTeamMemberBundle): Promise<MemberTransferReceipt | null> {
+    const receipt = await this.deps.remote.memberResultReceipt({ workspaceId: input.workspaceId,
+      projectId: input.projectId, transferId: input.transferId });
+    if (receipt && !sameManifest(receipt.manifest, item.manifest)) {
+      throw new Error('The coordinator receipt does not match this saved package.');
+    }
+    return receipt;
+  }
+
+  private async finalize(item: PendingTeamMemberBundle, identity: MemberBundleIdentity): Promise<void> {
+    if (existsSync(item.bundlePath)) {
+      (this.deps.discardBundle ?? discardPreparedMemberBundle)({
+        appDataDirectory: this.deps.appDataDirectory, bundlePath: item.bundlePath });
+    }
+    await this.deps.outbox.acknowledge(identity);
+  }
+
+  /** Resolve an uncertain reply by GET only. Never sends bytes or builds a new package. */
+  async checkReceipt(input: MemberResultTransferTarget): Promise<MemberTransferReceipt | null> {
+    checkedTarget(input, input.transferId);
+    if (this.sends.has(this.flightKey(input))) {
+      throw new Error('Wait for the current member result upload before checking its receipt.');
+    }
+    const local = await this.localIdentity(input);
+    const identity = this.identity(input, local.memberId, local.deviceId);
+    // A crash after deleting the acknowledged package but before clearing the
+    // outbox must still be recoverable; receipt lookup needs no local bytes.
+    const item = await this.saved(input);
+    if (!item || item.manifest.transferId !== input.transferId) {
+      throw new Error('The pending member package is unavailable on this device.');
+    }
+    await this.currentGrant(input);
+    const receipt = await this.confirmedReceipt(input, item);
+    if (!receipt) return null;
+    await this.currentGrant(input);
+    await this.finalize(item, identity);
+    return receipt;
+  }
+
+  /** The second deliberate click sends only the exact saved package and transfer ID. */
+  async send(input: MemberResultTransferTarget): Promise<MemberTransferReceipt> {
+    checkedTarget(input, input.transferId);
+    const key = this.flightKey(input);
+    const active = this.sends.get(key);
+    if (active) return active;
+    const task = this.sendOnce(input).finally(() => { this.sends.delete(key); });
+    this.sends.set(key, task);
+    return task;
+  }
+
+  private async sendOnce(input: MemberResultTransferTarget): Promise<MemberTransferReceipt> {
+    const { item, identity } = await this.checkedPending(input);
+    await this.currentGrant(input);
+    const prior = await this.confirmedReceipt(input, item);
+    if (prior) {
+      await this.currentGrant(input);
+      await this.finalize(item, identity);
+      return prior;
+    }
+    const run = await this.currentRun(input);
+    const preview = (this.deps.inspect ?? previewTeamMemberResult)({ run, worktreeBase: this.deps.worktreeBase });
+    if (!preview.eligibleForContentReview || preview.headCommit !== item.manifest.headCommit ||
+      preview.baseCommit !== item.manifest.baseCommit) {
+      throw new Error('The local result changed after packaging. Cancel and inspect it again.');
+    }
+    const bytes = await (this.deps.readBundle ?? readFile)(item.bundlePath);
+    // The client rehashes bytes, while the coordinator rechecks the live grant and run.
+    const receipt = await this.deps.remote.uploadMemberResult({ workspaceId: input.workspaceId,
+      manifest: item.manifest, bundle: bytes });
+    if (!sameManifest(receipt.manifest, item.manifest)) {
+      throw new Error('The coordinator receipt does not match this saved package.');
+    }
+    await this.currentGrant(input);
+    await this.finalize(item, identity);
+    return receipt;
+  }
+
+  /** Local cancellation remains possible after server-side share rights are revoked. */
+  async cancel(input: MemberResultTransferTarget): Promise<void> {
+    checkedTarget(input, input.transferId);
+    if (this.preparations.has(this.runKey(input))) {
+      throw new Error('Wait for the current member package preparation before cancelling it.');
+    }
+    if (this.sends.has(this.flightKey(input))) {
+      throw new Error('Wait for the current member result upload before cancelling its package.');
+    }
+    const local = await this.localIdentity(input);
+    const identity = this.identity(input, local.memberId, local.deviceId);
+    const item = await this.saved(input);
+    if (!item || item.manifest.transferId !== input.transferId) {
+      throw new Error('The pending member package is unavailable on this device.');
+    }
+    await this.finalize(item, identity);
+  }
+}

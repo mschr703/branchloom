@@ -10,6 +10,7 @@ import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import { TeamPresenceReporter } from './TeamPresenceReporter';
+import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -240,6 +241,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard }: { projectId?: stri
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
       {workspace ? <TeamMemberOverview hosted={hosted} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} /> : null}
+      {hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ?
+        <TeamMemberReviewInbox key={`${workspaceId}:${remoteProjectId}`} hosted={hosted} board={board} /> : null}
       {workspace && remoteProjectId ? <section className="team-live-location" aria-label="Zuletzt gemeldete Projektansichten">
         <h3>Zuletzt gemeldete Ansichten</h3>
         {presenceState === 'live' ? presence.length ? <ul>{presence.map((member) => <li key={member.memberId}>

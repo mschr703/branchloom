@@ -108,6 +108,13 @@ it('creates a local workspace, exposes an invitation once, and requires a second
       .find((button) => button.textContent === 'Agentenstart bestätigen')!.click(); });
     expect(setCapabilityGrant).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague',
       capability: 'start_agent', grant: true });
+    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Ergebnisweitergabe erlauben')!.click(); });
+    expect(setCapabilityGrant).toHaveBeenCalledTimes(2);
+    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Weitergabe bestätigen')!.click(); });
+    expect(setCapabilityGrant).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague',
+      capability: 'share_result', grant: true });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'Zugriff widerrufen')!.click(); });
     expect(revoke).not.toHaveBeenCalled();

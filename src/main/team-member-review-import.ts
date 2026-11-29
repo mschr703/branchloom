@@ -1,0 +1,235 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import type { TeamMemberTransferStore, MemberTransferManifest } from './team-member-transfer-store';
+import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH = /^[0-9a-f]{40,64}$/i;
+const MAX_OUTPUT = 1024 * 1024;
+
+export interface TeamMemberReviewImport {
+  transferId: string;
+  runId: string;
+  cardId: string;
+  baseCommit: string;
+  headCommit: string;
+  /** A trusted host-local path, never a coordinator response. */
+  reviewPath: string;
+  hostHeadAtImport: string;
+  hostHeadNow: string;
+  hostAdvancedSinceBase: boolean;
+  importedAt: string;
+}
+
+interface SavedImport {
+  transferId: string;
+  manifestSha256: string;
+  baseCommit: string;
+  headCommit: string;
+  hostHeadAtImport: string;
+  importedAt: string;
+}
+
+const hash = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex');
+const canon = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
+const gitEnvironment = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+  GIT_NO_REPLACE_OBJECTS: '1', GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' });
+
+function git(cwd: string, args: string[], hooksPath: string,
+  allowNonzero = false): { status: number; output: string } {
+  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false',
+    '-c', `core.hooksPath=${hooksPath}`, ...args], {
+    cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: MAX_OUTPUT, windowsHide: true,
+    env: gitEnvironment(),
+  });
+  if (result.error || result.status === null || !Number.isInteger(result.status) ||
+    (!allowNonzero && result.status !== 0)) throw new Error('Could not verify the member result Git bundle.');
+  return { status: result.status, output: result.stdout };
+}
+
+function checkedRoot(path: string): string {
+  if (!isAbsolute(path)) throw new Error('Review import needs an absolute app-data directory.');
+  const root = resolve(path);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (lstatSync(root).isSymbolicLink()) throw new Error('Review import directory cannot be a symlink.');
+  return realpathSync.native(root);
+}
+
+function within(parent: string, child: string): boolean {
+  const part = relative(parent, child);
+  return part !== '' && !part.startsWith('..') && !isAbsolute(part);
+}
+
+function safeReviewRoot(appDataDirectory: string, hostRoot: string): string {
+  const appData = checkedRoot(appDataDirectory);
+  if (within(hostRoot, appData) || within(appData, hostRoot) || canon(hostRoot) === canon(appData)) {
+    throw new Error('Review import must stay outside the project checkout.');
+  }
+  const reviews = join(appData, 'team-member-reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  if (lstatSync(reviews).isSymbolicLink() || !within(appData, realpathSync.native(reviews))) {
+    throw new Error('Review import directory is unsafe.');
+  }
+  return reviews;
+}
+
+/** Git may execute post-checkout hooks after materializing member-controlled files.
+ * Keep hooks in an absolute, empty app-owned directory outside any checkout. */
+function safeHooksRoot(reviewsRoot: string): string {
+  const hooks = join(reviewsRoot, '.disabled-hooks');
+  mkdirSync(hooks, { recursive: true, mode: 0o700 });
+  if (lstatSync(hooks).isSymbolicLink() || !lstatSync(hooks).isDirectory() ||
+    !within(reviewsRoot, realpathSync.native(hooks)) || readdirSync(hooks).length !== 0) {
+    throw new Error('Review import Git hooks directory is unsafe.');
+  }
+  return realpathSync.native(hooks);
+}
+
+function hostHead(hostRoot: string, baseCommit: string, hooksPath: string): string {
+  const head = git(hostRoot, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim();
+  if (!HASH.test(head) || head.length !== baseCommit.length) throw new Error('Host Git HEAD is invalid.');
+  const base = git(hostRoot, ['rev-parse', '--verify', `${baseCommit}^{commit}`], hooksPath, true);
+  if (base.status !== 0 || base.output.trim().toLowerCase() !== baseCommit.toLowerCase()) {
+    throw new Error('The reserved base is unavailable in the host project.');
+  }
+  return head;
+}
+
+function manifestDigest(manifest: MemberTransferManifest): string {
+  return hash(JSON.stringify(manifest));
+}
+
+function displayImport(saved: SavedImport, manifest: MemberTransferManifest, reviewPath: string,
+  hostHeadNow: string): TeamMemberReviewImport {
+  return { transferId: manifest.transferId, runId: manifest.runId, cardId: manifest.cardId,
+    baseCommit: manifest.baseCommit, headCommit: manifest.headCommit, reviewPath,
+    hostHeadAtImport: saved.hostHeadAtImport, hostHeadNow,
+    hostAdvancedSinceBase: hostHeadNow !== manifest.baseCommit, importedAt: saved.importedAt };
+}
+
+function existingImport(finalDirectory: string, manifest: MemberTransferManifest, hostHeadNow: string,
+  hooksPath: string):
+  TeamMemberReviewImport {
+  if (lstatSync(finalDirectory).isSymbolicLink() || !lstatSync(finalDirectory).isDirectory()) {
+    throw new Error('Existing review import is unsafe.');
+  }
+  const receiptPath = join(finalDirectory, 'receipt.json');
+  const checkout = join(finalDirectory, 'checkout');
+  if (!existsSync(receiptPath) || !lstatSync(receiptPath).isFile() || lstatSync(receiptPath).isSymbolicLink() ||
+    !existsSync(checkout) || lstatSync(checkout).isSymbolicLink()) {
+    throw new Error('Existing review import is incomplete.');
+  }
+  const raw = readFileSync(receiptPath, 'utf8');
+  if (raw.length > 4096) throw new Error('Existing review receipt is invalid.');
+  const saved = JSON.parse(raw) as SavedImport;
+  if (saved.transferId !== manifest.transferId || saved.manifestSha256 !== manifestDigest(manifest) ||
+    saved.baseCommit !== manifest.baseCommit || saved.headCommit !== manifest.headCommit ||
+    !HASH.test(saved.hostHeadAtImport) || !Number.isFinite(Date.parse(saved.importedAt))) {
+    throw new Error('Existing review import belongs to another result.');
+  }
+  const head = git(checkout, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim();
+  if (head !== manifest.headCommit) throw new Error('Existing review checkout changed its Git HEAD.');
+  if (git(checkout, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], hooksPath).output) {
+    throw new Error('Existing review checkout has local changes.');
+  }
+  return displayImport(saved, manifest, checkout, hostHeadNow);
+}
+
+function inspectReceivedBundle(verificationRepo: string, bundlePath: string,
+  manifest: MemberTransferManifest, hostRoot: string, hooksPath: string): void {
+  const format = manifest.baseCommit.length === 64 ? 'sha256' : 'sha1';
+  git(dirname(verificationRepo), ['init', '--bare', `--object-format=${format}`, '-q', verificationRepo], hooksPath);
+  git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', hostRoot,
+    `${manifest.baseCommit}:refs/heads/host-base`], hooksPath);
+  git(verificationRepo, ['bundle', 'verify', bundlePath], hooksPath);
+  const expectedRef = `refs/heads/branchloom/member-${manifest.runId}`;
+  const heads = git(verificationRepo, ['bundle', 'list-heads', bundlePath], hooksPath).output.trimEnd().split('\n').filter(Boolean);
+  if (heads.length !== 1 || heads[0] !== `${manifest.headCommit} ${expectedRef}`) {
+    throw new Error('Member result bundle has an unexpected Git ref or HEAD.');
+  }
+  git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', bundlePath,
+    `${expectedRef}:refs/heads/member-review`], hooksPath);
+  const actualHead = git(verificationRepo, ['rev-parse', '--verify', 'refs/heads/member-review^{commit}'], hooksPath).output.trim();
+  if (actualHead !== manifest.headCommit || git(verificationRepo,
+    ['merge-base', '--is-ancestor', manifest.baseCommit, actualHead], hooksPath, true).status !== 0) {
+    throw new Error('Member result does not descend from the reserved base.');
+  }
+  git(verificationRepo, ['symbolic-ref', 'HEAD', 'refs/heads/member-review'], hooksPath);
+  const diff = git(verificationRepo, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+    '--name-only', '-z', manifest.baseCommit, manifest.headCommit, '--'], hooksPath).output.split('\0').filter(Boolean);
+  if (diff.length !== manifest.changedPaths.length ||
+    diff.some((path, index) => path !== manifest.changedPaths[index])) {
+    throw new Error('Member result changed paths do not match its manifest.');
+  }
+  const scan = scanTeamMemberCommittedContent({ worktreePath: verificationRepo,
+    baseCommit: manifest.baseCommit, headCommit: manifest.headCommit });
+  if (!scan.allowed) throw new Error('Member result failed the host content screen.');
+  const metadata = git(verificationRepo, ['log', '--format=%B%x00%an%x00%ae%x00%cn%x00%ce%x00',
+    `${manifest.baseCommit}..${manifest.headCommit}`], hooksPath).output;
+  if (containsKnownCredential(metadata)) {
+    throw new Error('Member result commit metadata failed the host content screen.');
+  }
+  const fsck = git(verificationRepo, ['fsck', '--full', '--strict', '--unreachable', '--no-reflogs', '--no-progress'], hooksPath);
+  if (fsck.output.trim()) throw new Error('Member result bundle contains unexpected Git objects.');
+}
+
+/**
+ * Explicit host-only import. Authorization and owner intent are checked by the
+ * caller. This method never changes the canonical checkout or integrates code.
+ */
+export function importTeamMemberResultForReview(input: {
+  transferStore: Pick<TeamMemberTransferStore, 'bundleForImport'>;
+  transferId: string;
+  hostCheckoutPath: string;
+  appDataDirectory: string;
+}): TeamMemberReviewImport {
+  if (!input || !UUID.test(input.transferId) || !isAbsolute(input.hostCheckoutPath)) {
+    throw new Error('Invalid member result review target.');
+  }
+  const transfer = input.transferStore.bundleForImport(input.transferId);
+  if (!transfer || transfer.receipt.state !== 'quarantined' ||
+    transfer.receipt.manifest.transferId !== input.transferId) throw new Error('Member result is unavailable for review.');
+  const { manifest } = transfer.receipt;
+  const bundlePath = realpathSync.native(transfer.path);
+  if (!lstatSync(bundlePath).isFile() || statSync(bundlePath).size !== manifest.bundleBytes ||
+    hash(readFileSync(bundlePath)) !== manifest.bundleSha256) {
+    throw new Error('Member result bundle changed after receipt.');
+  }
+  const hostRoot = realpathSync.native(input.hostCheckoutPath);
+  const reviewsRoot = safeReviewRoot(input.appDataDirectory, hostRoot);
+  const hooksPath = safeHooksRoot(reviewsRoot);
+  const gitRoot = realpathSync.native(git(hostRoot, ['rev-parse', '--show-toplevel'], hooksPath).output.trim());
+  if (canon(gitRoot) !== canon(hostRoot)) throw new Error('Host project path is not the Git checkout root.');
+  const hostHeadBefore = hostHead(hostRoot, manifest.baseCommit, hooksPath);
+  const finalDirectory = join(reviewsRoot, manifest.transferId);
+  if (existsSync(finalDirectory)) return existingImport(finalDirectory, manifest, hostHeadBefore, hooksPath);
+
+  const temporary = mkdtempSync(join(reviewsRoot, `.${manifest.transferId}.`));
+  const verificationRepo = join(temporary, 'verification.git');
+  const checkout = join(temporary, 'checkout');
+  try {
+    inspectReceivedBundle(verificationRepo, bundlePath, manifest, hostRoot, hooksPath);
+    git(temporary, ['clone', '--no-local', '--no-checkout', '-q', verificationRepo, checkout], hooksPath);
+    git(checkout, ['remote', 'remove', 'origin'], hooksPath);
+    git(checkout, ['checkout', '-q', '--detach', manifest.headCommit], hooksPath);
+    if (git(checkout, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim() !== manifest.headCommit) {
+      throw new Error('Review checkout does not match the transferred Git head.');
+    }
+    // A concurrent host edit is shown as divergence, never rebased into this review.
+    const hostHeadAtImport = hostHead(hostRoot, manifest.baseCommit, hooksPath);
+    const saved: SavedImport = { transferId: manifest.transferId, manifestSha256: manifestDigest(manifest),
+      baseCommit: manifest.baseCommit, headCommit: manifest.headCommit,
+      hostHeadAtImport, importedAt: new Date().toISOString() };
+    writeFileSync(join(temporary, 'receipt.json'), JSON.stringify(saved), { flag: 'wx', mode: 0o600 });
+    if (existsSync(finalDirectory)) throw new Error('Review import already exists.');
+    renameSync(temporary, finalDirectory);
+    return displayImport(saved, manifest, join(finalDirectory, 'checkout'), hostHeadAtImport);
+  } catch (error) {
+    if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}

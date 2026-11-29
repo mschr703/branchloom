@@ -20,7 +20,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   workspaceId: string; projectId: string; projectName: string; onTeam: () => void;
 }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
-  const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean } | null>(null);
+  const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean } | null>(null);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
@@ -151,9 +151,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {memberRun ? <TeamMemberRunSummary run={memberRun} actorName={memberNames[memberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
-      {rights.canStartAgent && memberRun?.state === 'succeeded' && memberRun.exitCode === 0 &&
+      {memberRun?.state === 'succeeded' && memberRun.exitCode === 0 &&
         memberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={memberRun.id} workspaceId={workspaceId}
-          projectId={projectId} cardId={selected.id} runId={memberRun.id} /> : null}
+          projectId={projectId} cardId={selected.id} runId={memberRun.id} canShareResult={rights.canShareResult} /> : null}
       {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? 'Der lokale Agentenlauf ist beendet.' : 'Der lokale Agentenlauf ist fehlgeschlagen oder wurde gestoppt.'} Der Abschlussbericht für Lauf #{pendingReport.runId.slice(0, 8)} wartet auf Bestätigung. Nach einer Wiederverbindung wird nur dieser Bericht erneut gesendet.</p> : null}
       {rights.canManageTask ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}

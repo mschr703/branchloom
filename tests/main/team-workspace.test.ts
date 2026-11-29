@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
-import { acceptTeamMemberInvite, addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace,
+import { acceptTeamMemberInvite, addTeamProject, authenticateTeamMember, changeTeamMemberRole,
+  createTeamMemberInvite, createTeamWorkspace,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   revokeTeamMemberInvite, setTeamCardPriority, moveTeamCard, teamAgentLaunch,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -246,5 +247,56 @@ it('separates admin plan acceptance from member proposals and explicit developer
       unrelatedOwner.owner.id, 'accept_plan', true)).toThrow('unavailable');
     expect(() => setTeamCapabilityGrant(f.store.db, owner.credential, unrelatedProject.id,
       member.member.id, 'accept_plan', true)).toThrow('not permitted');
+  } finally { f.store.close(); }
+});
+
+it('requires a separate share grant for member results and rechecks project access and revocation', () => {
+  const f = fixture();
+  try {
+    const owner = createTeamWorkspace(f.store.db, { workspaceName: 'Sample team',
+      projectId: f.project.id, ownerName: 'Owner' });
+    const inviteMember = (role: 'admin' | 'editor' | 'developer' | 'viewer') => acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, owner.credential, owner.workspaceId, role).secret, role);
+    const admin = inviteMember('admin');
+    const editor = inviteMember('editor');
+    const developer = inviteMember('developer');
+    const viewer = inviteMember('viewer');
+    expect(requireTeamProjectCapability(f.store.db, owner.credential, f.project.id, 'share_result').id).toBe(owner.owner.id);
+    expect(requireTeamProjectCapability(f.store.db, admin.credential, f.project.id, 'share_result').id).toBe(admin.member.id);
+    setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id, editor.member.id, 'start_agent', true);
+    expect(requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'start_agent').id).toBe(editor.member.id);
+    expect(() => requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'share_result'))
+      .toThrow('not permitted');
+    expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'share_result'))
+      .toThrow('not permitted');
+    expect(() => setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id,
+      viewer.member.id, 'share_result', true)).toThrow('unavailable');
+
+    setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id, editor.member.id, 'share_result', true);
+    setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id, developer.member.id, 'share_result', true);
+    expect(requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'share_result').id).toBe(editor.member.id);
+    expect(requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'share_result').id).toBe(developer.member.id);
+    const secondPath = join(f.root, 'second-share-project');
+    mkdirSync(secondPath);
+    const second = f.store.createProject({ name: 'Second project', path: secondPath });
+    addTeamProject(f.store.db, owner.credential, second.id);
+    expect(() => requireTeamProjectCapability(f.store.db, editor.credential, second.id, 'share_result'))
+      .toThrow('not permitted');
+    setTeamProjectAccess(f.store.db, owner.credential, f.project.id, editor.member.id, 'read');
+    expect(() => requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'share_result'))
+      .toThrow('not permitted');
+    setTeamProjectAccess(f.store.db, owner.credential, f.project.id, editor.member.id, null);
+    setTeamCapabilityGrant(f.store.db, owner.credential, f.project.id, editor.member.id, 'share_result', false);
+    expect(() => requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'share_result'))
+      .toThrow('not permitted');
+    changeTeamMemberRole(f.store.db, { credential: owner.credential, memberId: developer.member.id,
+      role: 'viewer', expectedRevision: 0, mutationId: randomUUID() });
+    expect(() => requireTeamProjectCapability(f.store.db, developer.credential, f.project.id, 'share_result'))
+      .toThrow('not permitted');
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_project_capability_grants WHERE member_id = ?')
+      .get(developer.member.id) as { count: number }).count).toBe(0);
+    revokeTeamMember(f.store.db, owner.credential, editor.member.id);
+    expect(() => requireTeamProjectCapability(f.store.db, editor.credential, f.project.id, 'share_result'))
+      .toThrow('unavailable');
   } finally { f.store.close(); }
 });

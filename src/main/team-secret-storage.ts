@@ -11,7 +11,8 @@ interface LegacyEncryptor {
 
 const KEY_MARK = Buffer.from('BLTEAMKEY1\0');
 const DATA_MARK = Buffer.from('BLTEAMDATA1\0');
-export type TeamSecretPurpose = 'team-connections' | 'team-join-attempt' | 'team-draft-outbox' | 'team-member-report-outbox';
+export type TeamSecretPurpose = 'team-connections' | 'team-join-attempt' | 'team-draft-outbox' |
+  'team-member-report-outbox' | 'team-member-bundle-outbox';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;

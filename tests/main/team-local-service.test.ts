@@ -6,6 +6,8 @@ import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamLocalService } from '../../src/main/team-local-service';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { hostedMemberReceipts, openHostedMemberReview } from '../../src/main/team-member-review-access';
+import type { MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
 import { acceptTeamMemberInvite, requireTeamProjectCapability } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 
@@ -14,6 +16,33 @@ const secure = {
   encryptStringAsync: async (value: string) => Buffer.from(`sealed:${value}`),
   decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
 };
+
+it('does not resume a stopped coordinator when the owner lists or opens a received result', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-readonly-host-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const host = new TeamLocalService(store, new TeamConnectionStore(root, secure));
+  try {
+    const project = store.createProject({ name: 'Sample', path: root });
+    const workspace = await host.create({ projectId: project.id, workspaceName: 'Team', ownerName: 'Owner' });
+    await host.close();
+    const owner = (id: string) => host.hostedProjectOwner(id);
+    const transferId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const receipt = { manifest: { projectId: project.id, workspaceId: workspace.workspaceId,
+      transferId } } as MemberTransferReceipt;
+    expect(await hostedMemberReceipts(project.id, owner,
+      { listProjectReceipts: () => [receipt] })).toEqual([receipt]);
+    const importResult = { transferId, reviewPath: join(root, 'isolated-review') } as
+      ReturnType<Parameters<typeof openHostedMemberReview>[3]>;
+    expect(await openHostedMemberReview({ projectId: project.id, transferId }, owner,
+      { receipt: () => receipt }, () => importResult, async () => '')).toBe(importResult);
+    await expect(fetch(`${workspace.coordinatorUrl}/v1/instance`,
+      { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
+  } finally {
+    await host.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('hosts a project, refreshes the loopback port after restart, and revokes a joined member', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-host-service-'));
