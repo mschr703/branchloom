@@ -36,7 +36,7 @@ it('loads owner-authenticated member reports into the same board session dock', 
     expect(hostedTeamMemberActivity).toHaveBeenCalledWith('project');
     expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Colleague');
     expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Review invitation flow');
-    expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('keinen Live-Heartbeat');
+    expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Die letzte Meldung bestätigt nur den damaligen Zustand');
   } finally {
     await act(async () => { root.unmount(); });
     host.remove();
