@@ -34,8 +34,34 @@
 .team-member-review-diff-line.added{background:var(--positive-bg)}
 .team-member-review-diff-line.removed{background:var(--danger-bg)}
 .team-member-review-diff-line.hunk,.team-member-review-diff-line.meta{color:var(--muted);background:var(--surface-2)}
-.team-member-review-diff-number{color:var(--muted);text-align:right;user-select:none;font-size:11px}
-.team-member-review-diff-line code{white-space:pre;font-family:'Cascadia Code',Consolas,monospace;font-size:11px}
+.team-member-review-diff-number{color:var(--muted);text-align:right;user-select:none;font-size:12px}
+.team-member-review-diff-line code{white-space:pre;font-family:'Cascadia Code',Consolas,monospace;font-size:12px}
 .team-member-review-limit{margin-top:12px!important;overflow-wrap:anywhere}
 .team-member-review-limit code{font-size:11px}
+.team-member-review-path{margin:0 0 5px!important}
+.team-member-review-path code{display:block;margin:6px 0 0;overflow-wrap:anywhere;font-size:11px;line-height:1.5}
+.team-member-review-integration{display:grid;justify-items:start;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
+.team-member-review-integration>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.team-member-review-integration>div:first-child strong{font-size:13px}
+.team-member-review-integration>div:first-child span{color:var(--muted);font-size:12px}
+.team-member-review-integration p{margin:0;max-width:68ch;color:var(--muted);font-size:12px;line-height:1.5}
+.team-member-review-integration .inline-error{color:var(--danger)}
+.team-member-review-integration button{min-height:36px;font-size:13px}
+.team-member-review-checks{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;width:100%;padding-top:8px;border-top:1px solid var(--border)}
+.team-member-review-checks>p{flex-basis:100%}
+.team-member-review-step{display:grid;justify-items:start;gap:8px;width:100%;padding:4px 0 6px}
+.team-member-review-step>strong{font-size:12px;font-weight:650}
+.team-member-review-step>p{margin:0}
+.team-member-review-script-config{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;width:100%;margin-top:3px}
+.team-member-review-script-config label{font-size:12px;font-weight:600}
+.team-member-review-script-config label span{color:var(--muted);font-weight:400}
+.team-member-review-script-config input{width:min(190px,100%);min-height:36px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit;font-size:13px}
+.team-member-review-script-config input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.team-member-review-checks .team-member-review-script{flex-basis:100%;width:100%;margin:1px 0 3px}
+.team-member-review-script>summary{font-size:12px;color:var(--text)}
+.team-member-review-script>div{margin:8px 0}
+.team-member-review-script>div>span{font-size:11px;color:var(--muted)}
+.team-member-review-script pre,.team-member-review-test-output{max-height:190px;margin:3px 0 0;padding:7px 9px;overflow:auto;border:1px solid var(--border);border-radius:4px;background:var(--surface-2);color:var(--text);font:12px/1.5 'Cascadia Code',Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.team-member-review-step>.primary-button{justify-self:start}
 @media(max-width:550px){.team-member-review-main{align-items:start}.team-member-review-main button,.team-member-review-inbox .team-section-heading .text-button{min-height:44px;font-size:13px;padding:6px 8px}}
+@media(pointer:coarse){.team-member-review-inbox button,.team-member-review-script-config input{min-height:44px}}

@@ -111,9 +111,11 @@ const note = (row: NoteRow): MemoryNote => ({ id: row.id, projectId: row.project
 export class StudioStore {
   readonly db: Database.Database;
   readonly worktreeBase: string;
+  readonly appDataDirectory: string;
 
   constructor(file: string) {
-    this.worktreeBase = join(dirname(file), 'worktrees');
+    this.appDataDirectory = dirname(file);
+    this.worktreeBase = join(this.appDataDirectory, 'worktrees');
     this.db = new Database(file);
     this.db.pragma('foreign_keys = ON');
     this.db.pragma('journal_mode = WAL');

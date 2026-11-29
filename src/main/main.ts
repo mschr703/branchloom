@@ -52,7 +52,7 @@ import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
-import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, integrationPolicy, integrationQueue, prepareIntegration, setIntegrationPolicy } from './integration-queue';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
 import { runG02VisibleSmoke } from './smoke-g02';
@@ -65,7 +65,7 @@ import { runWhiteboardVisibleSmoke } from './smoke-whiteboard';
 import { runTeamWorkspaceVisibleSmoke } from './smoke-team-workspace';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from './manual-revision';
 import { runF03Acceptance } from './f03-acceptance-smoke';
-import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript } from './integration-evidence';
+import { attestIntegrationReview, integrationEvidence, previewIntegrationTestScript, runIntegrationTest, setIntegrationTestScript } from './integration-evidence';
 import { previewPrDraft } from './pr-draft';
 import { scanProjectComponents } from './component-catalog';
 import { componentRecommendations } from './component-recommendations';
@@ -891,8 +891,22 @@ function installIpc(): void {
   bind('previewManualRevision', (id: string) => previewManualRevision(db, id));
   bind('setManualRevisionConflictChoice', (input: Parameters<StudioAPI['setManualRevisionConflictChoice']>[0]) => setManualRevisionConflictChoice(db, input));
   bind('applyManualRevision', (input: Parameters<StudioAPI['applyManualRevision']>[0]) => applyManualRevision(db, input));
+  const requireMemberIntegrationOwner = async (cardId: string): Promise<void> => {
+    const projectId = memberIntegrationProject(db, cardId);
+    if (projectId && !await teamLocalService!.hostedProjectOwner(projectId)) {
+      throw new Error('Only the current project owner can integrate a member result.');
+    }
+  };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
-  bind('prepareIntegration', (cardId: string) => prepareIntegration(db, cardId));
+  bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {
+    await hostedMemberReceiptForReview(input,
+      (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);
+    return enqueueMemberIntegration(db, input);
+  });
+  bind('prepareIntegration', async (cardId: string) => {
+    await requireMemberIntegrationOwner(cardId);
+    return prepareIntegration(db, cardId);
+  });
   bind('divergentIntegration', (cardId: string) => divergentIntegration(db, cardId));
   bind('startDivergentIntegration', (cardId: string) => startDivergentIntegration(db, cardId));
   bind('retryMissingDivergentIntegration', (cardId: string) => retryMissingDivergentIntegration(db, cardId));
@@ -903,11 +917,25 @@ function installIpc(): void {
     const error = await shell.openPath(attempt.path);
     if (error) throw new Error(error);
   });
-  bind('approveIntegration', (input: { cardId: string; confirm: boolean }) => approveIntegration(db, input));
+  bind('approveIntegration', async (input: Parameters<StudioAPI['approveIntegration']>[0]) => {
+    await requireMemberIntegrationOwner(input.cardId);
+    return approveIntegration(db, input);
+  });
   bind('integrationEvidence', (cardId: string) => integrationEvidence(db, cardId));
   bind('setIntegrationTestScript', (input: Parameters<StudioAPI['setIntegrationTestScript']>[0]) => setIntegrationTestScript(db, input));
-  bind('attestIntegrationReview', (input: Parameters<StudioAPI['attestIntegrationReview']>[0]) => attestIntegrationReview(db, input));
-  bind('runIntegrationTest', (cardId: string) => runIntegrationTest(db, cardId));
+  bind('attestIntegrationReview', async (input: Parameters<StudioAPI['attestIntegrationReview']>[0]) => {
+    await requireMemberIntegrationOwner(input.cardId);
+    return attestIntegrationReview(db, input);
+  });
+  bind('previewIntegrationTestScript', async (cardId: string) => {
+    await requireMemberIntegrationOwner(cardId);
+    return previewIntegrationTestScript(db, cardId);
+  });
+  bind('runIntegrationTest', async (cardId: string, expectedScriptHash?: string,
+    expectedMember?: import('../shared/integration-queue').ExpectedMemberIntegration) => {
+    await requireMemberIntegrationOwner(cardId);
+    return runIntegrationTest(db, cardId, undefined, expectedScriptHash, undefined, expectedMember);
+  });
   bind('saveNote', (input: { projectId: string; id?: string; title: string; body: string; tags: string[]; links: string[] }) => db.saveNote(input));
   bind('memoryGitCandidates', (projectId: string) => memoryGitCandidates(db, projectId));
   bind('memoryGitSource', (input: Parameters<StudioAPI['memoryGitSource']>[0]) => memoryGitSource(db, input));

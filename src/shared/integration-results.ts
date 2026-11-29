@@ -3,6 +3,8 @@ import type { IntegrationState } from './integration-queue';
 export interface IntegrationResultEntry {
   cardId: string;
   title: string;
+  sourceKind: 'local-run' | 'member-transfer';
+  transferId: string | null;
   state: IntegrationState;
   reason: string | null;
   sourceHead: string;
@@ -39,6 +41,7 @@ export function integrationResultsMarkdown(folder: IntegrationResultFolder): str
   const append = (entry: IntegrationResultEntry) => {
     const target = entry.integratedHead ? ` → \`${short(entry.integratedHead)}\`` : '';
     lines.push(`- **${md(entry.title)}** (\`${short(entry.sourceHead)}\`${target}, ${md(entry.targetBranch)})`);
+    if (entry.sourceKind === 'member-transfer') lines.push(`  - Quelle: ausdrücklich geteiltes Mitgliederergebnis${entry.transferId ? ` (\`${short(entry.transferId)}\`)` : ''}.`);
     lines.push(`  - Zustand: ${entry.state}; Freigabe: ${entry.approvalMode ?? 'nicht gespeichert'}; aktuelles Ziel: ${entry.gitPresence ?? 'nicht geprüft'}${entry.currentTargetHead ? ` (\`${short(entry.currentTargetHead)}\`)` : ''}.`);
     lines.push(`  - Diff-Prüfung: ${entry.review ? `${entry.review.matchesSavedSnapshot ? 'für gespeicherten Stand belegt' : 'anderer Stand'} am ${entry.review.reviewedAt}` : 'kein Beleg'}; Test: ${entry.test ? `${entry.test.state} (${md(entry.test.scriptName)}, Exit ${entry.test.exitCode ?? 'unbekannt'})${entry.test.matchesSavedSnapshot ? '' : ', anderer Stand'}` : 'kein Beleg'}.`);
     if (entry.reason) lines.push(`  - Blocker: ${md(entry.reason)}`);

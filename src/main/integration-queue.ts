@@ -1,19 +1,23 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import type { IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
+import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
 import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
+import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
 import type { StudioStore } from './store';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
+  source_kind: 'local-run' | 'member-transfer'; transfer_id: string | null; manifest_sha256: string | null;
   source_head: string; target_head: string; card_fingerprint: string; preview_token: string | null;
   state: IntegrationState; reason: string | null; created_at: string; updated_at: string; integrated_head: string | null;
   owner_pid: number | null; approval_mode: 'manual' | 'automatic' | null;
 }
 
 const item = (row: Row): IntegrationItem => ({ id: row.id, projectId: row.project_id, cardId: row.card_id,
+  sourceKind: row.source_kind, transferId: row.transfer_id, manifestSha256: row.manifest_sha256,
+  previewToken: row.preview_token,
   targetBranch: row.target_branch, sourceHead: row.source_head, targetHead: row.target_head,
   cardFingerprint: row.card_fingerprint, state: row.state, reason: row.reason, createdAt: row.created_at,
   updatedAt: row.updated_at, integratedHead: row.integrated_head, approvalMode: row.approval_mode });
@@ -41,6 +45,8 @@ export function installIntegrationQueue(store: StudioStore): void {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL UNIQUE REFERENCES cards(id) ON DELETE CASCADE,
+    source_kind TEXT NOT NULL DEFAULT 'local-run' CHECK (source_kind IN ('local-run','member-transfer')),
+    transfer_id TEXT, manifest_sha256 TEXT,
     repository_key TEXT NOT NULL, target_branch TEXT NOT NULL,
     source_head TEXT NOT NULL, target_head TEXT NOT NULL, card_fingerprint TEXT NOT NULL,
     preview_token TEXT, state TEXT NOT NULL CHECK (state IN ('queued','ready','blocked','integrating','integrated')),
@@ -57,6 +63,12 @@ export function installIntegrationQueue(store: StudioStore): void {
     store.db.exec('ALTER TABLE integration_items ADD COLUMN owner_pid INTEGER');
   if (!columns.some((column) => column.name === 'approval_mode'))
     store.db.exec("ALTER TABLE integration_items ADD COLUMN approval_mode TEXT CHECK (approval_mode IN ('manual','automatic'))");
+  if (!columns.some((column) => column.name === 'source_kind'))
+    store.db.exec("ALTER TABLE integration_items ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'local-run' CHECK (source_kind IN ('local-run','member-transfer'))");
+  if (!columns.some((column) => column.name === 'transfer_id'))
+    store.db.exec('ALTER TABLE integration_items ADD COLUMN transfer_id TEXT');
+  if (!columns.some((column) => column.name === 'manifest_sha256'))
+    store.db.exec('ALTER TABLE integration_items ADD COLUMN manifest_sha256 TEXT');
   installDivergentIntegration(store);
 }
 
@@ -91,10 +103,15 @@ function rowForCard(store: StudioStore, cardId: string): Row | undefined {
   return store.db.prepare('SELECT * FROM integration_items WHERE card_id = ?').get(cardId) as Row | undefined;
 }
 
+export function memberIntegrationProject(store: StudioStore, cardId: string): string | null {
+  const row = rowForCard(store, cardId);
+  return row?.source_kind === 'member-transfer' ? row.project_id : null;
+}
+
 function commitIsAncestor(path: string, ancestor: string, descendant: string): boolean {
   const result = spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
     cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: recoveryGitEnvironment(),
   });
   if (result.error || (result.status !== 0 && result.status !== 1)) throw new Error('Git ancestry could not be verified.');
   return result.status === 0;
@@ -103,10 +120,31 @@ function commitIsAncestor(path: string, ancestor: string, descendant: string): b
 function gitRead(path: string, args: string[]): string {
   const result = spawnSync('git', args, {
     cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: recoveryGitEnvironment(),
   });
   if (result.error || result.status !== 0) throw new Error('Git target could not be verified.');
   return result.stdout.trim();
+}
+
+function recoveryGitEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1',
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+  // Inherited Git location/config overrides must not change ancestry during recovery.
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_CONFIG_') && !['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].includes(key)) delete env[key];
+    if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_REPLACE_REF_BASE', 'GIT_NAMESPACE',
+      'GIT_CEILING_DIRECTORIES'].includes(key)) delete env[key];
+  }
+  return env;
+}
+
+export function assertExpectedMemberIntegration(row: IntegrationItem, expected?: ExpectedMemberIntegration): void {
+  if (row.sourceKind !== 'member-transfer') return;
+  if (!expected || row.transferId !== expected.transferId || row.previewToken !== expected.previewToken ||
+      row.sourceHead !== expected.sourceHead) {
+    throw new Error('The member result changed since it was shown. Refresh and review the exact result again.');
+  }
 }
 
 function ownerIsAlive(pid: number | null): boolean {
@@ -170,11 +208,55 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
   })();
 }
 
+/** The owner deliberately queues one exact, already imported member result. */
+export function enqueueMemberIntegration(store: StudioStore, input: { projectId: string; transferId: string }): IntegrationItem {
+  if (!input || typeof input.projectId !== 'string' || typeof input.transferId !== 'string') {
+    throw new Error('Invalid member integration request.');
+  }
+  const source = memberIntegrationSource(store, input.transferId);
+  if (source.projectId !== input.projectId) throw new Error('Member result belongs to another project.');
+  const existing = rowForCard(store, source.cardId);
+  if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
+  const createdAt = stamp();
+  return store.db.transaction(() => {
+    if (existing) store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+    store.db.prepare(`INSERT INTO integration_items
+      (project_id, card_id, source_kind, transfer_id, manifest_sha256, repository_key,
+       target_branch, source_head, target_head, card_fingerprint, preview_token,
+       state, reason, created_at, updated_at)
+      VALUES (?, ?, 'member-transfer', ?, ?, ?, ?, ?, ?, ?, NULL, 'queued', NULL, ?, ?)`).run(
+      source.projectId, source.cardId, source.transferId, source.manifestSha256,
+      source.repositoryKey, source.targetBranch, source.sourceHead, source.targetHead,
+      cardFingerprint(store, source.cardId), createdAt, createdAt);
+    return item(rowForCard(store, source.cardId)!);
+  }).immediate();
+}
+
 /** Refresh the actual Git base and card revision. Divergence remains visible and untouched. */
 export function prepareIntegration(store: StudioStore, cardId: string): IntegrationItem {
   const row = rowForCard(store, cardId);
   if (!row) throw new Error('Card is not in the integration queue.');
   if (row.state === 'integrated' || row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
+  if (row.source_kind === 'member-transfer') {
+    try {
+      const source = memberIntegrationSource(store, row.transfer_id ?? '');
+      if (source.projectId !== row.project_id || source.cardId !== row.card_id ||
+        source.manifestSha256 !== row.manifest_sha256 || source.repositoryKey !== row.repository_key ||
+        source.targetBranch !== row.target_branch || source.sourceHead !== row.source_head ||
+        source.targetHead !== row.target_head) {
+        throw new Error('The queued member result or target changed. Queue the exact result again.');
+      }
+      const revision = cardFingerprint(store, cardId);
+      const token = fingerprint([source.previewToken, revision]);
+      store.db.prepare(`UPDATE integration_items SET card_fingerprint = ?, preview_token = ?,
+        state = 'ready', reason = NULL, updated_at = ? WHERE id = ?`)
+        .run(revision, token, stamp(), row.id);
+      return item(rowForCard(store, cardId)!);
+    } catch (error) {
+      return update(store, row.id, 'blocked', error instanceof Error ? error.message.slice(0, 500)
+        : 'The member result could not be prepared.');
+    }
+  }
   const review = reviewCardWorktree(store, cardId);
   if (!review || !review.targetBranch || worktreeRepositoryKey(review.targetPath) !== row.repository_key || review.targetBranch !== row.target_branch)
     return update(store, row.id, 'blocked', 'The target repository or branch changed. The queued target must be reviewed.');
@@ -198,6 +280,18 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
   const row = rowForCard(store, cardId);
   if (!row || row.state !== 'ready' || !row.preview_token) throw new Error('Prepare this integration again before checking it.');
   if (cardFingerprint(store, cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
+  if (row.source_kind === 'member-transfer') {
+    const source = memberIntegrationSource(store, row.transfer_id ?? '');
+    if (source.projectId !== row.project_id || source.cardId !== cardId ||
+      source.manifestSha256 !== row.manifest_sha256 || source.repositoryKey !== row.repository_key ||
+      source.targetBranch !== row.target_branch || source.sourceHead !== row.source_head ||
+      source.targetHead !== row.target_head ||
+      fingerprint([source.previewToken, row.card_fingerprint]) !== row.preview_token) {
+      throw new Error('The member result changed since preparation. Prepare and verify again.');
+    }
+    return { item: item(row), worktreePath: source.reviewPath,
+      repositoryKey: source.repositoryKey, previewToken: row.preview_token };
+  }
   const review = reviewCardWorktree(store, cardId);
   const attempt = divergentIntegration(store, cardId);
   const valid = attempt ? attempt.state === 'ready' && attempt.resultHead === row.source_head
@@ -214,23 +308,90 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
 }
 
 function requireBoundEvidence(store: StudioStore, row: Row): void {
-  const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint FROM integration_reviews WHERE item_id = ?')
-    .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string } | undefined;
+  const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
+    .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
+      transfer_id: string | null; manifest_sha256: string | null } | undefined;
   if (!review || review.source_head !== row.source_head || review.target_head !== row.target_head
-    || review.card_fingerprint !== row.card_fingerprint) throw new Error('Review this exact prepared Git diff before integration.');
-  const test = store.db.prepare('SELECT state, source_head, target_head, card_fingerprint, script_name FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
-    .get(row.id) as { state: string; source_head: string; target_head: string; card_fingerprint: string; script_name: string } | undefined;
+    || review.card_fingerprint !== row.card_fingerprint || review.transfer_id !== row.transfer_id ||
+    review.manifest_sha256 !== row.manifest_sha256) throw new Error('Review this exact prepared Git diff before integration.');
+  const test = store.db.prepare('SELECT state, source_head, target_head, card_fingerprint, script_name, transfer_id, manifest_sha256 FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
+    .get(row.id) as { state: string; source_head: string; target_head: string; card_fingerprint: string;
+      script_name: string; transfer_id: string | null; manifest_sha256: string | null } | undefined;
   if (test?.state === 'running') throw new Error('An integration test is still running for this card.');
   const config = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) {
+    if (row.source_kind === 'member-transfer') {
+      throw new Error('Configure and pass an npm integration test for this member result before merging.');
+    }
     const divergent = store.db.prepare('SELECT item_id FROM divergent_integration_attempts WHERE item_id = ?').get(row.id);
     if (divergent) throw new Error('Configure and run an npm integration test for this divergent result before merging.');
     return;
   }
   if (!test || test.state !== 'passed' || test.source_head !== row.source_head || test.target_head !== row.target_head
-    || test.card_fingerprint !== row.card_fingerprint || test.script_name !== config.script_name)
+    || test.card_fingerprint !== row.card_fingerprint || test.script_name !== config.script_name ||
+    test.transfer_id !== row.transfer_id || test.manifest_sha256 !== row.manifest_sha256)
     throw new Error('Run the configured test script successfully for this exact source and target before integration.');
+}
+
+function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem {
+  assertProjectCanStart(store, row.project_id);
+  if (row.state !== 'ready' || !row.preview_token || row.source_kind !== 'member-transfer') {
+    throw new Error('Prepare this member result again before approval.');
+  }
+  const prepared = currentPreparedIntegration(store, row.card_id);
+  const source = memberIntegrationSource(store, row.transfer_id ?? '');
+  if (prepared.previewToken !== row.preview_token ||
+      source.sourceHead !== row.source_head || source.targetHead !== row.target_head) {
+    throw new Error('The prepared member result changed.');
+  }
+  const pending = store.db.prepare(`SELECT card_id FROM integration_items WHERE repository_key = ?
+    AND target_branch = ? AND state = 'integrating' AND id != ?`).all(row.repository_key, row.target_branch, row.id) as
+      Array<{ card_id: string }>;
+  for (const entry of pending) reconcileIntegration(store, entry.card_id);
+  const preceding = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
+    AND id < ? AND state IN ('queued','ready','blocked','integrating') ORDER BY id LIMIT 1`)
+    .get(row.repository_key, row.target_branch, row.id);
+  if (preceding) throw new Error('An earlier card is waiting for this target branch.');
+  requireBoundEvidence(store, row);
+  store.db.transaction(() => {
+    assertProjectCanStart(store, row.project_id);
+    const current = rowForCard(store, row.card_id);
+    if (!current || current.state !== 'ready' || current.preview_token !== row.preview_token ||
+        current.transfer_id !== row.transfer_id || current.manifest_sha256 !== row.manifest_sha256) {
+      throw new Error('Member integration state changed.');
+    }
+    if (cardFingerprint(store, row.card_id) !== row.card_fingerprint ||
+        memberIntegrationSource(store, row.transfer_id ?? '').previewToken !== source.previewToken) {
+      throw new Error('The member result or card changed before approval.');
+    }
+    requireBoundEvidence(store, current);
+    store.db.prepare(`UPDATE integration_items SET state = 'integrating', reason = NULL, updated_at = ?,
+      integrated_head = NULL, owner_pid = ?, approval_mode = 'manual' WHERE id = ?`)
+      .run(stamp(), process.pid, row.id);
+  }).immediate();
+  try {
+    return store.db.transaction(() => {
+      const current = rowForCard(store, row.card_id);
+      if (!current || current.state !== 'integrating' || current.owner_pid !== process.pid ||
+          current.transfer_id !== row.transfer_id || current.manifest_sha256 !== row.manifest_sha256) {
+        throw new Error('Member integration reservation changed.');
+      }
+      if (cardFingerprint(store, row.card_id) !== current.card_fingerprint ||
+          memberIntegrationSource(store, row.transfer_id ?? '').previewToken !== source.previewToken) {
+        throw new Error('Member result changed during integration.');
+      }
+      requireBoundEvidence(store, current);
+      mergeMemberIntegrationSource(store, source);
+      return update(store, row.id, 'integrated', null, row.source_head);
+    }).immediate();
+  } catch (error) {
+    store.db.prepare('UPDATE integration_items SET owner_pid = NULL WHERE id = ? AND owner_pid = ?')
+      .run(row.id, process.pid);
+    const recovered = reconcileIntegration(store, row.card_id);
+    if (recovered?.state === 'integrated' || recovered?.state === 'integrating') return recovered;
+    throw error;
+  }
 }
 
 function requireAutomaticEvidence(store: StudioStore, row: Row): void {
@@ -254,10 +415,16 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
 }
 
 /** Shared durable target slot and ff-only checks for both deliberate policies. */
-function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic' }): IntegrationItem {
+function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic';
+  expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   const row = rowForCard(store, input.cardId);
   if (row) assertProjectCanStart(store, row.project_id);
   if (!row || row.state !== 'ready' || !row.preview_token) throw new Error('Prepare this integration again before approval.');
+  if (row.source_kind === 'member-transfer') {
+    if (input.mode !== 'manual') throw new Error('Member results require manual integration approval.');
+    assertExpectedMemberIntegration(item(row), input.expectedMember);
+    return integratePreparedMember(store, row);
+  }
   if (input.mode === 'automatic') requireAutomaticEvidence(store, row);
   const previewToken = row.preview_token;
   const precedingPending = store.db.prepare(`SELECT card_id FROM integration_items WHERE repository_key = ? AND target_branch = ?
@@ -320,9 +487,10 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
 }
 
 /** The UI's explicit one-card merge remains available regardless of project policy. */
-export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean }): IntegrationItem {
+export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean;
+  expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   if (input.confirm !== true) throw new Error('Explicit integration approval is required.');
-  return integratePrepared(store, { cardId: input.cardId, mode: 'manual' });
+  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', expectedMember: input.expectedMember });
 }
 
 /** Consider only the oldest unfinished card per repository and target branch. Never prepare, run tests, or resolve conflicts here. */
@@ -337,6 +505,7 @@ export function advanceAutomaticIntegrations(store: StudioStore): IntegrationIte
     if (seen.has(key)) continue;
     seen.add(key);
     const row = rowForCard(store, entry.card_id);
+    if (row?.source_kind === 'member-transfer') continue;
     if (!row || row.state !== 'ready' || integrationPolicy(store, row.project_id).mode !== 'automatic') continue;
     try { completed.push(integratePrepared(store, { cardId: row.card_id, mode: 'automatic' })); }
     catch (error) {

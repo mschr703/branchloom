@@ -25,37 +25,52 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
   const [error, setError] = useState('');
   const previousState = useRef<{ cardId: string; state: IntegrationItem['state'] | null } | null>(null);
   const current = items.find((item) => item.cardId === card.id);
+  const memberResult = current?.sourceKind === 'member-transfer';
   useEffect(() => {
     const prior = previousState.current;
     const state = current?.state ?? null;
     previousState.current = { cardId: card.id, state };
-    if (prior?.cardId === card.id && prior.state && prior.state !== 'integrated' && state === 'integrated') onIntegrated();
-  }, [card.id, current?.state]);
+    if (!memberResult && prior?.cardId === card.id && prior.state && prior.state !== 'integrated' && state === 'integrated') onIntegrated();
+  }, [card.id, current?.state, memberResult]);
   useEffect(() => {
     let active = true;
     setItems([]); setEvidence(null); setPolicy(null); setAttempt(null); setMergeDiff(''); setDiffOpened(false); setError(''); setLoading(true);
-    void Promise.all([window.studio.integrationQueue(card.projectId), window.studio.integrationEvidence(card.id), window.studio.integrationPolicy(card.projectId), window.studio.divergentIntegration(card.id)])
-      .then(([result, proof, projectPolicy, mergeAttempt]) => { if (active) { setItems(result); setEvidence(proof); setPolicy(projectPolicy); setAttempt(mergeAttempt); setScriptDraft(proof.configuredScript ?? ''); } })
+    void loadState()
+      .then(({ result, proof, projectPolicy, mergeAttempt }) => { if (active) { setItems(result); setEvidence(proof); setPolicy(projectPolicy); setAttempt(mergeAttempt); setScriptDraft(proof?.configuredScript ?? ''); } })
       .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [card.id, card.projectId]);
 
+  async function loadState() {
+    const result = await window.studio.integrationQueue(card.projectId);
+    const row = result.find((entry) => entry.cardId === card.id);
+    const isMember = row?.sourceKind === 'member-transfer';
+    const [projectPolicy, proof, mergeAttempt] = await Promise.all([
+      isMember ? Promise.resolve(null) : window.studio.integrationPolicy(card.projectId),
+      isMember ? Promise.resolve(null) : window.studio.integrationEvidence(card.id),
+      isMember ? Promise.resolve(null) : window.studio.divergentIntegration(card.id),
+    ]);
+    return { result, proof, projectPolicy, mergeAttempt };
+  }
+
   async function reload() {
-    const [list, proof, projectPolicy, mergeAttempt] = await Promise.all([window.studio.integrationQueue(card.projectId), window.studio.integrationEvidence(card.id), window.studio.integrationPolicy(card.projectId), window.studio.divergentIntegration(card.id)]);
-    setItems(list); setEvidence(proof); setPolicy(projectPolicy); setAttempt(mergeAttempt);
+    const { result, proof, projectPolicy, mergeAttempt } = await loadState();
+    setItems(result); setEvidence(proof); setPolicy(projectPolicy); setAttempt(mergeAttempt);
   }
 
   useEffect(() => {
-    if (policy?.mode !== 'automatic') return;
+    if (policy?.mode !== 'automatic' && !memberResult) return;
     let active = true;
     const timer = window.setInterval(() => {
-      void Promise.all([window.studio.integrationQueue(card.projectId), window.studio.integrationEvidence(card.id)])
-        .then(([list, proof]) => { if (active) { setItems(list); setEvidence(proof); } })
+      void (memberResult ? window.studio.integrationQueue(card.projectId).then((list) => ({ list, proof: null }))
+        : Promise.all([window.studio.integrationQueue(card.projectId), window.studio.integrationEvidence(card.id)])
+          .then(([list, proof]) => ({ list, proof })))
+        .then(({ list, proof }) => { if (active) { setItems(list); if (proof) setEvidence(proof); } })
         .catch(() => { /* The next manual refresh reports a persistent error. */ });
     }, 5_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [card.id, card.projectId, policy?.mode]);
+  }, [card.id, card.projectId, policy?.mode, memberResult]);
 
   async function changePolicy(mode: IntegrationPolicy['mode']) {
     if (busy || (queueState === 'running' && mode === 'automatic' && policy?.mode !== 'automatic')) return;
@@ -93,6 +108,16 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
     finally { setBusy(false); }
   }
 
+  if (memberResult && current) return <section className="stacked-form" aria-label="Integrationswarteschlange">
+    <h4>Team-Ergebnis</h4>
+    <p className="section-copy">Diese Karte hat ein Ergebnis von einem Mitglied. Prüfung, Test und bewusste Übernahme laufen über <strong>Team → Eingegangene Ergebnisse</strong>.</p>
+    <p className="section-copy" role="status"><strong>{names[current.state]}</strong> · Ziel {current.targetBranch} · Commit <code title={current.sourceHead}>{current.sourceHead.slice(0, 12)}</code>
+      {current.transferId ? <> · Paket <code title={current.transferId}>{current.transferId.slice(0, 8)}</code></> : null}</p>
+    {current.reason ? <p className="inline-note">{current.reason}</p> : null}
+    <button type="button" className="text-button" disabled={busy} onClick={() => void reload().catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))}>Status aktualisieren</button>
+    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+  </section>;
+
   return <section className="stacked-form" aria-label="Integrationswarteschlange">
     <h4>Integrationswarteschlange</h4>
     <p className="section-copy">Fertige Karten werden pro Repository und Zielbranch nacheinander übernommen. Bei Divergenz entsteht auf Wunsch ein eigener Integrations-Worktree; Quell- und Zielcheckout bleiben erhalten.</p>
@@ -104,7 +129,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
     </div>
     {loading ? <p className="inline-note" role="status">Integrationsliste wird geladen…</p> : items.length ? <ol className="integration-queue-list">{items.map((entry, index) => <li key={entry.id} aria-current={entry.cardId === card.id ? 'true' : undefined}>
       <strong>{cards.find((candidate) => candidate.id === entry.cardId)?.title ?? 'Entfernte Karte'}</strong>
-      <span>Platz {index + 1} · {entry.state === 'ready' && policy?.mode === 'automatic' ? 'Automatik prüft' : names[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell'}` : ''}</span>
+      <span>Platz {index + 1} · {entry.sourceKind === 'member-transfer' ? 'Team-Ergebnis · ' : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? 'Automatik prüft' : names[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell'}` : ''}</span>
       {entry.reason ? <small>{entry.reason}</small> : null}
       {entry.integratedHead ? <small>Git-Ziel: <code title={entry.integratedHead}>{entry.integratedHead.slice(0, 12)}</code></small> : null}
     </li>)}</ol> : <p className="inline-note">Noch keine Karten zur Integration vorgemerkt.</p>}
