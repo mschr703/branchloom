@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DevEnvironmentRunner, checkedDevEnvironmentProfile, devEnvironmentProfile, saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { StudioStore } from '../../src/main/store';
@@ -196,7 +196,12 @@ describe('manual card development environments', () => {
       }
       expect(bound).toBe(true);
       expect(runner.card(first.id)?.state).toBe('ready');
-      expect(() => runner.verifyCurrentPreview(first.id, launched.id)).toThrow('Another process owns');
+      // Windows can report the recently rebound socket one netstat snapshot
+      // after listen() resolves. Once the OS exposes it, the preview must fail
+      // closed whether it sees one foreign listener or two competing owners.
+      await vi.waitFor(() => expect(() => runner.verifyCurrentPreview(first.id, launched.id))
+        .toThrow(/Another process owns|port owner could not be verified/),
+      { timeout: 12_000, interval: 150 });
       expect(await (await fetch(launched.url)).text()).toBe('READY:foreign');
       runner.stop(launched.id);
       expect(await (await fetch(launched.url)).text()).toBe('READY:foreign');
