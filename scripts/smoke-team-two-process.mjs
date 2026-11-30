@@ -9,6 +9,10 @@ const require = createRequire(import.meta.url);
 const electron = require('electron');
 const Database = require('better-sqlite3');
 const Y = require('yjs');
+const outageFlag = process.argv.indexOf('--outage-ms');
+const outageMs = outageFlag < 0 ? 0 : Number(process.argv[outageFlag + 1]);
+if (!Number.isSafeInteger(outageMs) || outageMs < 0 || outageMs > 120_000)
+  throw new Error('--outage-ms must be an integer from 0 to 120000.');
 const root = mkdtempSync(join(tmpdir(), 'branchloom-two-process-team-'));
 if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
 const projectPath = join(root, 'project');
@@ -32,7 +36,7 @@ writeFileSync(agentScriptPath, `const fs = require('node:fs');
     fs.writeFileSync('src/member-result.txt', 'synthetic teammate result\\n');
     process.stdout.write('edit src/member-result.txt\\n'); }, 1200);`);
 const children = new Set();
-const deadline = Date.now() + 240_000;
+const deadline = Date.now() + 240_000 + outageMs;
 const crashOwner = process.argv.includes('--crash-owner');
 const restartMemberBeforeReconnect = process.argv.includes('--restart-member-before-reconnect');
 const CDP_TIMEOUT_MS = 15_000;
@@ -50,7 +54,7 @@ const watchdog = setTimeout(() => {
   }
   try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still be releasing files. */ }
   process.exit(1);
-}, 300_000);
+}, 300_000 + outageMs);
 
 function delay(ms) { return new Promise((resolveDelay) => setTimeout(resolveDelay, ms)); }
 function draftText(snapshot) {
@@ -525,6 +529,14 @@ try {
       workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
       cardId: ${JSON.stringify(offlineCard.id)} })`);
     if (retained?.runId !== offlineRun.id) throw new Error('Member restart lost the protected terminal report.');
+  }
+  if (outageMs > 0) {
+    await delay(outageMs);
+    const retained = await member.page.evaluate(`window.studio.pendingTeamMemberReportForCard({
+      workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+      cardId: ${JSON.stringify(offlineCard.id)} })`);
+    if (retained?.runId !== offlineRun.id || readFileSync(launchCountFile, 'utf8').trim().split(/\r?\n/).length !== 1)
+      throw new Error('A prolonged coordinator outage lost the report or restarted the member CLI.');
   }
   owner = await launch('owner');
   await navigateTeam(owner.page);
