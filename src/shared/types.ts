@@ -177,6 +177,7 @@ export interface StudioAPI {
   cancelTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<void>;
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<{ runId: string; state: 'succeeded' | 'failed' } | null>;
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
+  localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string;
     expectedRevision: number; agentId: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;

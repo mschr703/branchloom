@@ -219,14 +219,16 @@ const waitForText = async (page, marker) => {
 };
 const navigateTeam = async (page) => {
   try { await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('button')]
-    .find((button) => button.getAttribute('aria-label') === 'Team' || button.textContent.trim() === 'Team öffnen'))`), 'team navigation'); }
+    .find((button) => button.getAttribute('aria-label') === 'Team' ||
+      button.getAttribute('aria-label')?.startsWith('Team ·') || button.textContent.trim() === 'Team öffnen'))`), 'team navigation'); }
   catch (error) {
     const debug = await page.evaluate(`({ text: document.body.textContent.slice(0, 700),
       nav: [...document.querySelectorAll('nav button')].map((button) => button.getAttribute('aria-label')) })`);
     throw new Error(`${error.message}: ${JSON.stringify(debug)}`);
   }
   await page.evaluate(`[...document.querySelectorAll('button')]
-    .find((button) => button.getAttribute('aria-label') === 'Team' || button.textContent.trim() === 'Team öffnen').click()`);
+    .find((button) => button.getAttribute('aria-label') === 'Team' ||
+      button.getAttribute('aria-label')?.startsWith('Team ·') || button.textContent.trim() === 'Team öffnen').click()`);
   try { await waitFor(() => page.evaluate('Boolean(document.querySelector(".team-workspace-page"))'), 'team page'); }
   catch (error) {
     const debug = await page.evaluate(`({ text: document.body.textContent.slice(0, 700),
@@ -431,6 +433,15 @@ try {
   await member.page.evaluate(`document.querySelector('.team-member-activity-open-log').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
     ?.textContent.includes('edit src/member-result.txt')`), 'local CLI transcript in the shared Board dock', 20_000);
+  await navigateTeam(member.page);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
+    'member shared Board entry after navigation', 20_000);
+  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
+    'local CLI activity after leaving and returning to the shared Board', 20_000);
+  await member.page.evaluate(`document.querySelector('.team-member-activity-open-log').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
+    ?.textContent.includes('edit src/member-result.txt')`), 'restored local CLI transcript after navigation', 20_000);
   const memberRun = await waitFor(() => member.page.evaluate(`window.studio.teamMemberRunForCard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)} }).then((run) => run?.state === 'succeeded' ? run : null)`),
@@ -462,7 +473,10 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(offlineCard.title)})).click()`);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
     'second member-owned start', 20_000);
-  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
+  await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('.remote-member-worker-actions .primary-button').click(); })()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('offline worker started')`), 'offline worker process started', 20_000);
   const offlineRun = await waitFor(() => member.page.evaluate(`window.studio.teamMemberRunForCard({

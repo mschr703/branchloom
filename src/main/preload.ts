@@ -52,6 +52,7 @@ const studio: StudioAPI = {
   cancelTeamMemberResultShare: (input) => invoke('cancelTeamMemberResultShare', input),
   pendingTeamMemberReportForCard: (input) => invoke('pendingTeamMemberReportForCard', input),
   teamMemberRunCollisions: (input) => invoke('teamMemberRunCollisions', input),
+  localTeamMemberActivity: (input) => invoke('localTeamMemberActivity', input),
   startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),
   stopTeamMemberAgent: (input) => invoke('stopTeamMemberAgent', input),
   openTeamMemberWorktree: (input) => invoke('openTeamMemberWorktree', input),
