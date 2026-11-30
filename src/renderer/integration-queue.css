@@ -27,6 +27,12 @@
 .integration-results-history { border-top: 1px solid var(--border); padding-top: 8px; }
 .integration-results-history > summary { cursor: pointer; font-size: 12px; }
 .integration-results-history > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.integration-results-test-history { margin-top: 3px; }
+.integration-results-test-history > summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+.integration-results-test-history summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.integration-results-test-history > ol { margin: 4px 0 0 12px; border: 0; }
+.integration-results-test-history li { padding: 5px 0; border-bottom: 0; border-top: 1px solid var(--border); }
+.integration-results-test-history pre { max-height: 150px; margin: 4px 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 .integration-attempt { display: grid; gap: .55rem; padding: .85rem 0; border-top: 1px solid var(--border, #d8d6cf); }
 .integration-attempt h5 { margin: 0; font-size: .95rem; }
 .integration-attempt-path { display: block; overflow-wrap: anywhere; user-select: all; }

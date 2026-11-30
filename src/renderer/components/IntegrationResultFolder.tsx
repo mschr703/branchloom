@@ -84,6 +84,13 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
             <span>Quelle <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> · Zielbasis <code title={entry.targetHead}>{entry.targetHead.slice(0, 12)}</code> · {entry.targetBranch}</span>
             <span>Kartenstand <code title={entry.cardFingerprint}>{entry.cardFingerprint.slice(0, 12)}</code> · {stateNames[entry.state]}</span>
             <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
+            <details className="integration-results-test-history"><summary>{entry.tests.length} gespeicherte Testläufe</summary>
+              {entry.tests.length ? <ol>{entry.tests.map((test, index) => <li key={index}>
+                <span><code>{test.scriptName}</code> · {testNames[test.state] ?? test.state} · Exit {test.exitCode ?? 'unbekannt'} · {test.endedAt ? <time dateTime={test.endedAt}>{new Date(test.endedAt).toLocaleString('de-DE')}</time> : 'kein Abschluss'}</span>
+                <small>{test.matchesSavedSnapshot ? 'Für diesen gespeicherten Stand' : 'Für einen anderen Stand'}</small>
+                {test.outputTail ? <details><summary>Gespeicherte Ausgabe ansehen</summary><pre>{test.outputTail}</pre></details> : null}
+              </li>)}</ol> : <small>Keine Testquittung gespeichert.</small>}
+            </details>
             <small>Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet.</small>
           </li>)}</ol> : <p className="inline-note">Noch keine ersetzten Versuche.</p>}
           {folder.omittedHistoryCount ? <p className="inline-note">{folder.omittedHistoryCount} weitere frühere Versuche sind in dieser Ansicht nicht enthalten.</p> : null}
