@@ -6,7 +6,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
-import { divergentIntegration, divergentIntegrationDiff, retryMissingDivergentIntegration, startDivergentIntegration } from '../../src/main/divergent-integration';
+import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from '../../src/main/divergent-integration';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 
@@ -144,6 +144,75 @@ describe('divergent integration worktree', () => {
       finally { reopened.close(); }
     } finally { try { store.close(); } catch { /* Already closed. */ } }
   }, 240_000);
+
+  it('commits an exact conflict-free staged merge once without writing to the target branch', () => {
+    const { repo, dbPath, store, card, finish } = fixture();
+    try {
+      const first = card('First'); const second = card('Second');
+      const a = finish(first.id, 'first.txt', 'first'); const b = finish(second.id, 'second.txt', 'second');
+      enqueueIntegration(store, first.id); enqueueIntegration(store, second.id);
+      prepareIntegration(store, first.id); attestIntegrationReview(store, { cardId: first.id, confirm: true });
+      approveIntegration(store, { cardId: first.id, confirm: true });
+      prepareIntegration(store, second.id);
+      const attempt = startDivergentIntegration(store, second.id);
+      git(attempt.path, ['config', 'user.name', 'Branchloom Test']);
+      git(attempt.path, ['config', 'user.email', 'branchloom-test@example.invalid']);
+      const preview = previewConflictFreeMerge(store, second.id);
+      expect(preview.diff).toContain('second.txt');
+      expect(preview.sourceHead).toBe(b.head);
+      expect(preview.targetHead).toBe(a.head);
+      expect(() => commitConflictFreeMerge(store, { cardId: second.id, previewToken: preview.previewToken, confirm: false }))
+        .toThrow('explicitly confirm');
+      const committed = commitConflictFreeMerge(store, { cardId: second.id, previewToken: preview.previewToken, confirm: true });
+      const head = git(attempt.path, ['rev-parse', 'HEAD']);
+      expect(committed).toMatchObject({ state: 'ready', resultHead: head });
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(a.head);
+      expect(git(attempt.path, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').slice(1)).toEqual([a.head, b.head]);
+      store.close();
+      const reopened = new StudioStore(dbPath);
+      try {
+        expect(commitConflictFreeMerge(reopened, { cardId: second.id, previewToken: preview.previewToken, confirm: true }))
+          .toMatchObject({ state: 'ready', resultHead: head });
+        expect(git(attempt.path, ['rev-parse', 'HEAD'])).toBe(head);
+        createCardCriterion(reopened, { cardId: second.id, text: 'Changed after the merge' });
+        expect(() => commitConflictFreeMerge(reopened, { cardId: second.id, previewToken: preview.previewToken, confirm: true }))
+          .toThrow('card changed');
+        expect(git(attempt.path, ['rev-parse', 'HEAD'])).toBe(head);
+      } finally { reopened.close(); }
+    } finally { try { store.close(); } catch { /* Already closed. */ } }
+  }, 360_000);
+
+  it('refuses an unreviewed index, local files, or changed card and target before a clean merge commit', () => {
+    const { repo, store, card, finish } = fixture();
+    try {
+      const first = card('First'); const second = card('Second');
+      finish(first.id, 'first.txt', 'first'); finish(second.id, 'second.txt', 'second');
+      enqueueIntegration(store, first.id); enqueueIntegration(store, second.id);
+      prepareIntegration(store, first.id); attestIntegrationReview(store, { cardId: first.id, confirm: true });
+      approveIntegration(store, { cardId: first.id, confirm: true });
+      prepareIntegration(store, second.id);
+      const attempt = startDivergentIntegration(store, second.id);
+      git(attempt.path, ['config', 'user.name', 'Branchloom Test']);
+      git(attempt.path, ['config', 'user.email', 'branchloom-test@example.invalid']);
+      writeFileSync(join(attempt.path, 'extra.txt'), 'private local file');
+      expect(() => previewConflictFreeMerge(store, second.id)).toThrow('unstaged or untracked');
+      rmSync(join(attempt.path, 'extra.txt'));
+      const preview = previewConflictFreeMerge(store, second.id);
+      writeFileSync(join(attempt.path, 'second.txt'), 'edited after preview');
+      expect(() => commitConflictFreeMerge(store, { cardId: second.id, previewToken: preview.previewToken, confirm: true }))
+        .toThrow('unstaged or untracked');
+      expect(git(attempt.path, ['rev-parse', 'HEAD'])).toBe(preview.targetHead);
+      git(attempt.path, ['add', '--', 'second.txt']);
+      expect(() => commitConflictFreeMerge(store, { cardId: second.id, previewToken: preview.previewToken, confirm: true }))
+        .toThrow('changed since its preview');
+      const newer = previewConflictFreeMerge(store, second.id);
+      const movedTarget = commit(repo, 'later.txt', 'new target head');
+      expect(() => commitConflictFreeMerge(store, { cardId: second.id, previewToken: newer.previewToken, confirm: true }))
+        .toThrow('original source or target changed');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(movedTarget);
+      expect(git(attempt.path, ['rev-parse', 'HEAD'])).toBe(preview.targetHead);
+    } finally { store.close(); }
+  }, 360_000);
 
   it('surfaces file conflicts and refuses changed card or target before any target write', () => {
     const { repo, store, card, finish } = fixture();
