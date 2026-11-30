@@ -214,9 +214,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!zoomOut) throw new Error('Whiteboard zoom control is missing.');
     const viewport = document.querySelector('.react-flow__viewport');
     if (!viewport) throw new Error('Whiteboard viewport is missing.');
-    for (let attempt = 0; attempt < 12 && new DOMMatrix(getComputedStyle(viewport).transform).a >= 0.85; attempt++) {
+    // Each control click animates; let it settle before asking for the next zoom step.
+    for (let attempt = 0; attempt < 16 && new DOMMatrix(getComputedStyle(viewport).transform).a >= 0.85; attempt++) {
       zoomOut.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
     await new Promise((resolve) => setTimeout(resolve, 350));
     const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
