@@ -70,6 +70,33 @@ it('warns only for overlapping reported files from distinct cards at the same Gi
   } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
+it('warns for differently cased Windows paths while showing the member-reported spelling', () => {
+  const f = fixture();
+  try {
+    const first = f.start(f.first.id);
+    f.finish(first.id, ['src/Board.tsx']);
+    const second = f.start(f.second.id);
+    f.finish(second.id, ['SRC/board.tsx']);
+    expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, runId: first.id })).toMatchObject({ comparedRuns: 1,
+      incomplete: false, matches: [{ runId: second.id, paths: ['SRC/board.tsx'] }] });
+  } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+it('excludes owner-resolved same-base runs from remaining collision coverage', () => {
+  const f = fixture();
+  try {
+    const first = f.start(f.first.id);
+    f.finish(first.id, ['src/shared.ts']);
+    const second = f.start(f.second.id);
+    resolveTeamMemberRun(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      runId: second.id, reason: 'Checked that this uncertain member process ended before releasing its slot.' });
+    expect(assessTeamMemberRunCollisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, runId: first.id })).toMatchObject({ comparedRuns: 0,
+      incomplete: false, matches: [] });
+  } finally { f.store.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
 it('marks a path-capped report incomplete from either side of a comparison', () => {
   const f = fixture();
   try {
