@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
-import type { DivergentIntegration } from '../shared/divergent-integration';
+import type { ConflictFreeMergePreview, DivergentIntegration } from '../shared/divergent-integration';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertProjectCanStart } from './project-pause';
 import type { StudioStore } from './store';
@@ -207,6 +207,99 @@ export function divergentIntegrationDiff(store: StudioStore, cardId: string): st
   const attempt = divergentIntegration(store, cardId);
   if (!attempt || attempt.state !== 'ready' || !attempt.resultHead) throw new Error('Commit the verified integration result before opening its final diff.');
   return git(attempt.path, ['diff', '--no-ext-diff', '--no-textconv', '--find-renames', attempt.targetHead, attempt.resultHead]).output.slice(0, 100_000);
+}
+
+function mergePreviewToken(row: AttemptRow, indexTree: string): string {
+  return sha([row.card_id, row.original_source_head, row.target_head, row.target_branch,
+    row.card_fingerprint, indexTree]);
+}
+
+function checkedConflictFreeMerge(store: StudioStore, cardId: string): { row: AttemptRow; indexTree: string; diff: string } {
+  const attempt = divergentIntegration(store, cardId);
+  const row = rowForCard(store, cardId);
+  if (!row || !attempt || attempt.state !== 'merging' || attempt.conflicts.length)
+    throw new Error('Only a conflict-free, still staged integration merge can be committed here.');
+  assertProjectCanStart(store, store.card(cardId).projectId);
+  const card = store.card(cardId);
+  const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
+  const queued = store.db.prepare('SELECT id, state, source_head, target_head, target_branch, repository_key FROM integration_items WHERE card_id = ?')
+    .get(cardId) as { id: number; state: string; source_head: string; target_head: string; target_branch: string; repository_key: string } | undefined;
+  if (!queued || queued.id !== row.item_id || queued.state !== 'blocked' || queued.source_head !== row.original_source_head
+    || queued.target_head !== row.target_head || queued.target_branch !== row.target_branch
+    || queued.repository_key !== row.repository_key || sha([revision.content_revision, card]) !== row.card_fingerprint)
+    throw new Error('The queued card changed. Prepare a new integration review.');
+  const earlier = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
+    AND id < ? AND state IN ('queued','ready','blocked','integrating') LIMIT 1`)
+    .get(row.repository_key, row.target_branch, row.item_id);
+  if (earlier) throw new Error('An earlier card is waiting for this target branch.');
+  const original = reviewCardWorktree(store, cardId);
+  if (!original || original.sourceHead !== row.original_source_head || original.targetHead !== row.target_head
+    || original.targetBranch !== row.target_branch || worktreeRepositoryKey(original.targetPath) !== row.repository_key
+    || original.blockers.length !== 1 || !original.blockers[0]?.startsWith('Branches sind auseinander'))
+    throw new Error('The original source or target changed. Do not commit this saved merge.');
+  const lastRun = store.db.prepare('SELECT state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(cardId) as { state: string; exit_code: number | null; worktree_path: string | null } | undefined;
+  const lastQa = store.db.prepare('SELECT status FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1')
+    .get(cardId) as { status: string } | undefined;
+  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || lastRun.worktree_path !== original.path
+    || (lastQa && lastQa.status !== 'passed'))
+    throw new Error('The latest card run or browser QA changed. Review the card again.');
+  if (git(original.targetPath, ['rev-parse', 'HEAD']).output !== row.target_head
+    || git(original.targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output !== row.target_branch
+    || git(original.targetPath, ['status', '--porcelain', '--untracked-files=all']).output)
+    throw new Error('The target checkout changed or has local files. No merge commit was created.');
+  if (git(attempt.path, ['rev-parse', 'HEAD']).output !== row.target_head
+    || git(attempt.path, ['rev-parse', '--verify', 'MERGE_HEAD']).output !== row.original_source_head)
+    throw new Error('The staged merge no longer has the saved source and target parents.');
+  if (git(attempt.path, ['diff', '--name-only', '-z'], false, true).output
+    || git(attempt.path, ['ls-files', '--others', '--exclude-standard', '-z'], false, true).output)
+    throw new Error('The integration worktree has unstaged or untracked files. Review them manually.');
+  // Git write-tree fails on unresolved index stages; a visually empty conflict list alone is insufficient.
+  const indexTree = git(attempt.path, ['write-tree']).output;
+  if (!commitHash.test(indexTree)) throw new Error('The staged Git tree could not be verified.');
+  const diff = git(attempt.path, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', '--no-color', '--', '.'], false, true).output;
+  if (diff.length > 100_000) throw new Error('The staged diff is too large for the in-app review. Commit it manually after review.');
+  git(attempt.path, ['var', 'GIT_AUTHOR_IDENT']);
+  git(attempt.path, ['var', 'GIT_COMMITTER_IDENT']);
+  return { row, indexTree, diff };
+}
+
+export function previewConflictFreeMerge(store: StudioStore, cardId: string): ConflictFreeMergePreview {
+  const { row, indexTree, diff } = checkedConflictFreeMerge(store, cardId);
+  return { cardId, sourceHead: row.original_source_head, targetHead: row.target_head,
+    indexTree, previewToken: mergePreviewToken(row, indexTree), diff };
+}
+
+/** Complete only the app-owned staging merge; the target branch still needs separate diff, test and integration gates. */
+export function commitConflictFreeMerge(store: StudioStore, input: { cardId: string; previewToken: string; confirm: boolean }): DivergentIntegration {
+  if (input.confirm !== true || !commitHash.test(input.previewToken))
+    throw new Error('Review the staged diff and explicitly confirm its exact preview first.');
+  const already = divergentIntegration(store, input.cardId);
+  const saved = rowForCard(store, input.cardId);
+  if (already?.state === 'ready' && already.resultHead && saved) {
+    const card = store.card(input.cardId);
+    const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(input.cardId) as { content_revision: number };
+    if (sha([revision.content_revision, card]) !== saved.card_fingerprint)
+      throw new Error('The card changed after the saved merge. Review the new card state before integration.');
+    const parents = git(already.path, ['rev-list', '--parents', '-n', '1', already.resultHead]).output.split(' ');
+    const tree = git(already.path, ['rev-parse', `${already.resultHead}^{tree}`]).output;
+    if (parents.length === 3 && parents[1] === saved.target_head && parents[2] === saved.original_source_head
+      && mergePreviewToken(saved, tree) === input.previewToken) return already;
+  }
+  const preview = previewConflictFreeMerge(store, input.cardId);
+  if (preview.previewToken !== input.previewToken) throw new Error('The staged merge changed since its preview. Review it again.');
+  const attempt = divergentIntegration(store, input.cardId)!;
+  const hooks = mkdtempSync(join(tmpdir(), 'branchloom-merge-hooks-'));
+  try { git(attempt.path, ['-c', `core.hooksPath=${hooks}`, 'commit', '-m', 'Merge reviewed card changes']); }
+  finally { try { rmdirSync(hooks); } catch { /* Only the empty app-owned hooks directory is removed. */ } }
+  const resultHead = git(attempt.path, ['rev-parse', 'HEAD']).output;
+  const parents = git(attempt.path, ['rev-list', '--parents', '-n', '1', resultHead]).output.split(' ');
+  const tree = git(attempt.path, ['rev-parse', `${resultHead}^{tree}`]).output;
+  const result = divergentIntegration(store, input.cardId);
+  if (parents.length !== 3 || parents[1] !== preview.targetHead || parents[2] !== preview.sourceHead
+    || tree !== preview.indexTree || result?.state !== 'ready' || result.resultHead !== resultHead)
+    throw new Error('A merge commit was created, but its result no longer matches the reviewed preview. Inspect the integration worktree; the target branch was not changed.');
+  return result;
 }
 
 export function divergentPreviewToken(cardId: string, sourceHead: string, targetBranch: string, targetHead: string): string {

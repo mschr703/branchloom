@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Card, QueueState } from '../../shared/types';
 import type { IntegrationItem, IntegrationPolicy } from '../../shared/integration-queue';
 import type { IntegrationEvidence } from '../../shared/integration-evidence';
-import type { DivergentIntegration } from '../../shared/divergent-integration';
+import type { ConflictFreeMergePreview, DivergentIntegration } from '../../shared/divergent-integration';
 import { IntegrationResultFolder } from './IntegrationResultFolder';
 import '../integration-queue.css';
 
@@ -18,6 +18,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
   const [policy, setPolicy] = useState<IntegrationPolicy | null>(null);
   const [attempt, setAttempt] = useState<DivergentIntegration | null>(null);
   const [mergeDiff, setMergeDiff] = useState('');
+  const [mergePreview, setMergePreview] = useState<ConflictFreeMergePreview | null>(null);
   const [scriptDraft, setScriptDraft] = useState('');
   const [diffOpened, setDiffOpened] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -34,7 +35,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
   }, [card.id, current?.state, memberResult]);
   useEffect(() => {
     let active = true;
-    setItems([]); setEvidence(null); setPolicy(null); setAttempt(null); setMergeDiff(''); setDiffOpened(false); setError(''); setLoading(true);
+    setItems([]); setEvidence(null); setPolicy(null); setAttempt(null); setMergeDiff(''); setMergePreview(null); setDiffOpened(false); setError(''); setLoading(true);
     void loadState()
       .then(({ result, proof, projectPolicy, mergeAttempt }) => { if (active) { setItems(result); setEvidence(proof); setPolicy(projectPolicy); setAttempt(mergeAttempt); setScriptDraft(proof?.configuredScript ?? ''); } })
       .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); })
@@ -100,12 +101,35 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
       else if (action === 'retry') await window.studio.retryMissingDivergentIntegration(card.id);
       else await window.studio.approveIntegration({ cardId: card.id, confirm: true });
       await reload();
-      if (action === 'prepare' || action === 'divergent' || action === 'retry') { setDiffOpened(false); setMergeDiff(''); }
+      if (action === 'prepare' || action === 'divergent' || action === 'retry') { setDiffOpened(false); setMergeDiff(''); setMergePreview(null); }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
       try { await reload(); } catch { /* Keep the visible last known state. */ }
     }
     finally { setBusy(false); }
+  }
+
+  async function reviewStagedMerge() {
+    if (busy) return;
+    setBusy(true); setError(''); setMergePreview(null);
+    try { setMergePreview(await window.studio.previewConflictFreeMerge(card.id)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function commitStagedMerge() {
+    const preview = mergePreview?.cardId === card.id ? mergePreview : null;
+    if (!preview || busy) return;
+    setBusy(true); setError('');
+    try {
+      await window.studio.commitConflictFreeMerge({ cardId: card.id, previewToken: preview.previewToken, confirm: true });
+      setMergePreview(null); setDiffOpened(false); setMergeDiff('');
+      await reload();
+    } catch (reason) {
+      setMergePreview(null);
+      setError(reason instanceof Error ? reason.message : String(reason));
+      try { await reload(); } catch { /* Keep the last known state until manual refresh. */ }
+    } finally { setBusy(false); }
   }
 
   if (memberResult && current) return <section className="stacked-form" aria-label="Integrationswarteschlange">
@@ -154,9 +178,17 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
       <code className="integration-attempt-path">{attempt.path}</code>
       {attempt.reason ? <small>{attempt.reason}</small> : null}
       {attempt.conflicts.length ? <ul>{attempt.conflicts.map((path) => <li key={path}><code>{path}</code></li>)}</ul> : null}
-      {attempt.state === 'merging' ? <small>Konflikte in diesem Ordner lösen, Dateien mit Git stagen und dort committen. Danach „Git-Stand neu prüfen“. Branchloom schreibt bis zur erneuten Diff-Prüfung und einem aktuellen Test nichts in den Zielbranch.</small> : null}
+      {attempt.state === 'merging' ? <small>Konflikte in diesem Ordner lösen und die geprüften Dateien mit Git stagen. Bei einem konfliktfreien Merge kannst du unten den exakten Staging-Diff prüfen und ausdrücklich den Ergebniscommit erstellen; andernfalls committest du im Ordner selbst. Danach „Git-Stand neu prüfen“. Der Zielbranch bleibt bis zu späterer Diff-Freigabe und aktuellem Test unverändert.</small> : null}
+      {attempt.state === 'merging' && attempt.conflicts.length === 0 ? <button type="button" className="secondary-button" disabled={busy}
+        onClick={() => void reviewStagedMerge()}>Gestagten Merge prüfen</button> : null}
       {attempt.state !== 'missing' ? <button type="button" className="text-button" disabled={busy} onClick={() => void window.studio.openDivergentIntegration(card.id).catch((reason) => setError(String(reason)))}>Ordner öffnen</button> : null}
       {attempt.state === 'missing' && attempt.reason?.includes('worktree is missing') ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void act('retry')}>Fehlenden Checkout erneut versuchen</button> : null}
+    </section> : null}
+    {mergePreview?.cardId === card.id && attempt?.state === 'merging' ? <section className="integration-attempt-diff" aria-label="Gestagten Merge prüfen">
+      <strong>Ergebniscommit vorbereiten</strong>
+      <p className="section-copy">Quelle <code>{mergePreview.sourceHead.slice(0, 12)}</code> · Ziel <code>{mergePreview.targetHead.slice(0, 12)}</code> · Staging-Stand <code>{mergePreview.indexTree.slice(0, 12)}</code>. Der Klick schreibt nur im Integrations-Worktree und übernimmt nichts in den Zielbranch.</p>
+      <details open><summary>Exakten Staging-Diff ansehen</summary><pre>{mergePreview.diff || 'Der Staging-Baum enthält keine Textänderung gegenüber dem Zielstand.'}</pre></details>
+      <button type="button" className="primary-button" disabled={busy} onClick={() => void commitStagedMerge()}>Diesen Merge als Ergebnis committen</button>
     </section> : null}
     {mergeDiff ? <details open className="integration-attempt-diff"><summary>Integrations-Diff zum Zielstand</summary><pre>{mergeDiff}</pre></details> : null}
     {current && current.state !== 'integrated' ? <div className="integration-checks">

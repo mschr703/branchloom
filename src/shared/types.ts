@@ -511,6 +511,8 @@ export interface StudioAPI {
   startDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
   retryMissingDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
   divergentIntegrationDiff(cardId: string): Promise<string>;
+  previewConflictFreeMerge(cardId: string): Promise<import('./divergent-integration').ConflictFreeMergePreview>;
+  commitConflictFreeMerge(input: { cardId: string; previewToken: string; confirm: boolean }): Promise<import('./divergent-integration').DivergentIntegration>;
   openDivergentIntegration(cardId: string): Promise<void>;
   approveIntegration(input: { cardId: string; confirm: boolean;
     expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<IntegrationItem>;

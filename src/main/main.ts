@@ -56,7 +56,7 @@ import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
-import { divergentIntegration, divergentIntegrationDiff, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
+import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02AutoSmoke } from './smoke-g02-auto';
@@ -1008,6 +1008,8 @@ function installIpc(): void {
   bind('startDivergentIntegration', (cardId: string) => startDivergentIntegration(db, cardId));
   bind('retryMissingDivergentIntegration', (cardId: string) => retryMissingDivergentIntegration(db, cardId));
   bind('divergentIntegrationDiff', (cardId: string) => divergentIntegrationDiff(db, cardId));
+  bind('previewConflictFreeMerge', (cardId: string) => previewConflictFreeMerge(db, cardId));
+  bind('commitConflictFreeMerge', (input: { cardId: string; previewToken: string; confirm: boolean }) => commitConflictFreeMerge(db, input));
   bind('openDivergentIntegration', async (cardId: string) => {
     const attempt = divergentIntegration(db, cardId);
     if (!attempt || attempt.state === 'missing') throw new Error('The assigned integration worktree is unavailable.');
