@@ -44,12 +44,33 @@ it('asks a local model without sending a team message until a separate click', a
     await act(async () => { mounted.root.render(mounted.view()); });
     await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
-    expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith({ workspaceId, projectId, nodeIds: [nodeId], question: 'What next?', model: 'qwen3:4b-instruct' });
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith({ workspaceId, projectId, nodeIds: [nodeId], question: 'What next?', model: 'qwen3:4b-instruct', thinkingMode: 'fast' });
     expect(mounted.host.textContent).toContain('Build the page, then review it.');
     expect(mounted.host.textContent).toContain('Saved plan · Revision 1 · Entwurf');
     expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
     const share = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!;
     expect(share.disabled).toBe(false);
+  } finally { await mounted.unmount(); }
+});
+
+it('offers the model standard mode and drops an old answer when the mode changes', async () => {
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
+  const shareTeamWhiteboardAiDraft = vi.fn();
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    const mode = mounted.host.querySelector<HTMLSelectElement>('.team-wb-ai-mode select')!;
+    expect(mode.value).toBe('fast');
+    await act(async () => { mode.value = 'standard'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith(expect.objectContaining({ thinkingMode: 'standard' }));
+    expect(mounted.host.textContent).toContain(reply.answer);
+    await act(async () => { mode.value = 'fast'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(mounted.host.textContent).not.toContain(reply.answer);
+    expect([...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')).toBeUndefined();
+    expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
   } finally { await mounted.unmount(); }
 });
 

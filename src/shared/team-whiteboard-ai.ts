@@ -8,6 +8,7 @@ export interface TeamWhiteboardAiInput {
   nodeIds: string[];
   question: string;
   model: string;
+  thinkingMode?: 'fast' | 'standard';
 }
 
 export interface TeamWhiteboardAiSource {
