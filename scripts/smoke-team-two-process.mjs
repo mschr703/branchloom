@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -7,11 +7,30 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
+const Database = require('better-sqlite3');
 const Y = require('yjs');
 const root = mkdtempSync(join(tmpdir(), 'branchloom-two-process-team-'));
 if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
 const projectPath = join(root, 'project');
 mkdirSync(projectPath);
+const memberCheckoutPath = join(root, 'member-code');
+const agentScriptPath = join(root, 'synthetic-agent.cjs');
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (result.error || result.status !== 0) throw new Error(`Disposable Git setup failed: ${result.stderr || result.error}`);
+  return result.stdout.trim();
+}
+git(projectPath, ['init', '-q']);
+writeFileSync(join(projectPath, 'README.md'), 'Synthetic two-process project.\n');
+git(projectPath, ['add', '-A']);
+git(projectPath, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+  'commit', '-qm', 'synthetic base']);
+git(root, ['clone', '-q', projectPath, memberCheckoutPath]);
+writeFileSync(agentScriptPath, `const fs = require('node:fs');
+  process.stdout.write('read synthetic project\\n');
+  setTimeout(() => { fs.mkdirSync('src', { recursive: true });
+    fs.writeFileSync('src/member-result.txt', 'synthetic teammate result\\n');
+    process.stdout.write('edit src/member-result.txt\\n'); }, 1200);`);
 const children = new Set();
 const deadline = Date.now() + 180_000;
 const crashOwner = process.argv.includes('--crash-owner');
@@ -366,6 +385,47 @@ try {
     projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} })`);
   if (afterRestart.revision !== saved.revision + 1 || !draftText(afterRestart).includes('Offline member idea.')) {
     throw new Error('The offline update was lost or duplicated after a real owner-process restart.');
+  }
+  // One second Electron profile brings its own checkout and CLI. Only the
+  // synthetic member profile database is seeded; no production IPC bypasses
+  // the normal folder picker or coordinator authorization.
+  await owner.page.evaluate(`window.studio.setTeamCapabilityGrant({ projectId: ${JSON.stringify(project.id)},
+    memberId: ${JSON.stringify(joined.memberId)}, capability: 'start_agent', grant: true })`);
+  const memberDb = new Database(join(member.profile, 'studio.sqlite'));
+  try {
+    memberDb.prepare(`INSERT INTO team_member_checkouts (workspace_id, project_id, checkout_path)
+      VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
+      .run(hosted.workspaceId, project.id, memberCheckoutPath);
+  } finally { memberDb.close(); }
+  const fakeAgent = await member.page.evaluate(`window.studio.saveAgent({ name: 'Synthetic member CLI', kind: 'custom',
+    command: ${JSON.stringify(process.execPath)}, args: [${JSON.stringify(agentScriptPath)}, '{prompt}'],
+    model: null, enabled: true })`);
+  await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
+  await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-member-worker-agent option')]
+    .find((option) => option.value === ${JSON.stringify(fakeAgent.id)})) &&
+    document.querySelector('.remote-member-worker-checkout')?.textContent.includes('member-code') &&
+    !document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
+  'member-owned CLI and checkout after authorization', 20_000);
+  await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('.remote-member-worker-actions .primary-button').click(); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
+    ?.textContent.includes('read synthetic project')`), 'member CLI output in the card', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
+    'member activity after closing the card', 20_000);
+  await member.page.evaluate(`document.querySelector('.team-member-activity-open-log').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
+    ?.textContent.includes('edit src/member-result.txt')`), 'local CLI transcript in the shared Board dock', 20_000);
+  const memberRun = await member.page.evaluate(`window.studio.teamMemberRunForCard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} })`);
+  if (memberRun?.actorId !== joined.memberId || memberRun.state !== 'succeeded' ||
+    !memberRun.changedPaths.includes('src/member-result.txt')) {
+    throw new Error(`Member-owned CLI did not produce a confirmed, scoped result: ${JSON.stringify(memberRun)}`);
   }
   process.stdout.write('TEAM_TWO_PROCESS_SMOKE_OK\n');
 } catch (error) {
