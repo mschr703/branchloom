@@ -18,7 +18,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
   const [ownerName, setOwnerName] = useState('');
   const [role, setRole] = useState<InviteRole>('editor');
   const [invitation, setInvitation] = useState<FreshInvitation | null>(null);
-  const [tailnet, setTailnet] = useState<TeamTailnetStatus>({ enabled: false, coordinatorUrl: null });
+  const [tailnet, setTailnet] = useState<TeamTailnetStatus>({ enabled: false, coordinatorUrl: null, reconnecting: false });
   const [inviteTransport, setInviteTransport] = useState<'local' | 'tailnet' | 'lan'>('local');
   const [lanOrigin, setLanOrigin] = useState('');
   const [coordinatorUrl, setCoordinatorUrl] = useState('');
@@ -44,12 +44,23 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
             onConnectionChange?.();
             void window.studio.teamTailnetStatus(projectId).then((state) => { if (active) setTailnet(state); })
               .catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
-          } else setTailnet({ enabled: false, coordinatorUrl: null }); }
+          } else setTailnet({ enabled: false, coordinatorUrl: null, reconnecting: false }); }
       })
       .catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [projectId]);
+
+  useEffect(() => {
+    if (!hosted || !projectId) return;
+    let active = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void window.studio.teamTailnetStatus(projectId).then((state) => { if (active) setTailnet(state); })
+        .catch(() => undefined);
+    }, 5_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [hosted?.workspaceId, projectId]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,7 +104,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     if (busy || !projectId) return;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
     try {
-      const next = tailnet.enabled ? await window.studio.disableTeamTailnet(projectId)
+      const next = tailnet.enabled || tailnet.reconnecting ? await window.studio.disableTeamTailnet(projectId)
         : await window.studio.enableTeamTailnet(projectId);
       setTailnet(next);
       if (!next.enabled) setInviteTransport('local');
@@ -251,9 +262,10 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
       </li>)}</ul>
       <div className="team-workspace-tailnet"><strong>Tailscale-Zugang</strong>
         <p>{tailnet.enabled ? `Aktiv auf ${tailnet.coordinatorUrl}. Nur Geräte in deinem Tailnet erreichen diesen Koordinator.`
-          : 'Aus. Für ein zweites Gerät im selben Tailnet bewusst aktivieren. Die Freigabe endet beim Schließen von Branchloom.'}</p>
+          : tailnet.reconnecting ? 'Der Tailscale-Zugang ist derzeit nicht erreichbar. Branchloom versucht, den zuvor aktivierten Listener auf diesem Gerät wiederherzustellen; bis dahin sind keine neuen Einladungen über Tailscale möglich.'
+            : 'Aus. Für ein zweites Gerät im selben Tailnet bewusst aktivieren. Die Freigabe endet beim Schließen von Branchloom.'}</p>
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void toggleTailnet()}>
-          {tailnet.enabled ? 'Tailscale-Zugang beenden' : 'Tailscale-Zugang aktivieren'}</button>
+          {tailnet.enabled || tailnet.reconnecting ? 'Tailscale-Zugang beenden' : 'Tailscale-Zugang aktivieren'}</button>
       </div>
       <div className="team-workspace-invite"><label>Rolle<select value={role} disabled={busy} onChange={(event) => setRole(event.currentTarget.value as InviteRole)}>
         <option value="editor">Mitglied · Entwürfe und Vorschläge</option><option value="developer">Entwicklung · Entwürfe</option>

@@ -32,7 +32,7 @@ export interface OwnedTeamWorkspace {
   memberCount: number;
 }
 
-export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | null }
+export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | null; reconnecting: boolean }
 
 export interface HostedTeamMemberActivity {
   ownerMemberId: string;
@@ -58,10 +58,15 @@ export class TeamLocalService {
   private tailnetCoordinator: TeamCoordinatorHttp | null = null;
   private tailnetUrl: string | null = null;
   private tailnetStarting: Promise<string> | null = null;
+  private tailnetRequested = false;
+  private tailnetGeneration = 0;
+  private tailnetRefreshTimer: NodeJS.Timeout | null = null;
+  private tailnetRefresh: Promise<void> | null = null;
 
   constructor(private readonly store: StudioStore, private readonly connections: TeamConnectionStore,
     private readonly tailnetAddress: () => Promise<string> = activeTailnetIPv4,
-    private readonly verifyLan: typeof verifyLanProxyOrigin = verifyLanProxyOrigin) {}
+    private readonly verifyLan: typeof verifyLanProxyOrigin = verifyLanProxyOrigin,
+    private readonly tailnetRefreshMs = 10_000) {}
 
   setAgentStarter(start: (cardId: string, agentId: string) => { id: string }): void {
     if (this.coordinator) throw new Error('Set the team agent worker before starting the coordinator.');
@@ -272,31 +277,77 @@ export class TeamLocalService {
 
   async tailnetStatus(projectId: string): Promise<TeamTailnetStatus> {
     await this.requireOwnerProject(projectId);
-    return { enabled: !!this.tailnetUrl, coordinatorUrl: this.tailnetUrl };
+    return { enabled: !!this.tailnetUrl, coordinatorUrl: this.tailnetUrl,
+      reconnecting: this.tailnetRequested && !this.tailnetUrl };
   }
 
   async enableTailnet(projectId: string): Promise<TeamTailnetStatus> {
     const hosted = await this.hostedProject(projectId);
     if (!hosted) throw new Error('This project has no team workspace.');
-    if (this.tailnetUrl) return { enabled: true, coordinatorUrl: this.tailnetUrl };
-    if (!this.tailnetStarting) this.tailnetStarting = (async () => {
+    if (this.tailnetRequested) {
+      await this.refreshTailnetListener();
+    } else {
+      const generation = this.tailnetGeneration;
       const address = await this.tailnetAddress();
-      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined, Date.now, this.liveState);
-      const port = Number(new URL(hosted.coordinatorUrl).port);
-      const url = await coordinator.start(port, address);
-      this.tailnetCoordinator = coordinator;
-      this.tailnetUrl = url;
-      return url;
-    })();
-    try { await this.tailnetStarting; }
-    finally { this.tailnetStarting = null; }
-    return { enabled: true, coordinatorUrl: this.tailnetUrl };
+      await this.startTailnetListener(address, Number(new URL(hosted.coordinatorUrl).port));
+      if (generation !== this.tailnetGeneration) {
+        await this.closeTailnet();
+        throw new Error('Tailscale team access activation was cancelled.');
+      }
+      this.tailnetRequested = true;
+      if (!this.tailnetRefreshTimer) {
+        this.tailnetRefreshTimer = setInterval(() => { void this.refreshTailnetListener().catch(() => undefined); }, this.tailnetRefreshMs);
+        this.tailnetRefreshTimer.unref();
+      }
+    }
+    return this.tailnetStatus(projectId);
   }
 
   async disableTailnet(projectId: string): Promise<TeamTailnetStatus> {
     await this.requireOwnerProject(projectId);
+    this.tailnetGeneration += 1;
+    this.tailnetRequested = false;
+    if (this.tailnetRefreshTimer) clearInterval(this.tailnetRefreshTimer);
+    this.tailnetRefreshTimer = null;
+    await this.tailnetRefresh?.catch(() => undefined);
     await this.closeTailnet();
-    return { enabled: false, coordinatorUrl: null };
+    return { enabled: false, coordinatorUrl: null, reconnecting: false };
+  }
+
+  private async startTailnetListener(address: string, port: number): Promise<string> {
+    if (!this.tailnetStarting) this.tailnetStarting = (async () => {
+      const coordinator = new TeamCoordinatorHttp(this.store, this.agentStarter ?? undefined, Date.now, this.liveState);
+      try {
+        const url = await coordinator.start(port, address);
+        this.tailnetCoordinator = coordinator;
+        this.tailnetUrl = url;
+        return url;
+      } catch (error) {
+        await coordinator.close();
+        throw error;
+      }
+    })();
+    try { return await this.tailnetStarting; }
+    finally { this.tailnetStarting = null; }
+  }
+
+  /** Rebind only while the owner still opts into this app-session listener. */
+  async refreshTailnetListener(): Promise<void> {
+    if (!this.tailnetRequested) return;
+    if (this.tailnetRefresh) return this.tailnetRefresh;
+    this.tailnetRefresh = (async () => {
+      let address: string;
+      try { address = await this.tailnetAddress(); }
+      catch (error) { await this.closeTailnet(); throw error; }
+      if (!this.tailnetRequested) return;
+      if (this.tailnetUrl && new URL(this.tailnetUrl).hostname === address) return;
+      await this.closeTailnet();
+      if (!this.tailnetRequested) return;
+      const localUrl = await this.start();
+      await this.startTailnetListener(address, Number(new URL(localUrl).port));
+    })();
+    try { await this.tailnetRefresh; }
+    finally { this.tailnetRefresh = null; }
   }
 
   private async requireOwnerProject(projectId: string): Promise<void> {
@@ -345,6 +396,11 @@ export class TeamLocalService {
   }
 
   async close(): Promise<void> {
+    this.tailnetGeneration += 1;
+    this.tailnetRequested = false;
+    if (this.tailnetRefreshTimer) clearInterval(this.tailnetRefreshTimer);
+    this.tailnetRefreshTimer = null;
+    await this.tailnetRefresh?.catch(() => undefined);
     await this.closeTailnet();
     await this.starting?.catch(() => undefined);
     const active = this.coordinator;
