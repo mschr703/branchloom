@@ -296,6 +296,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
     <TeamPresenceReporter projectId={remoteProjectId || null} workspaceId={workspaceId || null} view="team" />
     <header className="team-workspace-header"><div><h2>Team</h2><p>Mitglieder, Projektrechte und gemeinsame Entwürfe.</p></div>
       {connections.length ? <button type="button" className="secondary-button" onClick={() => { if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }}>Einladen &amp; Rechte</button> : null}</header>
+    {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {connections.length ? <div className="team-workspace-content">
       <div className="team-workspace-switches"><label>Workspace<select value={workspaceId} onChange={(event) => setWorkspaceId(event.currentTarget.value)}>
         {connections.map((item) => <option key={item.workspaceId} value={item.workspaceId}>{item.displayName} · {item.role}</option>)}</select></label>
@@ -382,6 +383,5 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
       <summary>{connections.length ? 'Workspace verwalten oder beitreten' : 'Workspace erstellen oder Einladung annehmen'}</summary>
       <TeamWorkspaceSettings projectId={projectId} onConnectionChange={() => setRefreshToken((value) => value + 1)} />
     </details>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </div>;
 }
