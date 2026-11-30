@@ -70,6 +70,30 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   }, [workspaceId, projectId]);
 
   useEffect(() => {
+    if (!ownMemberId) return;
+    let live = true;
+    void window.studio.localTeamMemberActivity({ workspaceId, projectId }).then((saved) => {
+      if (!live) return;
+      setWorkerActivity((current) => {
+        const next = { ...saved };
+        for (const [cardId, recent] of Object.entries(current)) {
+          const earlier = saved[cardId];
+          if (recent.actorId !== ownMemberId) continue;
+          if (earlier && earlier.runId !== recent.runId) { next[cardId] = recent; continue; }
+          next[cardId] = earlier ? {
+            ...earlier,
+            output: recent.output.length >= earlier.output.length ? recent.output : earlier.output,
+            raw: recent.raw.length >= earlier.raw.length ? recent.raw : earlier.raw,
+            state: recent.state || earlier.state,
+          } : recent;
+        }
+        return next;
+      });
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [workspaceId, projectId, ownMemberId]);
+
+  useEffect(() => {
     let live = true;
     let pending = false;
     setMembers(null); setMemberNames({}); setRosterError('');

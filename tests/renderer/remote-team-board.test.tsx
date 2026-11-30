@@ -40,6 +40,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const requestTeamMemberRunStop = vi.fn();
   const pendingTeamMemberReportForCard = vi.fn().mockResolvedValue(null);
   const teamMemberRunCollisions = vi.fn().mockResolvedValue(null);
+  const localTeamMemberActivity = vi.fn().mockResolvedValue({});
   const previewTeamMemberResult = vi.fn().mockResolvedValue(null);
   const teamConnections = vi.fn().mockResolvedValue([{ workspaceId, memberId: uuid('000000000097'), displayName: 'Ada',
     role: 'developer', coordinatorUrl: 'http://127.0.0.1:1234' }]);
@@ -53,6 +54,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     teamProjectMembers,
     teamMemberRunForCard, requestTeamMemberRunStop, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
       kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
+    localTeamMemberActivity,
     teamConnections, previewTeamMemberResult,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
@@ -63,7 +65,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
-    pendingTeamMemberReportForCard, teamMemberRunCollisions, previewTeamMemberResult, teamConnections,
+    pendingTeamMemberReportForCard, teamMemberRunCollisions, localTeamMemberActivity, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
@@ -438,6 +440,27 @@ it('drops a cached board when the coordinator rejects a later access check', asy
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     expect(view.host.textContent).toContain('Access revoked.');
+  } finally { await view.cleanup(); }
+});
+
+it('restores only this member’s local worker transcript after returning to the board', async () => {
+  const view = setup(false);
+  view.localTeamMemberActivity.mockResolvedValue({ [cardId]: {
+    actorId: uuid('000000000097'), runId: uuid('000000000099'), output: 'Edited src/view.ts\n', raw: '', state: 'finished',
+  } });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.localTeamMemberActivity).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(view.host.textContent).toContain('1 Lauf sichtbar');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click(); });
+    expect(view.host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('Edited src/view.ts');
+    view.localTeamMemberActivity.mockResolvedValue({ [cardId]: {
+      actorId: uuid('000000000096'), runId: uuid('000000000099'), output: 'Other member secret', raw: '', state: 'finished',
+    } });
+    await act(async () => { view.root.render(<p>Another view</p>); });
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
+    expect(view.host.textContent).not.toContain('Other member secret');
   } finally { await view.cleanup(); }
 });
 

@@ -35,6 +35,7 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice, localMemberWorktreePath } from './team-member-device';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
 import { runTeamMemberWorker } from './team-member-worker';
+import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
@@ -273,6 +274,7 @@ function installIpc(): void {
   setTimeout(() => { void replayPendingMemberReports(); }, 1_000).unref();
   setInterval(() => { void replayPendingMemberReports(); }, 30_000).unref();
   const memberWorkerControllers = new Map<string, AbortController>();
+  const memberActivity = new TeamMemberActivityBuffer();
   teamLocalService = new TeamLocalService(db, teamConnections);
   apiContractHttp = new ApiContractHttp(db);
   const trello = new TrelloConnection(app.getPath('userData'), safeStorage);
@@ -419,6 +421,11 @@ function installIpc(): void {
   });
   bind('teamMemberRunCollisions', (input: Parameters<StudioAPI['teamMemberRunCollisions']>[0]) =>
     teamRemoteClient.memberRunCollisions(input));
+  bind('localTeamMemberActivity', async (input: Parameters<StudioAPI['localTeamMemberActivity']>[0]) => {
+    const connection = await teamConnections.get(input.workspaceId);
+    if (!connection) return {};
+    return memberActivity.forMember({ ...input, actorId: connection.memberId });
+  });
   bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
@@ -433,6 +440,8 @@ function installIpc(): void {
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
         onEvent: (event) => {
+          memberActivity.append({ workspaceId: input.workspaceId, projectId: input.projectId,
+            cardId: input.cardId, ...event });
           if (window && !window.isDestroyed()) window.webContents.send('studio:team-member-worker-event',
             { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, ...event });
         },
