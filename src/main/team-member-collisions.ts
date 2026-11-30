@@ -25,6 +25,10 @@ function reportedPaths(row: RunRow): string[] | null {
   } catch { return null; }
 }
 
+// Branchloom currently runs on Windows, where differently cased path reports
+// may still address the same file. Preserve the reported spelling in the UI.
+function collisionKey(path: string): string { return path.toLowerCase(); }
+
 /**
  * A warning based only on bounded member reports. An empty match list is not a
  * conflict-free merge verdict; unreported and uncertain runs are not comparable.
@@ -51,9 +55,10 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
   ) AS resolved FROM team_member_runs run
     WHERE run.workspace_id = ? AND run.project_id = ? AND run.card_id <> ?
       AND run.base_commit = ? AND run.state IN ('reserved', 'dispatching', 'running', 'succeeded', 'failed')
+      AND NOT EXISTS (SELECT 1 FROM team_member_run_resolutions resolution WHERE resolution.run_id = run.id)
     ORDER BY run.created_at DESC, run.id DESC LIMIT 501`)
     .all(actor.workspaceId, input.projectId, target.card_id, target.base_commit) as RunRow[];
-  const own = new Set(paths);
+  const own = new Set(paths.map(collisionKey));
   // The worker stops collecting at 100 paths without a separate truncation flag.
   // A full report may therefore omit additional paths, even when no overlap is found.
   let incomplete = rows.length > 500 || differentBasePending || paths.length >= 100;
@@ -64,7 +69,7 @@ export function assessTeamMemberRunCollisions(db: Database.Database, input: {
     if (!other) { incomplete = true; continue; }
     if (other.length >= 100) incomplete = true;
     comparedRuns += 1;
-    const overlap = other.filter((path) => own.has(path));
+    const overlap = other.filter((path) => own.has(collisionKey(path)));
     if (overlap.length) {
       if (matches.length >= 30) { incomplete = true; continue; }
       const unique = [...new Set(overlap)].sort();
