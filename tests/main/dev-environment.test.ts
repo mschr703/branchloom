@@ -48,12 +48,17 @@ function fixture() {
 }
 
 async function ready(runner: DevEnvironmentRunner, cardId: string) {
-  for (let i = 0; i < 60; i++) {
-    const run = runner.card(cardId);
+  // The runner has its own bounded 20-second readiness/ownership deadline.
+  // Leave time for that result instead of failing after 60 polls, which can
+  // take less than its deadline on a busy Windows CI host.
+  const deadline = Date.now() + 30_000;
+  let run = runner.card(cardId);
+  while (Date.now() < deadline) {
     if (run?.state === 'ready' || run?.state === 'failed') return run;
     await new Promise((resolve) => setTimeout(resolve, 100));
+    run = runner.card(cardId);
   }
-  throw new Error('Development server did not finish starting.');
+  throw new Error(`Development server did not finish starting: ${run?.state ?? 'missing'}. ${run?.output.slice(-300) ?? ''}`);
 }
 
 describe('manual card development environments', () => {
@@ -113,6 +118,19 @@ describe('manual card development environments', () => {
       if (!portReleased) await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(portReleased).toBe(true);
+  });
+
+  it('fails an owned process that never opens a development listener within the runner deadline', async () => {
+    const { store, first, profile } = fixture();
+    const worktree = ensureCardWorktree(store, first.id);
+    writeFileSync(join(worktree.cwd, 'idle-server.js'), 'setInterval(() => {}, 1000);');
+    saveDevEnvironmentProfile(store, { ...profile, args: ['idle-server.js', '--host', '127.0.0.1', '--port', '{port}'] });
+    const runner = new DevEnvironmentRunner(store); runners.push(runner);
+    const started = await runner.start(first.id);
+    const settled = await ready(runner, first.id);
+    expect(settled?.state).toBe('failed');
+    expect(settled?.output).toContain('Readiness marker was not found within 20 seconds.');
+    expect(() => runner.verifyCurrentPreview(first.id, started.id)).toThrow('no longer managed');
   });
 
   it('rejects occupied ports and archived cards without claiming a ready preview', async () => {
