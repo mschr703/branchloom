@@ -377,12 +377,19 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Drag-to-place did not create the data draft.');
   })()`);
-  const dropped = await window.webContents.executeJavaScript(`(() => {
-    const canvas = document.querySelector('.wb-canvas .react-flow__pane').getBoundingClientRect();
-    const shape = document.querySelector('.wb-unsaved-node.wb-shape-data').getBoundingClientRect();
-    return { x: Math.abs(shape.left + shape.width / 2 - canvas.left - 120), y: Math.abs(shape.top + shape.height / 2 - canvas.top - 120) };
+  const dropped = await window.webContents.executeJavaScript(`(async () => {
+    let distance = { x: Infinity, y: Infinity };
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const canvas = document.querySelector('.wb-canvas .react-flow__pane').getBoundingClientRect();
+      const shape = document.querySelector('.wb-unsaved-node.wb-shape-data').getBoundingClientRect();
+      distance = { x: Math.abs(shape.left + shape.width / 2 - canvas.left - 120),
+        y: Math.abs(shape.top + shape.height / 2 - canvas.top - 120) };
+      if (distance.x <= 40 && distance.y <= 40) return distance;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return distance;
   })()`);
-  if (dropped.x > 40 || dropped.y > 40) throw new Error('Dragged shape did not appear near its drop point: ' + JSON.stringify(dropped));
+  if (dropped.x > 40 || dropped.y > 40) throw new Error('Dragged shape did not appear near its drop point after layout settled: ' + JSON.stringify(dropped));
   if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount + 1) throw new Error('Dragged data draft wrote before acceptance.');
   await window.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
