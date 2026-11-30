@@ -186,6 +186,34 @@ it('offers the member-owned agent only with the project capability and uses the 
   } finally { await view.cleanup(); }
 });
 
+it('keeps worker controls and pending reports scoped to each card while two local agents run', async () => {
+  const view = setup(false, true);
+  const secondCardId = uuid('000000000005');
+  view.teamBoard.mockResolvedValue({ ...board, cards: [...board.cards,
+    { ...board.cards[0], id: secondCardId, title: 'Build profile' }] });
+  view.pendingTeamMemberReportForCard.mockImplementation(({ cardId: requested }: { cardId: string }) =>
+    Promise.resolve(requested === cardId ? { runId: uuid('000000000099'), state: 'succeeded' } : null));
+  const finish: Record<string, (value: unknown) => void> = {};
+  view.startTeamMemberAgent.mockImplementation(({ cardId: requested }: { cardId: string }) =>
+    new Promise((resolve) => { finish[requested] = resolve; }));
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Karte „Build sign-in“ in „To Do“ öffnen"]')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Karte „Build profile“ in „To Do“ öffnen"]')!.click(); });
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(false);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledTimes(2);
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ cardId: secondCardId }));
+    await act(async () => { finish[cardId]!({ state: 'succeeded', reportConfirmed: false }); });
+    expect(view.host.textContent).not.toContain('Host-Bestätigung steht aus');
+    expect(view.host.textContent).not.toContain('wartet auf Bestätigung');
+    await act(async () => { finish[secondCardId]!({ state: 'succeeded', reportConfirmed: true }); });
+    expect(view.host.textContent).toContain('Lokaler Agent beendet. Ergebnis im Worktree prüfen.');
+  } finally { await view.cleanup(); }
+});
+
 it('labels an active member-owned run on the shared board without inventing progress', async () => {
   const view = setup(false);
   view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
@@ -411,18 +439,21 @@ it('drops a cached board when the coordinator rejects a later access check', asy
   } finally { await view.cleanup(); }
 });
 
-it('reopens the selected draft after a temporary coordinator outage without retaining cached cards', async () => {
-  const view = setup(false);
+it('retains the last authenticated draft during a transport outage but blocks new agent starts', async () => {
+  const view = setup(false, true);
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     view.teamBoard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamBoard': Error: Coordinator is unavailable."));
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
-    expect(view.host.textContent).not.toContain('Build sign-in');
-    expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+    expect(view.host.textContent).toContain('Build sign-in');
+    expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(view.host.textContent).toContain('Verbindung unterbrochen');
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(false);
   } finally { await view.cleanup(); }
 });
 

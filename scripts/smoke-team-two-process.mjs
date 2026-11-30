@@ -350,7 +350,9 @@ try {
       'member disconnect after owner exit', 30_000);
   } catch (error) {
     const state = await member.page.evaluate(`({ presence: document.querySelector('.team-card-presence')?.textContent,
-      editor: Boolean(document.querySelector('.team-card-draft textarea')) })`);
+      editor: Boolean(document.querySelector('.team-card-draft textarea')),
+      boardError: document.querySelector('.remote-team-board-error')?.textContent,
+      body: document.body.textContent.slice(-700) })`);
     throw new Error(`${error.message}: ${JSON.stringify(state)}`);
   }
   await typeDraft(member.page, 'Offline member idea. ');
@@ -415,14 +417,23 @@ try {
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('read synthetic project')`), 'member CLI output in the card', 20_000);
   await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
-    'member activity after closing the card', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  try {
+    await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
+      'member activity after closing the card', 20_000);
+  } catch (error) {
+    const state = await member.page.evaluate(`({ board: document.querySelector('.remote-team-board')?.textContent.slice(-700),
+      dock: document.querySelector('.team-member-activity-dock')?.textContent,
+      open: Boolean(document.querySelector('.remote-team-card-detail')) })`);
+    throw new Error(`${error.message}: ${JSON.stringify(state)}`);
+  }
   await member.page.evaluate(`document.querySelector('.team-member-activity-open-log').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
     ?.textContent.includes('edit src/member-result.txt')`), 'local CLI transcript in the shared Board dock', 20_000);
-  const memberRun = await member.page.evaluate(`window.studio.teamMemberRunForCard({
+  const memberRun = await waitFor(() => member.page.evaluate(`window.studio.teamMemberRunForCard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
-    cardId: ${JSON.stringify(card.id)} })`);
+    cardId: ${JSON.stringify(card.id)} }).then((run) => run?.state === 'succeeded' ? run : null)`),
+  'confirmed member CLI result', 20_000);
   if (memberRun?.actorId !== joined.memberId || memberRun.state !== 'succeeded' ||
     !memberRun.changedPaths.includes('src/member-result.txt')) {
     throw new Error(`Member-owned CLI did not produce a confirmed, scoped result: ${JSON.stringify(memberRun)}`);

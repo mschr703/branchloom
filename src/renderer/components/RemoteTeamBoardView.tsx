@@ -31,22 +31,24 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
-  const [pendingReport, setPendingReport] = useState<{ runId: string; state: 'succeeded' | 'failed' } | null>(null);
+  const [pendingReports, setPendingReports] = useState<Record<string, { runId: string; state: 'succeeded' | 'failed' } | null>>({});
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
   const [rosterError, setRosterError] = useState('');
   const [ownMemberId, setOwnMemberId] = useState<string | null>(null);
-  const [workerBusy, setWorkerBusy] = useState(false);
+  const [busyWorkerCards, setBusyWorkerCards] = useState<string[]>([]);
   const [workerActivity, setWorkerActivity] = useState<Record<string, { output: string; raw: string; state: string }>>({});
-  const [workerError, setWorkerError] = useState('');
+  const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
 
-  useEffect(() => { setSelectedId(null); }, [workspaceId, projectId]);
+  useEffect(() => {
+    setSelectedId(null); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
+  }, [workspaceId, projectId]);
 
   useEffect(() => {
     setWorkerActivity({});
@@ -93,7 +95,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setWorkerError('');
+    setMemberRun(null); setCollisionAssessment(null);
     const load = async () => {
       try {
         const [checkout, available, run, pending] = await Promise.all([
@@ -102,7 +104,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
         ]);
         if (!live) return;
-        setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run); setPendingReport(pending);
+        setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
+        setPendingReports((current) => ({ ...current, [selectedId]: pending }));
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
             .catch(() => null);
@@ -110,7 +113,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         }
         setSelectedAgentId((current) => available.some((agent) => agent.id === current && agent.enabled) ? current :
           available.find((agent) => agent.enabled)?.id ?? '');
-      } catch (reason) { if (live) setWorkerError(errorText(reason)); }
+      } catch (reason) { if (live) setWorkerErrors((current) => ({ ...current, [selectedId]: errorText(reason) })); }
     };
     void load();
     const timer = setInterval(() => { if (!document.hidden) void Promise.all([
@@ -119,7 +122,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     ]).then(async ([run, pending]) => {
         const assessment = run ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
           runId: run.id }).catch(() => null) : null;
-        if (live) { setMemberRun(run); setPendingReport(pending); setCollisionAssessment(assessment); }
+        if (live) { setMemberRun(run); setPendingReports((current) => ({ ...current, [selectedId]: pending })); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); };
   }, [workspaceId, projectId, selectedId]);
@@ -134,7 +137,6 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     let active = true;
     let loading = false;
-    setBoard(null); setRights(null); setCanRequestStop(false); setError('');
     const load = async () => {
       if (loading) return;
       loading = true;
@@ -148,12 +150,15 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           setCanRequestStop(project.canManageTask && (workspace.member.role === 'owner' || workspace.member.role === 'admin'));
           setOwnMemberId(workspace.member.id); setError(''); }
       } catch (reason) {
-        // Drop cached project data on every failure. Retain only the card ID
-        // across a transport outage so its encrypted outbox can replay on reconnect.
+        // A transport outage keeps the last authenticated draft mounted so its
+        // encrypted outbox can save offline edits. An authorization failure
+        // removes cached project data immediately.
         if (active) {
           const message = errorText(reason);
-          setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError(message);
-          if (!isTransportOutage(message)) setSelectedId(null);
+          setError(message);
+          if (!isTransportOutage(message)) {
+            setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setSelectedId(null);
+          }
         }
       } finally { loading = false; }
     };
@@ -173,77 +178,89 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
   };
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const workerBusy = Boolean(selected && busyWorkerCards.includes(selected.id));
+  const workerError = selected ? workerErrors[selected.id] ?? '' : '';
+  const pendingReport = selected ? pendingReports[selected.id] ?? null : null;
   const selectedWorkerActivity = selected ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
+  const offline = Boolean(error && isTransportOutage(error));
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
       <button className="text-button" type="button" onClick={onTeam}>Team &amp; Rechte</button></div>
-    {running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
+    {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
       {running.slice(0, 2).map((card) => <button type="button" key={card.id} onClick={() => setSelectedId(card.id)}>{card.title}</button>)}</div> : null}
     <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={onTeam}>Team</button></nav></div>
     <div className="board-filters" role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
       {query ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
-    {error ? <p className="inline-error remote-team-board-error" role="alert">Gemeinsames Board nicht erreichbar: {error}</p> : null}
+    {error ? <p className="inline-error remote-team-board-error" role="alert">{offline ? 'Verbindung unterbrochen. Letzter bestätigter Board-Stand; gemeinsame Aktionen warten auf die Wiederverbindung. Der offene Textentwurf bleibt lokal gesichert.' : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
     {board ? <><div className="board-columns" aria-label="Gemeinsame Projektspalten">{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
-        <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${card.runningSince || (card.memberRun && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) === 'fresh') ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={card.memberRun?.state === 'running' && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) !== 'fresh' ? 'uncertain' : card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={card.assigneeMemberId ? `team-card-assignee-${card.id}` : undefined} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
+        <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${!offline && (card.runningSince || (card.memberRun && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) === 'fresh')) ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={offline && (card.runningSince || card.memberRun) ? 'uncertain' : card.memberRun?.state === 'running' && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) !== 'fresh' ? 'uncertain' : card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={card.assigneeMemberId ? `team-card-assignee-${card.id}` : undefined} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
           <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
-    })}</div><TeamMemberActivityDock cards={board.cards} observedAt={board.observedAt} ownMemberId={ownMemberId}
+    })}</div><TeamMemberActivityDock cards={board.cards} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
       {board.truncated ? <p className="remote-team-board-limit">Der Koordinator zeigt derzeit höchstens 200 Karten und damit auch nur deren Mitgliederläufe. Nutze die Teamansicht für weitere Projektinformationen.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
-        card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask} onReload={reload} />
+        card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
-      {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop}
+      {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}
         requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
         onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
           void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
       {visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
         visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}
-          projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult} /> : null}
+          projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult && !offline} /> : null}
       {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? 'Der lokale Agentenlauf ist beendet.' : 'Der lokale Agentenlauf ist fehlgeschlagen oder wurde gestoppt.'} Der Abschlussbericht für Lauf #{pendingReport.runId.slice(0, 8)} wartet auf Bestätigung. Nach einer Wiederverbindung wird nur dieser Bericht erneut gesendet.</p> : null}
-      {rights.canManageTask ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
+      {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
           <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
         <p>Dein eigener CLI-Agent arbeitet in einem separaten Git-Worktree. Der Projekt-Checkout bleibt auf diesem Gerät.</p>
         <div className="remote-member-worker-checkout"><span title={checkoutPath ?? undefined}>{checkoutPath ? `Checkout: ${checkoutPath.split(/[\\/]/).at(-1)}` : 'Kein Checkout gewählt'}</span>
-          <button type="button" className="text-button" disabled={workerBusy} onClick={async () => {
-            try { setWorkerError(''); setCheckoutPath(await window.studio.chooseTeamMemberCheckout({ workspaceId, projectId })); }
-            catch (reason) { setWorkerError(errorText(reason)); }
+          <button type="button" className="text-button" disabled={workerBusy || offline} onClick={async () => {
+            try { setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
+              setCheckoutPath(await window.studio.chooseTeamMemberCheckout({ workspaceId, projectId })); }
+            catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
           }}>Ordner wählen</button></div>
-        <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
+        <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
-        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={!checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
-          setWorkerBusy(true); setWorkerError('');
+        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+          setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);
+          setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
           setWorkerActivity((current) => ({ ...current, [selected.id]: { output: '', raw: '', state: 'Agentenstart angefordert.' } }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
               expectedRevision: selected.revision, agentId: selectedAgentId });
-            setNotice(`Lokaler Agent beendet: ${result.state}. Ergebnis im Worktree prüfen.`);
+            setWorkerActivity((current) => ({ ...current, [selected.id]: {
+              ...(current[selected.id] ?? { output: '', raw: '' }),
+              state: result.reportConfirmed ? 'Lokaler Agent beendet. Ergebnis im Worktree prüfen.'
+                : 'Lokaler Agent beendet. Host-Bestätigung steht aus.',
+            } }));
             setMemberRun(await window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selected.id }));
-            setPendingReport(await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id }));
-          } catch (reason) { setWorkerError(errorText(reason)); }
-          finally { setWorkerBusy(false); }
+            setPendingReports((current) => ({ ...current, [selected.id]: null }));
+            const pending = await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id });
+            setPendingReports((current) => ({ ...current, [selected.id]: pending }));
+          } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
+          finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
         }}>Agent starten</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>Stoppen</button> : null}
           {visibleMemberRun && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
             try {
               const path = await window.studio.openTeamMemberWorktree({ projectId, runId: visibleMemberRun.id });
-              if (!path) setWorkerError('Auf diesem Gerät liegt kein Worktree zu diesem Lauf.');
-            } catch (reason) { setWorkerError(errorText(reason)); }
+              if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: 'Auf diesem Gerät liegt kein Worktree zu diesem Lauf.' }));
+            } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
           }}>Worktree öffnen</button> : null}</div>
         {workerError ? <p className="inline-error" role="alert">{workerError}</p> : null}
         {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{selectedWorkerActivity.state}</p> : null}
