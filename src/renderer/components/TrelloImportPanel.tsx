@@ -7,7 +7,7 @@ import type { Mutate } from './shared';
 import './trello-connect.css';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const DISPLAY_LIMIT = 100;
+const PAGE_SIZE = 40;
 
 export function defaultTrelloSelection(preview: TrelloImportPreview): string[] {
   return preview.cards.filter((card) => card.eligible && !card.archived && !card.importedCardId && !card.importedIdeaId).map((card) => card.sourceId);
@@ -42,6 +42,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const [target, setTarget] = useState<'cards' | 'ideas'>(destination);
   const ideasTarget = target === 'ideas';
   const fileRequestId = useRef(0);
+  const cardListRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<'live' | 'file'>('live');
   const [connection, setConnection] = useState<TrelloConnectionStatus | null>(null);
   const [signInAvailable, setSignInAvailable] = useState(false);
@@ -59,6 +60,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const [columnByListId, setColumnByListId] = useState<Record<string, string> | null>(null);
   const [category, setCategory] = useState<IdeaCategory>('idea');
   const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(0);
   const [busy, setBusy] = useState<'status' | 'signin' | 'read' | 'connect' | 'boards' | 'preview' | 'accept' | 'compare' | 'reconcile' | null>('status');
   const [error, setError] = useState('');
   const [result, setResult] = useState<TrelloImportResult | TrelloIdeaImportResult | null>(null);
@@ -66,10 +68,15 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const [copyTitle, setCopyTitle] = useState(false);
   const [copyBody, setCopyBody] = useState(false);
   const [reconciled, setReconciled] = useState(false);
-  const matching = useMemo(() => preview?.cards.filter((card) => `${card.title} ${card.listName ?? ''} ${card.labels.join(' ')}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())) ?? [], [preview, filter]);
-  const shown = matching.slice(0, DISPLAY_LIMIT);
+  const matching = useMemo(() => preview?.cards.filter((card) => `${card.title} ${card.description} ${card.listName ?? ''} ${card.labels.join(' ')}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())) ?? [], [preview, filter]);
   const matchingCount = matching.length;
+  const pageCount = Math.max(1, Math.ceil(matchingCount / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const shown = matching.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const selectedOnPage = shown.filter((card) => selectedIds.includes(card.sourceId)).length;
   const sourceLists = useMemo(() => [...new Map(preview?.cards.filter((card) => card.listId).map((card) => [card.listId!, card.listName ?? 'Unbenannte Liste']) ?? [])], [preview]);
+
+  useEffect(() => { if (cardListRef.current) cardListRef.current.scrollTop = 0; }, [currentPage, filter, preview]);
 
   useEffect(() => {
     function escape(event: KeyboardEvent) { if (event.key === 'Escape' && busy === null) onClose(); }
@@ -92,7 +99,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
     return () => { current = false; };
   }, []);
 
-  function clearPreview() { setPreview(null); setSelectedIds([]); setColumnByListId(null); setResult(null); setComparison(null); setReconciled(false); setPreviewBoardId(''); setPreviewMode(null); setError(''); }
+  function clearPreview() { setPreview(null); setSelectedIds([]); setPage(0); setColumnByListId(null); setResult(null); setComparison(null); setReconciled(false); setPreviewBoardId(''); setPreviewMode(null); setError(''); }
 
   async function signIn() {
     clearPreview(); setBusy('signin');
@@ -168,7 +175,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
       const next = ideasTarget
         ? mode === 'live' ? await window.studio.previewTrelloBoardIdeas({ projectId, boardId: selectedBoard }) : await window.studio.previewTrelloIdeas({ projectId, json })
         : mode === 'live' ? await window.studio.previewTrelloBoard({ projectId, boardId: selectedBoard }) : await window.studio.previewTrelloImport({ projectId, json });
-      setPreview(next); setPreviewMode(mode); setPreviewBoardId(mode === 'live' ? selectedBoard : ''); setSelectedIds(defaultTrelloSelection(next)); setColumnByListId(null);
+      setPreview(next); setPreviewMode(mode); setPreviewBoardId(mode === 'live' ? selectedBoard : ''); setSelectedIds(defaultTrelloSelection(next)); setPage(0); setColumnByListId(null);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(null); }
   }
@@ -245,13 +252,13 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
         {ideasTarget ? <details className="trello-advanced"><summary>Optional: Ideen direkt einsortieren</summary><label>Bereich im Ideenraum<select value={category} disabled={busy !== null} onChange={(event) => setCategory(event.target.value as IdeaCategory)}><option value="idea">Idee</option><option value="backlog">Backlog</option><option value="roadmap">Roadmap</option></select></label><p className="field-help">„Backlog“ und „Roadmap“ sind Bereiche im Ideenraum, keine weiteren Kanban-Boards. Du kannst die Einordnung später ändern.</p></details>
           : <><label>{columnByListId ? 'Zielspalte für Karten ohne bekannte Trello-Liste' : 'Zielspalte'}<select value={columnId} onChange={(event) => setColumnId(event.target.value)} disabled={busy !== null}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>{sourceLists.length > 0 ? <div className="trello-list-mapping"><label><input type="checkbox" checked={columnByListId !== null} disabled={busy !== null} onChange={(event) => setColumnByListId(event.target.checked ? suggestedTrelloListColumns(preview, columns, columnId) : null)} /> Trello-Listen einzeln zuordnen</label>{columnByListId ? <div className="trello-list-mapping-rows">{sourceLists.map(([listId, listName]) => { const count = preview.cards.filter((card) => card.listId === listId).length; return <label key={listId}><span>{listName} <small>({count} {count === 1 ? 'Karte' : 'Karten'})</small></span><select aria-label={`Zielspalte für Trello-Liste ${listName}`} value={columnByListId[listId] ?? columnId} disabled={busy !== null} onChange={(event) => setColumnByListId((old) => ({ ...old, [listId]: event.target.value }))}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>; })}</div> : null}</div> : null}</>}
         <p className="field-help">{ideasTarget ? 'Die Auswahl landet als Ideen im lokalen Ideenraum. Dort kannst du jede Idee bearbeiten oder mit einem Agenten besprechen und sie erst danach ins Kanban übernehmen. Trello-Liste und benannte Labels stehen in den Notizen.' : `${columnByListId ? 'Die gewählten Karten kommen in die zugeordnete Zielspalte ihrer Trello-Liste.' : 'Alle gewählten Karten kommen in die gewählte Zielspalte.'} Archivierte Trello-Karten bleiben beim Import archiviert.`} Archivierte Trello-Karten sind zunächst abgewählt. Ein Import startet keine Agenten automatisch.</p>
-        <div className="trello-selection-row"><span>{selectedIds.length} ausgewählt</span><button className="text-button" type="button" onClick={() => setSelectedIds([])} disabled={busy !== null || selectedIds.length === 0}>Auswahl leeren</button><button className="text-button" type="button" onClick={() => setSelectedIds((old) => [...new Set([...old, ...shown.filter(importable).map((card) => card.sourceId)])])} disabled={busy !== null || shown.length === 0}>Angezeigte auswählen</button></div>
-        <label className="sr-only" htmlFor="trello-filter">Karten filtern</label><input id="trello-filter" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Karten, Liste oder Label filtern…" />
-        <div className="trello-card-list" aria-label="Trello-Karten in der Vorschau">{shown.map((card) => <div className="trello-preview-item" key={card.sourceId}>
+        <div className="trello-selection-row"><span>{selectedIds.length} insgesamt ausgewählt · {selectedOnPage} auf dieser Seite</span><button className="text-button" type="button" onClick={() => setSelectedIds([])} disabled={busy !== null || selectedIds.length === 0}>Auswahl leeren</button><button className="text-button" type="button" onClick={() => setSelectedIds((old) => [...new Set([...old, ...shown.filter(importable).map((card) => card.sourceId)])])} disabled={busy !== null || shown.length === 0}>Seite auswählen</button></div>
+        <label className="sr-only" htmlFor="trello-filter">Karten filtern</label><input id="trello-filter" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0); }} placeholder="Titel, Beschreibung, Liste oder Label filtern…" />
+        <div ref={cardListRef} className="trello-card-list" aria-label="Trello-Karten in der Vorschau">{shown.map((card) => <div className="trello-preview-item" key={card.sourceId}>
           <TrelloCardRow card={card} checked={selectedIds.includes(card.sourceId)} disabled={busy !== null} onToggle={() => toggle(card.sourceId)} />
           {ideasTarget && card.importedIdeaId ? <button className="text-button" type="button" disabled={busy !== null} onClick={() => void compareSource(card.sourceId)}>Quelle und Idee vergleichen</button> : null}
         </div>)}{matchingCount === 0 ? <p className="list-empty">Keine Karten für diesen Filter.</p> : null}</div>
-        {matchingCount > shown.length ? <p className="field-help">{matchingCount - shown.length} weitere Karten. Filtere nach Titel oder Liste, um sie einzeln zu prüfen.</p> : null}
+        {matchingCount > PAGE_SIZE ? <nav className="trello-preview-pages" aria-label="Trello-Karten-Seiten"><span>{currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, matchingCount)} von {matchingCount} Karten · Seite {currentPage + 1} von {pageCount}</span><div><button className="text-button" type="button" disabled={busy !== null || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Zurück</button><button className="text-button" type="button" disabled={busy !== null || currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Weiter</button></div></nav> : null}
         {comparison ? <section className="trello-source-comparison" aria-label="Trello-Quellenvergleich">
           <div className="trello-compare-heading"><div><h4>Quelle und lokale Idee</h4><p>{comparison.sourceChange === 'changed' ? 'Die Trello-Quelle hat sich seit der letzten Übernahme geändert.' : comparison.sourceChange === 'same' ? 'Die Trello-Quelle ist seit der letzten Übernahme unverändert.' : 'Für diese ältere Idee fehlt ein gespeicherter Quellstand.'} {comparison.localChange === 'changed' ? 'Die lokale Idee wurde ebenfalls bearbeitet.' : comparison.localChange === 'unknown' ? 'Frühere lokale Änderungen lassen sich nicht sicher erkennen.' : ''}</p></div><button className="text-button" type="button" disabled={busy !== null} onClick={() => setComparison(null)}>Vergleich schließen</button></div>
           <div className="trello-compare-columns"><div><h5>Trello jetzt</h5><strong>{comparison.sourceTitle}</strong><pre>{comparison.sourceBody}</pre></div><div><h5>Lokale Idee</h5><strong>{comparison.localTitle}</strong><pre>{comparison.localBody}</pre></div></div>

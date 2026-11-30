@@ -107,6 +107,10 @@
 .trello-import-dialog .trello-preview-item .trello-card-row { border-bottom: 0; }
 .trello-import-dialog .trello-preview-item > .text-button { margin: 0 12px 9px 37px; }
 
+.trello-import-dialog .trello-preview-pages { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 12px; }
+.trello-import-dialog .trello-preview-pages > div { display: flex; gap: 12px; }
+.trello-import-dialog .trello-preview-pages .text-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
 .trello-import-dialog .trello-source-comparison {
   display: grid;
   gap: 12px;
