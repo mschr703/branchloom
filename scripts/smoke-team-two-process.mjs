@@ -478,6 +478,16 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(offlineCard.title)})).click()`);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
     'second member-owned start', 20_000);
+  const safePause = await owner.page.evaluate(`window.studio.setProjectRunPause({ projectId: ${JSON.stringify(project.id)}, paused: true })`);
+  if (safePause.state !== 'paused') throw new Error(`An idle project did not reach safe pause: ${JSON.stringify(safePause)}`);
+  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker .inline-error')
+    ?.textContent.includes('sicher angehalten')`), 'member worker blocked by owner safe pause', 20_000);
+  if (existsSync(launchCountFile)) throw new Error('A member CLI started while the project was safely paused.');
+  const resumed = await owner.page.evaluate(`window.studio.setProjectRunPause({ projectId: ${JSON.stringify(project.id)}, paused: false })`);
+  if (resumed.state !== 'active') throw new Error('The owner could not resume the idle project after a rejected member start.');
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
+    'member worker ready after owner resume', 20_000);
   await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('offline worker started')`), 'offline worker process started', 20_000);

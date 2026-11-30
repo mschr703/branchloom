@@ -475,7 +475,7 @@ export function App() {
 
       {snapshot?.project.id === projectId && snapshot.runPause.state !== 'active' ? <div className="project-pause-status" role="status">
         <strong>{snapshot.runPause.state === 'requested' ? 'Anhalten angefordert' : 'Projekt angehalten'}</strong>
-        {snapshot.runPause.state === 'requested' ? <details><summary>{snapshot.runPause.running.length} laufende {snapshot.runPause.running.length === 1 ? 'Arbeit' : 'Arbeiten'} beenden sich noch</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? 'Agent' : item.kind === 'integration-test' ? 'Integrationstest' : 'Integration'} · {item.title}</button></li>)}</ul></details> : <span>Queue und Workflows bleiben pausiert. Fortsetzen startet keinen Lauf automatisch.</span>}
+        {snapshot.runPause.state === 'requested' ? <details><summary>{snapshot.runPause.running.length} laufende {snapshot.runPause.running.length === 1 ? 'Arbeit' : 'Arbeiten'} beenden sich noch</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? 'Agent' : item.kind === 'team-agent' ? 'Mitglieder-Agent' : item.kind === 'integration-test' ? 'Integrationstest' : 'Integration'} · {item.title}</button></li>)}</ul></details> : <span>Queue und Workflows bleiben pausiert. Fortsetzen startet keinen Lauf automatisch.</span>}
       </div> : null}
 
       {projectRadar?.projectId === projectId ? <ProjectConflictBanner result={projectRadar} busy={projectRadarBusy}

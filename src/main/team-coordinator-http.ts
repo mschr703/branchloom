@@ -21,6 +21,7 @@ import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
+import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 4_096;
@@ -685,6 +686,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {
         reply(response, 423, { error: message });
+      } else if (message === PROJECT_PAUSE_MESSAGE) {
+        reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
       } else if (message === 'Assignee is unavailable or cannot access this project.' ||
         message === 'Mutation ID was already used for another card assignment.') {
         reply(response, 409, { error: message });

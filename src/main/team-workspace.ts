@@ -4,6 +4,7 @@ import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
+import { assertProjectCanStart } from './project-pause';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
@@ -213,6 +214,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         throw new Error('Mutation ID was already used for another action.');
       return { run: memberRun(previous), repeated: true };
     }
+    assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
@@ -262,6 +264,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false };
+    assertProjectCanStart(store, input.projectId);
     const current = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
       .get(row.card_id) as { revision: number } | undefined;
     if (!current || current.revision !== row.card_revision) throw new Error('Card changed. Reload before applying this team action.');

@@ -135,7 +135,7 @@ This is included in v0.1.8, but team-worker acceptance is not complete. Targeted
 
 ### Local team plan question (bounded follow-up in v0.1.12)
 
-The v0.1.11 installer includes one source-cited local answer and a separate member Share action. The v0.1.12 installer adds the bounded multi-turn follow-up described below. The later case-insensitive member-file collision warning is source-only until another installer is published.
+The v0.1.11 installer includes one source-cited local answer and a separate member Share action. The v0.1.12 installer adds the bounded multi-turn follow-up described below. The case-insensitive member-file collision warning is included in the v0.1.13 installer.
 
 Start on Windows: install and start [Ollama for Windows](https://docs.ollama.com/windows) if it is not already running, then open PowerShell and run `ollama list` (the documented `ollama ls` alias also works). This shows the model names installed on **this** device. If the list is empty, download a model with `ollama pull <model-name>` as described in the [Ollama CLI reference](https://docs.ollama.com/cli); wait for the download to finish, then repeat `ollama list`. Start Branchloom, open an authenticated Team project, switch to its shared Whiteboard, select one or two **saved** boxes, expand **Auswahl mit AI besprechen**, enter exactly one installed model name, type a question, and click **Antwort aus Quellen**. Ollama must be reachable at the normal local `127.0.0.1:11434` endpoint. A missing model or stopped service produces a visible error and sends no team message. Only a separate **Als meinen Entwurf teilen** click sends the editable answer to the human Team conversation.
 
