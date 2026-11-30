@@ -230,6 +230,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       <button className="text-button" type="button" onClick={onTeam}>Team &amp; Rechte</button></div>
     {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
       {running.slice(0, 2).map((card) => <button type="button" key={card.id} onClick={() => setSelectedId(card.id)}>{card.title}</button>)}</div> : null}
+    {!offline && board?.projectPauseState !== 'active' && board ? <p className="remote-team-board-pause" role="status">
+      {board.projectPauseState === 'requested'
+        ? 'Projektpause angefordert · laufende Arbeit bleibt sichtbar, neue Agentenstarts sind gesperrt.'
+        : 'Projekt sicher angehalten · neue Agentenstarts sind gesperrt.'}</p> : null}
     <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={onTeam}>Team</button></nav></div>
     <div className="board-filters" role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
       {query ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
@@ -282,7 +286,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           saveMemberAgentPreference(storage, workspaceId, projectId, ownMemberId, agentId);
         }}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
-        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId) return;
           const actorIdAtStart = ownMemberId;
           setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);

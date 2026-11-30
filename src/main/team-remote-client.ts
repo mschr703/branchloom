@@ -219,7 +219,9 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   const item = record(value);
   if (!item || typeof item.projectName !== 'string' || item.projectName.length > 200 ||
     typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt)) ||
-    !['off', 'running', 'paused'].includes(String(item.queueState)) || typeof item.truncated !== 'boolean' ||
+    !['off', 'running', 'paused'].includes(String(item.queueState)) ||
+    !['active', 'requested', 'paused'].includes(String(item.projectPauseState)) ||
+    typeof item.truncated !== 'boolean' ||
     !Array.isArray(item.columns) || item.columns.length > 50 || !Array.isArray(item.cards) || item.cards.length > 200) {
     throw new Error('Coordinator returned an invalid team board.');
   }
@@ -263,7 +265,9 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
         updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null } : null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
-    queueState: item.queueState as TeamBoardSnapshot['queueState'], truncated: item.truncated };
+    queueState: item.queueState as TeamBoardSnapshot['queueState'],
+    projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
+    truncated: item.truncated };
 }
 
 function checkedPresence(value: unknown): TeamPresenceMember[] {

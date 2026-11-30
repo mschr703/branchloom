@@ -33,6 +33,8 @@ Members with `manage_task` rights may change a card's priority or move it betwee
 
 ### Run your own agent on a shared card (source preview)
 
+In the source build after v0.1.13, the shared Board shows the host's confirmed project pause and disables **Agent starten** while a pause is requested or active. The host reservation check remains authoritative if the displayed snapshot is stale.
+
 1. In the owner profile, grant the member **Agent start** for this project. Keep the project queue stopped for this first trial. The member needs a separate local checkout of the same Git repository at **the exact commit shown by the owner's current `HEAD`**; fetch/check out that commit on the member device beforehand. The two app profiles can run on one laptop for a synthetic trial, but their Git checkouts must be separate.
 2. In the member profile, open the shared Board and select a card. Under **Auf meinem Gerät ausführen**, choose the root of that local Git checkout and an enabled, installed CLI agent already signed in on the member's computer. Click **Agent starten**. This is separate from moving the card into an auto-start column, which still starts the owner's agent.
    The selected local CLI profile is remembered on this device for this team workspace, project, and member after changing views or restarting the app. If that profile is disabled, the selector uses an enabled local profile instead. Check the visible selection before starting a run; the host column's agent is independent.

@@ -480,9 +480,16 @@ try {
     'second member-owned start', 20_000);
   const safePause = await owner.page.evaluate(`window.studio.setProjectRunPause({ projectId: ${JSON.stringify(project.id)}, paused: true })`);
   if (safePause.state !== 'paused') throw new Error(`An idle project did not reach safe pause: ${JSON.stringify(safePause)}`);
-  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
-  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker .inline-error')
-    ?.textContent.includes('sicher angehalten')`), 'member worker blocked by owner safe pause', 20_000);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board-pause')
+    ?.textContent.includes('Projekt sicher angehalten') &&
+    document.querySelector('.remote-member-worker-actions .primary-button:disabled'))`),
+  'member board reflects owner safe pause', 20_000);
+  const pauseError = await member.page.evaluate(`window.studio.startTeamMemberAgent({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(offlineCard.id)}, expectedRevision: 0,
+    agentId: document.querySelector('.remote-member-worker-agent select').value,
+  }).then(() => null, (reason) => String(reason?.message ?? reason))`);
+  if (!pauseError?.includes('sicher angehalten')) throw new Error(`Member start was not rejected by host pause: ${pauseError}`);
   if (existsSync(launchCountFile)) throw new Error('A member CLI started while the project was safely paused.');
   const resumed = await owner.page.evaluate(`window.studio.setProjectRunPause({ projectId: ${JSON.stringify(project.id)}, paused: false })`);
   if (resumed.state !== 'active') throw new Error('The owner could not resume the idle project after a rejected member start.');
