@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamWhiteboardAiDiscussion } from '../../src/renderer/components/TeamWhiteboardAiDiscussion';
+import type { TeamWhiteboardAiReply } from '../../src/shared/team-whiteboard-ai';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
+import type { TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
+
+const workspaceId = 'workspace';
+const projectId = 'project';
+const memberId = 'member';
+const nodeId = 'node';
+const source = { id: nodeId, title: 'Saved plan', description: 'Build a page', revision: 1,
+  planState: 'draft' as const };
+const snapshot = { projectId, revision: 1, nodes: [source], edges: [] } as TeamWhiteboardSnapshot;
+const reply: TeamWhiteboardAiReply = { workspaceId, projectId, memberId,
+  sourceFingerprint: 'a'.repeat(64), sources: [source], connections: [],
+  answer: 'Build the page, then review it.', citedNodeIds: [nodeId], model: 'qwen3:4b-instruct' };
+const previousStudio = window.studio;
+afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
+
+async function typeInto(textarea: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  await act(async () => { setter!.call(textarea, value); textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+}
+
+function mount(api: Record<string, unknown>) {
+  Object.defineProperty(window, 'studio', { configurable: true, value: api });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const view = (currentSnapshot = snapshot, actor = memberId, selectedIds = [nodeId]) => <TeamWhiteboardAiDiscussion key={actor}
+    workspaceId={workspaceId} projectId={projectId} memberId={actor} snapshot={currentSnapshot}
+    nodeIds={selectedIds} canShare unavailable={false} />;
+  return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
+}
+
+it('asks a local model without sending a team message until a separate click', async () => {
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
+  const shareTeamWhiteboardAiDraft = vi.fn().mockResolvedValue({ message: { projectId, authorId: memberId,
+    mutationId: 'unused', body: 'unused' }, repeated: false });
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith({ workspaceId, projectId, nodeIds: [nodeId], question: 'What next?', model: 'qwen3:4b-instruct' });
+    expect(mounted.host.textContent).toContain('Build the page, then review it.');
+    expect(mounted.host.textContent).toContain('Saved plan · Revision 1 · Entwurf');
+    expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
+    const share = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!;
+    expect(share.disabled).toBe(false);
+  } finally { await mounted.unmount(); }
+});
+
+it('shares only under the current human member after clicking the explicit action', async () => {
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
+  const shareTeamWhiteboardAiDraft = vi.fn(async (input: { reply: TeamWhiteboardAiReply; mutationId: string; body: string }) => ({
+    message: { id: 'message', projectId, authorId: memberId, mutationId: input.mutationId,
+      authorName: 'Synthetic member', body: TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + input.body, createdAt: '2026-11-30T00:00:00Z' }, repeated: false,
+  }));
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!.click(); });
+    expect(shareTeamWhiteboardAiDraft).toHaveBeenCalledOnce();
+    expect(shareTeamWhiteboardAiDraft.mock.calls[0]![0].reply).toEqual(reply);
+    expect(shareTeamWhiteboardAiDraft.mock.calls[0]![0].body).toContain('Build the page');
+    expect(mounted.host.textContent).toContain('Keine Planfreigabe.');
+  } finally { await mounted.unmount(); }
+});
+
+it('clears the model answer when the saved source changes or the member switches', async () => {
+  const mounted = mount({ discussTeamWhiteboardSelection: vi.fn().mockResolvedValue(reply),
+    shareTeamWhiteboardAiDraft: vi.fn() });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(mounted.host.textContent).toContain('Build the page, then review it.');
+    const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
+    await act(async () => { mounted.root.render(mounted.view(changed)); });
+    expect(mounted.host.textContent).not.toContain('Build the page, then review it.');
+    expect(mounted.host.textContent).toContain('Bitte erneut fragen');
+    await act(async () => { mounted.root.render(mounted.view(changed, 'other-member')); });
+    expect(mounted.host.textContent).not.toContain('Build the page, then review it.');
+  } finally { await mounted.unmount(); }
+});
+
+it('allows a new question after selection changes during a pending model answer', async () => {
+  let finish!: (value: TeamWhiteboardAiReply) => void;
+  const pending = new Promise<TeamWhiteboardAiReply>((resolve) => { finish = resolve; });
+  const discussTeamWhiteboardSelection = vi.fn().mockImplementationOnce(() => pending).mockResolvedValue(reply);
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'First question');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(mounted.host.textContent).toContain('Prüft Quellen');
+    await act(async () => { mounted.root.render(mounted.view(snapshot, memberId, ['another-node'])); });
+    expect(mounted.host.textContent).toContain('Antwort aus Quellen');
+    await act(async () => { finish(reply); });
+    expect(mounted.host.textContent).not.toContain('Build the page, then review it.');
+  } finally { await mounted.unmount(); }
+});
+
+it('unlocks the composer after a source revision changes during a pending share', async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const mounted = mount({ discussTeamWhiteboardSelection: vi.fn().mockResolvedValue(reply),
+    shareTeamWhiteboardAiDraft: vi.fn().mockReturnValue(pending) });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!.click(); });
+    const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
+    await act(async () => { mounted.root.render(mounted.view(changed)); });
+    expect(mounted.host.textContent).toContain('Bitte erneut fragen');
+    expect([...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')?.disabled).toBe(false);
+    await act(async () => { finish({ message: { projectId, authorId: memberId, mutationId: 'late', body: 'late' } }); });
+    expect(mounted.host.textContent).not.toContain('Im Teamgespräch als dein AI-Entwurf geteilt');
+  } finally { await mounted.unmount(); }
+});

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 
 const workspaceId = 'workspace';
 const projectId = 'project';
@@ -44,6 +45,21 @@ it('shows real project messages to a read-only member without a composer or AI c
     expect(view.host.querySelector('textarea')).toBeNull();
     expect(view.host.textContent).toContain('Zum Schreiben brauchst du Entwurfsrechte');
     expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId });
+  } finally { await view.unmount(); }
+});
+
+it('does not retry an uncertain Whiteboard AI draft from the generic team composer', async () => {
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), postTeamProjectMessage,
+    pendingTeamProjectMessages: vi.fn().mockResolvedValue([{ workspaceId, projectId, memberId,
+      mutationId: 'pending-ai', body: TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + 'Old source answer.' }]) });
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('frische Quellenprüfung im Whiteboard');
+    expect(view.host.textContent).not.toContain('Dieselbe Nachricht erneut senden');
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+    await act(async () => { view.host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });
 

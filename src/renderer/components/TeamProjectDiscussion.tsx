@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { RefreshCw, Send } from 'lucide-react';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import './team-project-discussion.css';
 
 const MAX_BODY = 2_000;
@@ -102,6 +103,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     event?.preventDefault();
     if (!canPost || busy || loading || readError) return;
     const current = pendingRef.current;
+    if (current?.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX)) return;
     const text = current?.body ?? body.trim();
     if (!text || text.length > MAX_BODY) return;
     const attempt = current ?? { mutationId: crypto.randomUUID(), body: text };
@@ -150,7 +152,9 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
           <Send size={15} aria-hidden="true" />{busy ? 'Sendet…' : 'Senden'}</button></div>
       {pending ? <div className="team-discussion-pending" role="status"><p>Die Antwort ist noch unklar. Diese Nachricht wurde nicht als gesendet markiert.</p>
         <div><button type="button" disabled={busy} onClick={() => void load()}>Verlauf prüfen</button>
-          <button type="button" disabled={busy || Boolean(readError)} onClick={() => void send()}>Dieselbe Nachricht erneut senden</button>
+          {!pending.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) ?
+            <button type="button" disabled={busy || Boolean(readError)} onClick={() => void send()}>Dieselbe Nachricht erneut senden</button> :
+            <p>Dieser AI-Entwurf braucht vor einem neuen Versand eine frische Quellenprüfung im Whiteboard. Prüfe zuerst den Host-Verlauf und verwirf den lokalen Versuch bei Bedarf.</p>}
           {discardConfirm ? <><button type="button" disabled={busy} className="team-discussion-discard" onClick={() => {
             setBusy(true);
             void window.studio.discardTeamProjectMessage({ workspaceId, projectId, mutationId: pending.mutationId })

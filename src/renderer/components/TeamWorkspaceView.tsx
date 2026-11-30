@@ -324,8 +324,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
           canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
           active={workArea === 'discussion'} />
       </div> : null}
-      {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}`}
-        workspaceId={workspaceId} projectId={remoteProjectId} board={board}
+      {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`}
+        workspaceId={workspaceId} projectId={remoteProjectId} memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''} board={board}
         canEdit={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
         canProposePlan={workspace.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
         canAcceptPlan={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
