@@ -1,0 +1,15 @@
+.team-plan-bundle-inbox { border-top: 1px solid var(--line, #d8d6d2); padding: 22px 0; }
+.team-plan-bundle-inbox > header { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+.team-plan-bundle-inbox h3 { margin: 0; font-size: 17px; font-weight: 650; }
+.team-plan-bundle-inbox header p { margin: 3px 0 0; color: var(--text-muted, #666); }
+.team-plan-bundle-inbox ul { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+.team-plan-bundle-inbox li { padding: 14px 0; border-top: 1px solid var(--line, #d8d6d2); }
+.team-plan-bundle-inbox li p { margin: 8px 0; color: var(--text-muted, #666); line-height: 1.55; }
+.team-plan-bundle-inbox-heading, .team-plan-bundle-inbox-actions, .team-plan-bundle-inbox-decision { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.team-plan-bundle-inbox-heading span { color: var(--text-muted, #666); font-size: 12px; }
+.team-plan-bundle-inbox-actions button { border: 0; background: transparent; color: inherit; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.team-plan-bundle-inbox-decision { margin-top: 12px; }
+.team-plan-bundle-inbox-decision label { display: grid; gap: 4px; flex: 1 1 180px; font-size: 12px; }
+.team-plan-bundle-inbox-decision input { min-height: 36px; border: 1px solid var(--line, #d8d6d2); border-radius: 6px; background: var(--surface, #fff); color: inherit; padding: 0 9px; }
+.team-plan-bundle-inbox-decision button { min-height: 36px; border: 1px solid var(--line, #d8d6d2); border-radius: 6px; background: var(--surface, #fff); color: inherit; padding: 0 10px; cursor: pointer; }
+.team-plan-bundle-inbox button:focus-visible, .team-plan-bundle-inbox input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

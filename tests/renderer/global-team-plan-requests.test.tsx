@@ -72,6 +72,23 @@ it('shows only admin-visible requests from two workspaces and routes each exact 
   expect(api.teamWorkspace).toHaveBeenCalledTimes(2); // Search filters locally.
 });
 
+it('includes pending two-box plans in the shared decision inbox', async () => {
+  const api = {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: workspaceA }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner', role: 'owner' }, projects: [project(projectA, 'Orchid')] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]),
+    listTeamPlanBundles: vi.fn().mockResolvedValue([{ id: 'bundle-1', projectId: projectA, requesterName: 'Alex',
+      status: 'pending', createdAt: '2026-11-30T00:00:00Z', preview: {
+        source: { title: 'Login', revision: 2 }, target: { title: 'Profile', revision: 3 },
+      } }]),
+  };
+  const { host, onOpen } = await render(api);
+  expect(host.textContent).toContain('Login → Profile');
+  expect(host.textContent).toContain('Revisionen 2 und 3');
+  await act(async () => host.querySelector<HTMLButtonElement>('.global-team-request-rows button')!.click());
+  expect(onOpen).toHaveBeenCalledWith({ workspaceId: workspaceA, projectId: projectA, requestId: 'bundle-1' });
+});
+
 it('clears a previously visible request when the coordinator denies the next read', async () => {
   let revoked = false;
   const api = {

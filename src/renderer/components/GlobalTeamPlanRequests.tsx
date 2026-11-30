@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
-import type { TeamPlanRequest } from '../../shared/team-whiteboard';
+import type { TeamPlanBundleRequest, TeamPlanRequest } from '../../shared/team-whiteboard';
 
 const MAX_WORKSPACES = 12;
 const MAX_PROJECTS = 40;
 const MAX_ROWS = 100;
 const CONCURRENCY = 3;
 
-type Row = { workspaceId: string; projectId: string; projectName: string; request: TeamPlanRequest };
+type Row = { workspaceId: string; projectId: string; projectName: string; request: TeamPlanRequest; kind: 'single' }
+  | { workspaceId: string; projectId: string; projectName: string; request: TeamPlanBundleRequest; kind: 'bundle' };
 type Result = { rows: Row[]; workspaceOmissions: number; projectOmissions: number; rowLimit: boolean; timedOut: boolean };
 
 async function boundedMap<T>(items: T[], task: (item: T) => Promise<void>, signal: AbortSignal): Promise<void> {
@@ -48,13 +49,21 @@ async function loadTeamRequests(deadlineMs: number): Promise<{ result: Result | 
           if (!project.canAcceptPlan) continue;
           if (projectCount >= MAX_PROJECTS) { projectOmissions += 1; continue; }
           projectCount += 1;
-          try {
-            const requests = await window.studio.listTeamPlanRequests({ workspaceId: connection.workspaceId, projectId: project.id });
-            if (signal.aborted) return;
-            if (requests.length === 100) projectOmissions += 1; // The coordinator caps each project page at 100.
-            rows.push(...requests.filter((request) => request.status === 'pending' && request.projectId === project.id)
-              .map((request) => ({ workspaceId: connection.workspaceId, projectId: project.id, projectName: project.name, request })));
-          } catch { if (!signal.aborted) projectOmissions += 1; }
+          const [singles, bundles] = await Promise.allSettled([
+            Promise.resolve().then(() => window.studio.listTeamPlanRequests({ workspaceId: connection.workspaceId, projectId: project.id })),
+            Promise.resolve().then(() => window.studio.listTeamPlanBundles({ workspaceId: connection.workspaceId, projectId: project.id })),
+          ]);
+          if (signal.aborted) return;
+          if (singles.status === 'fulfilled') {
+            if (singles.value.length === 100) projectOmissions += 1; // Each coordinator page is capped at 100.
+            rows.push(...singles.value.filter((request) => request.status === 'pending' && request.projectId === project.id)
+              .map((request): Row => ({ workspaceId: connection.workspaceId, projectId: project.id, projectName: project.name, request, kind: 'single' })));
+          } else projectOmissions += 1;
+          if (bundles.status === 'fulfilled') {
+            if (bundles.value.length === 100) projectOmissions += 1;
+            rows.push(...bundles.value.filter((request) => request.status === 'pending' && request.projectId === project.id)
+              .map((request): Row => ({ workspaceId: connection.workspaceId, projectId: project.id, projectName: project.name, request, kind: 'bundle' })));
+          } else projectOmissions += 1;
         }
         finishedWorkspaces.add(connection.workspaceId);
       } catch { if (!signal.aborted) { workspaceOmissions += 1; finishedWorkspaces.add(connection.workspaceId); } }
@@ -70,7 +79,7 @@ async function loadTeamRequests(deadlineMs: number): Promise<{ result: Result | 
   } finally { if (timer) clearTimeout(timer); }
   if (timedOut) controller.abort();
   if (connectionsLoaded && selectedCount === 0 && !timedOut) return { result: null, drained };
-  const distinct = [...new Map(rows.map((row) => [`${row.workspaceId}:${row.projectId}:${row.request.id}`, row])).values()];
+  const distinct = [...new Map(rows.map((row) => [`${row.workspaceId}:${row.projectId}:${row.kind}:${row.request.id}`, row])).values()];
   distinct.sort((left, right) => right.request.createdAt.localeCompare(left.request.createdAt) ||
     left.workspaceId.localeCompare(right.workspaceId) || left.projectId.localeCompare(right.projectId));
   return { result: { rows: distinct.slice(0, MAX_ROWS), workspaceOmissions: workspaceOmissions + selectedCount - finishedWorkspaces.size,
@@ -134,7 +143,7 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
 
   if (!loading && !result && !error) return null;
   const normalized = query.trim().toLocaleLowerCase();
-  const rows = result?.rows.filter((row) => `${row.projectName} ${row.workspaceId} ${row.request.title} ${row.request.description} ${row.request.requesterName}`
+  const rows = result?.rows.filter((row) => `${row.projectName} ${row.workspaceId} ${row.kind === 'single' ? `${row.request.title} ${row.request.description}` : `${row.request.preview.source.title} ${row.request.preview.target.title}`} ${row.request.requesterName}`
     .toLocaleLowerCase().includes(normalized)) ?? [];
   return <section className="global-team-requests" aria-label="Offene Team-Planungsanträge">
     <div className="global-team-requests-head"><div><h3>Team-Planungsanträge{result ? ` · ${result.rows.length} angezeigt` : ''}</h3>
@@ -145,11 +154,12 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
     {result && (result.workspaceOmissions > 0 || result.projectOmissions > 0 || result.rowLimit || result.timedOut) ?
       <p className="inline-note" role="status">Die Übersicht ist unvollständig{result.timedOut ? ' (Zeitlimit erreicht)' : ''}: {result.workspaceOmissions} Workspaces und {result.projectOmissions} Projekte konnten nicht vollständig geprüft werden oder lagen außerhalb des Limits{result.rowLimit ? '; weitere Anträge sind vorhanden' : ''}. Im Team-Bereich kannst du einzelne Projekte prüfen.</p> : null}
     {result && rows.length === 0 ? <p className="section-copy">{normalized ? 'Keine Team-Anträge passen zur Suche.' : 'Keine offenen Team-Anträge in den geprüften Projekten.'}</p> : null}
-    {rows.length ? <ol className="global-team-request-rows">{rows.map(({ workspaceId, projectId, projectName, request }) =>
-      <li key={`${workspaceId}:${projectId}:${request.id}`}>
-        <div><span className="decision-meta">{projectName} · Workspace {workspaceId.slice(0, 8)} · {request.requesterName}</span>
-          <strong>{request.title}</strong><small>Gespeicherte Whiteboard-Box · Revision {request.sourceRevision}</small></div>
-        <button type="button" className="secondary-button" disabled={loading} onClick={() => onOpen({ workspaceId, projectId, requestId: request.id })}>Antrag prüfen <ArrowRight size={15} aria-hidden="true" /></button>
+    {rows.length ? <ol className="global-team-request-rows">{rows.map((row) =>
+      <li key={`${row.workspaceId}:${row.projectId}:${row.kind}:${row.request.id}`}>
+        <div><span className="decision-meta">{row.projectName} · Workspace {row.workspaceId.slice(0, 8)} · {row.request.requesterName}</span>
+          {row.kind === 'single' ? <><strong>{row.request.title}</strong><small>Gespeicherte Whiteboard-Box · Revision {row.request.sourceRevision}</small></> :
+            <><strong>{row.request.preview.source.title} → {row.request.preview.target.title}</strong><small>Zwei Boxen · Revisionen {row.request.preview.source.revision} und {row.request.preview.target.revision}</small></>}</div>
+        <button type="button" className="secondary-button" disabled={loading} onClick={() => onOpen({ workspaceId: row.workspaceId, projectId: row.projectId, requestId: row.request.id })}>Antrag prüfen <ArrowRight size={15} aria-hidden="true" /></button>
       </li>)}</ol> : null}
   </section>;
 }
