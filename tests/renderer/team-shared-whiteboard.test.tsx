@@ -11,12 +11,12 @@ vi.mock('@xyflow/react', () => ({
   Background: () => null, Controls: () => null, Handle: () => null,
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
   ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, children }: {
-    nodes: Array<{ id: string; data: { label: string }; position: { x: number; y: number } }>;
+    nodes: Array<{ id: string; selected?: boolean; data: { label: string }; position: { x: number; y: number } }>;
     edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
     onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
     onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void;
     children: unknown;
-  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id}
+  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} data-selected={node.selected ? 'true' : 'false'}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
     <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>,
@@ -59,7 +59,7 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards: [] } as unknown as CollaborativeTeamBoard;
-  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} />); }); };
+  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member') => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" memberId={memberId} board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} />); }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
@@ -75,6 +75,42 @@ it('shows shared drafts and accepted objects separately, and blocks edits to acc
     expect(view.host.querySelector<HTMLButtonElement>('button[type="submit"]')).toBeNull();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     expect(view.host.textContent).toContain('Entwurf speichern');
+  } finally { await view.cleanup(); }
+});
+
+it('keeps a selected saved box selected across a coordinator snapshot refresh', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(view.load).toHaveBeenCalledTimes(2);
+    expect(view.host.querySelector('[data-node="draft"]')?.getAttribute('data-selected')).toBe('true');
+    expect(view.host.querySelector('.team-wb-ai-discussion')).not.toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('drops a selected AI source when the coordinator snapshot cannot be authorized', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(view.host.querySelector('.team-wb-ai-discussion')).not.toBeNull();
+    view.load.mockRejectedValueOnce(new Error('403 project access revoked'));
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(view.host.querySelector('.team-wb-ai-discussion')).toBeNull();
+    expect(view.host.querySelector('[data-node="draft"]')?.getAttribute('data-selected')).toBe('false');
+  } finally { await view.cleanup(); }
+});
+
+it('clears a Whiteboard selection when the signed-in member changes', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(view.host.querySelector('.team-wb-ai-discussion')).not.toBeNull();
+    await view.render(true, false, false, 'different-member');
+    expect(view.host.querySelector('.team-wb-ai-discussion')).toBeNull();
   } finally { await view.cleanup(); }
 });
 

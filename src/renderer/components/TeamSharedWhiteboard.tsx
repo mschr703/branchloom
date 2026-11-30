@@ -42,6 +42,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [selectedId, setSelectedId] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const [selectedEdgeId, setSelectedEdgeId] = useState('');
   const [draft, setDraft] = useState<NodeDraft | null>(null);
   const [newShape, setNewShape] = useState<WhiteboardNodeShape | null>(null);
@@ -96,6 +98,12 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       const next = await window.studio.teamWhiteboard({ workspaceId, projectId });
       if (currentGeneration !== generation.current) return;
       setSnapshot(next); setStale(false); if (!pendingRef.current) setError(''); setLoading(false);
+      const availableIds = new Set(next.nodes.map((node) => node.id));
+      const selectedNow = selectedIdsRef.current.filter((id) => availableIds.has(id));
+      if (selectedNow.length !== selectedIdsRef.current.length) {
+        selectedIdsRef.current = selectedNow;
+        setSelectedIds(selectedNow);
+      }
       if (openNodeId && openedNode.current !== openNodeId) {
         const target = next.nodes.find((node) => node.id === openNodeId);
         if (target) { openedNode.current = openNodeId; setSelectedId(target.id); setDraft({ id: target.id, expectedRevision: target.revision,
@@ -106,11 +114,16 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
         return { id: node.id, position: localDraft ? { x: localDraft.x, y: localDraft.y } : { x: node.x, y: node.y },
         type: 'sharedBox', data: { label: cardId ? boardRef.current?.cards.find((card) => card.id === cardId)?.title ?? node.title : node.title,
           description: node.description, shape: node.shape },
-        className: `team-wb-node shape-${node.shape} state-${node.planState}`, draggable: canEdit && node.planState === 'draft', selectable: true,
+        className: `team-wb-node shape-${node.shape} state-${node.planState}`, draggable: canEdit && node.planState === 'draft',
+        selectable: true, selected: selectedNow.includes(node.id),
       }; }));
     } catch (reason) {
       if (currentGeneration !== generation.current) return;
       setError(`${messageOf(reason)} · Angezeigter Stand ist möglicherweise veraltet.`); setLoading(false); setStale(true);
+      // A stale or revoked snapshot must not leave a previously selected AI
+      // source (and any answer based on it) shareable during reconnect.
+      selectedIdsRef.current = []; setSelectedIds([]);
+      setNodes((current) => current.map((node) => ({ ...node, selected: false })));
       // Keep a dirty local edit visible. A failed or oversized initial snapshot never renders partial data.
     } finally {
       if (inFlightGeneration.current === currentGeneration) {
@@ -140,6 +153,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     generation.current++;
     queuedRefresh.current = false;
     openedNode.current = '';
+    selectedIdsRef.current = [];
     setSnapshot(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
     setPromotionColumnId(''); setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
@@ -162,7 +176,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     return () => { active = false; generation.current++; clearInterval(timer); unsubscribe();
       void window.studio.setTeamWhiteboardSelection({ workspaceId, projectId, clientId: clientId.current, nodeIds: [] }).catch(() => undefined);
       void window.studio.stopTeamWhiteboardWatch(watchId).catch(() => undefined); };
-  }, [workspaceId, projectId, refresh, setNodes]);
+  }, [workspaceId, projectId, memberId, refresh, setNodes]);
 
   useEffect(() => {
     setOutbox([]); setOutboxLoading(true); setOutboxError(''); setOutboxBusyId(''); setDiscardConfirmId('');
