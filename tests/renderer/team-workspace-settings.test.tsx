@@ -37,9 +37,9 @@ it('creates a local workspace, exposes an invitation once, and requires a second
     pendingTeamJoin: vi.fn().mockResolvedValue(null), createLocalTeamWorkspace: create,
     inviteTeamMember: invite, revokeTeamMember: revoke,
     openTeamLanGuide: vi.fn().mockResolvedValue(undefined),
-    teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null }),
+    teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
     enableTeamTailnet: vi.fn().mockResolvedValue({ enabled: true, coordinatorUrl: 'http://100.73.95.17:4567' }),
-    disableTeamTailnet: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null }),
+    disableTeamTailnet: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
     setTeamProjectAccess: setProjectAccess, setTeamCapabilityGrant: setCapabilityGrant,
   } });
   try {
@@ -128,6 +128,33 @@ it('creates a local workspace, exposes an invitation once, and requires a second
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     host.remove();
+  }
+});
+
+it('labels an interrupted tailnet listener and lets the owner cancel its automatic retry', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const disable = vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    hostedTeamProject: vi.fn().mockResolvedValue(workspace), teamConnections: vi.fn().mockResolvedValue([]),
+    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]), pendingTeamJoin: vi.fn().mockResolvedValue(null),
+    teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: true }),
+    disableTeamTailnet: disable,
+  } });
+  try {
+    await act(async () => { root.render(<TeamWorkspaceSettings projectId="project" />); });
+    expect(host.textContent).toContain('Listener auf diesem Gerät wiederherzustellen');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Tailscale-Zugang beenden')!.click(); });
+    expect(disable).toHaveBeenCalledWith('project');
+  } finally {
+    await act(async () => { root.unmount(); }); host.remove();
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   }
 });
 

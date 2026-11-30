@@ -25,14 +25,18 @@ it('keeps loopback active while an explicitly enabled peer listener starts and s
   const store = new StudioStore(join(root, 'studio.sqlite'));
   const originalStart = TeamCoordinatorHttp.prototype.start;
   vi.spyOn(TeamCoordinatorHttp.prototype, 'start').mockImplementation(function (preferredPort = 0, address = '127.0.0.1') {
-    return address === '127.0.0.2' ? Promise.resolve(`http://${address}:${preferredPort}`)
+    return address === '127.0.0.2' || address === '127.0.0.3' ? Promise.resolve(`http://${address}:${preferredPort}`)
       : originalStart.call(this, preferredPort, address);
   });
-  const host = new TeamLocalService(store, new TeamConnectionStore(root, secure), async () => '127.0.0.2');
+  let address: string | null = '127.0.0.2';
+  const host = new TeamLocalService(store, new TeamConnectionStore(root, secure), async () => {
+    if (!address) throw new Error('Connect Tailscale before hosting.');
+    return address;
+  }, undefined, 25);
   try {
     const project = store.createProject({ name: 'Synthetic', path: root });
     const workspace = await host.create({ projectId: project.id, workspaceName: 'Synthetic team', ownerName: 'Owner' });
-    expect(await host.tailnetStatus(project.id)).toEqual({ enabled: false, coordinatorUrl: null });
+    expect(await host.tailnetStatus(project.id)).toEqual({ enabled: false, coordinatorUrl: null, reconnecting: false });
     await expect(host.invite(project.id, 'editor', 'tailnet')).rejects.toThrow('Enable Tailscale');
     const enabled = await host.enableTailnet(project.id);
     expect(enabled).toMatchObject({ enabled: true, coordinatorUrl: `http://127.0.0.2:${new URL(workspace.coordinatorUrl).port}` });
@@ -41,7 +45,22 @@ it('keeps loopback active while an explicitly enabled peer listener starts and s
     expect(localInvite.coordinatorUrl).toBe(workspace.coordinatorUrl);
     expect(peerInvite.coordinatorUrl).toBe(enabled.coordinatorUrl);
     expect((await fetch(`${workspace.coordinatorUrl}/v1/workspace`)).status).toBe(401);
-    expect(await host.disableTailnet(project.id)).toEqual({ enabled: false, coordinatorUrl: null });
+    address = null;
+    await vi.waitFor(async () => expect(await host.tailnetStatus(project.id))
+      .toEqual({ enabled: false, coordinatorUrl: null, reconnecting: true }), { timeout: 1_000 });
+    await expect(host.invite(project.id, 'editor', 'tailnet')).rejects.toThrow('Enable Tailscale');
+    address = '127.0.0.2';
+    await vi.waitFor(async () => expect(await host.tailnetStatus(project.id))
+      .toMatchObject({ enabled: true, coordinatorUrl: enabled.coordinatorUrl }), { timeout: 1_000 });
+    address = '127.0.0.3';
+    await vi.waitFor(async () => expect(await host.tailnetStatus(project.id))
+      .toMatchObject({ enabled: true, coordinatorUrl: `http://127.0.0.3:${new URL(workspace.coordinatorUrl).port}` }),
+    { timeout: 1_000 });
+    expect((await host.invite(project.id, 'viewer', 'tailnet')).coordinatorUrl)
+      .toBe(`http://127.0.0.3:${new URL(workspace.coordinatorUrl).port}`);
+    expect(await host.disableTailnet(project.id)).toEqual({ enabled: false, coordinatorUrl: null, reconnecting: false });
+    await host.refreshTailnetListener();
+    expect(await host.tailnetStatus(project.id)).toEqual({ enabled: false, coordinatorUrl: null, reconnecting: false });
     expect((await fetch(`${workspace.coordinatorUrl}/v1/workspace`)).status).toBe(401);
   } finally { await host.close(); store.close(); }
 });
