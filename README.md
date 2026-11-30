@@ -148,7 +148,7 @@ The local **safe pause** blocks new project work, including member-owned agent s
 
 Usage shows recorded runs and known duration, **not** estimated tokens or provider cost. A QA screenshot or Git HEAD is evidence of a bounded check, not proof that every interaction passed. [Activity and usage](docs/ACTIVITY.md) · [QA scope](docs/CARD_QA.md).
 
-Physical cross-device acceptance, a durable hosted team service, multi-object plan approvals, full Whiteboard tool synchronization, and semantic Memory links are still open. v0.1.8 has the limited local-coordinator shared Whiteboard and admin-only box promotion described above. The installed update path has been verified for 0.1.0 → 0.1.2 and 0.1.7 → 0.1.8 on fresh Windows runners; other version pairs and code signing remain open. The [parity list](docs/PARITY.md) tracks these and other gaps.
+Physical cross-device acceptance, a durable hosted team service, multi-object plan approvals, full Whiteboard tool synchronization, and semantic Memory links are still open. The current local-coordinator preview has the limited shared Whiteboard and admin-only box promotion described above. Installed updates have passed checks for specific version pairs on fresh Windows runners; the [release record](docs/RELEASE.md) identifies those pairs and their evidence. Code signing remains open. The [parity list](docs/PARITY.md) tracks these and other gaps.
 
 ## Documentation and contribution
 
