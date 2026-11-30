@@ -3,6 +3,7 @@ import type { IntegrationResultEntry, IntegrationResultFolder } from '../shared/
 import type { QaGitEvidence } from '../shared/qa-git-evidence';
 import { worktreeRepositoryKey } from './git-worktree';
 import { cardFingerprint, integrationQueue } from './integration-queue';
+import { archivedIntegrationResults } from './integration-result-history';
 import type { StudioStore } from './store';
 
 const MAX_ENTRIES = 200;
@@ -114,6 +115,34 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
     const { cardFingerprint: _cardFingerprint, manifestSha256: _manifestSha256, ...publicEntry } = entry;
     return publicEntry;
   });
+  const saved = archivedIntegrationResults(store, projectId, MAX_ENTRIES);
+  const history = saved.attempts.map((snapshot) => {
+    const past = snapshot.item;
+    const entry: InternalEntry = {
+      cardId: past.cardId, title: snapshot.titleAtArchive, sourceKind: past.sourceKind,
+      transferId: past.transferId, state: past.state, reason: past.reason,
+      sourceHead: past.sourceHead, targetHead: past.targetHead, targetBranch: past.targetBranch,
+      integratedHead: past.integratedHead, approvalMode: past.approvalMode, updatedAt: past.updatedAt,
+      cardFingerprint: past.cardFingerprint, manifestSha256: past.manifestSha256,
+      review: null, test: null, qa: null, gitPresence: null, currentTargetHead: null,
+    };
+    if (snapshot.review) entry.review = {
+      reviewedAt: snapshot.review.reviewed_at,
+      matchesSavedSnapshot: matchesSavedSnapshot(snapshot.review, entry),
+    };
+    const lastTest = snapshot.tests.at(-1);
+    if (lastTest) entry.test = { scriptName: lastTest.script_name, state: lastTest.state,
+      exitCode: lastTest.exit_code, endedAt: lastTest.ended_at,
+      matchesSavedSnapshot: matchesSavedSnapshot(lastTest, entry) };
+    // Card QA reports are not linked to integration item IDs. A later report
+    // must never be presented as evidence for an older attempt.
+    // History describes what was recorded then. Rechecking 200 old commits on
+    // each open would stall the UI and still would not change the saved result.
+    const { cardFingerprint: _cardFingerprint, manifestSha256: _manifestSha256, ...publicEntry } = entry;
+    return { ...publicEntry, attemptId: past.id, archivedAt: snapshot.archivedAt,
+      cardFingerprint: past.cardFingerprint };
+  });
   return { projectId, projectName: project.name, generatedAt: new Date().toISOString(),
-    entries, omittedCount: all.length - recent.length };
+    entries, omittedCount: all.length - recent.length,
+    history, omittedHistoryCount: saved.omittedCount };
 }

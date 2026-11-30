@@ -57,7 +57,7 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
     <summary>Ergebnismappe {folder ? `· ${integrated.length} übernommen, ${pending.length} offen` : ''}</summary>
     {open ? <div className="integration-results-body">
       <div className="integration-results-actions">
-        <small>Gespeicherte Queue-, Review- und Testbelege. Git wird beim Öffnen für übernommene Commits neu geprüft.</small>
+        <small>Aktuelle Queue und ersetzte Versuche mit gespeicherten Belegen. Git wird nur für aktuelle übernommene Commits neu geprüft.</small>
         <button type="button" className="text-button" disabled={!folder || loading} onClick={() => void copyMarkdown()}>{copied ? 'Markdown kopiert' : 'Markdown kopieren'}</button>
       </div>
       {loading ? <p className="inline-note" role="status">Ergebnisse werden geprüft…</p> : null}
@@ -76,6 +76,18 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
           <small>{entry.reason ?? 'Wartet auf den nächsten Prüfschritt.'}</small>
           {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Keine offenen Integrationen.</p>}
+        <details className="integration-results-history">
+          <summary>Frühere Integrationsversuche · {folder.history.length}{folder.omittedHistoryCount ? '+' : ''}</summary>
+          {folder.history.length ? <ol>{folder.history.map((entry) => <li key={entry.attemptId}>
+            <strong title="Titel beim erneuten Vormerken">{entry.title}</strong>
+            <span>Versuch {entry.attemptId} · archiviert <time dateTime={entry.archivedAt}>{new Date(entry.archivedAt).toLocaleString('de-DE')}</time></span>
+            <span>Quelle <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> · Zielbasis <code title={entry.targetHead}>{entry.targetHead.slice(0, 12)}</code> · {entry.targetBranch}</span>
+            <span>Kartenstand <code title={entry.cardFingerprint}>{entry.cardFingerprint.slice(0, 12)}</code> · {stateNames[entry.state]}</span>
+            <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
+            <small>Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet.</small>
+          </li>)}</ol> : <p className="inline-note">Noch keine ersetzten Versuche.</p>}
+          {folder.omittedHistoryCount ? <p className="inline-note">{folder.omittedHistoryCount} weitere frühere Versuche sind in dieser Ansicht nicht enthalten.</p> : null}
+        </details>
       </> : null}
     </div> : null}
   </details>;

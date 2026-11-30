@@ -86,6 +86,30 @@ function fixture(options: { attributes?: string; ignoredFeature?: boolean; revie
     headCommit, receipt, imported, transferStore };
 }
 
+it('re-queues an identical member transfer after its integrated commit is lost from the target', () => {
+  const f = fixture();
+  try {
+    const old = enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    f.store.db.prepare(`UPDATE integration_items SET state = 'integrated',
+      integrated_head = ?, approval_mode = 'manual' WHERE id = ?`).run(f.headCommit, old.id);
+    git(f.host, 'fetch', f.member, 'HEAD');
+    git(f.host, 'merge', '--ff-only', f.headCommit);
+    expect(() => enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId }))
+      .toThrow('advanced or diverged');
+    expect(f.store.db.prepare('SELECT count(*) AS n FROM integration_result_history').get()).toEqual({ n: 0 });
+    git(f.host, 'reset', '--hard', f.baseCommit);
+    const next = enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    expect(next).toMatchObject({ state: 'queued', transferId: f.transferId, sourceHead: f.headCommit,
+      targetHead: f.baseCommit });
+    expect(next.id).not.toBe(old.id);
+    const archived = f.store.db.prepare('SELECT snapshot_json FROM integration_result_history WHERE item_id = ?')
+      .get(old.id) as { snapshot_json: string };
+    expect(JSON.parse(archived.snapshot_json).item).toMatchObject({
+      id: old.id, sourceHead: f.headCommit, targetHead: f.baseCommit, state: 'integrated',
+    });
+  } finally { f.store.close(); }
+}, 240_000);
+
 it('requires exact review and explicit passing npm test before a member fast-forward', async () => {
   const f = fixture({ attributes: '* text=auto\n' });
   try {
