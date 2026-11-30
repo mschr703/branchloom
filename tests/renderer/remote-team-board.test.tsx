@@ -541,6 +541,7 @@ it('retains the last authenticated draft during a transport outage but blocks ne
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.textContent).toContain('Verbindung unterbrochen');
+    expect(view.host.textContent).toContain('Tailscale und den aktivierten Team-Zugang');
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');
