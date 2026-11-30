@@ -3,7 +3,14 @@ import type { TeamWhiteboardAiReply } from '../../shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 
-const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
+function errorText(reason: unknown): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (message.includes('Local Ollama rejected the question (HTTP 404)'))
+    return 'Dieses Modell ist in Ollama nicht installiert. Wähle ein installiertes Modell.';
+  if (message.includes('Local Ollama is unavailable or the question timed out'))
+    return 'Ollama ist auf diesem Gerät nicht erreichbar oder die Antwort dauerte zu lange. Prüfe Ollama und versuche es erneut.';
+  return message.replace(/^Error invoking remote method '[^']+': Error: /u, '');
+}
 
 export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, snapshot, nodeIds, unavailable, canShare }: {
   workspaceId: string; projectId: string; memberId: string; snapshot: TeamWhiteboardSnapshot;

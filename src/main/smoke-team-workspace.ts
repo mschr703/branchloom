@@ -20,6 +20,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const narrowBoardScreenshot = process.env.BRANCHLOOM_TEAM_BOARD_NARROW_SCREENSHOT;
   const darkBoardScreenshot = process.env.BRANCHLOOM_TEAM_BOARD_DARK_SCREENSHOT;
   const dragBoardScreenshot = process.env.BRANCHLOOM_TEAM_BOARD_DRAG_SCREENSHOT;
+  const aiScreenshot = process.env.BRANCHLOOM_TEAM_AI_SCREENSHOT;
   const notificationScreenshot = process.env.BRANCHLOOM_NOTIFICATION_SCREENSHOT;
   const notificationNarrowScreenshot = process.env.BRANCHLOOM_NOTIFICATION_NARROW_SCREENSHOT;
   const projectName = boardScreenshot ? 'Fieldnotes' : 'Synthetic team project';
@@ -182,21 +183,26 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.getAttribute('aria-label') === 'Team'), 'team button');
     team.click();
     const section = await wait(() => document.querySelector('.team-workspace-settings'), 'team settings');
-    const form = await wait(() => section.querySelector('.team-workspace-form'), 'create form');
+    const createForm = () => [...section.querySelectorAll('form.team-workspace-form')]
+      .find((candidate) => candidate.querySelector('button[type="submit"]')?.textContent === 'Auf diesem Gerät erstellen');
+    const form = await wait(createForm, 'create form');
     const inputs = form.querySelectorAll('input');
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     inputSetter.call(inputs[0], 'Synthetic team'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     inputSetter.call(inputs[1], 'Owner'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
     // Let controlled React inputs commit before submitting their state-backed values.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const readyForm = await wait(() => document.querySelector('.team-workspace-form'), 'create form after input');
+    const readyForm = await wait(createForm, 'create form after input');
     const readyInputs = readyForm.querySelectorAll('input');
     if (readyInputs[0]?.value !== 'Synthetic team' || readyInputs[1]?.value !== 'Owner')
       throw new Error('Team workspace smoke inputs were not accepted by the form.');
     let submitted = false;
     readyForm.addEventListener('submit', () => { submitted = true; }, { once: true });
     readyForm.requestSubmit();
-    if (!submitted) throw new Error('Team workspace form did not submit; valid=' + readyForm.checkValidity());
+    if (!submitted) throw new Error('Team workspace form did not submit; valid=' + readyForm.checkValidity()
+      + '; inputs=' + JSON.stringify([...readyInputs].map((input) => ({ value: input.value,
+        type: input.type, placeholder: input.placeholder, required: input.required,
+        valid: input.validity.valid, validationMessage: input.validationMessage }))));
     await wait(() => {
       const error = document.querySelector('.team-workspace-settings [role="alert"]')?.textContent;
       if (error) throw new Error('Team workspace creation failed: ' + error);
@@ -671,6 +677,66 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
       }
     } finally { whiteboardWatch.abort(); await watch.catch(() => undefined); }
+    // An impossible model exercises the real renderer -> preload -> authenticated
+    // coordinator read -> fixed local Ollama request and its visible failure state.
+    // It must not silently share a message or promote a Whiteboard draft.
+    const beforeAiCards = store.snapshot(project.id).cards.length;
+    const beforeAiMessages = (await guest.listProjectMessages({ workspaceId: result.workspaceId,
+      projectId: project.id })).length;
+    const missingSmokeModel = `branchloom-smoke-missing-${randomUUID()}`;
+    const aiFailure = await window.webContents.executeJavaScript(`(async () => {
+      const wait = async (predicate, label) => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const value = predicate(); if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('Team Whiteboard AI smoke timed out: ' + label);
+      };
+      const node = [...document.querySelectorAll('.team-wb-node')]
+        .find((item) => item.textContent?.includes('Shared product direction'));
+      if (!(node instanceof HTMLElement)) throw new Error('Saved AI source box is not visible.');
+      node.click();
+      const panel = await wait(() => document.querySelector('.team-wb-ai-discussion'), 'AI discussion panel');
+      if (!(panel instanceof HTMLDetailsElement)) throw new Error('AI discussion is not a disclosure.');
+      panel.querySelector('summary')?.click();
+      if (!panel.open || !panel.textContent?.includes('gespeicherte Box'))
+        throw new Error('AI source scope was not explained in the visible panel.');
+      const model = panel.querySelector('input');
+      const question = panel.querySelector('textarea');
+      const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (!(model instanceof HTMLInputElement) || !(question instanceof HTMLTextAreaElement) || !inputSetter || !textareaSetter)
+        throw new Error('AI question controls are missing.');
+      inputSetter.call(model, ${JSON.stringify(missingSmokeModel)});
+      model.dispatchEvent(new Event('input', { bubbles: true }));
+      textareaSetter.call(question, 'What does this saved box propose?');
+      question.dispatchEvent(new Event('input', { bubbles: true }));
+      const ask = await wait(() => [...panel.querySelectorAll('button')]
+        .find((button) => button.textContent?.includes('Antwort aus Quellen') && !button.disabled), 'AI ask button');
+      ask.click();
+      const error = await wait(() => panel.querySelector('[role="alert"]')?.textContent, 'local model failure');
+      if (!error.includes('Ollama') || panel.querySelector('.team-wb-ai-answer') ||
+        [...panel.querySelectorAll('button')].some((button) => button.textContent?.includes('Als meinen Entwurf teilen')))
+        throw new Error('AI failure was not isolated from a shareable answer: ' + error);
+      return error;
+    })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+    if (aiFailure && typeof aiFailure === 'object' && 'smokeError' in aiFailure)
+      throw new Error(String(aiFailure.smokeError));
+    if (store.snapshot(project.id).cards.length !== beforeAiCards || store.activeSessionForProject(project.id) ||
+      (await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id })).length !== beforeAiMessages)
+      throw new Error('Failed AI question changed a task, started an agent, or posted a team message.');
+    if (aiScreenshot) {
+      const originalSize = window.getSize();
+      try {
+        window.setSize(1440, 900);
+        await window.webContents.executeJavaScript(`(() => {
+          document.querySelector('.team-wb-ai-discussion')?.scrollIntoView({ block: 'center' });
+          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        })()`);
+        window.showInactive();
+        writeFileSync(aiScreenshot, (await window.capturePage()).toPNG());
+      } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
+    }
     await window.webContents.executeJavaScript(`(async () => {
       const node = [...document.querySelectorAll('.team-wb-node')]
         .find((item) => item.textContent?.includes('Shared product direction'));

@@ -42,8 +42,21 @@ it('uses the local editor only for a confirmed unlinked project', async () => {
 it('uses the coordinator canvas for an authenticated hosted owner project', async () => {
   const view = await render({ teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'w' }),
     hostedTeamProject: vi.fn().mockResolvedValue({ workspaceId: 'w' }),
-    teamWorkspace: vi.fn().mockResolvedValue({ projects: [{ id: 'p', canEditDraft: true }] }),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner-member' },
+      projects: [{ id: 'p', canEditDraft: true }] }),
     teamBoard: vi.fn().mockResolvedValue({ projectName: 'Project', cards: [], columns: [] }) });
   try { expect(view.host.textContent).toContain('SHARED EDITOR'); expect(view.host.textContent).not.toContain('LOCAL EDITOR'); }
   finally { await view.cleanup(); }
+});
+
+it('does not open a hosted canvas without a confirmed member identity', async () => {
+  const view = await render({ teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'w' }),
+    hostedTeamProject: vi.fn().mockResolvedValue({ workspaceId: 'w' }),
+    teamWorkspace: vi.fn().mockResolvedValue({ projects: [{ id: 'p', canEditDraft: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Project', cards: [], columns: [] }) });
+  try {
+    expect(view.host.textContent).toContain('Team-Mitglied konnte nicht bestätigt werden');
+    expect(view.host.textContent).not.toContain('SHARED EDITOR');
+    expect(view.host.textContent).not.toContain('LOCAL EDITOR');
+  } finally { await view.cleanup(); }
 });
