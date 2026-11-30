@@ -16,7 +16,7 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
   const [busyId, setBusyId] = useState('');
   const [notice, setNotice] = useState('');
   const mutationIds = useRef(new Map<string, string>());
-  const sectionRef = useRef<HTMLElement>(null);
+  const focused = useRef('');
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -36,8 +36,11 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [workspaceId, projectId]);
   useEffect(() => {
-    if (focusRequestId && requests.some((request) => request.id === focusRequestId)) sectionRef.current?.scrollIntoView({ block: 'start' });
-  }, [focusRequestId, requests]);
+    if (!focusRequestId || focused.current === `${workspaceId}:${projectId}:${focusRequestId}`) return;
+    if (!requests.some((request) => request.id === focusRequestId)) return;
+    const row = document.getElementById(`team-plan-bundle-request-${focusRequestId}`);
+    if (row) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }, [focusRequestId, requests, workspaceId, projectId]);
 
   async function decide(request: TeamPlanBundleRequest, decision: 'approve' | 'reject') {
     if (!canDecide || busyId || loading || error || request.status !== 'pending') return;
@@ -62,15 +65,17 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
   const pending = requests.filter((item) => item.status === 'pending');
   const decided = requests.filter((item) => item.status !== 'pending');
   const columnName = (id: string) => board?.columns.find((column) => column.id === id)?.name ?? 'Spalte nicht verfügbar';
-  return <section className="team-plan-bundle-inbox" aria-label="Gemeinsame Planvorschläge" ref={sectionRef}>
+  return <section className="team-plan-bundle-inbox" aria-label="Gemeinsame Planvorschläge">
     <header><div><h3>Gemeinsame Planvorschläge</h3><p>Zwei Aufgaben und eine bewusst gewählte Beziehung.</p></div><small>{pending.length} offen</small></header>
     {error ? <p role="alert" className="inline-error">{error}</p> : null}
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}
-    {loading ? <p role="status">Planvorschläge werden geladen…</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id}>
+    {loading ? <p role="status">Planvorschläge werden geladen…</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id} id={`team-plan-bundle-request-${request.id}`}>
       <div className="team-plan-bundle-inbox-heading"><strong>{request.preview.source.title} → {request.preview.target.title}</strong><span>von {request.requesterName}</span></div>
-      <p>{request.preview.source.title} · Revision {request.preview.source.revision} · {columnName(request.preview.sourceColumnId)}<br />
-        {request.preview.target.title} · Revision {request.preview.target.revision} · {columnName(request.preview.targetColumnId)}</p>
-      <p>Verbindung Revision {request.preview.edge.revision} · {request.preview.dependency === 'none' ? 'nur visuell' :
+      <p><b>{request.preview.source.title}</b> · Revision {request.preview.source.revision} · {columnName(request.preview.sourceColumnId)}
+        {request.preview.source.description ? <span className="team-plan-bundle-source-detail">{request.preview.source.description}</span> : null}</p>
+      <p><b>{request.preview.target.title}</b> · Revision {request.preview.target.revision} · {columnName(request.preview.targetColumnId)}
+        {request.preview.target.description ? <span className="team-plan-bundle-source-detail">{request.preview.target.description}</span> : null}</p>
+      <p>Verbindung Revision {request.preview.edge.revision}{request.preview.edge.label ? ` · ${request.preview.edge.label}` : ''} · {request.preview.dependency === 'none' ? 'nur visuell' :
         request.preview.dependency === 'source-before-target' ? `${request.preview.source.title} zuerst` : `${request.preview.target.title} zuerst`}</p>
       <div className="team-plan-bundle-inbox-actions"><button type="button" onClick={() => onOpenNode(request.preview.sourceNodeId)}>Erste Box ansehen</button>
         <button type="button" onClick={() => onOpenNode(request.preview.targetNodeId)}>Zweite Box ansehen</button></div>
