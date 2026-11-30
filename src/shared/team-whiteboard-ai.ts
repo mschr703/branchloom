@@ -9,6 +9,7 @@ export interface TeamWhiteboardAiInput {
   question: string;
   model: string;
   thinkingMode?: 'fast' | 'standard';
+  history?: TeamWhiteboardAiTurn[];
 }
 
 export interface TeamWhiteboardAiSource {
@@ -29,6 +30,12 @@ export interface TeamWhiteboardAiReply {
   answer: string;
   citedNodeIds: string[];
   model: string;
+}
+
+/** Local context for a follow-up question. It is never a saved team message or a source. */
+export interface TeamWhiteboardAiTurn {
+  question: string;
+  reply: TeamWhiteboardAiReply;
 }
 
 /** A human explicitly shares this local model draft as their own team message. */

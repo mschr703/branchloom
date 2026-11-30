@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { TeamWhiteboardAiReply } from '../../shared/team-whiteboard-ai';
+import type { TeamWhiteboardAiReply, TeamWhiteboardAiTurn } from '../../shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 
@@ -22,6 +22,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const [models, setModels] = useState<string[]>([]);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [reply, setReply] = useState<TeamWhiteboardAiReply | null>(null);
+  const [turns, setTurns] = useState<TeamWhiteboardAiTurn[]>([]);
   const [shareBody, setShareBody] = useState('');
   const [mutationId, setMutationId] = useState('');
   const [asking, setAsking] = useState(false);
@@ -53,46 +54,55 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 
   useEffect(() => {
     generation.current += 1;
-    setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
+    setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     setAsking(false); setSharing(false);
     return () => { generation.current += 1; };
   }, [workspaceId, projectId, memberId, idsKey]);
 
   // A host revision invalidates a visible model draft even if the box remains selected.
   useEffect(() => {
-    if (!reply) return;
-    const ids = new Set(reply.sources.map((source) => source.id));
+    const sourceReply = turns[0]?.reply;
+    if (!sourceReply) return;
+    const ids = new Set(sourceReply.sources.map((source) => source.id));
     const currentConnections = snapshot.edges.filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId))
       .map((edge) => ({ id: edge.id, revision: edge.revision, sourceId: edge.sourceId,
         targetId: edge.targetId, label: edge.label })).sort((a, b) => a.id.localeCompare(b.id));
-    if (reply.sources.some((source) => {
+    if (sourceReply.sources.some((source) => {
       const current = snapshot.nodes.find((node) => node.id === source.id);
       return !current || current.revision !== source.revision || current.title !== source.title ||
         current.description !== source.description || current.planState !== source.planState;
-    }) || JSON.stringify(currentConnections) !== JSON.stringify(reply.connections)) {
+    }) || JSON.stringify(currentConnections) !== JSON.stringify(sourceReply.connections)) {
       generation.current += 1;
-      setReply(null); setShareBody(''); setMutationId('');
+      setReply(null); setTurns([]); setShareBody(''); setMutationId('');
+      setQuestion((current) => current || turns[turns.length - 1]?.question || '');
       setAsking(false); setSharing(false);
       setError('Die ausgewählten Quellen wurden geändert. Bitte erneut fragen.');
     }
-  }, [snapshot, reply]);
+  }, [snapshot, turns]);
 
   async function ask() {
     if (unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || question.length > 2_000) return;
     const scope = generation.current;
+    const asked = question.trim();
+    const history = turns.slice(-4);
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
       const result = await window.studio.discussTeamWhiteboardSelection({ workspaceId, projectId,
-        nodeIds: [...nodeIds], question: question.trim(), model: model.trim(), thinkingMode });
+        nodeIds: [...nodeIds], question: asked, model: model.trim(), thinkingMode,
+        ...(history.length ? { history } : {}) });
       if (generation.current !== scope) return;
       if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId || result.model !== model.trim() ||
         result.sources.map((source) => source.id).sort().join(':') !== idsKey)
         throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.');
       setReply(result);
+      setTurns([...history.slice(-3), { question: asked, reply: result }]);
+      setQuestion('');
       if (result.citedNodeIds.length) setShareBody(`Zu ${result.sources.map((source) => source.title).join(' / ')}:\n${result.answer}\nQuellen: ${result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (Revision ${source.revision})`).join(', ')}`);
     } catch (reason) { if (generation.current === scope) setError(errorText(reason)); }
     finally { if (generation.current === scope) setAsking(false); }
   }
+
+  const earlierTurns = reply ? turns.slice(0, -1) : turns;
 
   async function share() {
     if (!reply || !canShare || unavailable || sharing || asking || !reply.citedNodeIds.length ||
@@ -116,9 +126,10 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     if (event.currentTarget.open && modelStatus === 'idle') void loadModels();
   }}>
     <summary>Auswahl mit AI besprechen</summary>
-    <p>Projektname, Frage, diese {nodeIds.length} gespeicherte{nodeIds.length === 1 ? '' : 'n'} Box{nodeIds.length === 1 ? '' : 'en'} und ihre direkte Verbindung werden an Ollama auf diesem Gerät übergeben. Dieser Pfad stellt dem Modell keine Datei- oder Teamwerkzeuge bereit. Entwürfe bleiben ungeprüft.</p>
+    <p>Projektname, Frage, diese {nodeIds.length} gespeicherte{nodeIds.length === 1 ? '' : 'n'} Box{nodeIds.length === 1 ? '' : 'en'} und ihre direkte Verbindung werden an Ollama auf diesem Gerät übergeben. Rückfragen behalten höchstens vier lokale Gesprächsrunden. Dieser Pfad stellt dem Modell keine Datei- oder Teamwerkzeuge bereit. Entwürfe bleiben ungeprüft.</p>
     <label>Lokales Ollama-Modell<input value={model} list={modelListId} maxLength={100} disabled={asking || sharing} spellCheck={false}
-      onChange={(event) => { modelTouched.current = true; setModel(event.currentTarget.value); generation.current += 1; setReply(null); setShareBody(''); setMutationId(''); }} />
+      onChange={(event) => { modelTouched.current = true; setModel(event.currentTarget.value); generation.current += 1;
+        setReply(null); setTurns([]); setShareBody(''); setMutationId(''); }} />
       <datalist id={modelListId}>{models.map((name) => <option key={name} value={name} />)}</datalist>
       <small role="status">{modelStatus === 'loading' ? 'Installierte Modelle werden geladen…'
         : modelStatus === 'ready' ? models.length ? `${models.length} installierte Modelle zur Auswahl` : 'Noch kein Modell installiert. Ein Modell in Ollama laden.'
@@ -127,14 +138,19 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     </label>
     <label className="team-wb-ai-mode">Antwortmodus<select value={thinkingMode} disabled={asking || sharing}
       onChange={(event) => { setThinkingMode(event.currentTarget.value as 'fast' | 'standard'); generation.current += 1;
-        setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice(''); }}>
+        setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice(''); }}>
       <option value="fast">Schnell · ohne Denkphase</option>
       <option value="standard">Modellstandard</option>
     </select><small>Der Modellstandard kann länger dauern.</small></label>
-    <label>Frage an die AI<textarea value={question} maxLength={2_000} rows={3} disabled={asking || sharing}
+    {earlierTurns.length ? <ol className="team-wb-ai-history" aria-label="Lokaler Gesprächsverlauf">
+      {earlierTurns.map((turn, index) => <li key={`${turn.reply.sourceFingerprint}-${index}`}>
+        <p><strong>Du</strong> {turn.question}</p><p><strong>AI</strong> {turn.reply.answer}</p>
+      </li>)}
+    </ol> : null}
+    <label>{turns.length ? 'Rückfrage an die AI' : 'Frage an die AI'}<textarea value={question} maxLength={2_000} rows={3} disabled={asking || sharing}
       onChange={(event) => setQuestion(event.currentTarget.value)} placeholder="Was sollten wir an diesem Plan klären?" /></label>
     <button type="button" disabled={unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || !model.trim()} onClick={() => void ask()}>
-      {asking ? 'Prüft Quellen…' : 'Antwort aus Quellen'}
+      {asking ? 'Prüft Quellen…' : turns.length ? 'Rückfrage aus Quellen' : 'Antwort aus Quellen'}
     </button>
     {reply ? <div className="team-wb-ai-answer" aria-label="AI-Planantwort">
       <strong>AI-Entwurf · {reply.model} · keine Freigabe</strong><p>{reply.answer}</p>

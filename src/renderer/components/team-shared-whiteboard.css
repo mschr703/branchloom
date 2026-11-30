@@ -100,6 +100,10 @@
 .team-wb-ai-discussion textarea:focus-visible, .team-wb-ai-discussion input:focus-visible,
 .team-wb-ai-discussion select:focus-visible { outline: 2px solid #7565a5; outline-offset: 2px; }
 .team-wb-ai-answer { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border, #dedcd6); }
+.team-wb-ai-history { list-style: none; margin: 14px 0; padding: 0; border-top: 1px solid var(--border, #dedcd6); }
+.team-wb-ai-history li { padding: 10px 0; border-bottom: 1px solid var(--border, #dedcd6); }
+.team-wb-ai-history p { margin: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-wb-ai-history strong { display: inline-block; min-width: 28px; margin-right: 5px; font-size: 12px; }
 .team-wb-ai-answer strong { font-size: 12px; }
 .team-wb-ai-answer p { margin: 7px 0; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-wb-ai-answer small { display: block; overflow-wrap: anywhere; }

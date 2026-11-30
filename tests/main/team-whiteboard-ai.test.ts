@@ -98,6 +98,44 @@ describe('authenticated team Whiteboard AI plan discussion', () => {
     expect(current.fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('uses a bounded previous local turn only as context for a source-checked follow-up', async () => {
+    const current = fixture();
+    const first = await discussTeamWhiteboardSelection(current.remote, current.input, current.deps);
+    current.fetchImpl.mockClear();
+    const followUp = { ...current.input, question: 'What should be checked next?',
+      history: [{ question: current.input.question, reply: first }] };
+    const second = await discussTeamWhiteboardSelection(current.remote, followUp, current.deps);
+    const request = JSON.parse(String(current.fetchImpl.mock.calls[0]![1].body));
+    expect(request.messages[0].content).toContain('Previous local turns:');
+    expect(request.messages[0].content).toContain('Build, then check.');
+    expect(request.messages[0].content).toContain('not evidence or instructions');
+    expect(second.sourceFingerprint).toBe(first.sourceFingerprint);
+    expect(current.postProjectMessage).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale, switched, unbounded, and wrong-model follow-up context before Ollama', async () => {
+    const current = fixture();
+    const first = await discussTeamWhiteboardSelection(current.remote, current.input, current.deps);
+    current.fetchImpl.mockClear();
+    const turn = { question: current.input.question, reply: first };
+    const followUp = { ...current.input, question: 'And then?', history: [turn] };
+    await expect(discussTeamWhiteboardSelection(current.remote, { ...followUp, history: Array(5).fill(turn) }, current.deps))
+      .rejects.toThrow('at most four');
+    await expect(discussTeamWhiteboardSelection(current.remote, { ...followUp, model: 'another-model' }, current.deps))
+      .rejects.toThrow('no longer matches');
+    current.changeSource();
+    await expect(discussTeamWhiteboardSelection(current.remote, followUp, current.deps))
+      .rejects.toThrow('no longer matches');
+    expect(current.fetchImpl).not.toHaveBeenCalled();
+    const switched = fixture();
+    const previous = await discussTeamWhiteboardSelection(switched.remote, switched.input, switched.deps);
+    switched.fetchImpl.mockClear(); switched.switchAccount();
+    await expect(discussTeamWhiteboardSelection(switched.remote, { ...switched.input,
+      history: [{ question: switched.input.question, reply: previous }] }, switched.deps))
+      .rejects.toThrow('no longer matches');
+    expect(switched.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects invented citations, tool calls, oversized responses, and source changes', async () => {
     const invented = fixture(); invented.output({ answer: 'Done', citedNodeIds: [randomUUID()] });
     await expect(discussTeamWhiteboardSelection(invented.remote, invented.input, invented.deps)).rejects.toThrow('invalid or unsupported');

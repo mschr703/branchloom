@@ -776,7 +776,26 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         if (!answer.textContent?.includes('Shared product direction') ||
           !answer.textContent?.includes('Revision') || !answer.textContent?.includes('keine Freigabe'))
           throw new Error('Local model answer was not visibly grounded in the saved box.');
-        const share = [...answer.querySelectorAll('button')]
+        questionSetter.call(question, 'Which saved box did you use? Cite its box ID again.');
+        question.dispatchEvent(new Event('input', { bubbles: true }));
+        const followUp = await wait(() => [...panel.querySelectorAll('button')]
+          .find((button) => button.textContent?.includes('Rückfrage aus Quellen') && !button.disabled),
+        'enabled local follow-up');
+        followUp.click();
+        await wait(() => [...panel.querySelectorAll('button')]
+          .some((button) => button.textContent?.includes('Prüft Quellen')), 'follow-up started');
+        const followUpAnswer = await wait(() => {
+          const alert = panel.querySelector('[role="alert"]')?.textContent;
+          if (alert) throw new Error('Local follow-up failed: ' + alert);
+          return panel.querySelector('.team-wb-ai-answer');
+        }, 'grounded local follow-up');
+        const history = panel.querySelector('.team-wb-ai-history');
+        if (!history?.textContent?.includes('What is the exact title') ||
+          !history.textContent.includes('Shared product direction') ||
+          !followUpAnswer.textContent?.includes('Shared product direction') ||
+          !followUpAnswer.textContent?.includes('Revision'))
+          throw new Error('Local follow-up lost its saved source or previous local turn.');
+        const share = [...followUpAnswer.querySelectorAll('button')]
           .find((button) => button.textContent?.includes('Als meinen Entwurf teilen'));
         if (!(share instanceof HTMLButtonElement) || share.disabled)
           throw new Error('Grounded answer has no explicit human Share action.');
@@ -786,7 +805,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         throw new Error(String(aiSuccess.smokeError));
       if ((await guest.listProjectMessages({ workspaceId: result.workspaceId,
         projectId: project.id })).length !== beforeAiMessages || store.snapshot(project.id).cards.length !== beforeAiCards)
-        throw new Error('A local model answer posted a team message or changed a card before Share.');
+        throw new Error('A local model answer or follow-up posted a team message or changed a card before Share.');
       const aiShared = await window.webContents.executeJavaScript(`(async () => {
         const panel = document.querySelector('.team-wb-ai-discussion');
         const share = [...(panel?.querySelectorAll('button') ?? [])]

@@ -53,6 +53,58 @@ it('asks a local model without sending a team message until a separate click', a
   } finally { await mounted.unmount(); }
 });
 
+it('keeps a local source-bound transcript and passes it to a follow-up without sharing', async () => {
+  const second = { ...reply, answer: 'Review the saved page before release.' };
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValueOnce(reply).mockResolvedValueOnce(second);
+  const shareTeamWhiteboardAiDraft = vi.fn();
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(mounted.host.textContent).toContain('Rückfrage an die AI');
+    await typeInto(mounted.host.querySelector('textarea')!, 'How should we check it?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Rückfrage aus Quellen')!.click(); });
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledTimes(2);
+    expect(discussTeamWhiteboardSelection.mock.calls[1]![0]).toMatchObject({
+      question: 'How should we check it?', history: [{ question: 'What next?', reply }],
+    });
+    expect(mounted.host.querySelector('.team-wb-ai-history')?.textContent).toContain('What next?');
+    expect(mounted.host.querySelector('.team-wb-ai-answer')?.textContent).toContain(second.answer);
+    expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
+    const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
+    await act(async () => { mounted.root.render(mounted.view(changed)); });
+    expect(mounted.host.querySelector('.team-wb-ai-history')).toBeNull();
+    expect(mounted.host.textContent).not.toContain(second.answer);
+  } finally { await mounted.unmount(); }
+});
+
+it('drops a pending follow-up and transcript when its saved source changes', async () => {
+  let finish!: (value: TeamWhiteboardAiReply) => void;
+  const pending = new Promise<TeamWhiteboardAiReply>((resolve) => { finish = resolve; });
+  const second = { ...reply, answer: 'This late answer must stay hidden.' };
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValueOnce(reply).mockReturnValueOnce(pending);
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What changed?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Rückfrage aus Quellen')!.click(); });
+    const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
+    await act(async () => { mounted.root.render(mounted.view(changed)); });
+    expect(mounted.host.querySelector('.team-wb-ai-history')).toBeNull();
+    expect(mounted.host.querySelector('textarea')?.value).toBe('What changed?');
+    await act(async () => { finish(second); });
+    expect(mounted.host.textContent).not.toContain(second.answer);
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledTimes(2);
+  } finally { await mounted.unmount(); }
+});
+
 it('offers the model standard mode and drops an old answer when the mode changes', async () => {
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
   const shareTeamWhiteboardAiDraft = vi.fn();
