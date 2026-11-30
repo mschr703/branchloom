@@ -206,10 +206,12 @@ it('keeps worker controls and pending reports scoped to each card while two loca
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
     expect(view.startTeamMemberAgent).toHaveBeenCalledTimes(2);
     expect(view.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ cardId: secondCardId }));
-    await act(async () => { finish[cardId]!({ state: 'succeeded', reportConfirmed: false }); });
-    expect(view.host.textContent).not.toContain('Host-Bestätigung steht aus');
-    expect(view.host.textContent).not.toContain('wartet auf Bestätigung');
-    await act(async () => { finish[secondCardId]!({ state: 'succeeded', reportConfirmed: true }); });
+    await act(async () => { finish[cardId]!({ runId: uuid('000000000099'), state: 'succeeded', reportConfirmed: false }); });
+    // The first card stays visible in the shared activity dock. Its result
+    // must not leak into the second card's detail or controls.
+    expect(view.host.querySelector('.remote-team-card-detail')?.textContent).not.toContain('Host-Bestätigung steht aus');
+    expect(view.host.querySelector('.remote-team-card-detail')?.textContent).not.toContain('wartet auf Bestätigung');
+    await act(async () => { finish[secondCardId]!({ runId: uuid('000000000100'), state: 'succeeded', reportConfirmed: true }); });
     expect(view.host.textContent).toContain('Lokaler Agent beendet. Ergebnis im Worktree prüfen.');
   } finally { await view.cleanup(); }
 });

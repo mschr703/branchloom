@@ -38,7 +38,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [rosterError, setRosterError] = useState('');
   const [ownMemberId, setOwnMemberId] = useState<string | null>(null);
   const [busyWorkerCards, setBusyWorkerCards] = useState<string[]>([]);
-  const [workerActivity, setWorkerActivity] = useState<Record<string, { output: string; raw: string; state: string }>>({});
+  const [workerActivity, setWorkerActivity] = useState<Record<string, { actorId: string; runId: string; output: string; raw: string; state: string }>>({});
   const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -55,7 +55,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     return window.studio.onTeamMemberWorkerEvent((event) => {
       if (event.workspaceId !== workspaceId || event.projectId !== projectId) return;
       setWorkerActivity((current) => {
-        const prior = current[event.cardId] ?? { output: '', raw: '', state: '' };
+        const previous = current[event.cardId];
+        const prior = previous?.actorId === event.actorId && previous.runId === event.runId
+          ? previous : { actorId: event.actorId, runId: event.runId, output: '', raw: '', state: '' };
         const next = event.type === 'output'
           ? { ...prior, output: (prior.output + event.data).slice(-12_000) }
           : event.type === 'raw' ? { ...prior, raw: (prior.raw + event.data).slice(-12_000) }
@@ -181,7 +183,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const workerBusy = Boolean(selected && busyWorkerCards.includes(selected.id));
   const workerError = selected ? workerErrors[selected.id] ?? '' : '';
   const pendingReport = selected ? pendingReports[selected.id] ?? null : null;
-  const selectedWorkerActivity = selected ? workerActivity[selected.id] : null;
+  const selectedWorkerActivity = selected && workerActivity[selected.id]?.actorId === ownMemberId &&
+    (!selected.memberRun || (selected.memberRun.actorId === ownMemberId &&
+      workerActivity[selected.id]?.runId === selected.memberRun.runId))
+    ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
@@ -237,18 +242,22 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           }}>Ordner wählen</button></div>
         <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
-        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+        <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+          if (!ownMemberId) return;
+          const actorIdAtStart = ownMemberId;
           setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);
           setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
-          setWorkerActivity((current) => ({ ...current, [selected.id]: { output: '', raw: '', state: 'Agentenstart angefordert.' } }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
               expectedRevision: selected.revision, agentId: selectedAgentId });
-            setWorkerActivity((current) => ({ ...current, [selected.id]: {
-              ...(current[selected.id] ?? { output: '', raw: '' }),
-              state: result.reportConfirmed ? 'Lokaler Agent beendet. Ergebnis im Worktree prüfen.'
-                : 'Lokaler Agent beendet. Host-Bestätigung steht aus.',
-            } }));
+            setWorkerActivity((current) => {
+              const previous = current[selected.id];
+              const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId
+                ? previous : { actorId: actorIdAtStart, runId: result.runId, output: '', raw: '', state: '' };
+              return { ...current, [selected.id]: { ...base,
+                state: result.reportConfirmed ? 'Lokaler Agent beendet. Ergebnis im Worktree prüfen.'
+                  : 'Lokaler Agent beendet. Host-Bestätigung steht aus.' } };
+            });
             setMemberRun(await window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selected.id }));
             setPendingReports((current) => ({ ...current, [selected.id]: null }));
             const pending = await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id });
