@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { IntegrationResultFolder } from '../../src/renderer/components/IntegrationResultFolder';
+import type { IntegrationResultFolder as Folder } from '../../src/shared/integration-results';
+
+const originalStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+afterEach(() => { if (originalStudio) Object.defineProperty(window, 'studio', originalStudio);
+  else Reflect.deleteProperty(window, 'studio'); });
+
+it('shows browser QA and checkout relation without claiming the served page matched Git', async () => {
+  const folder: Folder = { projectId: 'project', projectName: 'Synthetic', generatedAt: '2026-11-30T00:00:00.000Z',
+    omittedCount: 0, entries: [{ cardId: 'card', title: 'Route', sourceKind: 'local-run', transferId: null,
+      state: 'blocked', reason: 'Needs review', sourceHead: 'a'.repeat(40), targetHead: 'b'.repeat(40),
+      targetBranch: 'main', integratedHead: null, approvalMode: null, updatedAt: '2026-11-30T00:00:00.000Z',
+      review: null, test: null, gitPresence: null, currentTargetHead: null,
+      qa: { reportId: 'qa-1', status: 'passed', endedAt: '2026-11-30T00:00:00.000Z',
+        screenshotAvailable: true, viewportWidth: 390, viewportHeight: 844, checkoutRelation: 'matching-source' } }] };
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    integrationResultFolder: vi.fn().mockResolvedValue(folder),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<IntegrationResultFolder projectId="project" queueRevision="1" />); });
+    const details = host.querySelector('details')!;
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+    expect(host.textContent).toContain('Browser-QA qa-1 bestanden');
+    expect(host.textContent).toContain('Screenshot gespeichert');
+    expect(host.textContent).toContain('Karten-Checkout auf dem vorgemerkten Quell-Commit beobachtet');
+    expect(host.textContent).toContain('Die vom Dev-Server ausgelieferte Version ist damit nicht belegt');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

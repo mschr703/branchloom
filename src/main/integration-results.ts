@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import type { IntegrationResultEntry, IntegrationResultFolder } from '../shared/integration-results';
+import type { QaGitEvidence } from '../shared/qa-git-evidence';
 import { worktreeRepositoryKey } from './git-worktree';
-import { integrationQueue } from './integration-queue';
+import { cardFingerprint, integrationQueue } from './integration-queue';
 import type { StudioStore } from './store';
 
 const MAX_ENTRIES = 200;
@@ -14,6 +15,11 @@ interface ReviewRow extends SnapshotRow { reviewed_at: string }
 interface TestRow extends SnapshotRow {
   script_name: string; state: string; exit_code: number | null; ended_at: string | null;
 }
+interface QaRow {
+  id: string; status: 'passed' | 'failed' | 'error'; ended_at: string;
+  screenshot_available: number; viewport_width: number; viewport_height: number;
+  git_evidence_json: string; content_revision: number | null;
+}
 
 type InternalEntry = IntegrationResultEntry & { cardFingerprint: string; manifestSha256: string | null };
 
@@ -21,6 +27,25 @@ function matchesSavedSnapshot(row: SnapshotRow, entry: InternalEntry): boolean {
   return row.source_head === entry.sourceHead && row.target_head === entry.targetHead
     && row.card_fingerprint === entry.cardFingerprint && row.transfer_id === entry.transferId
     && row.manifest_sha256 === entry.manifestSha256;
+}
+
+function qaCheckoutRelation(store: StudioStore, row: QaRow, entry: InternalEntry):
+  NonNullable<IntegrationResultEntry['qa']>['checkoutRelation'] {
+  let evidence: QaGitEvidence | null;
+  try { evidence = JSON.parse(row.git_evidence_json) as QaGitEvidence | null; }
+  catch { return 'unverified'; }
+  if (!evidence || evidence.scope !== 'card-worktree' || evidence.state !== 'clean'
+    || evidence.dirtyAtStart !== false || evidence.dirtyAtEnd !== false
+    || evidence.startHead !== evidence.endHead || !/^[a-f0-9]{40,64}$/iu.test(evidence.startHead ?? ''))
+    return 'unverified';
+  if (evidence.startHead !== entry.sourceHead) return 'different-source';
+  const cardRevision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?')
+    .get(entry.cardId) as { content_revision: number } | undefined;
+  // An unchanged Git HEAD alone does not bind the QA observation to the card
+  // revision that was queued. If the current card has since changed, be conservative.
+  if (row.content_revision === null || !cardRevision || row.content_revision !== cardRevision.content_revision
+    || cardFingerprint(store, entry.cardId) !== entry.cardFingerprint) return 'unverified';
+  return 'matching-source';
 }
 
 function gitRead(path: string, args: string[]): string | null {
@@ -65,7 +90,7 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
       sourceHead: item.sourceHead, targetHead: item.targetHead, targetBranch: item.targetBranch,
       integratedHead: item.integratedHead, approvalMode: item.approvalMode, updatedAt: item.updatedAt,
       cardFingerprint: item.cardFingerprint, manifestSha256: item.manifestSha256,
-      review: null, test: null, gitPresence: null, currentTargetHead: null,
+      review: null, test: null, qa: null, gitPresence: null, currentTargetHead: null,
     };
     const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256, reviewed_at FROM integration_reviews WHERE item_id = ?')
       .get(item.id) as ReviewRow | undefined;
@@ -74,6 +99,12 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
       FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(item.id) as TestRow | undefined;
     if (test) entry.test = { scriptName: test.script_name, state: test.state, exitCode: test.exit_code,
       endedAt: test.ended_at, matchesSavedSnapshot: matchesSavedSnapshot(test, entry) };
+    const qa = store.db.prepare(`SELECT id, status, ended_at, CASE WHEN screenshot_png IS NOT NULL THEN 1 ELSE 0 END AS screenshot_available,
+      viewport_width, viewport_height, git_evidence_json, content_revision
+      FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1`).get(item.cardId) as QaRow | undefined;
+    if (qa) entry.qa = { reportId: qa.id, status: qa.status, endedAt: qa.ended_at,
+      screenshotAvailable: qa.screenshot_available === 1, viewportWidth: qa.viewport_width,
+      viewportHeight: qa.viewport_height, checkoutRelation: qaCheckoutRelation(store, qa, entry) };
     if (entry.state === 'integrated') {
       const row = store.db.prepare('SELECT repository_key FROM integration_items WHERE id = ?')
         .get(item.id) as { repository_key: string };
