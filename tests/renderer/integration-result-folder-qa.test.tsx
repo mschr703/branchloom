@@ -11,12 +11,16 @@ afterEach(() => { if (originalStudio) Object.defineProperty(window, 'studio', or
 
 it('shows browser QA and checkout relation without claiming the served page matched Git', async () => {
   const folder: Folder = { projectId: 'project', projectName: 'Synthetic', generatedAt: '2026-11-30T00:00:00.000Z',
-    omittedCount: 0, entries: [{ cardId: 'card', title: 'Route', sourceKind: 'local-run', transferId: null,
+    omittedCount: 0, history: [], omittedHistoryCount: 0,
+    entries: [{ cardId: 'card', title: 'Route', sourceKind: 'local-run', transferId: null,
       state: 'blocked', reason: 'Needs review', sourceHead: 'a'.repeat(40), targetHead: 'b'.repeat(40),
       targetBranch: 'main', integratedHead: null, approvalMode: null, updatedAt: '2026-11-30T00:00:00.000Z',
       review: null, test: null, gitPresence: null, currentTargetHead: null,
       qa: { reportId: 'qa-1', status: 'passed', endedAt: '2026-11-30T00:00:00.000Z',
         screenshotAvailable: true, viewportWidth: 390, viewportHeight: 844, checkoutRelation: 'matching-source' } }] };
+  folder.history = [{ ...folder.entries[0]!, attemptId: 14, archivedAt: '2026-11-30T01:00:00.000Z',
+    cardFingerprint: 'f'.repeat(64),
+    qa: null }];
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     integrationResultFolder: vi.fn().mockResolvedValue(folder),
   } });
@@ -31,5 +35,8 @@ it('shows browser QA and checkout relation without claiming the served page matc
     expect(host.textContent).toContain('Screenshot gespeichert');
     expect(host.textContent).toContain('Karten-Checkout auf dem vorgemerkten Quell-Commit beobachtet');
     expect(host.textContent).toContain('Die vom Dev-Server ausgelieferte Version ist damit nicht belegt');
+    expect(host.textContent).toContain('Frühere Integrationsversuche · 1');
+    expect(host.textContent).toContain('Versuch 14');
+    expect(host.textContent).toContain('Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

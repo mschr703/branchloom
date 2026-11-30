@@ -48,6 +48,91 @@ function fixture() {
 }
 
 describe('integration result folder', () => {
+  it('keeps a replaced integration attempt and its receipts after re-queue and restart', () => {
+    const f = fixture();
+    try {
+      const { card, tree, head } = f.finish('First result', 'first.txt');
+      const old = f.store.db.prepare('SELECT * FROM integration_items WHERE card_id = ?').get(card.id) as {
+        id: number; source_head: string; target_head: string; card_fingerprint: string;
+      };
+      f.store.db.prepare(`UPDATE integration_items SET state = 'integrated',
+        integrated_head = ?, approval_mode = 'manual' WHERE id = ?`).run(head, old.id);
+      f.store.db.prepare(`INSERT INTO integration_reviews
+        (item_id, card_id, source_head, target_head, card_fingerprint, reviewed_at)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(old.id, card.id, old.source_head, old.target_head,
+        old.card_fingerprint, '2026-11-30T00:00:00.000Z');
+      f.store.db.prepare(`INSERT INTO integration_test_runs
+        (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
+         state, exit_code, output_tail, started_at, ended_at)
+        VALUES (?, ?, ?, ?, ?, 'verify', 'synthetic-hash', 'passed', 0, 'synthetic output',
+          '2026-11-30T00:00:00.000Z', '2026-11-30T00:00:01.000Z')`)
+        .run(old.id, card.id, old.source_head, old.target_head, old.card_fingerprint);
+      git(f.repo, ['merge', '--ff-only', head]);
+      expect(enqueueIntegration(f.store, card.id).id).toBe(old.id);
+      expect(f.store.db.prepare('SELECT count(*) AS n FROM integration_result_history')
+        .get()).toEqual({ n: 0 });
+      const nextHead = commit(tree.path, 'second.txt', 'next committed result');
+      const fresh = enqueueIntegration(f.store, card.id);
+      expect(fresh.id).not.toBe(old.id);
+      expect(fresh.sourceHead).toBe(nextHead);
+      expect(fresh.state).toBe('queued');
+      const revision = (f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?')
+        .get(card.id) as { content_revision: number }).content_revision;
+      f.store.db.prepare(`INSERT INTO card_qa_reports
+        (id, card_id, project_id, requested_url, started_at, ended_at, status, diagnostics_json,
+         page_check, page_observations_json, viewport_width, viewport_height, git_evidence_json, content_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        'qa-after-requeue', card.id, f.project.id, 'http://127.0.0.1:5181/',
+        '2026-11-30T01:00:00.000Z', '2026-11-30T01:00:01.000Z', 'passed', '[]', 'complete', '[]',
+        390, 844, JSON.stringify({ scope: 'card-worktree', startHead: nextHead, endHead: nextHead,
+          dirtyAtStart: false, dirtyAtEnd: false, state: 'clean' }), revision);
+      expect(f.store.db.prepare('SELECT count(*) AS n FROM integration_reviews WHERE item_id = ?')
+        .get(old.id)).toEqual({ n: 0 });
+      const current = integrationResultFolder(f.store, f.project.id);
+      expect(current.entries).toHaveLength(1);
+      expect(current.entries[0]).toMatchObject({ state: 'queued', review: null, test: null,
+        qa: { reportId: 'qa-after-requeue' } });
+      expect(current.history).toHaveLength(1);
+      expect(current.history[0]).toMatchObject({ attemptId: old.id, title: 'First result',
+        state: 'integrated', sourceHead: head, qa: null, review: { matchesSavedSnapshot: true },
+        test: { state: 'passed', exitCode: 0, matchesSavedSnapshot: true } });
+      expect(integrationResultsMarkdown(current)).toContain(`Versuch ${old.id}`);
+      f.store.close();
+      const reopened = new StudioStore(f.dbPath);
+      try {
+        const afterRestart = integrationResultFolder(reopened, f.project.id);
+        expect(afterRestart.history[0]).toMatchObject({ attemptId: old.id,
+          review: { matchesSavedSnapshot: true }, test: { state: 'passed' } });
+        const archived = reopened.db.prepare('SELECT snapshot_json FROM integration_result_history WHERE item_id = ?')
+          .get(old.id) as { snapshot_json: string };
+        const snapshot = JSON.parse(archived.snapshot_json);
+        expect(snapshot.item).toMatchObject({ sourceHead: head, targetHead: old.target_head,
+          cardFingerprint: old.card_fingerprint });
+        expect(snapshot.tests[0].output_tail).toBe('synthetic output');
+      } finally { reopened.close(); }
+    } finally { if (f.store.db.open) f.store.close(); }
+  });
+
+  it('re-queues an unchanged source after the target branch loses its prior integration', () => {
+    const f = fixture();
+    try {
+      const { card, head } = f.finish('Restored result', 'restored.txt');
+      const old = f.store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?')
+        .get(card.id) as { id: number };
+      f.store.db.prepare(`UPDATE integration_items SET state = 'integrated',
+        integrated_head = ?, approval_mode = 'manual' WHERE id = ?`).run(head, old.id);
+      git(f.repo, ['merge', '--ff-only', head]);
+      expect(enqueueIntegration(f.store, card.id).id).toBe(old.id);
+      git(f.repo, ['reset', '--hard', f.base]);
+      const again = enqueueIntegration(f.store, card.id);
+      expect(again.id).not.toBe(old.id);
+      expect(again).toMatchObject({ state: 'queued', sourceHead: head, targetHead: f.base });
+      expect(integrationResultFolder(f.store, f.project.id).history[0]).toMatchObject({
+        attemptId: old.id, state: 'integrated', sourceHead: head,
+      });
+    } finally { f.store.close(); }
+  });
+
   it('separates a saved browser QA report from a source-bound checkout observation', () => {
     const f = fixture();
     try {

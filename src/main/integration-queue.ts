@@ -5,6 +5,7 @@ import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
 import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
+import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
 
 interface Row {
@@ -69,6 +70,7 @@ export function installIntegrationQueue(store: StudioStore): void {
     store.db.exec('ALTER TABLE integration_items ADD COLUMN transfer_id TEXT');
   if (!columns.some((column) => column.name === 'manifest_sha256'))
     store.db.exec('ALTER TABLE integration_items ADD COLUMN manifest_sha256 TEXT');
+  installIntegrationResultHistory(store);
   installDivergentIntegration(store);
 }
 
@@ -115,6 +117,12 @@ function commitIsAncestor(path: string, ancestor: string, descendant: string): b
   });
   if (result.error || (result.status !== 0 && result.status !== 1)) throw new Error('Git ancestry could not be verified.');
   return result.status === 0;
+}
+
+function priorIntegrationIsPresent(path: string, integratedHead: string | null, targetHead: string): boolean {
+  if (!integratedHead || !/^[a-f0-9]{40,64}$/iu.test(integratedHead)) return false;
+  try { return commitIsAncestor(path, integratedHead, targetHead); }
+  catch { return false; }
 }
 
 function gitRead(path: string, args: string[]): string {
@@ -191,15 +199,23 @@ export function integrationQueue(store: StudioStore, projectId: string): Integra
 export function enqueueIntegration(store: StudioStore, cardId: string): IntegrationItem {
   const card = store.card(cardId);
   if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
+  const existing = rowForCard(store, cardId);
   const review = reviewCardWorktree(store, cardId);
+  if (existing?.state === 'integrated' && review && review.sourceHead === existing.source_head
+    && review.targetBranch === existing.target_branch && review.sourceStatus.length === 0
+    && review.targetStatus.length === 0 && worktreeRepositoryKey(review.targetPath) === existing.repository_key
+    && cardFingerprint(store, cardId) === existing.card_fingerprint
+    && priorIntegrationIsPresent(review.targetPath, existing.integrated_head, review.targetHead)) return item(existing);
   if (!review || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
   if (!latestSuccessfulRun(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
-  const existing = rowForCard(store, cardId);
   if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
   const key = worktreeRepositoryKey(review.targetPath);
   const createdAt = stamp();
   return store.db.transaction(() => {
-    if (existing) store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+    if (existing) {
+      archiveIntegrationResult(store, item(existing), existing.repository_key);
+      store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+    }
     store.db.prepare(`INSERT INTO integration_items
       (project_id, card_id, repository_key, target_branch, source_head, target_head, card_fingerprint, preview_token, state, reason, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'queued', NULL, ?, ?)`).run(card.projectId, cardId, key, review.targetBranch,
@@ -216,10 +232,19 @@ export function enqueueMemberIntegration(store: StudioStore, input: { projectId:
   const source = memberIntegrationSource(store, input.transferId);
   if (source.projectId !== input.projectId) throw new Error('Member result belongs to another project.');
   const existing = rowForCard(store, source.cardId);
+  if (existing?.state === 'integrated' && existing.transfer_id === source.transferId
+    && existing.manifest_sha256 === source.manifestSha256 && existing.source_head === source.sourceHead
+    && existing.target_head === source.targetHead && existing.target_branch === source.targetBranch
+    && existing.repository_key === source.repositoryKey
+    && cardFingerprint(store, source.cardId) === existing.card_fingerprint
+    && priorIntegrationIsPresent(source.targetPath, existing.integrated_head, source.targetHead)) return item(existing);
   if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
   const createdAt = stamp();
   return store.db.transaction(() => {
-    if (existing) store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+    if (existing) {
+      archiveIntegrationResult(store, item(existing), existing.repository_key);
+      store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+    }
     store.db.prepare(`INSERT INTO integration_items
       (project_id, card_id, source_kind, transfer_id, manifest_sha256, repository_key,
        target_branch, source_head, target_head, card_fingerprint, preview_token,

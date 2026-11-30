@@ -29,6 +29,8 @@ export interface IntegrationResultFolder {
   generatedAt: string;
   entries: IntegrationResultEntry[];
   omittedCount: number;
+  history: Array<IntegrationResultEntry & { attemptId: number; archivedAt: string; cardFingerprint: string }>;
+  omittedHistoryCount: number;
 }
 
 const singleLine = (value: string) => value.replace(/[\r\n\t]+/gu, ' ').replace(/\s+/gu, ' ').trim();
@@ -57,5 +59,15 @@ export function integrationResultsMarkdown(folder: IntegrationResultFolder): str
   if (!open.length) lines.push('Keine offenen Integrationen.');
   for (const entry of open) append(entry);
   if (folder.omittedCount) lines.push('', `${folder.omittedCount} ältere Einträge sind in dieser Ansicht nicht enthalten.`);
+  lines.push('', '## Frühere Integrationsversuche');
+  if (!folder.history.length) lines.push('Noch keine ersetzten Versuche.');
+  for (const entry of folder.history) {
+    lines.push(`### Versuch ${entry.attemptId} · archiviert ${entry.archivedAt}`);
+    lines.push(`Kartenstand: \`${short(entry.cardFingerprint)}\`; Zielbasis: \`${short(entry.targetHead)}\`.`);
+    append(entry);
+    lines.push('  - Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet.');
+  }
+  if (folder.omittedHistoryCount)
+    lines.push('', `${folder.omittedHistoryCount} weitere frühere Versuche sind in dieser Ansicht nicht enthalten.`);
   return `${lines.join('\n')}\n`;
 }
