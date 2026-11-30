@@ -209,6 +209,20 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Unsaved node draft is not visible.');
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.length !== before.nodes.length) throw new Error('A node draft wrote before explicit acceptance.');
+  const draftZoom = await window.webContents.executeJavaScript(`(async () => {
+    const zoomOut = document.querySelector('.react-flow__controls-zoomout');
+    if (!zoomOut) throw new Error('Whiteboard zoom control is missing.');
+    const viewport = document.querySelector('.react-flow__viewport');
+    if (!viewport) throw new Error('Whiteboard viewport is missing.');
+    for (let attempt = 0; attempt < 12 && new DOMMatrix(getComputedStyle(viewport).transform).a >= 0.85; attempt++) {
+      zoomOut.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
+    if (!Number.isFinite(zoom) || zoom >= 0.9) throw new Error('Whiteboard did not zoom out before accepting the draft: ' + zoom);
+    return zoom;
+  })()`);
   await window.webContents.executeJavaScript(`(async () => {
     const button = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Box übernehmen'));
     button?.click();
@@ -217,6 +231,14 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Accepted node did not appear on the canvas.');
+  })()`);
+  await window.webContents.executeJavaScript(`(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const viewport = document.querySelector('.react-flow__viewport');
+    const zoom = viewport ? new DOMMatrix(getComputedStyle(viewport).transform).a : NaN;
+    if (!Number.isFinite(zoom) || Math.abs(zoom - ${JSON.stringify(draftZoom)}) > 0.03)
+      throw new Error('Accepting a Whiteboard box changed the chosen zoom from ${draftZoom} to ' + zoom);
+    return true;
   })()`);
   const accepted = whiteboardSnapshot(store, project.id);
   if (accepted.nodes.length !== before.nodes.length + 1) throw new Error('Accepted node was not persisted.');

@@ -133,6 +133,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   const impactTitleRef = useRef<HTMLInputElement | null>(null);
   const impactReturnFocus = useRef<HTMLButtonElement | null>(null);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const fittedCanvas = useRef<string | null>(null);
   const linePointer = useRef<number | null>(null);
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
@@ -232,10 +233,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   }, [board.nodes, board.edges, overview, showRepository, snapshot.cards, selected, busy, selectArea, hasNodeDraft, areaIds, areaFocusId]);
 
   useEffect(() => {
-    if (!flowNodes.length) return;
+    if (!flowNodes.length) { fittedCanvas.current = null; return; }
+    const expected = showRepository ? overview?.nodes ?? [] : board.nodes;
+    if (flowNodes.length !== expected.length || flowNodes.some((node, index) => node.id !== expected[index]?.id)) return;
+    const canvas = `${projectId}:${showRepository ? 'repository' : 'board'}`;
+    if (fittedCanvas.current === canvas) return;
+    fittedCanvas.current = canvas;
     const frame = requestAnimationFrame(() => { void flowApi.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 0 }); });
     return () => cancelAnimationFrame(frame);
-  }, [projectId, flowNodes.length]);
+  }, [projectId, showRepository, overview, board.nodes, flowNodes]);
 
   const canvasNodes = useMemo<Node[]>(() => newNodeDraft && !showRepository ? [...flowNodes, { id: 'whiteboard-unsaved-draft', position: { x: newNodeDraft.x, y: newNodeDraft.y },
     style: draftSizeStyle(newNodeDraft.widthText, newNodeDraft.heightText),
