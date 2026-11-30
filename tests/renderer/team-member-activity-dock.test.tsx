@@ -77,6 +77,18 @@ it('marks a stale running report uncertain without changing a reserved report', 
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('marks every cached report as a last known state when the coordinator is offline', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:00.000Z"
+      ownMemberId={own} offline onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('Letzter Stand:');
+    expect([...host.querySelectorAll('[data-freshness]')].every((item) => item.getAttribute('data-freshness') === 'stale')).toBe(true);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('shows only the executing member a bounded local output excerpt without inventing team logs', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);

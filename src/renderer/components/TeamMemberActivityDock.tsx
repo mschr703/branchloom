@@ -11,9 +11,9 @@ type Scope = 'all' | 'mine' | 'team';
 type LocalActivity = Record<string, { output: string; raw?: string; state: string }>;
 
 /** The coordinator reports run state, not a live CLI transcript or a progress estimate. */
-export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenCard, localActivity = {} }: {
+export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
   cards: MemberCard[]; observedAt: string; ownMemberId: string | null; onOpenCard: (cardId: string) => void;
-  localActivity?: LocalActivity;
+  localActivity?: LocalActivity; offline?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [scope, setScope] = useState<Scope>('all');
@@ -46,8 +46,9 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
           const run = card.memberRun!;
           const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
-          const label = memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt);
-          const freshness = memberRunFreshness(run.state, run.updatedAt, observedAt);
+          const report = memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt);
+          const label = offline ? `Letzter Stand: ${report}` : report;
+          const freshness = offline ? 'stale' : memberRunFreshness(run.state, run.updatedAt, observedAt);
           const activity = run.actorId === ownMemberId ? localActivity[card.id] : null;
           const observed = activity?.output ? observedSessionActivity(activity.output) : null;
           return <div key={run.runId} className="team-member-activity-entry"><button type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
