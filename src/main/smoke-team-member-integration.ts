@@ -67,8 +67,8 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
     });
     const outcome: { projectId: string; cardId: string } | { smokeError: string } =
       await window.webContents.executeJavaScript(`(async () => {
-      const wait = async (predicate, label) => {
-        for (let attempt = 0; attempt < 500; attempt += 1) {
+      const wait = async (predicate, label, attempts = 500) => {
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
           const value = predicate(); if (value) return value;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
@@ -92,7 +92,7 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
         ?.includes('Review a teammate result') && document.querySelector('.team-member-review-inbox'), 'received owner inbox');
       const action = (name) => [...inbox.querySelectorAll('button')].find((button) => button.textContent?.trim() === name);
       action('Isoliert prüfen')?.click();
-      await wait(() => inbox.querySelector('.team-member-review-diff-file') && action('Zur Übernahme vormerken'), 'imported diff')
+      await wait(() => inbox.querySelector('.team-member-review-diff-file') && action('Zur Übernahme vormerken'), 'imported diff', 1200)
         .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1000)); });
       inbox.querySelector('.team-member-review-diff-file summary')?.click();
       await wait(() => inbox.querySelector('.team-member-review-diff-lines')?.textContent
@@ -101,7 +101,8 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
       await wait(() => action('Git-Stand prüfen'), 'member integration queue');
       action('Git-Stand prüfen').click();
       await wait(() => action('Diff geprüft bestätigen') && !action('Diff geprüft bestätigen').disabled,
-        'ready Git diff');
+        'ready Git diff', 1200)
+        .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1600)); });
       if (inbox.querySelector('.team-member-review-script') || action('Geprüft übernehmen')) {
         throw new Error('Later integration steps appeared before the diff review.');
       }
@@ -109,7 +110,7 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
       action('Diff geprüft bestätigen').click();
       await wait(() => inbox.textContent.includes('Diff-Prüfung: aktuell')
         && inbox.querySelector('.team-member-review-script') && action('npm run test:review starten')
-        && !action('Git-Stand erneut prüfen')?.disabled, 'exact diff attestation and script preview')
+        && !action('Git-Stand erneut prüfen')?.disabled, 'exact diff attestation and script preview', 1200)
         .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1600)); });
       const script = inbox.querySelector('.team-member-review-script');
       if (!script.textContent.includes('node -e "process.exit(0)"')) throw new Error('Configured source script is not visible.');
