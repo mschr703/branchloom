@@ -65,6 +65,7 @@ const studio: StudioAPI = {
   moveTeamCard: (input) => invoke('moveTeamCard', input),
   teamCardDraft: (input) => invoke('teamCardDraft', input),
   teamWhiteboard: (input) => invoke('teamWhiteboard', input),
+  localOllamaModels: () => invoke('localOllamaModels'),
   discussTeamWhiteboardSelection: (input) => invoke('discussTeamWhiteboardSelection', input),
   shareTeamWhiteboardAiDraft: (input) => invoke('shareTeamWhiteboardAiDraft', input),
   listTeamPlanRequests: (input) => invoke('listTeamPlanRequests', input),

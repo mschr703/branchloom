@@ -53,6 +53,57 @@ it('asks a local model without sending a team message until a separate click', a
   } finally { await mounted.unmount(); }
 });
 
+it('suggests installed local models and keeps manual entry available when Ollama is offline', async () => {
+  const localOllamaModels = vi.fn().mockResolvedValue(['gemma4', 'qwen3:4b-instruct']);
+  const mounted = mount({ localOllamaModels });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await act(async () => {
+      const details = mounted.host.querySelector('details')!;
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    expect(localOllamaModels).toHaveBeenCalledOnce();
+    expect([...mounted.host.querySelectorAll('datalist option')].map((option) => option.getAttribute('value')))
+      .toEqual(['gemma4', 'qwen3:4b-instruct']);
+    expect(mounted.host.textContent).toContain('2 installierte Modelle');
+    expect((mounted.host.querySelector('input[list]') as HTMLInputElement).value).toBe('qwen3:4b-instruct');
+  } finally { await mounted.unmount(); }
+
+  const offline = mount({ localOllamaModels: vi.fn().mockRejectedValue(new Error('offline')) });
+  try {
+    await act(async () => { offline.root.render(offline.view()); });
+    await act(async () => {
+      const details = offline.host.querySelector('details')!;
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    expect(offline.host.textContent).toContain('Modellname kann manuell eingegeben werden');
+    expect((offline.host.querySelector('input[list]') as HTMLInputElement).disabled).toBe(false);
+  } finally { await offline.unmount(); }
+});
+
+it('waits for installed model discovery before sending a question', async () => {
+  let finish!: (models: string[]) => void;
+  const models = new Promise<string[]>((resolve) => { finish = resolve; });
+  const mounted = mount({ localOllamaModels: vi.fn().mockReturnValue(models),
+    discussTeamWhiteboardSelection: vi.fn() });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await act(async () => {
+      const details = mounted.host.querySelector('details')!;
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    const ask = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!;
+    expect(ask.disabled).toBe(true);
+    await act(async () => { finish(['gemma4']); });
+    expect(ask.disabled).toBe(false);
+    expect((mounted.host.querySelector('input[list]') as HTMLInputElement).value).toBe('gemma4');
+  } finally { await mounted.unmount(); }
+});
+
 it('shares only under the current human member after clicking the explicit action', async () => {
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
   const shareTeamWhiteboardAiDraft = vi.fn(async (input: { reply: TeamWhiteboardAiReply; mutationId: string; body: string }) => ({

@@ -9,11 +9,35 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SHA256 = /^[0-9a-f]{64}$/;
 const MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/;
 const OLLAMA_CHAT_URL = 'http://127.0.0.1:11434/api/chat';
+const OLLAMA_MODELS_URL = 'http://127.0.0.1:11434/api/tags';
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'citedNodeIds'],
   properties: { answer: { type: 'string' }, citedNodeIds: { type: 'array', items: { type: 'string' } } } };
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'whiteboard' | 'postProjectMessage'>;
 type Dependencies = { fetchImpl?: typeof fetch };
+
+/** Read only local model names. A missing Ollama service leaves manual model entry available. */
+export async function localOllamaModels(deps: Dependencies = {}): Promise<string[]> {
+  let response: Response;
+  try {
+    response = await (deps.fetchImpl ?? fetch)(OLLAMA_MODELS_URL, {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+  } catch { throw new Error('Local Ollama is unavailable. Start Ollama to list installed models.'); }
+  if (!response.ok) throw new Error(`Local Ollama could not list models (HTTP ${response.status}).`);
+  let payload: unknown;
+  try { payload = JSON.parse(await boundedText(response)); }
+  catch { throw new Error('Local Ollama returned an invalid model list.'); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+    !Array.isArray((payload as { models?: unknown }).models))
+    throw new Error('Local Ollama returned an invalid model list.');
+  const names = (payload as { models: unknown[] }).models.slice(0, 100).flatMap((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const name = (item as { name?: unknown }).name;
+    return typeof name === 'string' && MODEL.test(name) && !name.includes('://') ? [name] : [];
+  });
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+}
 
 async function boundedText(response: Response): Promise<string> {
   if (Number(response.headers.get('content-length')) > 16_000) throw new Error('Local Ollama answer is too large.');
