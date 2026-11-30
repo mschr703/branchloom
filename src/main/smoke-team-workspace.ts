@@ -752,6 +752,64 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
+  // A second synthetic plan crosses the new two-box boundary: the member's
+  // immutable preview reaches the visible owner inbox before any cards exist.
+  {
+    const source = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id,
+      mutationId: randomUUID(), operation: { kind: 'create-node', title: 'Bundle account access',
+        description: 'Check the account boundary.', x: 130, y: 370, shape: 'card' } });
+    const target = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id,
+      mutationId: randomUUID(), operation: { kind: 'create-node', title: 'Bundle profile view',
+        description: 'Show the saved display name.', x: 460, y: 370, shape: 'step' } });
+    if (!source.node || !target.node) throw new Error('Synthetic bundle nodes were not saved.');
+    const connection = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id,
+      mutationId: randomUUID(), operation: { kind: 'create-edge', sourceId: source.node.id,
+        targetId: target.node.id, label: 'Profile needs account data' } });
+    if (!connection.edge) throw new Error('Synthetic bundle connection was not saved.');
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const selection = { sourceNodeId: source.node.id, targetNodeId: target.node.id,
+      edgeId: connection.edge.id, sourceColumnId: columnId, targetColumnId: columnId,
+      dependency: 'source-before-target' as const };
+    const preview = await guest.previewTeamPlanBundle({ workspaceId: result.workspaceId, projectId: project.id,
+      ...selection });
+    if (preview.source.title !== 'Bundle account access' || preview.target.title !== 'Bundle profile view' ||
+      preview.edge.label !== 'Profile needs account data' || !preview.previewToken)
+      throw new Error('Synthetic bundle preview did not preserve exact sources and connection.');
+    const submitted = await guest.submitTeamPlanBundle({ workspaceId: result.workspaceId, projectId: project.id,
+      ...selection, previewToken: preview.previewToken, mutationId: randomUUID() });
+    if (submitted.request.status !== 'pending' || store.snapshot(project.id).cards.some((item) =>
+      item.title === 'Bundle account access' || item.title === 'Bundle profile view'))
+      throw new Error('Bundle proposal created cards before admin review.');
+    await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const item = document.getElementById(${JSON.stringify(`team-plan-bundle-request-${submitted.request.id}`)});
+        if (item) {
+          const text = item.textContent ?? '';
+          if (!text.includes('Bundle account access') || !text.includes('Bundle profile view') ||
+            !text.includes('Check the account boundary.') || !text.includes('Show the saved display name.') ||
+            !text.includes('Profile needs account data') || !text.includes('zuerst'))
+            throw new Error('Visible bundle review omitted a source, description, edge label or dependency.');
+          const approve = [...item.querySelectorAll('button')].find((button) => button.textContent === 'Plan übernehmen');
+          if (!(approve instanceof HTMLButtonElement) || approve.disabled) throw new Error('Bundle admin approval is unavailable.');
+          approve.click(); return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Bundle proposal did not reach the visible admin inbox.');
+    })()`);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const approved = await guest.listTeamPlanBundles({ workspaceId: result.workspaceId, projectId: project.id });
+      const entry = approved.find((item) => item.id === submitted.request.id);
+      if (entry?.status === 'approved') {
+        if (!entry.sourceCardId || !entry.targetCardId || !store.card(entry.sourceCardId) || !store.card(entry.targetCardId))
+          throw new Error('Approved bundle did not link two real cards.');
+        if (store.activeSessionForProject(project.id)) throw new Error('Bundle approval started an agent.');
+        break;
+      }
+      if (attempt === 99) throw new Error('Visible admin action did not approve the bundle.');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
   // Human team discussion must flow through the visible composer and the same
   // authenticated project that the second member reads and replies to.
   const ownerMessage = 'Review the first team plan together.';

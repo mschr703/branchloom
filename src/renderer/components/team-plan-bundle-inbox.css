@@ -5,6 +5,7 @@
 .team-plan-bundle-inbox ul { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
 .team-plan-bundle-inbox li { padding: 14px 0; border-top: 1px solid var(--line, #d8d6d2); }
 .team-plan-bundle-inbox li p { margin: 8px 0; color: var(--text-muted, #666); line-height: 1.55; }
+.team-plan-bundle-source-detail { display: block; margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-plan-bundle-inbox-heading, .team-plan-bundle-inbox-actions, .team-plan-bundle-inbox-decision { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .team-plan-bundle-inbox-heading span { color: var(--text-muted, #666); font-size: 12px; }
 .team-plan-bundle-inbox-actions button { border: 0; background: transparent; color: inherit; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

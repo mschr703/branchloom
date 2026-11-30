@@ -15,16 +15,16 @@ afterEach(() => {
 
 const preview = { projectId: 'p', sourceNodeId: 'a', targetNodeId: 'b', edgeId: 'edge', sourceColumnId: 'todo', targetColumnId: 'plan',
   dependency: 'source-before-target' as const, previewToken: 'checked',
-  source: { nodeId: 'a', revision: 2, title: 'Login', description: '', targetColumnId: 'todo' },
-  target: { nodeId: 'b', revision: 3, title: 'Profile', description: '', targetColumnId: 'plan' },
-  edge: { id: 'edge', revision: 4, sourceId: 'a', targetId: 'b', label: '' } };
+  source: { nodeId: 'a', revision: 2, title: 'Login', description: 'Check account access', targetColumnId: 'todo' },
+  target: { nodeId: 'b', revision: 3, title: 'Profile', description: 'Persist display names', targetColumnId: 'plan' },
+  edge: { id: 'edge', revision: 4, sourceId: 'a', targetId: 'b', label: 'Needs account data' } };
 const request: TeamPlanBundleRequest = { id: 'r', requestMutationId: 'm', projectId: 'p', preview,
   requesterId: 'user', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-30T00:00:00Z',
   decidedById: null, decidedByName: null, decidedAt: null, reason: null, sourceCardId: null, targetCardId: null };
 const board = { columns: [{ id: 'todo', name: 'To Do' }, { id: 'plan', name: 'Planning' }] } as unknown as CollaborativeTeamBoard;
 
-function setup(canDecide: boolean) {
-  const list = vi.fn().mockResolvedValue([request]);
+function setup(canDecide: boolean, requests = [request], focusRequestId?: string) {
+  const list = vi.fn().mockResolvedValue(requests);
   const decide = vi.fn().mockResolvedValue({ request: { ...request, status: 'approved' }, repeated: false });
   Object.defineProperty(window, 'studio', { configurable: true, value: { listTeamPlanBundles: list, decideTeamPlanBundle: decide } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,7 +32,7 @@ function setup(canDecide: boolean) {
   const root = createRoot(host);
   const onOpenNode = vi.fn();
   const render = async () => act(async () => root.render(<TeamPlanBundleInbox workspaceId="w" projectId="p" board={board}
-    canDecide={canDecide} onOpenNode={onOpenNode} />));
+    canDecide={canDecide} onOpenNode={onOpenNode} focusRequestId={focusRequestId} />));
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
   return { host, render, cleanup, list, decide, onOpenNode };
 }
@@ -44,10 +44,28 @@ it('shows the exact two sources and dependency to a normal member without decisi
     expect(view.host.textContent).toContain('Login → Profile');
     expect(view.host.textContent).toContain('Login zuerst');
     expect(view.host.textContent).toContain('Revision 4');
+    expect(view.host.textContent).toContain('Check account access');
+    expect(view.host.textContent).toContain('Persist display names');
+    expect(view.host.textContent).toContain('Needs account data');
     expect(view.host.textContent).not.toContain('Plan übernehmen');
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-plan-bundle-inbox-actions button')!.click());
     expect(view.onOpenNode).toHaveBeenCalledWith('a');
   } finally { await view.cleanup(); }
+});
+
+it('focuses the exact bundle row when opened from the global decision inbox', async () => {
+  const scrolled: string[] = [];
+  const previous = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: function (this: Element) { scrolled.push(this.id); } });
+  const view = setup(true, [request, { ...request, id: 'r2', preview: { ...preview, source: { ...preview.source, title: 'Second plan' } } }], 'r2');
+  try {
+    await view.render();
+    expect(scrolled).toEqual(['team-plan-bundle-request-r2']);
+  } finally {
+    await view.cleanup();
+    if (previous) Object.defineProperty(Element.prototype, 'scrollIntoView', previous);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  }
 });
 
 it('requires an explicit admin action to approve and never starts an agent', async () => {
