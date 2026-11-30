@@ -61,15 +61,18 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
       cancelMemberRun: async (input) => (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, input)).run,
     };
     const output: string[] = [];
+    const eventOwners: Array<{ actorId: string; runId: string }> = [];
     const result = await runTeamMemberWorker({ remote, workspaceId: owner.workspaceId,
       projectId: project.id, cardId: card.id, expectedRevision: 0, mutationId: randomUUID(),
       deviceId: randomUUID(), checkoutPath: memberPath, worktreeBase: join(root, 'member-worktrees'),
       agent: { id: randomUUID(), name: 'Synthetic CLI', kind: 'custom', command: process.execPath,
         args: [script, '{prompt}'], model: null, enabled: true },
-      onEvent: (event) => output.push(event.data),
+      onEvent: (event) => { output.push(event.data); eventOwners.push({ actorId: event.actorId, runId: event.runId }); },
     });
     expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true, changedPaths: ['member-result.txt'] });
     expect(output).toContain('Local agent finished.');
+    expect(eventOwners.length).toBeGreaterThan(0);
+    expect(eventOwners.every((event) => event.actorId === member.member.id && event.runId === result.runId)).toBe(true);
     expect((await call(`/v1/projects/${project.id}/cards/${card.id}/member-runs`)).run)
       .toMatchObject({ id: result.runId, state: 'succeeded', changedPaths: ['member-result.txt'] });
     expect(setTeamCardPriority(store, { credential: owner.credential, projectId: project.id,

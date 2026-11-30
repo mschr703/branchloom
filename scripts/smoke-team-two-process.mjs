@@ -34,6 +34,7 @@ writeFileSync(agentScriptPath, `const fs = require('node:fs');
 const children = new Set();
 const deadline = Date.now() + 240_000;
 const crashOwner = process.argv.includes('--crash-owner');
+const restartMemberBeforeReconnect = process.argv.includes('--restart-member-before-reconnect');
 const CDP_TIMEOUT_MS = 15_000;
 
 // A CDP command can otherwise wait forever for a renderer reply. Keep this
@@ -484,9 +485,22 @@ try {
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(offlineCard.id)} }).then((item) => item?.runId === ${JSON.stringify(offlineRun.id)})`),
   'protected final report retained while coordinator is offline', 20_000);
+  if (restartMemberBeforeReconnect) {
+    await stop(member, true);
+    member = await launch('member');
+    const retained = await member.page.evaluate(`window.studio.pendingTeamMemberReportForCard({
+      workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+      cardId: ${JSON.stringify(offlineCard.id)} })`);
+    if (retained?.runId !== offlineRun.id) throw new Error('Member restart lost the protected terminal report.');
+  }
   owner = await launch('owner');
   await navigateTeam(owner.page);
-  await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  if (restartMemberBeforeReconnect) {
+    await member.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+      projectId: ${JSON.stringify(project.id)} })`);
+  } else {
+    await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  }
   await waitFor(() => member.page.evaluate(`window.studio.pendingTeamMemberReportForCard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(offlineCard.id)} }).then((item) => !item)`),

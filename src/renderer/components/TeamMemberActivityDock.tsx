@@ -8,7 +8,7 @@ import './team-member-activity-dock.css';
 
 type MemberCard = CollaborativeTeamBoard['cards'][number];
 type Scope = 'all' | 'mine' | 'team';
-type LocalActivity = Record<string, { output: string; raw?: string; state: string }>;
+type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
 
 /** The coordinator reports run state, not a live CLI transcript or a progress estimate. */
 export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
@@ -19,11 +19,17 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
   const [scope, setScope] = useState<Scope>('all');
   const [selectedLogCardId, setSelectedLogCardId] = useState<string | null>(null);
   const [rawView, setRawView] = useState(false);
-  const runs = cards.filter((card) => card.memberRun);
+  // The coordinator removes completed runs from its compact board response.
+  // Keep the executing device's local transcript reachable after completion.
+  const runs = cards.filter((card) => card.memberRun ||
+    (ownMemberId && localActivity[card.id]?.actorId === ownMemberId));
   const filtered = runs.filter((card) => scope === 'all' ||
-    (scope === 'mine' ? card.memberRun?.actorId === ownMemberId : card.memberRun?.actorId !== ownMemberId));
+    (scope === 'mine' ? (!card.memberRun || card.memberRun.actorId === ownMemberId)
+      : Boolean(card.memberRun && card.memberRun.actorId !== ownMemberId)));
   const selectedLog = selectedLogCardId ? filtered.find((card) => card.id === selectedLogCardId) : null;
-  const selectedActivity = selectedLog && ownMemberId && selectedLog.memberRun?.actorId === ownMemberId
+  const selectedActivity = selectedLog && ownMemberId && localActivity[selectedLog.id]?.actorId === ownMemberId &&
+    (!selectedLog.memberRun || (selectedLog.memberRun.actorId === ownMemberId &&
+      localActivity[selectedLog.id]?.runId === selectedLog.memberRun.runId))
     ? localActivity[selectedLog.id] : null;
 
   useEffect(() => { if (runs.length) setExpanded(true); }, [runs.length]);
@@ -32,7 +38,7 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
   return <section className="board-session-dock team-member-activity-dock" aria-label="Team-Agentenläufe">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
       <Terminal size={15} aria-hidden="true" /><span>Agentenläufe im Team</span>
-      <strong>{runs.length} {runs.length === 1 ? 'Lauf gemeldet' : 'Läufe gemeldet'}</strong>
+      <strong>{runs.length} {runs.length === 1 ? 'Lauf sichtbar' : 'Läufe sichtbar'}</strong>
       <ChevronDown size={15} aria-hidden="true" />
     </button>
     {expanded ? <div className="team-member-activity-content">
@@ -43,21 +49,24 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
       </div>
       <div className="team-member-activity-list" aria-live="polite">
         {filtered.map((card) => {
-          const run = card.memberRun!;
-          const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
+          const run = card.memberRun;
+          const reportedAt = run && Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
-          const report = memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt);
-          const label = offline ? `Letzter Stand: ${report}` : report;
-          const freshness = offline ? 'stale' : memberRunFreshness(run.state, run.updatedAt, observedAt);
-          const activity = run.actorId === ownMemberId ? localActivity[card.id] : null;
+          const report = run ? memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)
+            : 'Nur lokale Ausgabe · Ergebnis in der Karte prüfen';
+          const label = offline && run ? `Letzter Stand: ${report}` : report;
+          const freshness = offline ? 'stale' : run ? memberRunFreshness(run.state, run.updatedAt, observedAt) : 'local';
+          const local = localActivity[card.id];
+          const activity = local?.actorId === ownMemberId && (!run ||
+            (run.actorId === ownMemberId && local.runId === run.runId)) ? local : null;
           const observed = activity?.output ? observedSessionActivity(activity.output) : null;
-          return <div key={run.runId} className="team-member-activity-entry"><button type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
-            aria-label={`${card.title} öffnen, ${run.actorName}, ${label}, zuletzt gemeldet ${reportedAt}`}>
+          return <div key={run?.runId ?? card.id} className="team-member-activity-entry"><button type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
+            aria-label={`${card.title} öffnen, ${run?.actorName ?? 'lokaler Agent'}, ${label}${run ? `, zuletzt gemeldet ${reportedAt}` : ''}`}>
             <span className="team-member-activity-marker" data-freshness={freshness} aria-hidden="true" />
-            <span className="team-member-activity-work"><strong>{card.title}</strong><small>{run.actorName}{activity?.state ? ` · ${activity.state}` : ''}</small>
+            <span className="team-member-activity-work"><strong>{card.title}</strong><small>{run?.actorName ?? 'Lokaler Agent'}{activity?.state ? ` · ${activity.state}` : ''}</small>
               {observed ? <small className="team-member-activity-observed">{observed}</small> : null}</span>
             <span className="team-member-activity-report"><span>{label}</span>
-              <time dateTime={run.updatedAt}>Zuletzt {reportedAt}</time></span>
+              {run ? <time dateTime={run.updatedAt}>Zuletzt {reportedAt}</time> : null}</span>
           </button>{activity?.output || activity?.raw ? <button type="button" className="team-member-activity-open-log"
             aria-pressed={selectedLogCardId === card.id} onClick={() => setSelectedLogCardId((current) => current === card.id ? null : card.id)}>
             {selectedLogCardId === card.id ? 'Ausgabe schließen' : 'Lokale Ausgabe ansehen'}</button> : null}</div>;

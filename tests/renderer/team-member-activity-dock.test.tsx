@@ -94,9 +94,11 @@ it('shows only the executing member a bounded local output excerpt without inven
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const localActivity = {
-    [cards[0]!.id]: { state: 'Local agent started.', output: '\u001b[32mread source.ts\u001b[0m\nedit source.ts\n',
+    [cards[0]!.id]: { actorId: own, runId: cards[0]!.memberRun!.runId,
+      state: 'Local agent started.', output: '\u001b[32mread source.ts\u001b[0m\nedit source.ts\n',
       raw: '{"type":"item.started","item":{"type":"command_execution"}}\n' },
-    [cards[1]!.id]: { state: 'Private teammate output', output: 'must stay on teammate device' },
+    [cards[1]!.id]: { actorId: own, runId: cards[1]!.memberRun!.runId,
+      state: 'Private teammate output', output: 'must stay on teammate device' },
   };
   try {
     await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z"
@@ -117,5 +119,46 @@ it('shows only the executing member a bounded local output excerpt without inven
       ownMemberId={own} localActivity={localActivity} onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
     expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('keeps a finished local transcript reachable after the coordinator removes its active run', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const completed = [{ ...cards[0]!, memberRun: null }, cards[1]!];
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={completed} observedAt="2026-11-29T10:31:00.000Z"
+      ownMemberId={own} localActivity={{ [completed[0]!.id]: { actorId: own, runId: cards[0]!.memberRun!.runId,
+        state: 'Local agent finished.', output: 'edit src/result.txt\n' } }}
+      onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('Own task');
+    expect(host.textContent).toContain('Nur lokale Ausgabe');
+    expect(host.textContent).not.toContain('Laufend gemeldet');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click(); });
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('edit src/result.txt');
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
+    expect(host.textContent).not.toContain('Own task');
+    expect(host.textContent).toContain('Team task');
+    await act(async () => { root.render(<TeamMemberActivityDock cards={completed} observedAt="2026-11-29T10:31:00.000Z"
+      ownMemberId={colleague} localActivity={{ [completed[0]!.id]: { actorId: own, runId: cards[0]!.memberRun!.runId,
+        state: 'Local agent finished.', output: 'private work' } }} onOpenCard={() => undefined} />); });
+    expect(host.textContent).not.toContain('Own task');
+    expect(host.textContent).not.toContain('private work');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not show a previous local run under a new coordinator reservation on the same card', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={[{ ...cards[0]!, memberRun: {
+      ...cards[0]!.memberRun!, runId: uuid('000000000009') } }]} observedAt="2026-11-29T10:31:00.000Z"
+      ownMemberId={own} localActivity={{ [cards[0]!.id]: { actorId: own, runId: cards[0]!.memberRun!.runId,
+        state: 'Old result', output: 'old private transcript' } }} onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('Own task');
+    expect(host.textContent).not.toContain('Old result');
+    expect(host.querySelector('.team-member-activity-open-log')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

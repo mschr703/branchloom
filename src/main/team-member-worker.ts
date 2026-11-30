@@ -38,7 +38,7 @@ export interface TeamMemberWorkerInput {
   /** Local app-data worktree parent. Never sent to the coordinator. */
   worktreeBase: string;
   agent: AgentPreset;
-  onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void;
+  onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string; actorId: string; runId: string }) => void;
   signal?: AbortSignal;
 }
 
@@ -103,7 +103,7 @@ function stopLocalProcessTree(pid: number): Promise<void> {
 }
 
 export function runLocalMemberProcess(input: { executable: string; args: string[]; cwd: string;
-  codexJson?: boolean; onEvent?: TeamMemberWorkerInput['onEvent']; onSpawn?: () => void;
+  codexJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
@@ -185,7 +185,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
   const emit = (type: 'state' | 'output' | 'raw', data: string) => {
-    try { input.onEvent?.({ type, data }); }
+    try { input.onEvent?.({ type, data, actorId: run.actorId, runId: run.id }); }
     catch { /* A local view cannot change the durable run. */ }
   };
   let claimed = false;
@@ -268,7 +268,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     };
     try {
       processResult = response.run.stopRequestedAt ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path,
-        codexJson: input.agent.kind === 'codex', onEvent: input.onEvent, signal: localSignal, onSpawn: () => {
+        codexJson: input.agent.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();
           heartbeat = setInterval(sendRunningReport, RUN_HEARTBEAT_MS);
