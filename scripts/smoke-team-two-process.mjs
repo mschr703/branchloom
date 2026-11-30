@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -32,7 +32,7 @@ writeFileSync(agentScriptPath, `const fs = require('node:fs');
     fs.writeFileSync('src/member-result.txt', 'synthetic teammate result\\n');
     process.stdout.write('edit src/member-result.txt\\n'); }, 1200);`);
 const children = new Set();
-const deadline = Date.now() + 180_000;
+const deadline = Date.now() + 240_000;
 const crashOwner = process.argv.includes('--crash-owner');
 const CDP_TIMEOUT_MS = 15_000;
 
@@ -49,7 +49,7 @@ const watchdog = setTimeout(() => {
   }
   try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still be releasing files. */ }
   process.exit(1);
-}, 240_000);
+}, 300_000);
 
 function delay(ms) { return new Promise((resolveDelay) => setTimeout(resolveDelay, ms)); }
 function draftText(snapshot) {
@@ -437,6 +437,67 @@ try {
   if (memberRun?.actorId !== joined.memberId || memberRun.state !== 'succeeded' ||
     !memberRun.changedPaths.includes('src/member-result.txt')) {
     throw new Error(`Member-owned CLI did not produce a confirmed, scoped result: ${JSON.stringify(memberRun)}`);
+  }
+  const offlineCard = await owner.page.evaluate(`window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
+    columnId: ${JSON.stringify(board.columns[0].id)}, title: 'Finish while host is offline',
+    description: 'Synthetic worker recovery check.' })`);
+  const releaseFile = join(root, 'release-offline-worker');
+  const launchCountFile = join(root, 'offline-worker-launches');
+  writeFileSync(agentScriptPath, `const fs = require('node:fs');
+    fs.appendFileSync(${JSON.stringify(launchCountFile)}, 'start\\n');
+    process.stdout.write('offline worker started\\n');
+    const timer = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(releaseFile)})) return;
+      fs.mkdirSync('src', { recursive: true });
+      fs.writeFileSync('src/offline-result.txt', 'finished while host was away\\n');
+      process.stdout.write('offline worker finished\\n');
+      clearInterval(timer);
+    }, 25);`);
+  await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(offlineCard.title)})))`),
+  'second shared card for offline worker', 20_000);
+  await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(offlineCard.title)})).click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
+    'second member-owned start', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
+    ?.textContent.includes('offline worker started')`), 'offline worker process started', 20_000);
+  const offlineRun = await waitFor(() => member.page.evaluate(`window.studio.teamMemberRunForCard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(offlineCard.id)} }).then((run) => run?.state === 'running' ? run : null)`),
+  'coordinator confirmed running worker before outage', 20_000);
+  await stop(owner, true);
+  owner = null;
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board-error')
+    ?.textContent.includes('Verbindung unterbrochen')`), 'offline Board while worker continues', 20_000);
+  const offlineView = await member.page.evaluate(`({ draft: Boolean(document.querySelector('.remote-team-card-detail .team-card-draft')),
+    stop: Boolean([...document.querySelectorAll('.remote-member-worker-actions button')]
+      .find((button) => button.textContent === 'Stoppen')),
+    startDisabled: document.querySelector('.remote-member-worker-actions .primary-button')?.disabled })`);
+  if (!offlineView.draft || !offlineView.stop || offlineView.startDisabled !== true) {
+    throw new Error(`Offline Board lost the draft or local worker stop control: ${JSON.stringify(offlineView)}`);
+  }
+  writeFileSync(releaseFile, 'go');
+  await waitFor(() => member.page.evaluate(`window.studio.pendingTeamMemberReportForCard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(offlineCard.id)} }).then((item) => item?.runId === ${JSON.stringify(offlineRun.id)})`),
+  'protected final report retained while coordinator is offline', 20_000);
+  owner = await launch('owner');
+  await navigateTeam(owner.page);
+  await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  await waitFor(() => member.page.evaluate(`window.studio.pendingTeamMemberReportForCard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(offlineCard.id)} }).then((item) => !item)`),
+  'terminal report replay after coordinator restart', 30_000);
+  const recoveredRun = await member.page.evaluate(`window.studio.teamMemberRunForCard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(offlineCard.id)} })`);
+  if (recoveredRun?.id !== offlineRun.id || recoveredRun.state !== 'succeeded' ||
+    !recoveredRun.changedPaths.includes('src/offline-result.txt') ||
+    readFileSync(launchCountFile, 'utf8').trim().split(/\r?\n/).length !== 1) {
+    throw new Error(`Offline member worker was duplicated or its result was lost: ${JSON.stringify(recoveredRun)}`);
   }
   process.stdout.write('TEAM_TWO_PROCESS_SMOKE_OK\n');
 } catch (error) {
