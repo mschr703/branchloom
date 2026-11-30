@@ -51,6 +51,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setSelectedId(null); setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
   }, [workspaceId, projectId]);
 
+  useEffect(() => { setSelectedAgentId(''); }, [workspaceId, projectId, ownMemberId]);
+
   useEffect(() => {
     setWorkerActivity({});
     return window.studio.onTeamMemberWorkerEvent((event) => {

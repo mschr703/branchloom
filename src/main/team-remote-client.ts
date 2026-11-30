@@ -18,6 +18,7 @@ import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from '.
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
+import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
@@ -1190,7 +1191,11 @@ export class TeamRemoteClient {
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
-    if (response.status === 423) throw new Error('Pause the project queue and finish the active run before moving this card.');
+    if (response.status === 423) {
+      const detail = record(await limitedJson(response, 2_048));
+      if (detail?.error === PROJECT_PAUSE_MESSAGE) throw new Error(PROJECT_PAUSE_MESSAGE);
+      throw new Error('Pause the project queue and finish the active run before moving this card.');
+    }
     if (response.status === 503) throw new Error('Team agent worker is unavailable.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
     return limitedJson(response, maxResponse);

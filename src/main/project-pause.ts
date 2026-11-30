@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ProjectRunPause, ProjectRunPauseActivity } from '../shared/types';
 import type { StudioStore } from './store';
 
-const PAUSE_MESSAGE = 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.';
+export const PROJECT_PAUSE_MESSAGE = 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.';
 
 function ownerAlive(pid: number | null): boolean {
   if (!pid || !Number.isSafeInteger(pid) || pid < 1) return false;
@@ -22,7 +22,7 @@ export function projectPauseRequested(store: StudioStore, projectId: string): bo
 }
 
 export function assertProjectCanStart(store: StudioStore, projectId: string): void {
-  if (projectPauseRequested(store, projectId)) throw new Error(PAUSE_MESSAGE);
+  if (projectPauseRequested(store, projectId)) throw new Error(PROJECT_PAUSE_MESSAGE);
 }
 
 function runningActivity(store: StudioStore, projectId: string): ProjectRunPauseActivity[] {
@@ -42,8 +42,14 @@ function runningActivity(store: StudioStore, projectId: string): ProjectRunPause
     WHERE item.project_id = ? AND item.state = 'integrating'`).all(projectId) as Array<{
     id: number; card_id: string; title: string; updated_at: string; owner_pid: number | null;
   }>;
+  const memberRuns = store.db.prepare(`SELECT run.id, run.card_id, card.title, run.created_at
+    FROM team_member_runs run JOIN cards card ON card.id = run.card_id
+    WHERE run.project_id = ? AND run.state IN ('dispatching', 'running')`).all(projectId) as Array<{
+    id: string; card_id: string; title: string; created_at: string;
+  }>;
   return [
     ...agents.map((row) => ({ kind: 'agent' as const, id: row.id, cardId: row.card_id, title: row.title, startedAt: row.started_at })),
+    ...memberRuns.map((row) => ({ kind: 'team-agent' as const, id: row.id, cardId: row.card_id, title: row.title, startedAt: row.created_at })),
     ...tests.map((row) => ({ kind: 'integration-test' as const, id: String(row.id), cardId: row.card_id, title: row.title, startedAt: row.started_at })),
     ...integrations.filter((row) => ownerAlive(row.owner_pid)).map((row) => ({ kind: 'integration' as const, id: String(row.id), cardId: row.card_id, title: row.title, startedAt: row.updated_at })),
   ].sort((left, right) => left.startedAt.localeCompare(right.startedAt) || left.id.localeCompare(right.id));
@@ -68,6 +74,10 @@ export function setProjectRunPause(store: StudioStore, input: { projectId: strin
       store.db.prepare('INSERT OR IGNORE INTO project_run_pauses (project_id, requested_at) VALUES (?, ?)')
         .run(input.projectId, new Date().toISOString());
       store.db.prepare('DELETE FROM queue_launch_retries WHERE project_id = ?').run(input.projectId);
+      // A reservation without a claim has not launched a member process.
+      // Expire it atomically so a late claim cannot start work after the pause.
+      store.db.prepare(`UPDATE team_member_runs SET state = 'expired', updated_at = ?
+        WHERE project_id = ? AND state = 'reserved'`).run(new Date().toISOString(), input.projectId);
       store.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = ?, updated_at = ?
         WHERE project_id = ? AND state = 'running'`)
         .run('Projektweite sichere Pause angefordert. Ergebnisse laufender Arbeit prüfen und Queue bewusst fortsetzen.', new Date().toISOString(), input.projectId);

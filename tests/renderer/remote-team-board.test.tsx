@@ -218,6 +218,17 @@ it('remembers the chosen local CLI after leaving the shared board and ignores a 
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(firstId);
+
+    const otherMemberId = uuid('000000000092');
+    const otherStorageKey = memberAgentPreferenceKey(workspaceId, projectId, otherMemberId);
+    window.localStorage.setItem(otherStorageKey, secondId);
+    vi.mocked(window.studio.agents).mockResolvedValue(profiles as Awaited<ReturnType<typeof window.studio.agents>>);
+    view.teamWorkspace.mockResolvedValue({ member: { id: otherMemberId, displayName: 'Kim', role: 'developer' },
+      projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask: false,
+        canStartAgent: true, canShareResult: false }] });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(secondId);
+    window.localStorage.removeItem(otherStorageKey);
   } finally { window.localStorage.removeItem(storageKey); await view.cleanup(); }
 });
 

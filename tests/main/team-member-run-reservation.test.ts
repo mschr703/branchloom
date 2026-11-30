@@ -7,6 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { SessionRunner } from '../../src/main/cli';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { projectRunPause, setProjectRunPause } from '../../src/main/project-pause';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   moveTeamCard, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardPriority,
   revokeTeamMember, claimTeamMemberRun, reportTeamMemberRun, resolveTeamMemberRun,
@@ -83,6 +84,60 @@ it('keeps two members on separate cards when both bring their own agent', () => 
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_member_runs').get() as { count: number }).count)
       .toBe(2);
   } finally { f.store.close(); }
+});
+
+it('expires an unclaimed member reservation when the owner safely pauses the project', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const reserved = reserveTeamMemberRun(f.store, f.request).run;
+    const pause = setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+    expect(pause.state).toBe('paused');
+    expect(claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      runId: reserved.id, deviceId: f.request.deviceId })).toMatchObject({ claimed: false,
+      run: { id: reserved.id, state: 'expired' } });
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() })).toThrow('sicher angehalten');
+    setProjectRunPause(f.store, { projectId: f.project.id, paused: false });
+    expect(reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() }).run.state).toBe('reserved');
+  } finally { f.store.close(); }
+});
+
+it('waits for a claimed member worker without stopping it or accepting another start', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const run = reserveTeamMemberRun(f.store, f.request).run;
+    const claim = { credential: f.member.credential, projectId: f.project.id,
+      runId: run.id, deviceId: f.request.deviceId };
+    expect(claimTeamMemberRun(f.store, claim).claimed).toBe(true);
+    reportTeamMemberRun(f.store, { ...claim, state: 'running' });
+    const pause = setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+    expect(pause).toMatchObject({ state: 'requested', running: [{ kind: 'team-agent', id: run.id,
+      cardId: f.card.id, title: f.card.title }] });
+    expect(() => setProjectRunPause(f.store, { projectId: f.project.id, paused: false })).toThrow('Warte auf das Ende');
+    expect(() => reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID() })).toThrow('sicher angehalten');
+    expect(reportTeamMemberRun(f.store, { ...claim, state: 'succeeded', exitCode: 0 })).toMatchObject({
+      id: run.id, state: 'succeeded' });
+    expect(projectRunPause(f.store, f.project.id).state).toBe('paused');
+    expect(setProjectRunPause(f.store, { projectId: f.project.id, paused: false }).state).toBe('active');
+  } finally { f.store.close(); }
+});
+
+it('returns a precise locked response for a member start during owner safe pause', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const base = await coordinator.start();
+    setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+    const response = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/member-runs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${f.member.credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: f.request.deviceId, expectedRevision: 0, mutationId: f.request.mutationId }),
+    });
+    expect(response.status).toBe(423);
+    expect(await response.json()).toEqual({ error: 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.' });
+  } finally { await coordinator.close(); f.store.close(); }
 });
 
 it('rejects wrong project, stale card and revoked member before reserving a worker', () => {
