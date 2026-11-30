@@ -775,6 +775,7 @@ function installIpc(): void {
     queueEngine.onBoardChanged(card.projectId);
     return card;
   });
+  bind('previewCardDeletion', (id: string) => db.previewCardDeletion(id));
   bind('deleteCard', (id: string) => {
     const projectId = db.card(id).projectId;
     db.deleteCard(id);

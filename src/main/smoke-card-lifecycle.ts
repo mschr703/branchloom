@@ -48,6 +48,7 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     let confirmations = 0;
     window.confirm = () => { confirmations++; return false; };
     drawer.querySelector('button.card-delete-action').click();
+    await wait(() => confirmations === 1, 'unused-card delete confirmation');
     if (confirmations !== 1 || !(await window.studio.snapshot(projectId)).cards.some((card) => card.id === unusedId))
       throw new Error('Canceling card deletion changed stored work.');
     window.confirm = () => { confirmations++; return true; };
@@ -58,9 +59,9 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     const usedCard = await wait(() => document.getElementById('board-card-' + usedId), 'retained card');
     usedCard.click();
     const usedDrawer = await wait(() => document.querySelector('.card-drawer'), 'retained card drawer');
-    usedDrawer.querySelector('button.card-delete-action')?.click();
-    await wait(() => usedDrawer.querySelector('.card-delete-action + [role="alert"]') ||
-      [...usedDrawer.querySelectorAll('[role="alert"]')].find((item) => item.textContent?.includes('Archiviere')), 'retained-work rejection');
+    await wait(() => usedDrawer.querySelector('button.card-delete-action:disabled') &&
+      [...usedDrawer.querySelectorAll('.card-delete-reason')].some((item) => item.textContent?.includes('Archiviere')), 'retained-work deletion explanation');
+    if (confirmations !== 2) throw new Error('A retained-work card unexpectedly requested deletion confirmation.');
     if (!(await window.studio.snapshot(projectId)).cards.some((card) => card.id === usedId))
       throw new Error('Rejected deletion removed card with session history.');
     usedDrawer.querySelector('button.archive-action')?.click();

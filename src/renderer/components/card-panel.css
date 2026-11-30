@@ -2,6 +2,8 @@
 .card-drawer .archive-controls p { width: 100%; }
 .card-drawer .card-delete-action { color: var(--muted); }
 .card-drawer .card-delete-action:hover { color: var(--danger, #a33935); }
+.card-drawer .card-delete-action:disabled { cursor: not-allowed; opacity: .55; }
+.card-drawer .archive-controls .card-delete-reason { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .card-drawer .card-detail-group { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .card-drawer .card-detail-group > summary,
 .card-drawer .card-agent-choice > summary { cursor: pointer; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.4; }

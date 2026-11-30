@@ -65,6 +65,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [deletionPreview, setDeletionPreview] = useState<{ canDelete: boolean; reason: string | null } | null>(null);
   const [contextAttachmentRequest, setContextAttachmentRequest] = useState<{ cardId: string; attachmentId: string; token: number } | null>(null);
   const [worktreeReview, setWorktreeReview] = useState<WorktreeReview | null | undefined>(undefined);
   const [cleanupPreview, setCleanupPreview] = useState<WorktreeCleanupPreview | null | undefined>(undefined);
@@ -87,7 +88,16 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
   const sessionHeadingRef = useRef<HTMLDivElement | null>(null);
   const bugReplayRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setMessage(''); setUseWorktree(false); setDeleteError(''); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => {
+    let current = true;
+    void window.studio.previewCardDeletion(card.id).then((preview) => {
+      if (current) setDeletionPreview(preview);
+    }).catch((reason) => {
+      if (current) setDeleteError(reason instanceof Error ? reason.message : String(reason));
+    });
+    return () => { current = false; };
+  }, [card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
     if (focusSession && sessionHeadingRef.current) {
@@ -210,14 +220,22 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
   }
 
   async function deleteUnusedCard() {
-    if (!window.confirm(`„${card.title}“ endgültig löschen? Nur Karten ohne Lauf, Workflow oder verknüpfte Daten können gelöscht werden. Dieser Schritt lässt sich nicht rückgängig machen.`)) return;
     setDeleteBusy(true); setDeleteError('');
-    const deleted = await mutate(async () => {
-      try { await window.studio.deleteCard(card.id); return true; }
-      catch (reason) { setDeleteError(reason instanceof Error ? reason.message : String(reason)); throw reason; }
-    });
-    setDeleteBusy(false);
-    if (deleted) onClose();
+    try {
+      const current = await window.studio.previewCardDeletion(card.id);
+      setDeletionPreview(current);
+      if (!current.canDelete) return;
+      if (!window.confirm(`„${card.title}“ endgültig löschen? Diese Karte hat noch keinen verknüpften Verlauf. Der Schritt lässt sich nicht rückgängig machen.`)) return;
+      const deleted = await mutate(async () => {
+        try { await window.studio.deleteCard(card.id); return true; }
+        catch (reason) { setDeleteError(reason instanceof Error ? reason.message : String(reason)); throw reason; }
+      });
+      if (deleted) onClose();
+    } catch (reason) {
+      setDeleteError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setDeleteBusy(false);
+    }
   }
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
@@ -292,7 +310,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
           <label>Spalte<select value={card.columnId} onChange={(event) => void mutate(() => window.studio.moveCard({ id: card.id, columnId: event.target.value }))}>{[...snapshot.columns].sort((a, b) => a.position - b.position).map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label></div></details>
           <div className="form-row"><button className="secondary-button" type="submit">Karte speichern</button></div>
         </fieldset></form>
-        <div className="archive-controls">{card.archivedAt ? <><p>Archiviert am {new Date(card.archivedAt).toLocaleString('de-DE')}. Verlauf und Daten bleiben erhalten.</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> Wiederherstellen</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> Karte archivieren</button>}<button className="text-button card-delete-action" type="button" disabled={deleteBusy} onClick={() => void deleteUnusedCard()}><Trash2 size={15} /> Karte löschen</button></div>
+        <div className="archive-controls">{card.archivedAt ? <><p>Archiviert am {new Date(card.archivedAt).toLocaleString('de-DE')}. Verlauf und Daten bleiben erhalten.</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> Wiederherstellen</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> Karte archivieren</button>}<button className="text-button card-delete-action" type="button" disabled={deleteBusy || deletionPreview?.canDelete === false} onClick={() => void deleteUnusedCard()}><Trash2 size={15} /> Karte löschen</button>{deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason}</p> : null}</div>
         {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}
         {deleteError ? <p className="inline-error" role="alert">{deleteError}</p> : null}
         <details className="card-detail-group"><summary>Planung, Kontext und Nachweise</summary><div className="card-detail-group-content">
