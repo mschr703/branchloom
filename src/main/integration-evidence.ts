@@ -108,9 +108,12 @@ function latestTest(store: StudioStore, itemId: number): TestRow | null {
   return (store.db.prepare('SELECT * FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1').get(itemId) as TestRow | undefined) ?? null;
 }
 
-function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: string, scriptName?: string): boolean {
+type PreparedSnapshot = ReturnType<typeof currentPreparedIntegration>;
+
+function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: string,
+  scriptName?: string, verified?: PreparedSnapshot): boolean {
   try {
-    const prepared = currentPreparedIntegration(store, cardId);
+    const prepared = verified ?? currentPreparedIntegration(store, cardId);
     if (row.source_head !== prepared.item.sourceHead || row.target_head !== prepared.item.targetHead
       || row.card_fingerprint !== prepared.item.cardFingerprint || cardFingerprint(store, cardId) !== row.card_fingerprint ||
       row.transfer_id !== prepared.item.transferId || row.manifest_sha256 !== prepared.item.manifestSha256) return false;
@@ -119,7 +122,7 @@ function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: s
   } catch { return false; }
 }
 
-export function integrationEvidence(store: StudioStore, cardId: string): IntegrationEvidence {
+function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
   const card = store.card(cardId);
   const config = configuredScript(store, card.projectId);
   const item = store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(cardId) as { id: number } | undefined;
@@ -131,20 +134,26 @@ export function integrationEvidence(store: StudioStore, cardId: string): Integra
     cardFingerprint: row.card_fingerprint, scriptName: row.script_name, scriptHash: row.script_hash,
     state: row.state, exitCode: row.exit_code, outputTail: row.output_tail,
     startedAt: row.started_at, endedAt: row.ended_at, queueActivationId: row.queue_activation_id,
-    current: evidenceCurrent(store, row, cardId, config ?? undefined),
+    current: evidenceCurrent(store, row, cardId, config ?? undefined, verified),
   };
   return { configuredScript: config, test,
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
-      current: evidenceCurrent(store, review, cardId) } : null };
+      current: evidenceCurrent(store, review, cardId, undefined, verified) } : null };
+}
+
+export function integrationEvidence(store: StudioStore, cardId: string): IntegrationEvidence {
+  return readIntegrationEvidence(store, cardId);
 }
 
 /** An explicit human statement about the prepared diff, bound to the exact Git/card snapshot. */
 export function attestIntegrationReview(store: StudioStore, input: { cardId: string; confirm: boolean;
   expectedMember?: ExpectedMemberIntegration }): IntegrationEvidence {
   if (input.confirm !== true) throw new Error('Explicit review confirmation is required.');
+  let verified!: PreparedSnapshot;
   store.db.transaction(() => {
     const prepared = currentPreparedIntegration(store, input.cardId);
+    verified = prepared;
     assertExpectedMemberIntegration(prepared.item, input.expectedMember);
     store.db.prepare(`INSERT INTO integration_reviews (item_id, card_id, source_head, target_head,
     card_fingerprint, transfer_id, manifest_sha256, reviewed_at)
@@ -155,7 +164,10 @@ export function attestIntegrationReview(store: StudioStore, input: { cardId: str
       .run(prepared.item.id, input.cardId, prepared.item.sourceHead, prepared.item.targetHead,
         prepared.item.cardFingerprint, prepared.item.transferId, prepared.item.manifestSha256, now());
   }).immediate();
-  return integrationEvidence(store, input.cardId);
+  // The same synchronous transaction already validated this source, target and
+  // card snapshot. Reuse that observation for the returned receipt; later test
+  // preview and integration still perform fresh independent Git checks.
+  return readIntegrationEvidence(store, input.cardId, verified);
 }
 
 function git(cwd: string, args: string[], emptyHooks: string): string {

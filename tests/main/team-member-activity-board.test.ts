@@ -5,7 +5,7 @@ const uuid = (end: string) => `00000000-0000-4000-8000-${end}`;
 const columnId = uuid('000000000001');
 const cardId = uuid('000000000002');
 const run = { runId: uuid('000000000003'), actorId: uuid('000000000004'), actorName: 'Ada',
-  state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' };
+  state: 'running', updatedAt: '2026-11-29T10:30:00.000Z', stopRequestedAt: null };
 const board = { projectName: 'Synthetic project', observedAt: '2026-11-29T10:30:01.000Z',
   queueState: 'off', truncated: false, columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
   cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null,
@@ -19,6 +19,7 @@ it('rejects missing or invalid member identity and report timestamps at the clie
   for (const memberRun of [
     { ...run, actorId: undefined }, { ...run, actorId: 'Ada' },
     { ...run, runId: 'not-a-run' }, { ...run, updatedAt: 'yesterday' },
+    { ...run, stopRequestedAt: 'yesterday' },
   ]) {
     expect(() => checkedBoard({ ...board, cards: [{ ...board.cards[0], memberRun }] }))
       .toThrow('invalid team board');

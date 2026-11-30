@@ -166,8 +166,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     }
   }
   const result = await window.webContents.executeJavaScript(`(async () => {
-    const wait = async (predicate, label) => {
-      for (let attempt = 0; attempt < 120; attempt += 1) {
+    const wait = async (predicate, label, attempts = 120) => {
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
         const value = await predicate(); if (value) return value;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -187,8 +187,29 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     inputSetter.call(inputs[0], 'Synthetic team'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     inputSetter.call(inputs[1], 'Owner'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
-    form.requestSubmit();
-    await wait(() => section.querySelector('.team-workspace-hosted'), 'hosted workspace');
+    // Let controlled React inputs commit before submitting their state-backed values.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const readyForm = await wait(() => document.querySelector('.team-workspace-form'), 'create form after input');
+    const readyInputs = readyForm.querySelectorAll('input');
+    if (readyInputs[0]?.value !== 'Synthetic team' || readyInputs[1]?.value !== 'Owner')
+      throw new Error('Team workspace smoke inputs were not accepted by the form.');
+    let submitted = false;
+    readyForm.addEventListener('submit', () => { submitted = true; }, { once: true });
+    readyForm.requestSubmit();
+    if (!submitted) throw new Error('Team workspace form did not submit; valid=' + readyForm.checkValidity());
+    await wait(() => {
+      const error = document.querySelector('.team-workspace-settings [role="alert"]')?.textContent;
+      if (error) throw new Error('Team workspace creation failed: ' + error);
+      return document.querySelector('.team-workspace-hosted');
+    }, 'hosted workspace', 400).catch((error) => {
+      const current = document.querySelector('.team-workspace-settings');
+      const pendingForm = current?.querySelector('.team-workspace-form');
+      const submit = pendingForm?.querySelector('button[type="submit"]');
+      throw new Error(error.message + '; form=' + Boolean(pendingForm)
+        + '; valid=' + (pendingForm?.checkValidity() ?? 'missing')
+        + '; busy=' + (submit?.disabled ?? 'missing') + ': '
+        + (current?.textContent ?? 'team settings unavailable').slice(-600));
+    });
     await wait(() => document.querySelector('.team-member-review-inbox')?.textContent
       ?.includes('Noch kein Ergebnis wurde ausdrücklich geteilt.'), 'empty owner result inbox');
     const hosted = await window.studio.hostedTeamProject(${JSON.stringify(project.id)});
