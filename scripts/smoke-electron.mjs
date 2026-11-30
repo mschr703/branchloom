@@ -84,7 +84,7 @@ child.on('exit', (code) => {
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`
       : f03 ? `${packaged ? 'Paket' : 'Quellbuild'}: F03-Kartenansicht, bewusst gespeicherte Revision, Dreifachvergleich, Konfliktwahl, Wiederöffnen und veraltete Zieldatei erfolgreich.`
       : f06 ? `${packaged ? 'Paket' : 'Quellbuild'}: F06 board revision, live CLI delivery, source cleanup evidence, reload and stopped-session guard passed.`
-      : g02 ? `${packaged ? 'Paket' : 'Quellbuild'}: G02-Kartenklick, Diff-Prüfung, npm-Testbeleg, bestätigter Fast-Forward und divergierter zweiter Worktree erfolgreich.`
+      : g02 ? `${packaged ? 'Package' : 'Source build'}: two finished cards queued in order; first reviewed/tested fast-forward, then a separate staged merge, review, test and explicit second integration with a restart receipt passed.`
       : g02Staged ? `${packaged ? 'Package' : 'Source build'}: G02 staged diff, explicit result commit, exact merge parents/tree and untouched target/original card passed.`
       : g02Auto ? `${packaged ? 'Paket' : 'Quellbuild'}: G02 automatic policy, current review/test evidence, project pause, background fast-forward and restart receipt passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
