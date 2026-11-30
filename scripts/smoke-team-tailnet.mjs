@@ -167,9 +167,13 @@ try {
   const claimed = await guest.claimMemberRun({ workspaceId: workspace.workspaceId, projectId: project.id,
     runId: reserved.run.id, deviceId: request.deviceId });
   assert.equal(claimed.claimed, true);
+  assert.equal(setProjectRunPause(store, { projectId: project.id, paused: true }).state, 'requested');
+  assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).projectPauseState, 'requested');
   const completed = await guest.reportMemberRun({ workspaceId: workspace.workspaceId, projectId: project.id,
     runId: reserved.run.id, deviceId: request.deviceId, state: 'succeeded', exitCode: 0, changedPaths: [] });
   assert.equal(completed.state, 'succeeded');
+  assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).projectPauseState, 'paused');
+  assert.equal(setProjectRunPause(store, { projectId: project.id, paused: false }).state, 'active');
   step = 'revocation';
   await host.revoke(project.id, joined.memberId);
   await assert.rejects(guest.board({ workspaceId: workspace.workspaceId, projectId: project.id }));
