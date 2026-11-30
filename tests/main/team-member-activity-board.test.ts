@@ -17,9 +17,8 @@ it('keeps authenticated run identity and last report time in the parsed board', 
 
 it('requires a valid host pause state before enabling remote starts', () => {
   expect(checkedBoard({ ...board, projectPauseState: 'requested' }).projectPauseState).toBe('requested');
-  for (const projectPauseState of [undefined, 'unknown']) {
-    expect(() => checkedBoard({ ...board, projectPauseState })).toThrow('invalid team board');
-  }
+  expect(() => checkedBoard({ ...board, projectPauseState: undefined })).toThrow('auf beiden Geräten auf dieselbe aktuelle Version');
+  expect(() => checkedBoard({ ...board, projectPauseState: 'unknown' })).toThrow('invalid team board');
 });
 
 it('rejects missing or invalid member identity and report timestamps at the client boundary', () => {

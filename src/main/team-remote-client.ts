@@ -217,6 +217,9 @@ function checkedDraft(value: unknown, projectId: string, cardId: string): TeamCa
 
 export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   const item = record(value);
+  if (item && item.projectPauseState === undefined) {
+    throw new Error('Dem Koordinator fehlt der Projektpausenstatus. Aktualisiere Branchloom auf beiden Geräten auf dieselbe aktuelle Version.');
+  }
   if (!item || typeof item.projectName !== 'string' || item.projectName.length > 200 ||
     typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt)) ||
     !['off', 'running', 'paused'].includes(String(item.queueState)) ||
