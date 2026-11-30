@@ -1,7 +1,8 @@
 // Optional local transport check. It runs only when invoked explicitly and uses synthetic data.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
@@ -13,6 +14,13 @@ const { TeamConnectionStore } = require('../dist-main/main/team-connection-store
 const { TeamJoinAttemptStore } = require('../dist-main/main/team-join-attempt.js');
 const { TeamLocalService } = require('../dist-main/main/team-local-service.js');
 const { TeamRemoteClient } = require('../dist-main/main/team-remote-client.js');
+const { setTeamCapabilityGrant } = require('../dist-main/main/team-workspace.js');
+const { setProjectRunPause } = require('../dist-main/main/project-pause.js');
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  assert.equal(result.status, 0, `Synthetic Git setup failed: ${result.stderr || result.error}`);
+}
 
 function secureStorage() {
   const key = randomBytes(32);
@@ -57,7 +65,13 @@ const root = mkdtempSync(join(tmpdir(), 'branchloom-team-tailnet-smoke-'));
 if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Unexpected smoke directory.');
 const ownerRoot = join(root, 'owner');
 const guestRoot = join(root, 'guest');
-mkdirSync(ownerRoot); mkdirSync(guestRoot);
+const projectRoot = join(root, 'project');
+mkdirSync(ownerRoot); mkdirSync(guestRoot); mkdirSync(projectRoot);
+git(projectRoot, ['init', '-q']);
+writeFileSync(join(projectRoot, 'README.md'), 'Synthetic tailnet project.\n');
+git(projectRoot, ['add', 'README.md']);
+git(projectRoot, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+  'commit', '-qm', 'synthetic base']);
 const store = new StudioStore(join(ownerRoot, 'studio.sqlite'));
 const ownerConnections = new TeamConnectionStore(ownerRoot, secureStorage());
 const guestConnections = new TeamConnectionStore(guestRoot, secureStorage());
@@ -66,7 +80,7 @@ const streams = [new AbortController(), new AbortController()];
 let step = 'setup';
 
 try {
-  const project = store.createProject({ name: 'Synthetic tailnet project', path: ownerRoot });
+  const project = store.createProject({ name: 'Synthetic tailnet project', path: projectRoot });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0].id,
     title: 'Synthetic collaboration task', description: 'Accepted synthetic description' });
   const workspace = await host.create({ projectId: project.id, workspaceName: 'Synthetic team', ownerName: 'Owner' });
@@ -139,11 +153,28 @@ try {
   assert.equal((await nextGuest('card')).revision, 1);
   assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).cards.find((item) => item.id === card.id)?.priority, 'high');
   streams.forEach((stream) => stream.abort());
+  step = 'member-run pause and claim over tailnet';
+  setTeamCapabilityGrant(store.db, ownerCredential, project.id, joined.memberId, 'start_agent', true);
+  setProjectRunPause(store, { projectId: project.id, paused: true });
+  assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).projectPauseState, 'paused');
+  const request = { workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id,
+    deviceId: randomUUID(), expectedRevision: 1, mutationId: randomUUID() };
+  await assert.rejects(guest.reserveMemberRun(request), /sicher angehalten/);
+  setProjectRunPause(store, { projectId: project.id, paused: false });
+  assert.equal((await guest.board({ workspaceId: workspace.workspaceId, projectId: project.id })).projectPauseState, 'active');
+  const reserved = await guest.reserveMemberRun({ ...request, mutationId: randomUUID() });
+  assert.equal(reserved.run.state, 'reserved');
+  const claimed = await guest.claimMemberRun({ workspaceId: workspace.workspaceId, projectId: project.id,
+    runId: reserved.run.id, deviceId: request.deviceId });
+  assert.equal(claimed.claimed, true);
+  const completed = await guest.reportMemberRun({ workspaceId: workspace.workspaceId, projectId: project.id,
+    runId: reserved.run.id, deviceId: request.deviceId, state: 'succeeded', exitCode: 0, changedPaths: [] });
+  assert.equal(completed.state, 'succeeded');
   step = 'revocation';
   await host.revoke(project.id, joined.memberId);
   await assert.rejects(guest.board({ workspaceId: workspace.workspaceId, projectId: project.id }));
   await assert.rejects(guest.cardDraft({ workspaceId: workspace.workspaceId, projectId: project.id, cardId: card.id }));
-  process.stdout.write('Team tailnet smoke passed: join, cross-listener presence and live events, board, shared draft, revocation.\n');
+  process.stdout.write('Team tailnet smoke passed: join, cross-listener presence and live events, board, shared draft, pause, member-run protocol, revocation.\n');
 } catch {
   process.stderr.write(`Team tailnet smoke failed at ${step}.\n`);
   process.exitCode = 1;
