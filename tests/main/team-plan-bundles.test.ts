@@ -93,6 +93,14 @@ it('accepts one member bundle as two cards and only the explicitly selected depe
       .get(sourceNodeId) as object)).toMatchObject({ cardId: sourceCardId, planState: 'accepted' });
     expect((store.db.prepare('SELECT plan_state AS planState FROM whiteboard_edges WHERE id = ?')
       .get(edgeId) as object)).toMatchObject({ planState: 'accepted' });
+    for (const operation of [
+      { kind: 'update-edge', id: edgeId, expectedRevision: 1, label: 'Changed after approval' },
+      { kind: 'delete-edge', id: edgeId, expectedRevision: 1 },
+      { kind: 'delete-node', id: sourceNodeId, expectedRevision: 1 },
+    ]) {
+      expect((await post(editor.credential, 'whiteboard/mutations',
+        { mutationId: randomUUID(), operation })).status).toBe(403);
+    }
     expect(store.db.prepare('SELECT child_card_id AS child, prerequisite_card_id AS prerequisite FROM card_run_dependencies')
       .all()).toEqual([{ child: targetCardId, prerequisite: sourceCardId }]);
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
