@@ -5,7 +5,8 @@ import type { BrowserWindow } from 'electron';
 import { ensureCardWorktree } from './git-worktree';
 import { integrationQueue } from './integration-queue';
 import { divergentIntegration } from './divergent-integration';
-import type { StudioStore } from './store';
+import { integrationEvidence } from './integration-evidence';
+import { StudioStore } from './store';
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }).trim();
@@ -23,6 +24,8 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
   const repo = join(root, 'g02-repo');
   mkdirSync(repo);
   git(repo, ['init', '-q']);
+  git(repo, ['config', 'user.name', 'Branchloom Smoke']);
+  git(repo, ['config', 'user.email', 'smoke@example.invalid']);
   commit(repo, 'package.json', JSON.stringify({ name: 'g02-smoke', version: '1.0.0',
     scripts: { verify: 'node -e "process.stdout.write(\'G02_TEST_OK\\n\')"' } }));
   const project = store.createProject({ name: 'G02 Integration Smoke', path: repo });
@@ -41,7 +44,7 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
 
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await window.webContents.executeJavaScript(`(async () => {
-    const wait = async (condition, label, attempts = 120) => {
+    const wait = async (condition, label, attempts = 500) => {
       for (let i = 0; i < attempts; i++) {
         const value = await condition();
         if (value) return value;
@@ -53,8 +56,10 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     const currentPanel = () => document.querySelector('.card-drawer [aria-label="Integrationswarteschlange"]');
     const button = (_panel, label) => [...(currentPanel()?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.includes(label));
     const click = async (panel, label) => {
-      const target = await wait(() => button(panel, label), label);
-      if (target.disabled || !target.isConnected) throw new Error('G02 action unavailable: ' + label + ' / ' + currentPanel()?.textContent?.slice(-500));
+      const target = await wait(() => {
+        const candidate = button(panel, label);
+        return candidate && !candidate.disabled && candidate.isConnected ? candidate : null;
+      }, 'enabled ' + label, 400);
       target.click();
     };
     window.confirm = () => true;
@@ -76,6 +81,20 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     await wait(() => currentPanel() && !currentPanel().textContent?.includes('Integrationsliste wird geladen'), 'queue loaded');
     await click(panel, 'Diese Karte vormerken');
     await wait(() => currentPanel()?.textContent?.includes('Wartet'), 'queued card');
+    document.querySelector('.card-drawer button[aria-label="Karte schließen"]')?.click();
+    await wait(() => !document.querySelector('.card-drawer'), 'closed first card before queuing peer');
+    panel = await openCard('G02 Navigation');
+    await wait(() => currentPanel() && !currentPanel().textContent?.includes('Integrationsliste wird geladen'), 'peer queue loaded');
+    await click(panel, 'Diese Karte vormerken');
+    await wait(async () => {
+      const rows = await window.studio.integrationQueue(${JSON.stringify(project.id)});
+      return rows.length === 2 && rows[0]?.cardId === ${JSON.stringify(first.id)}
+        && rows[1]?.cardId === ${JSON.stringify(second.id)} ? rows : null;
+    }, 'two finished cards queued in order');
+    document.querySelector('.card-drawer button[aria-label="Karte schließen"]')?.click();
+    await wait(() => !document.querySelector('.card-drawer'), 'closed peer card before first review');
+    panel = await openCard('G02 Login');
+    await wait(() => currentPanel() && !currentPanel().textContent?.includes('Integrationsliste wird geladen'), 'first queue reloaded');
     await click(panel, 'Git-Stand neu prüfen');
     await wait(() => currentPanel()?.textContent?.includes('Geprüft · Freigabe nötig'), 'prepared card');
     const approve = button(panel, 'Geprüft übernehmen');
@@ -119,8 +138,10 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     await wait(() => !document.querySelector('.card-drawer'), 'closed first card');
     panel = await openCard('G02 Navigation');
     await wait(() => currentPanel() && !currentPanel().textContent?.includes('Integrationsliste wird geladen'), 'second queue loaded');
-    await click(panel, 'Diese Karte vormerken');
-    await wait(() => currentPanel()?.textContent?.includes('Wartet'), 'second queued card');
+    await wait(async () => {
+      const rows = await window.studio.integrationQueue(${JSON.stringify(project.id)});
+      return rows[0]?.state === 'integrated' && rows[1]?.state === 'queued' ? true : null;
+    }, 'first integrated while peer still queued');
     await click(panel, 'Git-Stand neu prüfen');
     await wait(() => currentPanel()?.textContent?.includes('Blockiert'), 'diverged branch blocked');
     if (button(panel, 'Geprüft übernehmen')) throw new Error('G02 offered merge for divergent second branch.');
@@ -137,18 +158,69 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     }, 'visible merged and blocked result folder');
     if (!results.textContent.includes('Review belegt') || !results.textContent.includes('Test bestanden (verify)'))
       throw new Error('G02 result folder omitted matching review or test evidence.');
+    await click(panel, 'Gestagten Merge prüfen');
+    const staging = await wait(() => currentPanel()?.querySelector('[aria-label="Gestagten Merge prüfen"]'), 'exact second staging preview');
+    if (!staging.textContent?.includes('navigation.txt') || !staging.textContent?.includes(${JSON.stringify(firstHead.slice(0, 12))})
+      || !staging.textContent?.includes(${JSON.stringify(secondHead.slice(0, 12))}))
+      throw new Error('G02 second result preview did not show the staged change and both parents.');
+    await click(panel, 'Diesen Merge als Ergebnis committen');
+    await wait(async () => (await window.studio.divergentIntegration(${JSON.stringify(second.id)}))?.state === 'ready'
+      && currentPanel()?.textContent?.includes('Ergebnis-Commit bereit'), 'second result commit', 400);
+    if ((await window.studio.integrationQueue(${JSON.stringify(project.id)}))[1]?.state !== 'blocked')
+      throw new Error('G02 made the second result ready without a fresh Git preparation.');
+    await click(panel, 'Git-Stand neu prüfen');
+    await wait(async () => (await window.studio.integrationQueue(${JSON.stringify(project.id)}))[1]?.state === 'ready', 'second result prepared');
+    await wait(() => currentPanel()?.textContent?.includes('Geprüft · Freigabe nötig')
+      && button(panel, 'Geprüft übernehmen'), 'second prepared state visible');
+    if (button(panel, 'Geprüft übernehmen')?.disabled !== true ||
+      (await window.studio.integrationEvidence(${JSON.stringify(second.id)})).review?.current)
+      throw new Error('G02 reused the first card review for a different source and target.');
+    await click(panel, 'Integrations-Diff öffnen');
+    await wait(() => currentPanel()?.querySelector('.integration-attempt-diff')?.textContent?.includes('navigation.txt'), 'second result diff visible');
+    await click(panel, 'Diff geprüft bestätigen');
+    await wait(async () => (await window.studio.integrationEvidence(${JSON.stringify(second.id)})).review?.current, 'second bound review');
+    await wait(() => button(panel, 'Geprüft übernehmen'), 'second merge gate after review');
+    if (button(panel, 'Geprüft übernehmen')?.disabled !== true)
+      throw new Error('G02 allowed the second integration before its own test.');
+    await click(panel, 'npm run verify prüfen');
+    await wait(async () => {
+      const proof = await window.studio.integrationEvidence(${JSON.stringify(second.id)});
+      return proof.test?.state === 'passed' && proof.test.current && proof.test.outputTail.includes('G02_TEST_OK')
+        && button(panel, 'Geprüft übernehmen')?.disabled === false ? true : null;
+    }, 'second bound npm test', 1200);
+    await click(panel, 'Geprüft übernehmen');
+    await wait(async () => {
+      const rows = await window.studio.integrationQueue(${JSON.stringify(project.id)});
+      return rows.length === 2 && rows.every((row) => row.state === 'integrated')
+        && currentPanel()?.textContent?.includes('Übernommen') ? true : null;
+    }, 'two sequential visible integrations', 400);
     return true;
   })()`);
 
   const rows = integrationQueue(store, project.id);
   const attempt = divergentIntegration(store, second.id);
+  const secondProof = integrationEvidence(store, second.id);
   if (rows.find((item) => item.cardId === first.id)?.state !== 'integrated'
-    || rows.find((item) => item.cardId === second.id)?.state !== 'blocked'
-    || attempt?.state !== 'merging' || attempt.originalSourceHead !== secondHead || attempt.targetHead !== firstHead
-    || git(repo, ['rev-parse', 'HEAD']) !== firstHead
+    || rows.find((item) => item.cardId === second.id)?.state !== 'integrated'
+    || attempt?.state !== 'integrated' || !attempt.resultHead
+    || attempt.originalSourceHead !== secondHead || attempt.targetHead !== firstHead
+    || rows.find((item) => item.cardId === second.id)?.integratedHead !== attempt.resultHead
+    || secondProof.review?.sourceHead !== attempt.resultHead || secondProof.test?.sourceHead !== attempt.resultHead
+    || secondProof.test?.state !== 'passed' || git(repo, ['rev-parse', 'HEAD']) !== attempt.resultHead
+    || git(repo, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').slice(1).join(' ') !== `${firstHead} ${secondHead}`
     || git(secondTree.path, ['rev-parse', 'HEAD']) !== secondHead
     || readFileSync(join(repo, 'login.txt'), 'utf8').replace(/\r\n/g, '\n') !== 'synthetic login\n'
+    || readFileSync(join(repo, 'navigation.txt'), 'utf8').replace(/\r\n/g, '\n') !== 'synthetic navigation\n'
     || readFileSync(join(secondTree.path, 'navigation.txt'), 'utf8').replace(/\r\n/g, '\n') !== 'synthetic navigation\n') {
-    throw new Error('G02 Git outcome or untouched second worktree does not match the visible queue.');
+    throw new Error('G02 sequential Git outcome or second review/test evidence does not match the visible queue.');
   }
+  const reopened = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const restored = integrationQueue(reopened, project.id);
+    if (restored.length !== 2 || restored.some((item) => item.state !== 'integrated')
+      || restored[1]?.integratedHead !== attempt.resultHead
+      || integrationEvidence(reopened, second.id).test?.state !== 'passed'
+      || git(repo, ['rev-parse', 'HEAD']) !== attempt.resultHead)
+      throw new Error('G02 repeated or lost the second integration after SQLite restart.');
+  } finally { reopened.close(); }
 }
