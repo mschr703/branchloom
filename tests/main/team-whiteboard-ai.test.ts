@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, type TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
-import { discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft } from '../../src/main/team-whiteboard-ai';
+import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from '../../src/main/team-whiteboard-ai';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 
 const workspaceId = randomUUID();
@@ -60,6 +60,20 @@ function fixture(memberId = randomUUID()) {
 }
 
 describe('authenticated team Whiteboard AI plan discussion', () => {
+  it('lists only bounded valid model names from the fixed local Ollama endpoint', async () => {
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe('http://127.0.0.1:11434/api/tags');
+      expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+      return new Response(JSON.stringify({ models: [{ name: 'qwen3:4b-instruct' }, { name: 'gemma4' },
+        { name: 'gemma4' }, { name: 'http://remote.example/model' }, { name: '../bad model' }] }));
+    });
+    await expect(localOllamaModels({ fetchImpl: fetchImpl as typeof fetch })).resolves.toEqual(['gemma4', 'qwen3:4b-instruct']);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await expect(localOllamaModels({ fetchImpl: (async () => new Response('x'.repeat(16_001))) as typeof fetch }))
+      .rejects.toThrow('invalid model list');
+    await expect(localOllamaModels({ fetchImpl: (async () => { throw new Error('offline'); }) as typeof fetch }))
+      .rejects.toThrow('unavailable');
+  });
   it('lets two members ask local Ollama with no tools or team write', async () => {
     for (const current of [fixture(), fixture()]) {
       const reply = await discussTeamWhiteboardSelection(current.remote, current.input, current.deps);

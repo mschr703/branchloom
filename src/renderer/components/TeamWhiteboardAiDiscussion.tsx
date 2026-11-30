@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { TeamWhiteboardAiReply } from '../../shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
@@ -11,6 +11,8 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 }) {
   const [question, setQuestion] = useState('');
   const [model, setModel] = useState('qwen3:4b-instruct');
+  const [models, setModels] = useState<string[]>([]);
+  const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [reply, setReply] = useState<TeamWhiteboardAiReply | null>(null);
   const [shareBody, setShareBody] = useState('');
   const [mutationId, setMutationId] = useState('');
@@ -19,7 +21,27 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const generation = useRef(0);
+  const modelRequest = useRef(0);
+  const modelTouched = useRef(false);
+  const modelListId = useId();
   const idsKey = [...nodeIds].sort().join(':');
+
+  useEffect(() => () => { modelRequest.current += 1; }, []);
+
+  async function loadModels() {
+    if (modelStatus === 'loading') return;
+    const request = ++modelRequest.current;
+    setModelStatus('loading');
+    try {
+      const available = await window.studio.localOllamaModels();
+      if (modelRequest.current !== request) return;
+      setModels(available);
+      if (!modelTouched.current) setModel(available.includes('qwen3:4b-instruct') ? 'qwen3:4b-instruct' : available[0] ?? '');
+      setModelStatus('ready');
+    } catch {
+      if (modelRequest.current === request) setModelStatus('error');
+    }
+  }
 
   useEffect(() => {
     generation.current += 1;
@@ -48,7 +70,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   }, [snapshot, reply]);
 
   async function ask() {
-    if (unavailable || asking || sharing || !question.trim() || question.length > 2_000) return;
+    if (unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || question.length > 2_000) return;
     const scope = generation.current;
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
@@ -82,14 +104,22 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     } finally { if (generation.current === scope) setSharing(false); }
   }
 
-  return <details className="team-wb-ai-discussion">
+  return <details className="team-wb-ai-discussion" onToggle={(event) => {
+    if (event.currentTarget.open && modelStatus === 'idle') void loadModels();
+  }}>
     <summary>Auswahl mit AI besprechen</summary>
     <p>Projektname, Frage, diese {nodeIds.length} gespeicherte{nodeIds.length === 1 ? '' : 'n'} Box{nodeIds.length === 1 ? '' : 'en'} und ihre direkte Verbindung werden an Ollama auf diesem Gerät übergeben. Dieser Pfad stellt dem Modell keine Datei- oder Teamwerkzeuge bereit. Entwürfe bleiben ungeprüft.</p>
-    <label>Lokales Ollama-Modell<input value={model} maxLength={100} disabled={asking || sharing} spellCheck={false}
-      onChange={(event) => { setModel(event.currentTarget.value); generation.current += 1; setReply(null); setShareBody(''); setMutationId(''); }} /></label>
+    <label>Lokales Ollama-Modell<input value={model} list={modelListId} maxLength={100} disabled={asking || sharing} spellCheck={false}
+      onChange={(event) => { modelTouched.current = true; setModel(event.currentTarget.value); generation.current += 1; setReply(null); setShareBody(''); setMutationId(''); }} />
+      <datalist id={modelListId}>{models.map((name) => <option key={name} value={name} />)}</datalist>
+      <small role="status">{modelStatus === 'loading' ? 'Installierte Modelle werden geladen…'
+        : modelStatus === 'ready' ? models.length ? `${models.length} installierte Modelle zur Auswahl` : 'Noch kein Modell installiert. Ein Modell in Ollama laden.'
+          : modelStatus === 'error' ? 'Ollama derzeit nicht erreichbar. Modellname kann manuell eingegeben werden.'
+            : 'Beim Öffnen werden installierte Modelle angezeigt.'}</small>
+    </label>
     <label>Frage an die AI<textarea value={question} maxLength={2_000} rows={3} disabled={asking || sharing}
       onChange={(event) => setQuestion(event.currentTarget.value)} placeholder="Was sollten wir an diesem Plan klären?" /></label>
-    <button type="button" disabled={unavailable || asking || sharing || !question.trim() || !model.trim()} onClick={() => void ask()}>
+    <button type="button" disabled={unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || !model.trim()} onClick={() => void ask()}>
       {asking ? 'Prüft Quellen…' : 'Antwort aus Quellen'}
     </button>
     {reply ? <div className="team-wb-ai-answer" aria-label="AI-Planantwort">

@@ -193,6 +193,7 @@ export interface StudioAPI {
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;
   shareTeamWhiteboardAiDraft(input: import('./team-whiteboard-ai').ShareTeamWhiteboardAiInput):
