@@ -6,6 +6,7 @@ import type { TeamMemberCollisionAssessment } from '../../main/team-member-colli
 import type { AgentPreset } from '../../shared/types';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
+import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
@@ -47,7 +48,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
-    setSelectedId(null); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
+    setSelectedId(null); setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
   }, [workspaceId, projectId]);
 
   useEffect(() => {
@@ -137,8 +138,14 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
             .catch(() => null);
           if (live) setCollisionAssessment(assessment);
         }
-        setSelectedAgentId((current) => available.some((agent) => agent.id === current && agent.enabled) ? current :
-          available.find((agent) => agent.enabled)?.id ?? '');
+        setSelectedAgentId((current) => {
+          if (available.some((agent) => agent.id === current && agent.enabled)) return current;
+          let storage: Pick<Storage, 'getItem'> | null = null;
+          try { storage = window.localStorage; } catch { /* Storage can be unavailable. */ }
+          const saved = ownMemberId ? readMemberAgentPreference(storage, workspaceId, projectId, ownMemberId) : null;
+          return available.some((agent) => agent.id === saved && agent.enabled) ? saved! :
+            available.find((agent) => agent.enabled)?.id ?? '';
+        });
       } catch (reason) { if (live) setWorkerErrors((current) => ({ ...current, [selectedId]: errorText(reason) })); }
     };
     void load();
@@ -151,7 +158,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         if (live) { setMemberRun(run); setPendingReports((current) => ({ ...current, [selectedId]: pending })); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); };
-  }, [workspaceId, projectId, selectedId]);
+  }, [workspaceId, projectId, selectedId, ownMemberId]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -264,7 +271,14 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
               setCheckoutPath(await window.studio.chooseTeamMemberCheckout({ workspaceId, projectId })); }
             catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
           }}>Ordner wählen</button></div>
-        <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
+        <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
+          const agentId = event.currentTarget.value;
+          setSelectedAgentId(agentId);
+          if (!ownMemberId || !agents.some((agent) => agent.id === agentId)) return;
+          let storage: Pick<Storage, 'setItem'> | null = null;
+          try { storage = window.localStorage; } catch { /* Storage can be unavailable. */ }
+          saveMemberAgentPreference(storage, workspaceId, projectId, ownMemberId, agentId);
+        }}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
         <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId) return;

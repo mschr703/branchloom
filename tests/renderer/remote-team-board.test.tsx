@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({
   TeamCardDraftEditor: ({ canEdit }: { canEdit: boolean }) => <p>{canEdit ? 'Editable shared draft' : 'Read-only shared draft'}</p>,
@@ -186,6 +187,38 @@ it('offers the member-owned agent only with the project capability and uses the 
     expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
       expectedRevision: 0, agentId: uuid('000000000098') });
   } finally { await view.cleanup(); }
+});
+
+it('remembers the chosen local CLI after leaving the shared board and ignores a disabled choice', async () => {
+  const view = setup(false, true);
+  const memberId = uuid('000000000097');
+  const firstId = uuid('000000000098');
+  const secondId = uuid('000000000093');
+  const storageKey = memberAgentPreferenceKey(workspaceId, projectId, memberId);
+  const profiles = [
+    { id: firstId, name: 'Local Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
+    { id: secondId, name: 'Local Gemini', kind: 'custom', command: 'gemini', args: [], model: null, enabled: true },
+  ];
+  vi.mocked(window.studio.agents).mockResolvedValue(profiles as Awaited<ReturnType<typeof window.studio.agents>>);
+  try {
+    window.localStorage.removeItem(storageKey);
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const select = view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+    expect(select.value).toBe(firstId);
+    await act(async () => { select.value = secondId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(window.localStorage.getItem(storageKey)).toBe(secondId);
+    await act(async () => { view.root.render(<></>); });
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(secondId);
+
+    await act(async () => { view.root.render(<></>); });
+    vi.mocked(window.studio.agents).mockResolvedValue([{ ...profiles[0], enabled: true }, { ...profiles[1], enabled: false }] as Awaited<ReturnType<typeof window.studio.agents>>);
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(firstId);
+  } finally { window.localStorage.removeItem(storageKey); await view.cleanup(); }
 });
 
 it('keeps worker controls and pending reports scoped to each card while two local agents run', async () => {

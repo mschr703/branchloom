@@ -439,6 +439,11 @@ try {
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
     'local CLI activity after leaving and returning to the shared Board', 20_000);
+  await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-agent select')?.value ===
+    ${JSON.stringify(fakeAgent.id)}`), 'local CLI choice after leaving and returning to the shared Board', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
   await member.page.evaluate(`document.querySelector('.team-member-activity-open-log').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
     ?.textContent.includes('edit src/member-result.txt')`), 'restored local CLI transcript after navigation', 20_000);
@@ -473,10 +478,7 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(offlineCard.title)})).click()`);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
     'second member-owned start', 20_000);
-  await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.remote-member-worker-actions .primary-button').click(); })()`);
+  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('offline worker started')`), 'offline worker process started', 20_000);
   const offlineRun = await waitFor(() => member.page.evaluate(`window.studio.teamMemberRunForCard({
