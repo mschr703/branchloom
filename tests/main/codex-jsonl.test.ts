@@ -30,9 +30,55 @@ describe('Codex JSONL output', () => {
     const output = new CodexJsonlOutput();
     expect(output.feed('{"type":"item.updated","item":{"type":"reasoning","text":"private scratch"}}\n').display).toBe('');
     expect(output.feed('{"type":"item.started","item":{"type":"command_execution","command":"npm test"}}\n').display).toBe('> npm test\r\n');
-    expect(output.feed('{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"src/app.ts"}]}}\n').display).toBe('Dateiänderung gemeldet: src/app.ts.\r\n');
+    expect(output.feed('{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"src/app.ts"}]}}\n').display).toBe('Dateiänderung abgeschlossen: src/app.ts.\r\n');
     expect(output.feed('{"type":"unknown.future.event","private":"data"}\n').display).toBe('');
     expect(output.feed('{"type":"turn.completed","usage":{"input_tokens":20}}\n').display).toBe('Codex-Durchlauf beendet.\r\n');
+  });
+
+  it('reports tool activity and its actual result without displaying arguments or result payloads', () => {
+    const output = new CodexJsonlOutput();
+    const mcp = { type: 'mcp_tool_call', server: 'trello', tool: 'get_card', arguments: { token: 'PRIVATE' }, result: { content: ['SECRET'] }, status: 'completed' };
+    expect(output.feed(JSON.stringify({ type: 'item.started', item: mcp }) + '\n').display)
+      .toBe('MCP-Aufruf gestartet: trello/get_card\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: mcp }) + '\n').display)
+      .toBe('MCP-Aufruf beendet: trello/get_card\r\n');
+    const failed = { ...mcp, status: 'failed', error: { message: 'PRIVATE FAILURE' } };
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: failed }) + '\n').display)
+      .toBe('MCP-Aufruf fehlgeschlagen: trello/get_card\r\n');
+    const search = { type: 'web_search', query: 'official release notes', results: ['SECRET RESULT'], status: 'completed' };
+    expect(output.feed(JSON.stringify({ type: 'item.started', item: search }) + '\n').display)
+      .toBe('Websuche gestartet: official release notes\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: search }) + '\n').display)
+      .toBe('Websuche beendet.\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { ...search, status: 'failed' } }) + '\n').display)
+      .toBe('Websuche fehlgeschlagen.\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'web_search', query: 'unknown' } }) + '\n').display)
+      .toBe('Websuche mit unklarem Ergebnis.\r\n');
+    const collab = { type: 'collab_tool_call', tool: 'spawn_agent', prompt: 'PRIVATE PROMPT', status: 'completed' };
+    expect(output.feed(JSON.stringify({ type: 'item.started', item: collab }) + '\n').display)
+      .toBe('Agentenkoordination gestartet: spawn_agent\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: collab }) + '\n').display)
+      .toBe('Agentenkoordination beendet: spawn_agent\r\n');
+  });
+
+  it('distinguishes a failed patch and nonfatal item error from successful work', () => {
+    const output = new CodexJsonlOutput();
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'file_change', status: 'failed', changes: [{ path: 'src/app.ts' }] } }) + '\n').display)
+      .toBe('Dateiänderung fehlgeschlagen: src/app.ts.\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'src/app.ts' }] } }) + '\n').display)
+      .toBe('Dateiänderung mit unklarem Ergebnis: src/app.ts.\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'error', message: 'Tool unavailable', private: 'SECRET' } }) + '\n').display)
+      .toBe('Codex-Hinweis: Tool unavailable\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.updated', item: { type: 'mcp_tool_call', arguments: 'SECRET' } }) + '\n').display)
+      .toBe('');
+  });
+
+  it('keeps tool labels on one line even if an event contains terminal controls', () => {
+    const output = new CodexJsonlOutput();
+    const event = { type: 'item.started', item: { type: 'mcp_tool_call', server: 'server\nFake success', tool: 'tool\r\x1b[2J' } };
+    const text = output.feed(JSON.stringify(event) + '\n').display;
+    expect(text).toBe('MCP-Aufruf gestartet: server Fake success/tool\r\n');
+    expect(text.match(/\r\n/g)).toHaveLength(1);
   });
 
   it('does not expose a huge unfinished machine event', () => {
