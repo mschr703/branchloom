@@ -2,7 +2,9 @@
 
 Stand: 30.11.2026 (Europe/Berlin). Dies ist ein Entwicklungsstand, keine vollständige Kangentic-Parität.
 
-## v0.1.10 veröffentlicht; neuer Quellstand danach
+## v0.1.10 veröffentlicht; v0.1.11 als Quellkandidat
+
+Der Paketstand ist auf 0.1.11 angehoben. Ein Release-Tag und ein installierbares v0.1.11-Paket folgen erst nach vollständig grüner Windows-CI für genau diesen Commit. Bis dahin ist v0.1.10 der letzte veröffentlichte Installer.
 
 - **F01 – CI-Wartebedingung (Quellstand nach dem v0.1.10-Tag):** [Main-CI 46341009497](https://github.com/mschr703/branchloom/actions/runs/46341009497) bestand die Tests, stoppte aber im bestehenden F01-Electron-Smoke, weil ein bereits gerenderter Startknopf beim asynchronen Profil-Nachladen noch deaktiviert war. Der Smoke wartet nun begrenzt auf den tatsächlich aktivierten Knopf; ein dauerhaft deaktivierter Knopf bleibt ein Fehler. Der sichtbare vollständige F01-Quellablauf und der Hauptprozess-Build bestanden lokal mit diesem Fix; die neue Main-CI steht aus.
 
