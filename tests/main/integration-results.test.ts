@@ -48,6 +48,49 @@ function fixture() {
 }
 
 describe('integration result folder', () => {
+  it('separates a saved browser QA report from a source-bound checkout observation', () => {
+    const f = fixture();
+    try {
+      const { card, head } = f.finish('Browser route', 'route.txt');
+      const contentRevision = (f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?')
+        .get(card.id) as { content_revision: number }).content_revision;
+      const qaGit = (sourceHead: string, state = 'clean') => JSON.stringify({
+        scope: 'card-worktree', startHead: sourceHead, endHead: sourceHead,
+        dirtyAtStart: state !== 'clean', dirtyAtEnd: state !== 'clean', state,
+      });
+      f.store.db.prepare(`INSERT INTO card_qa_reports
+        (id, card_id, project_id, requested_url, started_at, ended_at, status, diagnostics_json,
+         page_check, page_observations_json, screenshot_png, viewport_width, viewport_height,
+         git_evidence_json, content_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        'qa-route', card.id, f.project.id, 'http://127.0.0.1:5181/',
+        '2026-11-30T00:00:00.000Z', '2026-11-30T00:00:01.000Z', 'passed', '[]', 'complete', '[]',
+        Buffer.from('synthetic-screenshot'), 390, 844, qaGit(head), contentRevision);
+      const matching = integrationResultFolder(f.store, f.project.id).entries[0]!;
+      expect(matching.qa).toMatchObject({ reportId: 'qa-route', status: 'passed',
+        screenshotAvailable: true, checkoutRelation: 'matching-source' });
+      const markdown = integrationResultsMarkdown(integrationResultFolder(f.store, f.project.id));
+      expect(markdown).toContain('Browser-QA: passed');
+      expect(markdown).toContain('Die vom Dev-Server ausgelieferte Version ist dadurch nicht belegt');
+      f.store.db.prepare('UPDATE card_qa_reports SET git_evidence_json = ? WHERE id = ?')
+        .run(qaGit(f.base), 'qa-route');
+      expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('different-source');
+      f.store.db.prepare('UPDATE card_qa_reports SET git_evidence_json = ? WHERE id = ?')
+        .run(JSON.stringify({ ...JSON.parse(qaGit(head)), scope: 'project' }), 'qa-route');
+      expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('unverified');
+      f.store.db.prepare('UPDATE card_qa_reports SET git_evidence_json = ? WHERE id = ?')
+        .run(qaGit(head, 'dirty'), 'qa-route');
+      expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('unverified');
+      f.store.db.prepare('UPDATE card_qa_reports SET git_evidence_json = ? WHERE id = ?')
+        .run(qaGit(head), 'qa-route');
+      f.store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(card.id);
+      expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('unverified');
+      f.store.db.prepare('UPDATE card_qa_reports SET git_evidence_json = ? WHERE id = ?')
+        .run('{bad-json', 'qa-route');
+      expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('unverified');
+    } finally { f.store.close(); }
+  });
+
   it('shows real merged and blocked outcomes, saved evidence, restart, and a later target rewind', async () => {
     const f = fixture();
     const first = f.finish('Login', 'login.txt');

@@ -14,6 +14,17 @@ const stateNames: Record<IntegrationState, string> = {
 const testNames: Record<string, string> = {
   running: 'läuft', passed: 'bestanden', failed: 'fehlgeschlagen', interrupted: 'unterbrochen', stale: 'ungültig',
 };
+const qaNames = { passed: 'bestanden', failed: 'fehlgeschlagen', error: 'mit Fehler beendet' } as const;
+const qaCheckoutNames = {
+  'matching-source': 'Karten-Checkout auf dem vorgemerkten Quell-Commit beobachtet',
+  'different-source': 'QA-Checkout auf einem anderen Quell-Commit',
+  unverified: 'QA-Checkout nicht dem vorgemerkten Kartenstand zuordenbar',
+} as const;
+
+function qaLine(qa: Folder['entries'][number]['qa']) {
+  if (!qa) return <small>Browser-QA: kein gespeicherter Bericht.</small>;
+  return <small>Browser-QA <code title={qa.reportId}>{qa.reportId.slice(0, 8)}</code> {qaNames[qa.status]} · <time dateTime={qa.endedAt}>{new Date(qa.endedAt).toLocaleString('de-DE')}</time> · {qa.viewportWidth} × {qa.viewportHeight} px · {qa.screenshotAvailable ? 'Screenshot gespeichert' : 'kein Screenshot'} · {qaCheckoutNames[qa.checkoutRelation]}. Die vom Dev-Server ausgelieferte Version ist damit nicht belegt.</small>;
+}
 
 /** Compact on-demand view of actual integration receipts, not a second copy of the queue controls. */
 export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
@@ -57,11 +68,13 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
         {integrated.length ? <ol>{integrated.map((entry) => <li key={entry.cardId}>
           <strong>{entry.title}</strong><span><code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> → {entry.targetBranch} · {entry.approvalMode === 'automatic' ? 'automatisch' : entry.approvalMode === 'manual' ? 'manuell' : 'Freigabe nicht gespeichert'}</span>
           <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
+          {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Noch keine Karte übernommen.</p>}
         <h5>Offen</h5>
         {pending.length ? <ol>{pending.map((entry) => <li key={entry.cardId}>
           <strong>{entry.title}</strong><span>{stateNames[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code></span>
           <small>{entry.reason ?? 'Wartet auf den nächsten Prüfschritt.'}</small>
+          {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Keine offenen Integrationen.</p>}
       </> : null}
     </div> : null}
