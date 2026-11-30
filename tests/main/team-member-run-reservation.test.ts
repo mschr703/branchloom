@@ -61,6 +61,30 @@ it('reserves one card on an authorized member device, persists it, and never dup
   } finally { try { f.store.close(); } catch { /* Already closed above. */ } }
 });
 
+it('keeps two members on separate cards when both bring their own agent', () => {
+  const f = fixture();
+  try {
+    const second = acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'developer').secret,
+      'Second member');
+    const otherCard = f.store.createCard({ projectId: f.project.id, columnId: f.card.columnId,
+      title: 'Independent task', description: 'Use the second member agent.' });
+    for (const actor of [f.member, second])
+      setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, actor.member.id, 'start_agent', true);
+    const firstRun = reserveTeamMemberRun(f.store, f.request).run;
+    const otherRequest = { credential: second.credential, projectId: f.project.id,
+      cardId: f.card.id, deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID() };
+    expect(() => reserveTeamMemberRun(f.store, otherRequest)).toThrow('reserved');
+    const secondRun = reserveTeamMemberRun(f.store, { ...otherRequest,
+      cardId: otherCard.id, mutationId: randomUUID() }).run;
+    expect(secondRun.id).not.toBe(firstRun.id);
+    expect(secondRun).toMatchObject({ actorId: second.member.id, cardId: otherCard.id, state: 'reserved' });
+    expect(firstRun).toMatchObject({ actorId: f.member.member.id, cardId: f.card.id, state: 'reserved' });
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_member_runs').get() as { count: number }).count)
+      .toBe(2);
+  } finally { f.store.close(); }
+});
+
 it('rejects wrong project, stale card and revoked member before reserving a worker', () => {
   const f = fixture();
   try {
