@@ -20,6 +20,7 @@ const f06 = process.argv.includes('--f06');
 const f01 = process.argv.includes('--f01');
 const f03 = process.argv.includes('--f03');
 const g02 = process.argv.includes('--g02');
+const g02Staged = process.argv.includes('--g02-staged');
 const g02Auto = process.argv.includes('--g02-auto');
 const usage = process.argv.includes('--usage');
 const changelog = process.argv.includes('--changelog');
@@ -29,7 +30,7 @@ const chatCanvas = process.argv.includes('--chat-canvas');
 const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
 const designPreview = process.argv.includes('--design-preview');
-if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
+if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
 const mobilePreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT ?? join(previewDirectory, 'narrow.png') : null;
@@ -37,7 +38,7 @@ const executable = explicitExecutable ?? (packaged
   ? join(process.cwd(), 'out', 'Branchloom-win32-x64', 'Branchloom.exe')
   : require('electron'));
 if (!existsSync(executable)) throw new Error(`Electron-Binary fehlt: ${executable}`);
-const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02'
+const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02' : g02Staged ? '--studio-smoke-g02-staged'
   : g02Auto ? '--studio-smoke-g02-auto' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
@@ -57,7 +58,7 @@ child.stderr.on('data', (chunk) => {
     // Shutdown can produce many IPC errors after the original assertion. Keep
     // that first failure even when it falls out of the bounded stderr tail.
     const candidate = stderr.slice(-256) + text;
-    const marker = candidate.search(/STUDIO_SMOKE_[A-Z_]+_FAILED/);
+    const marker = candidate.search(/(?:STUDIO_SMOKE|G02(?:_STAGED)?)_[A-Z_]*FAILED/);
     if (marker >= 0) firstFailure = candidate.slice(marker, marker + 6000);
   }
   stderr = (stderr + text).slice(-10000);
@@ -71,7 +72,7 @@ child.on('error', (error) => {
 });
 child.on('exit', (code) => {
   clearTimeout(timeout);
-  const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK'
+  const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
     : g02Auto ? 'G02_AUTO_SMOKE_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
   if (code === 0 && stdout.includes(marker) && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
@@ -83,6 +84,7 @@ child.on('exit', (code) => {
       : f03 ? `${packaged ? 'Paket' : 'Quellbuild'}: F03-Kartenansicht, bewusst gespeicherte Revision, Dreifachvergleich, Konfliktwahl, Wiederöffnen und veraltete Zieldatei erfolgreich.`
       : f06 ? `${packaged ? 'Paket' : 'Quellbuild'}: F06 board revision, live CLI delivery, source cleanup evidence, reload and stopped-session guard passed.`
       : g02 ? `${packaged ? 'Paket' : 'Quellbuild'}: G02-Kartenklick, Diff-Prüfung, npm-Testbeleg, bestätigter Fast-Forward und divergierter zweiter Worktree erfolgreich.`
+      : g02Staged ? `${packaged ? 'Package' : 'Source build'}: G02 staged diff, explicit result commit, exact merge parents/tree and untouched target/original card passed.`
       : g02Auto ? `${packaged ? 'Paket' : 'Quellbuild'}: G02 automatic policy, current review/test evidence, project pause, background fast-forward and restart receipt passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
       : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog integration receipt, Git ancestry, review/test snapshot, card link and saved-session link passed.`

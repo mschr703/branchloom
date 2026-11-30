@@ -59,6 +59,7 @@ import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, e
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
 import { runG02VisibleSmoke } from './smoke-g02';
+import { runG02StagedSmoke } from './smoke-g02-staged';
 import { runG02AutoSmoke } from './smoke-g02-auto';
 import { runUsageSmoke } from './smoke-usage';
 import { runChatCanvasSmoke } from './smoke-chat-canvas';
@@ -170,6 +171,7 @@ const smokeF06 = process.argv.includes('--studio-smoke-f06');
 const smokeF01 = process.argv.includes('--studio-smoke-f01');
 const smokeF03 = process.argv.includes('--studio-smoke-f03');
 const g02Smoke = process.argv.includes('--studio-smoke-g02');
+const g02StagedSmoke = process.argv.includes('--studio-smoke-g02-staged');
 const smokeG02Auto = process.argv.includes('--studio-smoke-g02-auto');
 const smokeUsage = process.argv.includes('--studio-smoke-usage');
 const smokeChangelog = process.argv.includes('--studio-smoke-changelog');
@@ -179,7 +181,7 @@ const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || smokeG02Auto || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
 const smokeDataDirectory = smoke ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeDataDirectory) {
@@ -1602,6 +1604,13 @@ function createWindow(): void {
         process.stdout.write('STUDIO_SMOKE_F06_OK\n');
         app.quit();
       })().catch((error) => { console.error('STUDIO_SMOKE_F06_FAILED', error); app.exit(1); });
+    });
+  } else if (g02StagedSmoke) {
+    window.webContents.once('did-finish-load', () => {
+      void runG02StagedSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write('G02_STAGED_SMOKE_OK\n');
+        app.quit();
+      }).catch((error: unknown) => { console.error('G02_STAGED_SMOKE_FAILED:', error); app.exit(1); });
     });
   } else if (g02Smoke) {
     window.webContents.once('did-finish-load', () => {

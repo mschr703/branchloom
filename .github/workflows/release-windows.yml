@@ -38,6 +38,7 @@ jobs:
       - run: npm run smoke:team-two-process
       - run: node scripts/smoke-team-two-process.mjs --crash-owner
       - run: npm run smoke:f17
+      - run: node scripts/smoke-electron.mjs --g02-staged --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --usage --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --changelog --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000
