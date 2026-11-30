@@ -20,6 +20,10 @@ it('shows browser QA and checkout relation without claiming the served page matc
         screenshotAvailable: true, viewportWidth: 390, viewportHeight: 844, checkoutRelation: 'matching-source' } }] };
   folder.history = [{ ...folder.entries[0]!, attemptId: 14, archivedAt: '2026-11-30T01:00:00.000Z',
     cardFingerprint: 'f'.repeat(64),
+    tests: [
+      { scriptName: 'verify:unit', state: 'failed', exitCode: 1, endedAt: '2026-11-29T23:00:01.000Z', matchesSavedSnapshot: false, outputTail: 'first failure' },
+      { scriptName: 'verify', state: 'passed', exitCode: 0, endedAt: '2026-11-30T00:00:01.000Z', matchesSavedSnapshot: true, outputTail: 'synthetic output' },
+    ],
     qa: null }];
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     integrationResultFolder: vi.fn().mockResolvedValue(folder),
@@ -37,6 +41,11 @@ it('shows browser QA and checkout relation without claiming the served page matc
     expect(host.textContent).toContain('Die vom Dev-Server ausgelieferte Version ist damit nicht belegt');
     expect(host.textContent).toContain('Frühere Integrationsversuche · 1');
     expect(host.textContent).toContain('Versuch 14');
+    expect(host.textContent).toContain('2 gespeicherte Testläufe');
+    expect(host.textContent).toContain('verify:unit · fehlgeschlagen · Exit 1');
+    expect(host.textContent).toContain('Für einen anderen Stand');
+    expect(host.textContent).toContain('verify · bestanden · Exit 0');
+    expect(host.textContent).toContain('first failure');
     expect(host.textContent).toContain('Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

@@ -134,13 +134,16 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
     if (lastTest) entry.test = { scriptName: lastTest.script_name, state: lastTest.state,
       exitCode: lastTest.exit_code, endedAt: lastTest.ended_at,
       matchesSavedSnapshot: matchesSavedSnapshot(lastTest, entry) };
+    const tests = snapshot.tests.map((test) => ({ scriptName: test.script_name, state: test.state,
+      exitCode: test.exit_code, endedAt: test.ended_at,
+      matchesSavedSnapshot: matchesSavedSnapshot(test, entry), outputTail: test.output_tail.slice(-8_000) }));
     // Card QA reports are not linked to integration item IDs. A later report
     // must never be presented as evidence for an older attempt.
     // History describes what was recorded then. Rechecking 200 old commits on
     // each open would stall the UI and still would not change the saved result.
     const { cardFingerprint: _cardFingerprint, manifestSha256: _manifestSha256, ...publicEntry } = entry;
     return { ...publicEntry, attemptId: past.id, archivedAt: snapshot.archivedAt,
-      cardFingerprint: past.cardFingerprint };
+      cardFingerprint: past.cardFingerprint, tests };
   });
   return { projectId, projectName: project.name, generatedAt: new Date().toISOString(),
     entries, omittedCount: all.length - recent.length,

@@ -64,6 +64,12 @@ describe('integration result folder', () => {
       f.store.db.prepare(`INSERT INTO integration_test_runs
         (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
          state, exit_code, output_tail, started_at, ended_at)
+        VALUES (?, ?, ?, ?, ?, 'verify:unit', 'synthetic-hash', 'failed', 1, 'first failure',
+          '2026-11-29T23:00:00.000Z', '2026-11-29T23:00:01.000Z')`)
+        .run(old.id, card.id, old.source_head, old.target_head, 'f'.repeat(64));
+      f.store.db.prepare(`INSERT INTO integration_test_runs
+        (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
+         state, exit_code, output_tail, started_at, ended_at)
         VALUES (?, ?, ?, ?, ?, 'verify', 'synthetic-hash', 'passed', 0, 'synthetic output',
           '2026-11-30T00:00:00.000Z', '2026-11-30T00:00:01.000Z')`)
         .run(old.id, card.id, old.source_head, old.target_head, old.card_fingerprint);
@@ -96,19 +102,28 @@ describe('integration result folder', () => {
       expect(current.history[0]).toMatchObject({ attemptId: old.id, title: 'First result',
         state: 'integrated', sourceHead: head, qa: null, review: { matchesSavedSnapshot: true },
         test: { state: 'passed', exitCode: 0, matchesSavedSnapshot: true } });
+      expect(current.history[0]!.tests).toMatchObject([
+        { scriptName: 'verify:unit', state: 'failed', exitCode: 1, outputTail: 'first failure', matchesSavedSnapshot: false },
+        { scriptName: 'verify', state: 'passed', exitCode: 0, outputTail: 'synthetic output', matchesSavedSnapshot: true },
+      ]);
       expect(integrationResultsMarkdown(current)).toContain(`Versuch ${old.id}`);
+      expect(integrationResultsMarkdown(current)).toContain('Gespeicherte Testläufe (2, in Ausführungsreihenfolge)');
+      expect(integrationResultsMarkdown(current)).toContain('verify:unit: failed; Exit 1');
+      expect(integrationResultsMarkdown(current)).toContain('anderer Stand');
+      expect(integrationResultsMarkdown(current)).not.toContain('first failure');
       f.store.close();
       const reopened = new StudioStore(f.dbPath);
       try {
         const afterRestart = integrationResultFolder(reopened, f.project.id);
         expect(afterRestart.history[0]).toMatchObject({ attemptId: old.id,
           review: { matchesSavedSnapshot: true }, test: { state: 'passed' } });
+        expect(afterRestart.history[0]!.tests).toHaveLength(2);
         const archived = reopened.db.prepare('SELECT snapshot_json FROM integration_result_history WHERE item_id = ?')
           .get(old.id) as { snapshot_json: string };
         const snapshot = JSON.parse(archived.snapshot_json);
         expect(snapshot.item).toMatchObject({ sourceHead: head, targetHead: old.target_head,
           cardFingerprint: old.card_fingerprint });
-        expect(snapshot.tests[0].output_tail).toBe('synthetic output');
+        expect(snapshot.tests.map((test: { output_tail: string }) => test.output_tail)).toEqual(['first failure', 'synthetic output']);
       } finally { reopened.close(); }
     } finally { if (f.store.db.open) f.store.close(); }
   });
