@@ -3,6 +3,19 @@ const MAX_PENDING = 64 * 1024;
 const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
 const MALFORMED_EVENT_MESSAGE = '[Codex meldete ein unlesbares JSONL-Ereignis.]\r\n';
 
+function shortLabel(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+    .replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || fallback;
+}
+
+function toolResult(status: unknown): string {
+  if (status === 'failed') return 'fehlgeschlagen';
+  if (status === 'declined') return 'abgelehnt';
+  return status === 'completed' ? 'beendet' : 'mit unklarem Ergebnis';
+}
+
 /** Decode the Codex CLI's JSONL event stream without trusting agent text as a thread identifier. */
 export class CodexJsonlOutput {
   private pending = '';
@@ -77,6 +90,9 @@ export class CodexJsonlOutput {
       const item = record.item as Record<string, unknown>;
       if (item.type === 'command_execution' && typeof item.command === 'string') return { display: `> ${item.command.slice(0, 2_000)}\r\n`, threadId: null };
       if (item.type === 'file_change') return { display: 'Codex meldet eine Dateiänderung.\r\n', threadId: null };
+      if (item.type === 'mcp_tool_call') return { display: `MCP-Aufruf gestartet: ${shortLabel(item.server, 'Server')}/${shortLabel(item.tool, 'Werkzeug')}\r\n`, threadId: null };
+      if (item.type === 'web_search') return { display: `Websuche gestartet: ${shortLabel(item.query, 'Suchanfrage')}\r\n`, threadId: null };
+      if (item.type === 'collab_tool_call') return { display: `Agentenkoordination gestartet: ${shortLabel(item.tool, 'Werkzeug')}\r\n`, threadId: null };
     }
     if (record.type === 'item.completed' && record.item && typeof record.item === 'object') {
       const item = record.item as Record<string, unknown>;
@@ -88,8 +104,14 @@ export class CodexJsonlOutput {
       if (item.type === 'file_change') {
         const changes = Array.isArray(item.changes) ? item.changes : [];
         const paths = changes.flatMap((change) => change && typeof change === 'object' && 'path' in change && typeof change.path === 'string' ? [change.path.slice(0, 160)] : []).slice(0, 3);
-        return { display: `Dateiänderung gemeldet${paths.length ? `: ${paths.join(', ')}${changes.length > paths.length ? ' …' : ''}` : ''}.\r\n`, threadId: null };
+        const result = item.status === 'completed' ? 'Dateiänderung abgeschlossen'
+          : item.status === 'failed' ? 'Dateiänderung fehlgeschlagen' : 'Dateiänderung mit unklarem Ergebnis';
+        return { display: `${result}${paths.length ? `: ${paths.join(', ')}${changes.length > paths.length ? ' …' : ''}` : ''}.\r\n`, threadId: null };
       }
+      if (item.type === 'mcp_tool_call') return { display: `MCP-Aufruf ${toolResult(item.status)}: ${shortLabel(item.server, 'Server')}/${shortLabel(item.tool, 'Werkzeug')}\r\n`, threadId: null };
+      if (item.type === 'web_search') return { display: `Websuche ${toolResult(item.status)}.\r\n`, threadId: null };
+      if (item.type === 'collab_tool_call') return { display: `Agentenkoordination ${toolResult(item.status)}: ${shortLabel(item.tool, 'Werkzeug')}\r\n`, threadId: null };
+      if (item.type === 'error') return { display: `Codex-Hinweis: ${shortLabel(item.message, 'Keine lesbare Fehlermeldung vorhanden.')}\r\n`, threadId: null };
     }
     if (record.type === 'error' || record.type === 'turn.failed') {
       const direct = typeof record.message === 'string' ? record.message.trim() : '';
