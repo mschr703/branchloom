@@ -110,6 +110,8 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     throw new Error('The plan question must contain 1–2000 characters.');
   if (typeof input.model !== 'string' || !MODEL.test(input.model) || input.model.includes('://'))
     throw new Error('Choose an installed local Ollama model.');
+  if (input.thinkingMode !== undefined && input.thinkingMode !== 'fast' && input.thinkingMode !== 'standard')
+    throw new Error('Choose a supported local answer mode.');
   const before = await current(remote, input, false);
   assertSafeModelContext([
     { field: 'Team project name', text: before.projectName },
@@ -131,7 +133,8 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     try {
       response = await (deps.fetchImpl ?? fetch)(OLLAMA_CHAT_URL, { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(90_000),
-        body: JSON.stringify({ model: input.model, stream: false, format: schema,
+        body: JSON.stringify({ model: input.model, stream: false,
+          ...(input.thinkingMode === 'standard' ? {} : { think: false }), format: schema,
           messages: [{ role: 'user', content: prompt }], options: { temperature: 0.1, num_predict: 512 } }),
       });
     } catch { throw new Error('Local Ollama is unavailable or the question timed out. Start Ollama and try again.'); }

@@ -85,6 +85,19 @@ describe('authenticated team Whiteboard AI plan discussion', () => {
     }
   });
 
+  it('uses fast non-thinking by default and retains the model default when explicitly selected', async () => {
+    const current = fixture();
+    await discussTeamWhiteboardSelection(current.remote, current.input, current.deps);
+    expect(JSON.parse(String(current.fetchImpl.mock.calls[0]![1].body))).toHaveProperty('think', false);
+    current.fetchImpl.mockClear();
+    await discussTeamWhiteboardSelection(current.remote, { ...current.input, thinkingMode: 'standard' }, current.deps);
+    expect(JSON.parse(String(current.fetchImpl.mock.calls[0]![1].body))).not.toHaveProperty('think');
+    current.fetchImpl.mockClear();
+    await expect(discussTeamWhiteboardSelection(current.remote,
+      { ...current.input, thinkingMode: 'invalid' as 'fast' }, current.deps)).rejects.toThrow('answer mode');
+    expect(current.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects invented citations, tool calls, oversized responses, and source changes', async () => {
     const invented = fixture(); invented.output({ answer: 'Done', citedNodeIds: [randomUUID()] });
     await expect(discussTeamWhiteboardSelection(invented.remote, invented.input, invented.deps)).rejects.toThrow('invalid or unsupported');

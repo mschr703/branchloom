@@ -29,6 +29,7 @@ const cardLifecycle = process.argv.includes('--card-lifecycle');
 const chatCanvas = process.argv.includes('--chat-canvas');
 const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
+const teamAiSuccess = teamWorkspace && Boolean(process.env.BRANCHLOOM_TEAM_AI_SUCCESS_MODEL);
 const designPreview = process.argv.includes('--design-preview');
 if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
@@ -92,7 +93,7 @@ child.on('exit', (code) => {
       : cardLifecycle ? `${packaged ? 'Package' : 'Source build'}: card deletion cancel/confirm, history rejection, archive and reload persistence passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: project chat history after reload, explicit canvas save and persisted Whiteboard node passed.`
       : memoryLink ? `${packaged ? 'Package' : 'Source build'}: saved run, same-project Memory note, graph edge, provenance inspector and note navigation passed.`
-      : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned card controls, shared Whiteboard drafts and selection, local Ollama missing-model error without team write or agent start, owner promotion, member plan request and two-box bundle with visible admin approval and no agent run, two-member human project discussion with encrypted offline send, reload, no automatic replay, explicit single retry, protected Whiteboard outbox after reload with explicit retry, offline card-draft replay, coordinator reconnect and retained owner credential passed.`
+      : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned card controls, shared Whiteboard drafts and selection, local Ollama missing-model error without team write or agent start, ${teamAiSuccess ? 'grounded local model answer and explicit human Share visible in Teamgespräch, ' : ''}owner promotion, member plan request and two-box bundle with visible admin approval and no agent run, two-member human project discussion with encrypted offline send, reload, no automatic replay, explicit single retry, protected Whiteboard outbox after reload with explicit retry, offline card-draft replay, coordinator reconnect and retained owner credential passed.`
       : `${packaged ? 'Paket' : 'Quellbuild'}: Renderer, IPC, SQLite, Terminal/Agenten-PTY, Board, Ideenraum, Aufgabenklärung, Whiteboard, Kartenkontext mit bestätigtem Anhang-, Whiteboard-Dateibox- und Design-Beleg-Drop, lokale Karten-QA mit mehreren Routen, DOM-Hinweisen und Screenshots, visueller Vergleich, gespeicherte Prüfgrößenansicht, Design-Aufnahmen in drei Größen, Changelog-Quellwahl und Memory-Übernahme erfolgreich.`);
   } else {
     console.error(timedOut ? `Electron-Smoke nach ${timeoutMs / 1000} Sekunden ohne Abschluss-Signal abgebrochen.` : `Electron-Smoke fehlgeschlagen (Exit ${code ?? 'unbekannt'}).`);

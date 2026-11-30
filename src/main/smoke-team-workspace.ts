@@ -10,6 +10,7 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
 import type { TeamLocalService } from './team-local-service';
 import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
 
@@ -21,6 +22,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const darkBoardScreenshot = process.env.BRANCHLOOM_TEAM_BOARD_DARK_SCREENSHOT;
   const dragBoardScreenshot = process.env.BRANCHLOOM_TEAM_BOARD_DRAG_SCREENSHOT;
   const aiScreenshot = process.env.BRANCHLOOM_TEAM_AI_SCREENSHOT;
+  const aiSuccessModel = process.env.BRANCHLOOM_TEAM_AI_SUCCESS_MODEL;
   const notificationScreenshot = process.env.BRANCHLOOM_NOTIFICATION_SCREENSHOT;
   const notificationNarrowScreenshot = process.env.BRANCHLOOM_NOTIFICATION_NARROW_SCREENSHOT;
   const projectName = boardScreenshot ? 'Fieldnotes' : 'Synthetic team project';
@@ -737,10 +739,107 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         writeFileSync(aiScreenshot, (await window.capturePage()).toPNG());
       } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
     }
+    if (aiSuccessModel) {
+      // Optional local acceptance: CI deliberately has no Ollama model. Keep
+      // generation separate from the human Share click and check both states.
+      const aiSuccess = await window.webContents.executeJavaScript(`(async () => {
+        const wait = async (predicate, label, attempts = 1100) => {
+          for (let attempt = 0; attempt < attempts; attempt += 1) {
+            const value = predicate(); if (value) return value;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error('Team AI success smoke timed out: ' + label + '; panel=' +
+            (document.querySelector('.team-wb-ai-discussion')?.textContent ?? 'missing').slice(-600));
+        };
+        const panel = document.querySelector('.team-wb-ai-discussion');
+        const model = panel?.querySelector('input');
+        const question = panel?.querySelector('textarea');
+        const modelSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (!(panel instanceof HTMLDetailsElement) || !panel.open ||
+          !(model instanceof HTMLInputElement) || !(question instanceof HTMLTextAreaElement) ||
+          !modelSetter || !questionSetter) throw new Error('Saved Whiteboard AI selection is unavailable.');
+        modelSetter.call(model, ${JSON.stringify(aiSuccessModel)});
+        model.dispatchEvent(new Event('input', { bubbles: true }));
+        questionSetter.call(question, 'What is the exact title of the selected saved box? Cite its box ID.');
+        question.dispatchEvent(new Event('input', { bubbles: true }));
+        const ask = await wait(() => [...panel.querySelectorAll('button')]
+          .find((button) => button.textContent?.includes('Antwort aus Quellen') && !button.disabled), 'enabled ask');
+        ask.click();
+        await wait(() => [...panel.querySelectorAll('button')]
+          .some((button) => button.textContent?.includes('Prüft Quellen')), 'request started');
+        const answer = await wait(() => {
+          const alert = panel.querySelector('[role="alert"]')?.textContent;
+          if (alert) throw new Error('Local model answer failed: ' + alert);
+          return panel.querySelector('.team-wb-ai-answer');
+        }, 'grounded local answer');
+        if (!answer.textContent?.includes('Shared product direction') ||
+          !answer.textContent?.includes('Revision') || !answer.textContent?.includes('keine Freigabe'))
+          throw new Error('Local model answer was not visibly grounded in the saved box.');
+        const share = [...answer.querySelectorAll('button')]
+          .find((button) => button.textContent?.includes('Als meinen Entwurf teilen'));
+        if (!(share instanceof HTMLButtonElement) || share.disabled)
+          throw new Error('Grounded answer has no explicit human Share action.');
+        return true;
+      })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+      if (aiSuccess && typeof aiSuccess === 'object' && 'smokeError' in aiSuccess)
+        throw new Error(String(aiSuccess.smokeError));
+      if ((await guest.listProjectMessages({ workspaceId: result.workspaceId,
+        projectId: project.id })).length !== beforeAiMessages || store.snapshot(project.id).cards.length !== beforeAiCards)
+        throw new Error('A local model answer posted a team message or changed a card before Share.');
+      const aiShared = await window.webContents.executeJavaScript(`(async () => {
+        const panel = document.querySelector('.team-wb-ai-discussion');
+        const share = [...(panel?.querySelectorAll('button') ?? [])]
+          .find((button) => button.textContent?.includes('Als meinen Entwurf teilen'));
+        if (!(share instanceof HTMLButtonElement) || share.disabled)
+          throw new Error('Explicit AI draft Share is unavailable.');
+        share.click();
+        for (let attempt = 0; attempt < 160; attempt += 1) {
+          const error = panel?.querySelector('[role="alert"]')?.textContent;
+          if (error) throw new Error('AI draft Share failed: ' + error);
+          if (panel?.querySelector('.team-wb-ai-notice')?.textContent?.includes('Im Teamgespräch')) return true;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('Human Share did not show a visible confirmation.');
+      })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+      if (aiShared && typeof aiShared === 'object' && 'smokeError' in aiShared)
+        throw new Error(String(aiShared.smokeError));
+      const aiMessages = await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id });
+      const shared = aiMessages.find((message) => message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX));
+      if (aiMessages.length !== beforeAiMessages + 1 || !shared || shared.authorName !== 'Owner' ||
+        !shared.body.includes('Shared product direction') || store.snapshot(project.id).cards.length !== beforeAiCards ||
+        store.activeSessionForProject(project.id))
+        throw new Error('Explicit human AI draft Share did not preserve team author, source, cards and agent state.');
+      const visible = await window.webContents.executeJavaScript(`(async () => {
+        const tabs = [...document.querySelectorAll('.team-work-area-switch button')];
+        const discussion = tabs.find((button) => button.textContent === 'Teamgespräch');
+        const whiteboard = tabs.find((button) => button.textContent === 'Whiteboard');
+        if (!(discussion instanceof HTMLButtonElement) || !(whiteboard instanceof HTMLButtonElement))
+          throw new Error('Team work area tabs are missing.');
+        discussion.click();
+        for (let attempt = 0; attempt < 160; attempt += 1) {
+          if ([...document.querySelectorAll('.team-discussion-messages li')]
+            .some((message) => message.textContent?.includes('AI-Entwurf') &&
+              message.textContent?.includes('Shared product direction') &&
+              message.querySelector('.team-discussion-meta strong')?.textContent === 'Du')) {
+            whiteboard.click(); return true;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('Shared AI draft was not visible with the human author in Teamgespräch.');
+      })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+      if (visible && typeof visible === 'object' && 'smokeError' in visible)
+        throw new Error(String(visible.smokeError));
+    }
     await window.webContents.executeJavaScript(`(async () => {
-      const node = [...document.querySelectorAll('.team-wb-node')]
-        .find((item) => item.textContent?.includes('Shared product direction'));
-      if (!(node instanceof HTMLElement)) throw new Error('Promotion source is not visible.');
+      let node;
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        node = [...document.querySelectorAll('.team-wb-node')]
+          .find((item) => item.textContent?.includes('Shared product direction'));
+        if (node) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!(node instanceof HTMLElement)) throw new Error('Promotion source is not visible after Whiteboard reopened.');
       node.click();
       let selection;
       for (let attempt = 0; attempt < 100; attempt += 1) {

@@ -90,14 +90,15 @@
 .team-wb-ai-discussion > p, .team-wb-ai-discussion small { color: var(--muted, #74747d); font-size: 12px; line-height: 1.45; }
 .team-wb-ai-discussion > p { margin: 9px 0 12px; }
 .team-wb-ai-discussion label { display: grid; gap: 6px; margin: 10px 0; font-size: 12px; font-weight: 600; }
-.team-wb-ai-discussion textarea, .team-wb-ai-discussion input { box-sizing: border-box; width: 100%; padding: 9px; min-height: 36px; resize: vertical;
+.team-wb-ai-discussion textarea, .team-wb-ai-discussion input, .team-wb-ai-discussion select { box-sizing: border-box; width: 100%; padding: 9px; min-height: 36px; resize: vertical;
   border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; }
 .team-wb-ai-discussion textarea { min-height: 72px; }
 .team-wb-ai-discussion button { min-height: 36px; padding: 7px 10px; border: 1px solid var(--border, #dedcd6); border-radius: 7px;
   background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .team-wb-ai-discussion button:disabled { opacity: .5; cursor: default; }
 .team-wb-ai-discussion button:focus-visible, .team-wb-ai-discussion summary:focus-visible,
-.team-wb-ai-discussion textarea:focus-visible, .team-wb-ai-discussion input:focus-visible { outline: 2px solid #7565a5; outline-offset: 2px; }
+.team-wb-ai-discussion textarea:focus-visible, .team-wb-ai-discussion input:focus-visible,
+.team-wb-ai-discussion select:focus-visible { outline: 2px solid #7565a5; outline-offset: 2px; }
 .team-wb-ai-answer { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border, #dedcd6); }
 .team-wb-ai-answer strong { font-size: 12px; }
 .team-wb-ai-answer p { margin: 7px 0; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

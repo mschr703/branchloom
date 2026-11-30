@@ -18,6 +18,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 }) {
   const [question, setQuestion] = useState('');
   const [model, setModel] = useState('qwen3:4b-instruct');
+  const [thinkingMode, setThinkingMode] = useState<'fast' | 'standard'>('fast');
   const [models, setModels] = useState<string[]>([]);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [reply, setReply] = useState<TeamWhiteboardAiReply | null>(null);
@@ -82,7 +83,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
       const result = await window.studio.discussTeamWhiteboardSelection({ workspaceId, projectId,
-        nodeIds: [...nodeIds], question: question.trim(), model: model.trim() });
+        nodeIds: [...nodeIds], question: question.trim(), model: model.trim(), thinkingMode });
       if (generation.current !== scope) return;
       if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId || result.model !== model.trim() ||
         result.sources.map((source) => source.id).sort().join(':') !== idsKey)
@@ -124,6 +125,12 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
           : modelStatus === 'error' ? 'Ollama derzeit nicht erreichbar. Modellname kann manuell eingegeben werden.'
             : 'Beim Öffnen werden installierte Modelle angezeigt.'}</small>
     </label>
+    <label className="team-wb-ai-mode">Antwortmodus<select value={thinkingMode} disabled={asking || sharing}
+      onChange={(event) => { setThinkingMode(event.currentTarget.value as 'fast' | 'standard'); generation.current += 1;
+        setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice(''); }}>
+      <option value="fast">Schnell · ohne Denkphase</option>
+      <option value="standard">Modellstandard</option>
+    </select><small>Der Modellstandard kann länger dauern.</small></label>
     <label>Frage an die AI<textarea value={question} maxLength={2_000} rows={3} disabled={asking || sharing}
       onChange={(event) => setQuestion(event.currentTarget.value)} placeholder="Was sollten wir an diesem Plan klären?" /></label>
     <button type="button" disabled={unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || !model.trim()} onClick={() => void ask()}>
