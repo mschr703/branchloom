@@ -5,6 +5,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
+import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
 
@@ -34,8 +35,8 @@ function SharedBox({ data }: NodeProps<Node<{ label: string; description: string
 }
 const nodeTypes = { sharedBox: SharedBox };
 
-export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId }: {
-  workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
+export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId }: {
+  workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
 }) {
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -496,6 +497,10 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
             </> : null}</div>
           : <div className="team-wb-empty"><h4>Gemeinsam skizzieren</h4><p>Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.</p>
             <p>{canEdit ? 'Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.' : 'Für dieses Projekt hast du Leserechte.'}</p></div>}
+        {snapshot && selectedIds.length >= 1 && selectedIds.length <= 2 ? <TeamWhiteboardAiDiscussion
+          key={`${workspaceId}:${projectId}:${memberId}:${[...selectedIds].sort().join(':')}`}
+          workspaceId={workspaceId} projectId={projectId} memberId={memberId} snapshot={snapshot} nodeIds={selectedIds}
+          canShare={canEdit} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'} /> : null}
       </aside>
     </div>
   </section>;

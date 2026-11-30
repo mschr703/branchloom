@@ -92,6 +92,7 @@ import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, r
 import { createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
+import { discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
 import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './whiteboard-impact';
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
@@ -454,6 +455,10 @@ function installIpc(): void {
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
+  bind('discussTeamWhiteboardSelection', (input: Parameters<StudioAPI['discussTeamWhiteboardSelection']>[0]) =>
+    discussTeamWhiteboardSelection(teamRemoteClient, input));
+  bind('shareTeamWhiteboardAiDraft', (input: Parameters<StudioAPI['shareTeamWhiteboardAiDraft']>[0]) =>
+    shareTeamWhiteboardAiDraft(teamRemoteClient, input));
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
   bind('previewTeamPlanBundle', (input: Parameters<StudioAPI['previewTeamPlanBundle']>[0]) =>
     teamRemoteClient.previewTeamPlanBundle(input));
