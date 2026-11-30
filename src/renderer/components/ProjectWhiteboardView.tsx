@@ -32,6 +32,7 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId
         if (!active) return;
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!project) throw new Error('Projektzugang nicht verfügbar.');
+        if (!workspace.member?.id) throw new Error('Team-Mitglied konnte nicht bestätigt werden.');
         setRoute({ kind: 'hosted', value: { workspaceId: hosted.workspaceId, memberId: workspace.member.id, canEdit: project.canEditDraft,
           canProposePlan: project.canProposePlan, canAcceptPlan: project.canAcceptPlan, board } });
       } catch (reason) { if (active) setRoute({ kind: 'error', message: reason instanceof Error ? reason.message : String(reason) }); }

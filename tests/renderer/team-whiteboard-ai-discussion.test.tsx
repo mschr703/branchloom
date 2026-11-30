@@ -104,6 +104,21 @@ it('waits for installed model discovery before sending a question', async () => 
   } finally { await mounted.unmount(); }
 });
 
+it('shows a readable missing-model error without Electron IPC wording', async () => {
+  const mounted = mount({ discussTeamWhiteboardSelection: vi.fn().mockRejectedValue(new Error(
+    "Error invoking remote method 'studio:discussTeamWhiteboardSelection': Error: Local Ollama rejected the question (HTTP 404). Check the installed model.")),
+    shareTeamWhiteboardAiDraft: vi.fn() });
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await act(async () => { [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent)
+      .toBe('Dieses Modell ist in Ollama nicht installiert. Wähle ein installiertes Modell.');
+    expect(mounted.host.textContent).not.toContain('Error invoking remote method');
+  } finally { await mounted.unmount(); }
+});
+
 it('shares only under the current human member after clicking the explicit action', async () => {
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
   const shareTeamWhiteboardAiDraft = vi.fn(async (input: { reply: TeamWhiteboardAiReply; mutationId: string; body: string }) => ({
