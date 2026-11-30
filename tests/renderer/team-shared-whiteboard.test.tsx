@@ -10,14 +10,16 @@ vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Controls: () => null, Handle: () => null,
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
-  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, children }: {
+  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, children }: {
     nodes: Array<{ id: string; data: { label: string }; position: { x: number; y: number } }>;
     edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
     onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
+    onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void;
     children: unknown;
   }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
-    {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}{children}</div>,
+    {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
+    <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>,
 }));
 
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -73,6 +75,21 @@ it('shows shared drafts and accepted objects separately, and blocks edits to acc
     expect(view.host.querySelector<HTMLButtonElement>('button[type="submit"]')).toBeNull();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     expect(view.host.textContent).toContain('Entwurf speichern');
+  } finally { await view.cleanup(); }
+});
+
+it('opens the two-box plan composer only for an explicit pair selection', async () => {
+  const second = node('other');
+  const first = node('draft');
+  const edge = { id: 'between', projectId: 'p', sourceId: 'draft', targetId: 'other', label: '', lineStyle: 'solid' as const,
+    endMarker: 'arrow' as const, createdAt: '', updatedAt: '', revision: 1, planState: 'draft' as const };
+  const view = setup({ projectId: 'p', revision: 1, nodes: [first, second], edges: [edge] });
+  try {
+    await view.render(true, false, true);
+    expect(view.host.textContent).not.toContain('Gemeinsam planen');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-select-pair]')!.click());
+    expect(view.host.textContent).toContain('Gemeinsam planen');
+    expect(view.host.textContent).toContain('Verbindung wählen');
   } finally { await view.cleanup(); }
 });
 

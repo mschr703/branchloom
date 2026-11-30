@@ -85,6 +85,28 @@
 .team-wb-promotion-preview small { color: var(--muted, #74747d); }
 .team-wb-promotion-preview button { justify-self: start; background: #353342; color: #fff; border-color: #353342; }
 .team-wb-promotion-error { color: #963e38 !important; }
-.team-shared-whiteboard button:focus-visible, .team-shared-whiteboard input:focus-visible, .team-shared-whiteboard textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
+.team-plan-bundle-composer h4 { margin-bottom: 8px; }
+.team-plan-bundle-intro { margin: 0 0 16px; }
+.team-plan-bundle-pair { display: grid; gap: 0; border-block: 1px solid var(--border, #dedcd6); margin-bottom: 16px; }
+.team-plan-bundle-pair > div { display: grid; gap: 3px; padding: 10px 0; }
+.team-plan-bundle-pair > div + div { border-top: 1px solid var(--border, #dedcd6); }
+.team-plan-bundle-pair small, .team-plan-bundle-pair span { color: var(--muted, #74747d); font-size: 12px; }
+.team-plan-bundle-pair strong { font-size: 13px; overflow-wrap: anywhere; }
+.team-plan-bundle-route { border-top: 1px solid var(--border, #dedcd6); padding-top: 12px; }
+.team-plan-bundle-composer .team-plan-bundle-preview-action, .team-plan-bundle-preview button {
+  min-height: 36px; padding: 7px 10px; border: 1px solid var(--border, #dedcd6); border-radius: 7px;
+  background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; cursor: pointer;
+}
+.team-plan-bundle-composer button:disabled { opacity: .5; cursor: default; }
+.team-plan-bundle-preview { display: grid; gap: 8px; margin-top: 18px; padding-top: 13px; border-top: 1px solid var(--border, #dedcd6); }
+.team-plan-bundle-preview > strong { font-size: 13px; }
+.team-plan-bundle-preview ol { margin: 0; padding: 0; list-style: none; }
+.team-plan-bundle-preview li { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border, #dedcd6); }
+.team-plan-bundle-preview b { font-size: 13px; }
+.team-plan-bundle-preview li span, .team-plan-bundle-preview small { color: var(--muted, #74747d); font-size: 12px; }
+.team-plan-bundle-preview p { margin: 2px 0; overflow-wrap: anywhere; }
+.team-plan-bundle-preview button { justify-self: start; background: #353342; border-color: #353342; color: #fff; }
+.team-shared-whiteboard button:focus-visible, .team-shared-whiteboard input:focus-visible, .team-shared-whiteboard select:focus-visible, .team-shared-whiteboard textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
 @media (max-width: 850px) { .team-wb-workspace { grid-template-columns: 1fr; } .team-wb-canvas { min-height: 360px; height: 55vh; } .team-wb-inspector { border-left: 0; border-top: 1px solid var(--border, #dedcd6); } .team-wb-toolbar-hint { display: none; } .team-wb-outbox li { align-items: start; flex-direction: column; } }
 @media (pointer: coarse) { .team-wb-toolbar button, .team-wb-actions button, .team-wb-unsaved button, .team-wb-status button, .team-wb-promotion button, .team-wb-outbox-actions button { min-height: 44px; } }
+@media (pointer: coarse) { .team-plan-bundle-composer button { min-height: 44px; } }

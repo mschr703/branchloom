@@ -4,6 +4,7 @@ import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
 
@@ -57,6 +58,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   const [requestBusy, setRequestBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
   const [requestPreview, setRequestPreview] = useState<{ nodeId: string; sourceRevision: number; targetColumnId: string; title: string; description: string } | null>(null);
+  const [bundlePending, setBundlePending] = useState(false);
   const promotionContextRef = useRef('');
   const [pending, setPending] = useState<Pending | null>(null);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
@@ -141,6 +143,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
     setPromotionColumnId(''); setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
     setPlanRequests([]); setRequestMutationId(''); setRequestBusy(false); setRequestError(''); setRequestPreview(null);
+    setBundlePending(false);
     setLoading(true); setStale(false); setConnection('connecting');
     void refresh();
     const watchId = crypto.randomUUID();
@@ -225,7 +228,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
   const promotionCurrent = Boolean(promotionPreview && selected && promotionPreview.nodeId === selected.id &&
     promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === promotionColumnId &&
     !pending && !dirtyDraft);
-  const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
+  const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   function mayLeave() {
     if (!unsaved) return true;
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
@@ -360,6 +363,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
     setPending(null); pendingRef.current = null; setDraft(null); setSelectedId(''); setSelectedIds([]); setEdgeDraft(null); setNewShape(null); setError(''); setNotice('');
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
     setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
+    setBundlePending(false);
     void refresh();
   }
 
@@ -394,7 +398,9 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
       <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">Lokale Änderung noch nicht gespeichert.
         <button type="button" onClick={discardAndReload}>Entwurf verwerfen</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
         <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">Antrag noch ungeklärt.
-        <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : null}
+        <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : bundlePending ?
+          <div className="team-wb-unsaved" role="status">Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.
+            <button type="button" onClick={discardAndReload}>Auswahl verwerfen und Stand laden</button></div> : null}
     <div className="team-wb-workspace">
       <div className="team-wb-canvas" aria-label="Whiteboard-Zeichenfläche">
         {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={nodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
@@ -409,6 +415,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
             setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null);
             setEdgeAppearance({ label: source.label, lineStyle: source.lineStyle, endMarker: source.endMarker }); }}
           onSelectionChange={({ nodes: chosen }) => { const ids = chosen.map((node) => node.id).sort();
+            if (unsaved && selectedIds.join('\0') !== ids.join('\0')) return;
             setSelectedIds((current) => current.join('\0') === ids.join('\0') ? current : ids); }}
           onConnect={(connection: Connection) => { if (writable && mayLeave() && connection.source && connection.target && connection.source !== connection.target) {
             setEdgeDraft({ sourceId: connection.source, targetId: connection.target }); setSelectedId(''); setSelectedEdgeId(''); setNewShape(null);
@@ -433,6 +440,10 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, board, canEdit, c
           <label>Nach<select value={edgeDraft.targetId} onChange={(event) => setEdgeDraft({ ...edgeDraft, targetId: event.currentTarget.value })}><option value="">Box wählen</option>
             {snapshot?.nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label>
           <div className="team-wb-actions"><button type="button" disabled={!writable || busy || !edgeDraft.sourceId || !edgeDraft.targetId || edgeDraft.sourceId === edgeDraft.targetId} onClick={() => void submit({ kind: 'create-edge', ...edgeDraft, endMarker: 'arrow' })}>Verbindung speichern</button><button type="button" onClick={() => setEdgeDraft(null)}>Abbrechen</button></div></div>
+          : selectedIds.length === 2 && snapshot ? <TeamPlanBundleComposer key={`${workspaceId}:${projectId}:${selectedIds.join(':')}`}
+            workspaceId={workspaceId} projectId={projectId} snapshot={snapshot} board={board} selectedIds={selectedIds}
+            canPropose={canProposePlan} canAccept={canAcceptPlan} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
+            onPendingChange={setBundlePending} onApplied={refresh} />
           : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit({ kind: 'update-node', id: draft.id,
             expectedRevision: draft.expectedRevision, ...(selected.reference?.kind === 'card' ? {} : { title: draft.title, description: draft.description, shape: draft.shape }), x: draft.x, y: draft.y }); }}>
             <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>
