@@ -12,4 +12,17 @@
 :root[data-theme] .team-member-activity-report{text-align:right;font-size:11px;white-space:nowrap}
 :root[data-theme] .team-member-activity-limit{margin:7px 0 0;color:var(--muted);font-size:10px;line-height:1.4}
 :root[data-theme] .team-member-activity-row:focus-visible,:root[data-theme] .team-member-activity-content .board-session-scope button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+:root[data-theme] .team-member-activity-entry{border-bottom:1px solid var(--border)}
+:root[data-theme] .team-member-activity-entry .team-member-activity-row{border-bottom:0}
+:root[data-theme] .team-member-activity-observed{font-family:ui-monospace,'Cascadia Code',Consolas,monospace;white-space:nowrap;text-overflow:ellipsis}
+:root[data-theme] .team-member-activity-open-log{margin:0 0 7px 17px;padding:2px 0;border:0;background:transparent;color:var(--text);font:inherit;font-size:11px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+:root[data-theme] .team-member-activity-open-log:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+:root[data-theme] .team-member-activity-log{margin:7px 0;padding:9px 10px;border-radius:6px;background:#1d1e1c;color:#f2f1ea}
+:root[data-theme] .team-member-activity-log header{display:flex;justify-content:space-between;gap:8px;font-size:11px}
+:root[data-theme] .team-member-activity-log header span{color:#aaa9a1}
+:root[data-theme] .team-member-activity-log-tabs{display:flex;gap:5px;margin-top:8px}
+:root[data-theme] .team-member-activity-log-tabs button{padding:3px 7px;border:1px solid #686960;border-radius:4px;background:transparent;color:#aaa9a1;font:inherit;font-size:10px;cursor:pointer}
+:root[data-theme] .team-member-activity-log-tabs button[aria-pressed='true']{border-color:#f2f1ea;color:#f2f1ea}
+:root[data-theme] .team-member-activity-log-tabs button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+:root[data-theme] .team-member-activity-log pre{max-height:160px;overflow:auto;margin:8px 0 0;color:#d6d8cf;font:11px/1.5 ui-monospace,'Cascadia Code',Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){:root[data-theme] .team-member-activity-report time{display:none}}

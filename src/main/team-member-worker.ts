@@ -1,8 +1,10 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { AgentPreset } from '../shared/types';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { CodexJsonlOutput } from './codex-jsonl';
 import { assertSafeModelContext } from './sensitive-content';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
@@ -36,7 +38,7 @@ export interface TeamMemberWorkerInput {
   /** Local app-data worktree parent. Never sent to the coordinator. */
   worktreeBase: string;
   agent: AgentPreset;
-  onEvent?: (event: { type: 'state' | 'output'; data: string }) => void;
+  onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void;
   signal?: AbortSignal;
 }
 
@@ -100,8 +102,9 @@ function stopLocalProcessTree(pid: number): Promise<void> {
   });
 }
 
-function localProcess(input: { executable: string; args: string[]; cwd: string;
-  onEvent?: TeamMemberWorkerInput['onEvent']; onSpawn?: () => void; signal?: AbortSignal }): Promise<number | null> {
+export function runLocalMemberProcess(input: { executable: string; args: string[]; cwd: string;
+  codexJson?: boolean; onEvent?: TeamMemberWorkerInput['onEvent']; onSpawn?: () => void;
+  signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0',
@@ -112,17 +115,28 @@ function localProcess(input: { executable: string; args: string[]; cwd: string;
     try { child = spawn(input.executable, input.args, { cwd: input.cwd, env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { reject(error); return; }
+    const decoder = input.codexJson ? new CodexJsonlOutput() : null;
+    const stdoutUtf8 = new StringDecoder('utf8');
+    const stderrUtf8 = new StringDecoder('utf8');
     let emitted = 0;
-    const output = (chunk: Buffer) => {
-      const remaining = 256 * 1024 - emitted;
-      if (remaining <= 0) return;
-      const data = chunk.toString('utf8').slice(0, Math.min(4_096, remaining));
-      emitted += data.length;
-      try { input.onEvent?.({ type: 'output', data }); }
-      catch { /* A local view cannot change the process outcome. */ }
+    const output = (text: string, source: 'stdout' | 'stderr') => {
+      for (let offset = 0; offset < text.length && emitted < 256 * 1024;) {
+        const data = text.slice(offset, offset + Math.min(4_096, 256 * 1024 - emitted));
+        offset += data.length;
+        emitted += data.length;
+        const display = decoder && source === 'stdout' ? decoder.feed(data).display : data;
+        if (decoder) {
+          try { input.onEvent?.({ type: 'raw', data }); }
+          catch { /* A local view cannot change the process outcome. */ }
+        }
+        if (display) {
+          try { input.onEvent?.({ type: 'output', data: display }); }
+          catch { /* A local view cannot change the process outcome. */ }
+        }
+      }
     };
-    child.stdout?.on('data', output);
-    child.stderr?.on('data', output);
+    child.stdout?.on('data', (chunk: Buffer) => output(stdoutUtf8.write(chunk), 'stdout'));
+    child.stderr?.on('data', (chunk: Buffer) => output(stderrUtf8.write(chunk), 'stderr'));
     child.once('spawn', () => input.onSpawn?.());
     let stopResult: Promise<void> | null = null;
     const stop = () => {
@@ -137,6 +151,13 @@ function localProcess(input: { executable: string; args: string[]; cwd: string;
     child.once('error', (error) => { input.signal?.removeEventListener('abort', stop); reject(error); });
     child.once('close', (code) => {
       input.signal?.removeEventListener('abort', stop);
+      output(stdoutUtf8.end(), 'stdout');
+      output(stderrUtf8.end(), 'stderr');
+      const tail = decoder?.flush().display;
+      if (tail) {
+        try { input.onEvent?.({ type: 'output', data: tail }); }
+        catch { /* A local view cannot change the process outcome. */ }
+      }
       if (stopResult) void stopResult.then(() => resolveResult(code), reject);
       else resolveResult(code);
     });
@@ -163,7 +184,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const run = reserve.run;
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
-  const emit = (type: 'state' | 'output', data: string) => {
+  const emit = (type: 'state' | 'output' | 'raw', data: string) => {
     try { input.onEvent?.({ type, data }); }
     catch { /* A local view cannot change the durable run. */ }
   };
@@ -246,8 +267,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }).finally(() => { runningReport = null; });
     };
     try {
-      processResult = response.run.stopRequestedAt ? null : await localProcess({ executable: launcher.executable, args, cwd: path,
-        onEvent: input.onEvent, signal: localSignal, onSpawn: () => {
+      processResult = response.run.stopRequestedAt ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path,
+        codexJson: input.agent.kind === 'codex', onEvent: input.onEvent, signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();
           heartbeat = setInterval(sendRunningReport, RUN_HEARTBEAT_MS);

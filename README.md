@@ -55,6 +55,8 @@ In the source checkout after v0.1.8, a project admin can assign a real team memb
 
 The current source also refreshes a member-run report while the member's local CLI process exists. Board and Team views mark a running report **uncertain** after a missed reporting window; they do not infer that the process finished or free the card for a second run. The coordinator sees a bounded state report, not the member's CLI output. [Team behavior and limits](docs/TEAM_SYNC.md).
 
+On the member's own device, the shared Board now keeps a short live CLI excerpt in its activity dock even after the card drawer closes. Codex JSONL has a readable view and a separate raw-event view. Both are local, temporary, and capped; teammates receive only the coordinator's state report.
+
 If the coordinator explicitly denies a member's running report after access is revoked, the member's cooperative worker requests a local process-tree stop. A network outage leaves the process running; neither case automatically starts it again. [Team behavior and limits](docs/TEAM_SYNC.md).
 
 The v0.1.11 source includes a bounded team planning path: a teammate can select two connected draft task boxes on the shared Whiteboard, choose their Board columns and decide whether the connection is only visual or a real task dependency. A member submits the exact preview for admin approval; an admin can approve it or accept their own preview directly. Both resulting cards are created together, with no automatic agent start. Broader plan approval and a physical two-device field test remain open. [Team plan details](docs/TEAM_SYNC.md).

@@ -38,7 +38,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [rosterError, setRosterError] = useState('');
   const [ownMemberId, setOwnMemberId] = useState<string | null>(null);
   const [workerBusy, setWorkerBusy] = useState(false);
-  const [workerOutput, setWorkerOutput] = useState('');
+  const [workerActivity, setWorkerActivity] = useState<Record<string, { output: string; raw: string; state: string }>>({});
   const [workerError, setWorkerError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -47,6 +47,23 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => { setSelectedId(null); }, [workspaceId, projectId]);
+
+  useEffect(() => {
+    setWorkerActivity({});
+    return window.studio.onTeamMemberWorkerEvent((event) => {
+      if (event.workspaceId !== workspaceId || event.projectId !== projectId) return;
+      setWorkerActivity((current) => {
+        const prior = current[event.cardId] ?? { output: '', raw: '', state: '' };
+        const next = event.type === 'output'
+          ? { ...prior, output: (prior.output + event.data).slice(-12_000) }
+          : event.type === 'raw' ? { ...prior, raw: (prior.raw + event.data).slice(-12_000) }
+            : { ...prior, state: event.data.slice(0, 300) };
+        // The transcript is local and ephemeral. Keep only the latest eight cards.
+        return Object.fromEntries([...Object.entries(current).filter(([id]) => id !== event.cardId),
+          [event.cardId, next]].slice(-8));
+      });
+    });
+  }, [workspaceId, projectId]);
 
   useEffect(() => {
     let live = true;
@@ -76,7 +93,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     if (!selectedId) return;
     let live = true;
-    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setWorkerOutput(''); setWorkerError('');
+    setMemberRun(null); setPendingReport(null); setCollisionAssessment(null); setWorkerError('');
     const load = async () => {
       try {
         const [checkout, available, run, pending] = await Promise.all([
@@ -96,11 +113,6 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       } catch (reason) { if (live) setWorkerError(errorText(reason)); }
     };
     void load();
-    const unsubscribe = window.studio.onTeamMemberWorkerEvent((event) => {
-      if (!live || event.workspaceId !== workspaceId || event.projectId !== projectId || event.cardId !== selectedId) return;
-      if (event.type === 'output') setWorkerOutput((previous) => `${previous}${event.data}`.slice(-12_000));
-      else setNotice(event.data);
-    });
     const timer = setInterval(() => { if (!document.hidden) void Promise.all([
       window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
       window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
@@ -109,7 +121,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           runId: run.id }).catch(() => null) : null;
         if (live) { setMemberRun(run); setPendingReport(pending); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
-    return () => { live = false; clearInterval(timer); unsubscribe(); };
+    return () => { live = false; clearInterval(timer); };
   }, [workspaceId, projectId, selectedId]);
 
   useEffect(() => {
@@ -161,6 +173,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
   };
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const selectedWorkerActivity = selected ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
@@ -183,7 +196,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
-    })}</div><TeamMemberActivityDock cards={board.cards} observedAt={board.observedAt} ownMemberId={ownMemberId} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
+    })}</div><TeamMemberActivityDock cards={board.cards} observedAt={board.observedAt} ownMemberId={ownMemberId}
+      localActivity={workerActivity} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
       {board.truncated ? <p className="remote-team-board-limit">Der Koordinator zeigt derzeit höchstens 200 Karten und damit auch nur deren Mitgliederläufe. Nutze die Teamansicht für weitere Projektinformationen.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
@@ -214,7 +228,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy} onChange={(event) => setSelectedAgentId(event.currentTarget.value)}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
         <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={!checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
-          setWorkerBusy(true); setWorkerError(''); setWorkerOutput('');
+          setWorkerBusy(true); setWorkerError('');
+          setWorkerActivity((current) => ({ ...current, [selected.id]: { output: '', raw: '', state: 'Agentenstart angefordert.' } }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
               expectedRevision: selected.revision, agentId: selectedAgentId });
@@ -231,7 +246,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
             } catch (reason) { setWorkerError(errorText(reason)); }
           }}>Worktree öffnen</button> : null}</div>
         {workerError ? <p className="inline-error" role="alert">{workerError}</p> : null}
-        {workerOutput ? <pre className="remote-member-worker-output" aria-label="Lokale Agentenausgabe">{workerOutput}</pre> : null}
+        {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{selectedWorkerActivity.state}</p> : null}
+        {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label="Lokale Agentenausgabe">{selectedWorkerActivity.output}</pre> : null}
       </section> : null}
     </aside></div> : null}
   </div>;

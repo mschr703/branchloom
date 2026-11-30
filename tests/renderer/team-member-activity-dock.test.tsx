@@ -76,3 +76,34 @@ it('marks a stale running report uncertain without changing a reserved report', 
     expect(rows[1]?.querySelector('[data-freshness]')?.getAttribute('data-freshness')).toBe('fresh');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('shows only the executing member a bounded local output excerpt without inventing team logs', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const localActivity = {
+    [cards[0]!.id]: { state: 'Local agent started.', output: '\u001b[32mread source.ts\u001b[0m\nedit source.ts\n',
+      raw: '{"type":"item.started","item":{"type":"command_execution"}}\n' },
+    [cards[1]!.id]: { state: 'Private teammate output', output: 'must stay on teammate device' },
+  };
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z"
+      ownMemberId={own} localActivity={localActivity} onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('edit source.ts');
+    expect(host.textContent).not.toContain('Private teammate output');
+    expect(host.textContent).not.toContain('must stay on teammate device');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click(); });
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('read source.ts\nedit source.ts');
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).not.toContain('\u001b');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Ausgabeansicht"] button')]
+      .find((button) => button.textContent === 'Rohereignisse')!.click(); });
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('item.started');
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z"
+      ownMemberId={colleague} localActivity={localActivity} onOpenCard={() => undefined} />); });
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} observedAt="2026-11-29T10:30:30.000Z"
+      ownMemberId={own} localActivity={localActivity} onOpenCard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
+    expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

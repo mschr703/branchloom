@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
-import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 
@@ -47,6 +47,29 @@ function fixture() {
   };
   return { root, input, run, calls, remote };
 }
+
+it('renders Codex JSONL for the local dock while retaining raw events only on the executing client', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-output-')); roots.push(root);
+  const script = join(root, 'synthetic-codex.cjs');
+  writeFileSync(script, `process.stdout.write(JSON.stringify({type:'turn.started'})+'\\n');
+    process.stdout.write(JSON.stringify({type:'item.started',item:{type:'command_execution',command:'npm test'}})+'\\n');
+    const line = Buffer.from(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Finished the task. Ä 😀 '+ 'x'.repeat(5000)}})+'\\n');
+    const split = line.indexOf(Buffer.from('😀')) + 1;
+    process.stdout.write(line.subarray(0, split));
+    process.stdout.write(line.subarray(split));`);
+  const events: Array<{ type: 'state' | 'output' | 'raw'; data: string }> = [];
+  const code = await runLocalMemberProcess({ executable: process.execPath, args: [script], cwd: root,
+    codexJson: true, onEvent: (event) => events.push(event) });
+  expect(code).toBe(0);
+  const display = events.filter((event) => event.type === 'output').map((event) => event.data).join('');
+  const raw = events.filter((event) => event.type === 'raw').map((event) => event.data).join('');
+  expect(display).toContain('> npm test');
+  expect(display).toContain('Finished the task.');
+  expect(display).toContain('Ä 😀');
+  expect(display).toContain('x'.repeat(5000));
+  expect(display).not.toContain('item.started');
+  expect(raw).toContain('item.started');
+});
 
 it('runs a local CLI in its own verified worktree and sends only bounded relative paths to the host', async () => {
   const f = fixture();
