@@ -7,12 +7,19 @@ const cardId = uuid('000000000002');
 const run = { runId: uuid('000000000003'), actorId: uuid('000000000004'), actorName: 'Ada',
   state: 'running', updatedAt: '2026-11-29T10:30:00.000Z', stopRequestedAt: null };
 const board = { projectName: 'Synthetic project', observedAt: '2026-11-29T10:30:01.000Z',
-  queueState: 'off', truncated: false, columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
+  queueState: 'off', projectPauseState: 'active', truncated: false, columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
   cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null,
     revision: 0, assigneeMemberId: null, memberRun: run }] };
 
 it('keeps authenticated run identity and last report time in the parsed board', () => {
   expect(checkedBoard(board).cards[0]?.memberRun).toEqual(run);
+});
+
+it('requires a valid host pause state before enabling remote starts', () => {
+  expect(checkedBoard({ ...board, projectPauseState: 'requested' }).projectPauseState).toBe('requested');
+  for (const projectPauseState of [undefined, 'unknown']) {
+    expect(() => checkedBoard({ ...board, projectPauseState })).toThrow('invalid team board');
+  }
 });
 
 it('rejects missing or invalid member identity and report timestamps at the client boundary', () => {

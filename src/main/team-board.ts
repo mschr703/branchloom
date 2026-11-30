@@ -4,6 +4,7 @@ import type { CardPriority } from '../shared/types';
 import type { CreatedTeamBoardInvite, TeamBoardComment, TeamBoardInvite, TeamBoardSnapshot } from '../shared/team-board';
 import type { StudioStore } from './store';
 import { redactSensitiveText } from './sensitive-content';
+import { projectRunPause } from './project-pause';
 
 const MAX_CARDS = 200;
 const MAX_ACTIVE_INVITES = 10;
@@ -162,5 +163,7 @@ export function teamBoardSnapshot(store: StudioStore, projectId: string): TeamBo
     columns: columns.map((item) => ({ id: item.id, name: sharedTitle(item.name), startsAgent: item.autoStart === 1 })),
     cards: cards.slice(0, MAX_CARDS).map((item) => ({ id: item.id, columnId: item.column_id,
       title: sharedTitle(item.title), priority: item.priority, runningSince: runningByCard.get(item.id) ?? null })),
-    queueState: store.projectQueue(projectId).state, truncated: cards.length > MAX_CARDS };
+    queueState: store.projectQueue(projectId).state,
+    projectPauseState: projectRunPause(store, projectId).state,
+    truncated: cards.length > MAX_CARDS };
 }

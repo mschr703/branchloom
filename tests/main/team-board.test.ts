@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { addTeamBoardComment, createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardComments, teamBoardInvites, teamBoardSnapshot } from '../../src/main/team-board';
 import { TeamBoardHttp } from '../../src/main/team-board-http';
+import { setProjectRunPause } from '../../src/main/project-pause';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -58,6 +59,18 @@ describe('read-only team board invitation', () => {
     expect(serialized).not.toContain('Other project card');
     expect(serialized).not.toContain('sk-');
     store.close();
+  });
+
+  it('projects the confirmed safe pause state without exposing active work details', () => {
+    const { store, project } = fixture();
+    try {
+      expect(teamBoardSnapshot(store, project.id).projectPauseState).toBe('active');
+      setProjectRunPause(store, { projectId: project.id, paused: true });
+      const paused = teamBoardSnapshot(store, project.id);
+      expect(paused.projectPauseState).toBe('paused');
+      setProjectRunPause(store, { projectId: project.id, paused: false });
+      expect(teamBoardSnapshot(store, project.id).projectPauseState).toBe('active');
+    } finally { store.close(); }
   });
 
   it('rejects foreign revocation, expires access, and ends old invitations on restart', () => {

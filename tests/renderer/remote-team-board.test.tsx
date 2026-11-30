@@ -14,7 +14,7 @@ const projectId = uuid('000000000001');
 const workspaceId = uuid('000000000002');
 const columnId = uuid('000000000003');
 const cardId = uuid('000000000004');
-const board = { projectName: 'Synthetic app', observedAt: '2026-11-29T10:30:30.000Z', queueState: 'off', truncated: false,
+const board = { projectName: 'Synthetic app', observedAt: '2026-11-29T10:30:30.000Z', queueState: 'off', projectPauseState: 'active', truncated: false,
   columns: [{ id: columnId, name: 'To Do', startsAgent: false }],
   cards: [{ id: cardId, columnId, title: 'Build sign-in', priority: 'none', runningSince: null, revision: 0, assigneeMemberId: null }] };
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -186,6 +186,29 @@ it('offers the member-owned agent only with the project capability and uses the 
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
     expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
       expectedRevision: 0, agentId: uuid('000000000098') });
+  } finally { await view.cleanup(); }
+});
+
+it('shows the owner pause on the shared board and disables member starts until resume', async () => {
+  const view = setup(false, true);
+  view.teamBoard.mockResolvedValue({ ...board, projectPauseState: 'requested' });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const start = view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
+    expect(view.host.querySelector('.remote-team-board-pause')?.textContent).toContain('Projektpause angefordert');
+    expect(start.disabled).toBe(true);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+
+    view.teamBoard.mockResolvedValue({ ...board, projectPauseState: 'paused' });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
+    expect(view.host.querySelector('.remote-team-board-pause')?.textContent).toContain('Projekt sicher angehalten');
+    expect(start.disabled).toBe(true);
+
+    view.teamBoard.mockResolvedValue(board);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
+    expect(view.host.querySelector('.remote-team-board-pause')).toBeNull();
+    expect(start.disabled).toBe(false);
   } finally { await view.cleanup(); }
 });
 

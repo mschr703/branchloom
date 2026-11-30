@@ -17,6 +17,7 @@ export interface TeamBoardSnapshot {
   columns: Array<{ id: string; name: string; startsAgent?: boolean }>;
   cards: Array<{ id: string; columnId: string; title: string; priority: CardPriority; runningSince: string | null }>;
   queueState: 'off' | 'running' | 'paused';
+  projectPauseState: 'active' | 'requested' | 'paused';
   truncated: boolean;
 }
 
