@@ -55,8 +55,10 @@ export async function runF01VisibleSmoke(window: BrowserWindow, store: StudioSto
       const panel = () => document.querySelector('.card-drawer .card-dev-env');
       const button = (label) => [...(panel()?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.includes(label));
       const click = async (label) => {
-        const target = await wait(() => button(label), label);
-        if (!(target instanceof HTMLButtonElement) || target.disabled) throw new Error('F01 action unavailable: ' + label);
+        const target = await wait(() => {
+          const candidate = button(label);
+          return candidate instanceof HTMLButtonElement && candidate.isConnected && !candidate.disabled ? candidate : null;
+        }, 'enabled ' + label);
         target.click();
       };
       const setField = (field, value) => {
