@@ -298,10 +298,11 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
           <label>Koordinator-Adresse<input value={coordinatorUrl} onChange={(event) => setCoordinatorUrl(event.currentTarget.value)} required placeholder="http://127.0.0.1:…" /></label>
           <label>Einladungscode<input value={inviteSecret} onChange={(event) => setInviteSecret(event.currentTarget.value)} required autoComplete="off" /></label>
           <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)} maxLength={80} required /></label>
+          <small>Auf beiden Geräten dieselbe aktuelle Branchloom-Version verwenden. Der Host muss den Team-Zugang eingeschaltet lassen.</small>
           <button type="submit" className="secondary-button" disabled={busy}>Verbinden</button>
         </form>}
     </details>
-    {connections.length ? <p className="team-workspace-muted">Gespeicherte Teamzugänge: {connections.length}. Gemeinsame Kartenentwürfe sind verfügbar; Whiteboard-Bearbeitung folgt.</p> : null}
+    {connections.length ? <p className="team-workspace-muted">Gespeicherte Teamzugänge: {connections.length}. Karten- und Whiteboard-Entwürfe können gemeinsam bearbeitet werden; persönliche Agenten-Zugänge bleiben auf dem eigenen Gerät.</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
   </section>;

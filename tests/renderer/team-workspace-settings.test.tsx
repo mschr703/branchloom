@@ -176,6 +176,7 @@ it('joins from the visible member form without a local project and reports the s
   try {
     await act(async () => { root.render(<TeamWorkspaceSettings onConnectionChange={changed} />); });
     const form = host.querySelector<HTMLFormElement>('.team-workspace-join form')!;
+    expect(form.textContent).toContain('Auf beiden Geräten dieselbe aktuelle Branchloom-Version');
     const inputs = form.querySelectorAll<HTMLInputElement>('input');
     await act(async () => {
       setInput(inputs[0]!, connection.coordinatorUrl);
@@ -188,6 +189,8 @@ it('joins from the visible member form without a local project and reports the s
     expect(changed).toHaveBeenCalledOnce();
     expect(host.textContent).toContain('gemeinsamen Kartenentwurf öffnen');
     expect(host.textContent).toContain('Gespeicherte Teamzugänge: 1');
+    expect(host.textContent).toContain('Karten- und Whiteboard-Entwürfe können gemeinsam bearbeitet werden');
+    expect(host.textContent).not.toContain('Whiteboard-Bearbeitung folgt');
     expect(inputs[1]?.value).toBe('');
   } finally {
     await act(async () => { root.unmount(); });
