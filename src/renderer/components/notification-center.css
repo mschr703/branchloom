@@ -22,6 +22,6 @@
 .notification-item-meta > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .notification-new { color: #a34e42; font-weight: 650; }
 .notification-all { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; }
-.notification-panel .release-update-notice { position: static; width: auto; margin: 12px 0 4px; padding: 10px 0 11px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.notification-panel .release-update-notice { width: auto; margin: 12px 0 4px; padding: 10px 0 14px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
 .notification-panel .release-update-actions { margin-top: 8px; }
 @media (max-width: 600px) { .notification-panel { position: fixed; top: 76px; right: 12px; max-height: calc(100vh - 88px); } }
