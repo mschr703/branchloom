@@ -5161,7 +5161,9 @@ function configureReleaseUpdater(): void {
   releaseUpdater = new ReleaseUpdateController(supported ? {
     check: async () => { await autoUpdater.checkForUpdates(); },
     download: async () => { await autoUpdater.downloadUpdate(); },
-    install: () => autoUpdater.quitAndInstall(false, true),
+    // The user explicitly chose Update in Branchloom. Keep NSIS silent here so
+    // the branded in-app progress surface hands off directly to the new app.
+    install: () => autoUpdater.quitAndInstall(true, true),
     onAvailable: (callback) => { autoUpdater.on('update-available', (info) => callback(info.version)); },
     onCurrent: (callback) => { autoUpdater.on('update-not-available', callback); },
     onProgress: (callback) => { autoUpdater.on('download-progress', (info) => callback(info.percent)); },

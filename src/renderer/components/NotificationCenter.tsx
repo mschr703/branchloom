@@ -126,6 +126,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [error, setError] = useState('');
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
   const [update, setUpdate] = useState<ReleaseUpdateState | null>(null);
+  const [showUpdateDock, setShowUpdateDock] = useState(false);
   const [teamNotices, setTeamNotices] = useState<TeamDiscussionNotice[]>([]);
   const [teamLimited, setTeamLimited] = useState(false);
   const [teamSeen, setTeamSeen] = useState(() => readSeenTeamMessages(availableStorage()));
@@ -209,9 +210,19 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     if (typeof window.studio?.onReleaseUpdateState !== 'function' || typeof window.studio?.releaseUpdateState !== 'function') return;
     let alive = true;
     const unsubscribe = window.studio.onReleaseUpdateState((next) => { if (alive) setUpdate(next); });
-    void window.studio.releaseUpdateState().then((next) => { if (alive) setUpdate(next); }).catch(() => undefined);
+    void window.studio.releaseUpdateState().then((next) => { if (alive) setUpdate((current) => current ?? next); }).catch(() => undefined);
     return () => { alive = false; unsubscribe(); };
   }, []);
+
+  useEffect(() => {
+    if (update?.phase === 'downloading' || update?.phase === 'installing' || update?.phase === 'blocked') {
+      setShowUpdateDock(true);
+      if (open) trigger.current?.focus();
+      setOpen(false);
+    } else if (update?.phase === 'current' || update?.phase === 'unsupported' || update?.phase === 'available') {
+      setShowUpdateDock(false);
+    }
+  }, [update?.phase]);
 
   useEffect(() => {
     if (!open) return;
@@ -242,7 +253,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
       <header className="notification-heading"><h2>{label}</h2><button type="button" className="icon-button" aria-label={language === 'en' ? 'Close notifications' : 'Mitteilungen schließen'} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></header>
-      {update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice /> : null}
+      {update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
       {activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
         <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>
           {unreadTeam.length > 0 ? <span>{unreadTeam.length} {language === 'en' ? 'new' : 'neu'}</span> : null}</div>
@@ -297,5 +308,6 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       {page?.hasMore ? <p className="notification-more">{language === 'en' ? 'The badge covers the latest 100 open items; more are in Decisions.' : 'Die Zahl bezieht sich auf die letzten 100 offenen Einträge. Weitere stehen unter Entscheidungen.'}</p> : null}
       {page?.items.length ? <button type="button" className="notification-all" onClick={() => { setOpen(false); onOpenInbox(); }}>{language === 'en' ? 'All decisions' : 'Alle Entscheidungen'} <ArrowRight size={14} aria-hidden="true" /></button> : null}
     </section> : null}
+    {showUpdateDock && update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice state={update} onState={setUpdate} floating /> : null}
   </div>;
 }

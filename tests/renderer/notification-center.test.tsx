@@ -23,6 +23,54 @@ const message = (id: string, authorId = peerId) => ({ id, projectId,
 afterEach(() => { document.body.replaceChildren(); window.localStorage.clear(); });
 
 describe('notification center', () => {
+  it('keeps real download progress visible after the notification panel closes', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    let emitUpdate: (state: ReleaseUpdateState) => void = () => undefined;
+    const available: ReleaseUpdateState = { ...current, phase: 'available', availableVersion: '0.1.16' };
+    const downloading: ReleaseUpdateState = { ...available, phase: 'downloading', percent: 42 };
+    const blocked: ReleaseUpdateState = { ...available, phase: 'blocked', percent: null,
+      message: 'Schließe laufende Agenten und Workflows.' };
+    const installReleaseUpdate = vi.fn(async () => { emitUpdate(downloading); return downloading; });
+    const laterReleaseUpdate = vi.fn(async () => { emitUpdate(current); return current; });
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(available),
+      onReleaseUpdateState: vi.fn((callback: (state: ReleaseUpdateState) => void) => {
+        emitUpdate = callback; return () => undefined;
+      }),
+      installReleaseUpdate, laterReleaseUpdate,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.querySelector('.notification-panel .release-update-notice')).not.toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.release-update-now')!.click(); });
+      expect(installReleaseUpdate).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('.notification-panel')).toBeNull();
+      expect(host.querySelector('.release-update-floating progress')?.getAttribute('value')).toBe('42');
+      await act(async () => { emitUpdate({ ...downloading, percent: 73 }); });
+      expect(host.querySelector('.release-update-floating .release-update-transfer-label')?.textContent).toContain('73 %');
+      await act(async () => { emitUpdate(blocked); });
+      expect(host.querySelector('.release-update-floating .release-update-now')?.textContent).toBe('Jetzt installieren');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.release-update-floating .release-update-later')!.click(); });
+      expect(laterReleaseUpdate).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('.release-update-floating')).toBeNull();
+      await act(async () => { emitUpdate(available); });
+      expect(host.querySelector('.release-update-floating')).toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.querySelector('.notification-panel .release-update-notice')).not.toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('only loads authenticated peer messages for the selected project', async () => {
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     Object.defineProperty(window, 'studio', { configurable: true, value: {

@@ -1,50 +1,59 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { ArrowDownToLine, Check, LoaderCircle } from 'lucide-react';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import './release-update.css';
 
-export function ReleaseUpdateNotice() {
-  const [state, setState] = useState<ReleaseUpdateState | null>(null);
+export function ReleaseUpdateNotice({ state, onState, floating = false }: { state: ReleaseUpdateState;
+  onState: (state: ReleaseUpdateState) => void; floating?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = window.studio.onReleaseUpdateState((next) => { if (active) setState(next); });
-    void window.studio.releaseUpdateState().then((next) => { if (active) setState(next); }).catch(() => undefined);
-    return () => { active = false; unsubscribe(); };
-  }, []);
+  if (state.phase === 'unsupported' || state.phase === 'current' || (!state.availableVersion && state.phase !== 'error')) return null;
 
-  if (!state || state.phase === 'unsupported' || state.phase === 'current' || (!state.availableVersion && state.phase !== 'error')) return null;
-
-  const working = state.phase === 'downloading' || state.phase === 'installing';
-  const title = state.phase === 'downloading' ? 'Update wird geladen'
-    : state.phase === 'installing' ? 'Branchloom wird aktualisiert'
-    : state.phase === 'blocked' ? 'Update bereit'
+  const downloading = state.phase === 'downloading';
+  const installing = state.phase === 'installing';
+  const working = downloading || installing;
+  const downloaded = state.phase === 'blocked' || installing;
+  const title = downloading ? 'Update wird geladen'
+    : installing ? 'Branchloom startet neu'
+    : state.phase === 'blocked' ? 'Download abgeschlossen'
     : !state.availableVersion ? 'Updateprüfung nicht möglich'
     : `Update ${state.availableVersion} verfügbar`;
-  const detail = state.message ?? (state.phase === 'downloading'
-    ? `Version ${state.availableVersion}${state.percent === null ? '' : ` · ${state.percent} %`}`
-    : state.phase === 'installing' ? 'Die App wird für die Installation geschlossen und danach wieder geöffnet.'
-    : state.availableVersion ? `Installiert: ${state.currentVersion} · Neu: ${state.availableVersion}` : 'Es wurde nichts heruntergeladen.');
+  const detail = actionError ?? state.message ?? (downloading
+    ? 'Du kannst während des Downloads weiterarbeiten.'
+    : installing ? 'Die Installation läuft ohne weiteres Fenster. Danach öffnet sich die neue Version.'
+    : state.phase === 'blocked' ? 'Laufende Arbeit zuerst abschließen. Das Update bleibt bereit.'
+    : state.availableVersion ? 'Entscheide selbst, wann die neue Version installiert wird.' : 'Es wurde nichts heruntergeladen.');
+  const version = state.availableVersion ? `${state.currentVersion} → ${state.availableVersion}` : state.currentVersion;
+  const percent = downloading ? state.percent : downloaded ? 100 : null;
 
   async function update() {
     setBusy(true);
-    try { setState(await window.studio.installReleaseUpdate()); }
-    catch { setState((current) => current ? { ...current, phase: 'error', percent: null,
-      message: 'Das Update konnte nicht gestartet werden. Versuche es erneut.' } : current); }
+    setActionError(null);
+    try { onState(await window.studio.installReleaseUpdate()); }
+    catch { setActionError('Das Update konnte nicht gestartet werden. Versuche es erneut.'); }
     finally { setBusy(false); }
   }
 
   async function later() {
     setBusy(true);
-    try { setState(await window.studio.laterReleaseUpdate()); }
-    catch { setState((current) => current ? { ...current, phase: 'error', percent: null,
-      message: 'Die Auswahl konnte nicht gespeichert werden. Versuche es erneut.' } : current); }
+    setActionError(null);
+    try { onState(await window.studio.laterReleaseUpdate()); }
+    catch { setActionError('Die Auswahl konnte nicht gespeichert werden. Versuche es erneut.'); }
     finally { setBusy(false); }
   }
 
-  return <aside className="release-update-notice" role="status" aria-live="polite" aria-label="Branchloom Update">
-    <div className="release-update-copy"><strong>{title}</strong><span>{detail}</span></div>
-    {state.phase === 'downloading' ? <progress aria-label="Update-Download" max={100} value={state.percent ?? undefined} /> : null}
+  return <aside className={`release-update-notice${floating ? ' release-update-floating' : ''}`}
+    role="status" aria-live="polite" aria-label="Branchloom Update">
+    <div className="release-update-heading">
+      <span className="release-update-icon" aria-hidden="true">{working ? <LoaderCircle size={17} className="release-update-spin" /> : downloaded ? <Check size={17} /> : <ArrowDownToLine size={17} />}</span>
+      <div className="release-update-copy"><strong>{title}</strong><span>{version}</span></div>
+    </div>
+    <p className="release-update-detail">{detail}</p>
+    {downloading || downloaded ? <div className="release-update-transfer" aria-live="off">
+      <div className="release-update-transfer-label"><span>{downloading ? 'Download' : 'Paket geladen'}</span><strong>{percent === null ? '—' : `${percent} %`}</strong></div>
+      <progress aria-label="Update-Download" max={100} value={percent ?? undefined} />
+    </div> : null}
     {!working ? <div className="release-update-actions">
       <button type="button" className="release-update-later" disabled={busy} onClick={() => void later()}>Später</button>
       <button type="button" className="release-update-now" disabled={busy} onClick={() => void update()}>{state.phase === 'blocked' ? 'Jetzt installieren' : state.phase === 'error' ? state.availableVersion ? 'Erneut versuchen' : 'Erneut prüfen' : 'Aktualisieren'}</button>
