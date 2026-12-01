@@ -396,8 +396,46 @@ try {
   await currentApp.page.screenshot('available-after-restart.png');
   record('notice returned after restart');
 
+  const [oldMajor, oldMinor, oldPatch] = OLD.split('.').map(Number);
+  const verifyPersistentDock = oldMajor > 0 || oldMinor > 1 || (oldMinor === 1 && oldPatch >= 16);
+  const heldTerminalId = verifyPersistentDock
+    ? await currentApp.page.evaluate(`(async () => (await window.studio.startCommandTerminal({ projectId: ${JSON.stringify(saved.projectId)}, shell: 'cmd' })).id)()`)
+    : null;
   await currentApp.page.click('Aktualisieren');
   const seen = new Set();
+  if (heldTerminalId) {
+    let blocked = null;
+    const blockedUntil = Date.now() + 600_000;
+    while (Date.now() < blockedUntil && !blocked) {
+      const next = await state(currentApp.page);
+      seen.add(next.phase);
+      if (next.phase === 'error') fail(`Update stopped in error: ${next.message}`);
+      if (next.phase === 'blocked') blocked = next;
+      else await delay(400);
+    }
+    if (!blocked) fail('Downloaded update did not reach the blocked terminal boundary.');
+    if (blocked.availableVersion !== NEW) fail('Blocked update lost its target version.');
+    const visibleUntil = Date.now() + 15_000;
+    let dock = null;
+    while (Date.now() < visibleUntil && !dock) {
+      dock = await currentApp.page.evaluate(`(() => {
+        const notice = document.querySelector('.release-update-floating');
+        const progress = notice?.querySelector('progress');
+        const install = [...(notice?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Jetzt installieren');
+        if (!notice || !progress || !install) return null;
+        const bounds = notice.getBoundingClientRect();
+        return bounds.width > 0 && bounds.height > 0 && bounds.left < innerWidth && bounds.top < innerHeight
+          ? { percent: progress.value, version: notice.textContent.includes(${JSON.stringify(NEW)}) } : null;
+      })()`);
+      if (!dock) await delay(200);
+    }
+    if (!dock || dock.percent !== 100 || !dock.version) fail(`Installed update dock did not show a ready verified package: ${JSON.stringify(dock)}`);
+    const screenshotBytes = await currentApp.page.screenshot(`download-ready-${OLD}-to-${NEW}.png`);
+    if (screenshotBytes < 10_000) fail('Update dock screenshot appears blank.');
+    record('persistent update dock and blocked install verified', { screenshotBytes, percent: dock.percent });
+    await currentApp.page.evaluate(`window.studio.stopCommandTerminal(${JSON.stringify(heldTerminalId)})`);
+    await currentApp.page.click('Jetzt installieren');
+  }
   const deadline = Date.now() + 600_000;
   while (Date.now() < deadline && installedVersion(exe) !== NEW) {
     try {
@@ -411,7 +449,7 @@ try {
     await delay(500);
   }
   await waitForVersion(exe, NEW, 30_000);
-  if (!seen.has('downloading') && !seen.has('installing')) fail('No download or install phase was observed after the UI click.');
+  if (!seen.has('downloading') && !seen.has('installing') && !seen.has('blocked')) fail('No download or install phase was observed after the UI click.');
   record('update installed from UI click', { version: NEW, observedPhases: [...seen] });
 
   await stopApp(currentApp);
