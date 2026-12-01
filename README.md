@@ -117,7 +117,7 @@ Project Chat searches indexed project sources and can prepare an editable card o
 
 ## Get started on Windows
 
-For a regular install, download the installer from the [latest GitHub release](https://github.com/mschr703/branchloom/releases/latest). Windows packages are currently unsigned. The installed app checks for published updates; the portable build and source checkout do not update themselves. See [release and package details](docs/RELEASE.md). A release can trail the source checkout; check its notes for the exact included features.
+For a regular install, download the installer from the [latest GitHub release](https://github.com/mschr703/branchloom/releases/latest). Windows packages are currently unsigned. The installed app checks for published updates; the portable build and source checkout do not update themselves. From v0.1.16, a chosen update keeps its download progress visible in the app and then hands off to a quiet installer; an update is never installed merely because the app closes. See [release and package details](docs/RELEASE.md). A release can trail the source checkout; check its notes for the exact included features.
 
 To run the current source, use **Windows 11, Node.js 24, and Git**. If a native dependency has no matching prebuilt binary, you may also need the Visual Studio C++ Build Tools.
 
