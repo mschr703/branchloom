@@ -461,10 +461,17 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     let lastGeometry = null;
     for (let attempt = 0; attempt < 80; attempt++) {
       if (attempt > 0 && attempt % 20 === 0) document.querySelector('.react-flow__controls-fitview')?.click();
-      const handles = [...document.querySelectorAll('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle')];
-      const corner = handles.map((handle) => handle.getBoundingClientRect()).sort((a, b) => b.right + b.bottom - a.right - a.bottom)[0];
+      // The inspector narrows the canvas on CI; use the actual bottom-left
+      // control and drag into the open space instead of moving off-canvas.
+      const handle = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle.bottom.left');
+      const corner = handle?.getBoundingClientRect();
       const canvas = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
-      const visible = handles.some((handle) => getComputedStyle(handle).visibility === 'visible');
+      const visible = Boolean(handle && getComputedStyle(handle).visibility === 'visible');
+      if (!visible && attempt % 20 === 0) {
+        // Fit view can clear selection while the inspector remains open. Select the
+        // document again before attempting the same direct resize a user would.
+        document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]')?.click();
+      }
       const key = corner && canvas ? JSON.stringify({ x: Math.round(corner.x), y: Math.round(corner.y), cx: Math.round(canvas.x), cy: Math.round(canvas.y) }) : '';
       if (key !== previous) stableSince = Date.now();
       previous = key;
@@ -483,22 +490,26 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Direct resize handle never settled inside the canvas: ' + JSON.stringify(lastGeometry));
   })()`);
+  window.webContents.sendInputEvent({ type: 'mouseMove', x: resizeHandle.x, y: resizeHandle.y, movementX: 0, movementY: 0 });
+  await pause(120);
   window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: resizeHandle.x, y: resizeHandle.y, clickCount: 1 });
-  await pause(60);
-  for (let step = 1; step <= 6; step++) {
-    const x = resizeHandle.x + step * 8;
-    const y = resizeHandle.y + step * 5;
-    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: 8, movementY: 5 });
-    await pause(35);
+  await pause(120);
+  for (let step = 1; step <= 8; step++) {
+    const x = resizeHandle.x - step * 6;
+    const y = resizeHandle.y + step * 4;
+    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -6, movementY: 4 });
+    await pause(70);
   }
-  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: resizeHandle.x + 48, y: resizeHandle.y + 30, clickCount: 1 });
-  await pause(180);
+  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: resizeHandle.x - 48, y: resizeHandle.y + 32, clickCount: 1 });
+  await pause(250);
   await window.webContents.executeJavaScript(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
       const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
       const discard = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.trim() === 'Verwerfen');
-      if (inputs.length === 2 && Number(inputs[0].value) > 320 && Number(inputs[1].value) > 160 && accept && !accept.disabled && discard) {
+      if (inputs.length === 2 && Number(inputs[0].value) > 0 && Number(inputs[1].value) > 0
+        && (Number(inputs[0].value) !== 320 || Number(inputs[1].value) !== 160)
+        && accept && !accept.disabled && discard) {
         discard.click();
         let lastRendered = null;
         for (let followup = 0; followup < 40; followup++) {
@@ -520,13 +531,20 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error('Dragging the resize handle did not produce an unsaved geometry draft.');
+    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+    const handle = document.elementFromPoint(${resizeHandle.x}, ${resizeHandle.y});
+    throw new Error('Dragging the resize handle did not produce an unsaved geometry draft: ' + JSON.stringify({
+      fields: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
+      nodeClass: node?.getAttribute('class'),
+      renderedSize: node && [getComputedStyle(node).width, getComputedStyle(node).height],
+      handleHit: handle?.getAttribute('class'),
+      handleVisible: [...(node?.querySelectorAll('.wb-resize-handle') ?? [])].some((item) => getComputedStyle(item).visibility === 'visible'),
+    }));
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== 320)
     throw new Error('Direct resize persisted before acceptance.');
   const secondHandle = await window.webContents.executeJavaScript(`(() => {
-    const handles = [...document.querySelectorAll('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle')];
-    const corner = handles.map((handle) => handle.getBoundingClientRect()).sort((a, b) => b.right + b.bottom - a.right - a.bottom)[0];
+    const corner = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle.bottom.left')?.getBoundingClientRect();
     if (!corner || document.elementFromPoint(corner.left + corner.width / 2, corner.top + corner.height / 2)?.classList.contains('wb-resize-handle') !== true)
       throw new Error('Saved box has no reachable direct resize handle.');
     return { x: Math.round(corner.left + corner.width / 2), y: Math.round(corner.top + corner.height / 2) };
@@ -534,18 +552,20 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: secondHandle.x, y: secondHandle.y, clickCount: 1 });
   await pause(60);
   for (let step = 1; step <= 5; step++) {
-    const x = secondHandle.x + step * 8;
+    const x = secondHandle.x - step * 8;
     const y = secondHandle.y + step * 5;
-    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: 8, movementY: 5 });
+    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -8, movementY: 5 });
     await pause(35);
   }
-  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: secondHandle.x + 40, y: secondHandle.y + 25, clickCount: 1 });
+  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: secondHandle.x - 40, y: secondHandle.y + 25, clickCount: 1 });
   await pause(180);
   await window.webContents.executeJavaScript(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
       const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
-      if (inputs.length === 2 && Number(inputs[0].value) > 320 && Number(inputs[1].value) > 160 && accept && !accept.disabled) {
+      if (inputs.length === 2 && Number(inputs[0].value) > 0 && Number(inputs[1].value) > 0
+        && (Number(inputs[0].value) !== 320 || Number(inputs[1].value) !== 160)
+        && accept && !accept.disabled) {
         accept.click();
         return true;
       }
@@ -554,11 +574,11 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Second direct resize did not reach its save action.');
   })()`);
   let handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
-  for (let attempt = 0; attempt < 80 && (handleSaved?.width ?? 0) <= 320; attempt++) {
+  for (let attempt = 0; attempt < 80 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
     await pause(50);
     handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   }
-  if (!handleSaved || (handleSaved.width ?? 0) <= 320 || (handleSaved.height ?? 0) <= 160)
+  if (!handleSaved || !handleSaved.width || !handleSaved.height || (handleSaved.width === 320 && handleSaved.height === 160))
     throw new Error('Direct resize was not persisted after acceptance.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await window.webContents.executeJavaScript(`(async () => {

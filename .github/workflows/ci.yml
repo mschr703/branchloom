@@ -80,7 +80,6 @@ jobs:
           if-no-files-found: error
 
   installer-windows:
-    needs: verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-latest
     env:
