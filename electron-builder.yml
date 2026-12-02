@@ -20,7 +20,8 @@ win:
   # Current community builds are unsigned. This is removed when code signing is set up.
   verifyUpdateCodeSignature: false
 nsis:
-  oneClick: true
+  # The default one-click banner ignores Modern UI colors.
+  oneClick: false
   perMachine: false
   allowElevation: false
   include: build/installer.nsh
