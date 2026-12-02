@@ -31,6 +31,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 public static class BranchloomInstallerCapture {
+  public static string LastStatus = "not attempted";
   [StructLayout(LayoutKind.Sequential)]
   private struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")]
@@ -52,17 +53,33 @@ public static class BranchloomInstallerCapture {
 
   public static bool Save(IntPtr window, string path) {
     Rect bounds;
-    if (window == IntPtr.Zero || !GetWindowRect(window, out bounds)) return false;
+    if (window == IntPtr.Zero || !GetWindowRect(window, out bounds)) {
+      LastStatus = "window bounds unavailable";
+      return false;
+    }
     int width = bounds.Right - bounds.Left;
     int height = bounds.Bottom - bounds.Top;
-    if (width < 400 || height < 150 || width > 2000 || height > 1200) return false;
+    if (width < 400 || height < 150 || width > 2000 || height > 1200) {
+      LastStatus = String.Format("unexpected bounds {0}x{1}", width, height);
+      return false;
+    }
     using (var bitmap = new Bitmap(width, height))
     using (var graphics = Graphics.FromImage(bitmap)) {
       IntPtr dc = graphics.GetHdc();
-      bool drawn;
-      try { drawn = PrintWindow(window, dc, 2); }
+      bool drawn = false;
+      try { drawn = PrintWindow(window, dc, 2) || PrintWindow(window, dc, 0); }
       finally { graphics.ReleaseHdc(dc); }
-      if (!drawn) return false;
+      if (!drawn) {
+        try {
+          graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(width, height));
+          LastStatus = String.Format("screen fallback {0}x{1}", width, height);
+        } catch (Exception error) {
+          LastStatus = String.Format("PrintWindow failed; screen fallback: {0}", error.Message);
+          return false;
+        }
+      } else {
+        LastStatus = String.Format("PrintWindow {0}x{1}", width, height);
+      }
       bitmap.Save(path, ImageFormat.Png);
       return true;
     }
@@ -118,7 +135,7 @@ if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
   $setup.Refresh()
   $state = if ($setup.HasExited) { "exited with $($setup.ExitCode)" } else { 'still running' }
   $seen = if ($observedWindows.Count) { @($observedWindows) -join '; ' } else { 'none' }
-  throw "The visible '$WindowTitle' install page was not captured. Setup process $state; matching windows: $seen; progress visible: $progressSeen; capture attempts: $captureAttempts; largest PNG: $largestCapture bytes."
+  throw "The visible '$WindowTitle' install page was not captured. Setup process $state; matching windows: $seen; progress visible: $progressSeen; capture attempts: $captureAttempts; largest PNG: $largestCapture bytes; last capture: $([BranchloomInstallerCapture]::LastStatus)."
 }
 if ((Get-Item -LiteralPath $evidence).Length -lt 7000) {
   throw 'The captured setup window appears blank.'
@@ -137,4 +154,4 @@ if (-not $SkipInstalledCheck) {
     throw "Expected one installed Branchloom.exe below the per-user Programs directory; found $($installed.Count)."
   }
 }
-Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length)"
+Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length) capture=$([BranchloomInstallerCapture]::LastStatus)"
