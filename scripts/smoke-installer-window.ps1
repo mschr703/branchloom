@@ -29,6 +29,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class BranchloomInstallerCapture {
   public static string LastStatus = "not attempted";
@@ -44,11 +45,27 @@ public static class BranchloomInstallerCapture {
   private static extern IntPtr GetDlgItem(IntPtr dialog, int itemId);
   [DllImport("user32.dll")]
   private static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")]
+  private static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+  [DllImport("user32.dll")]
+  private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
   public static bool ProgressVisible(IntPtr window) {
     IntPtr page = FindWindowEx(window, IntPtr.Zero, "#32770", null);
     IntPtr progress = GetDlgItem(page == IntPtr.Zero ? window : page, 1004);
     return progress != IntPtr.Zero && IsWindowVisible(progress);
+  }
+
+  public static bool ClickFinishIfReady(IntPtr window) {
+    IntPtr button = GetDlgItem(window, 1);
+    if (button == IntPtr.Zero || !IsWindowVisible(button) || !IsWindowEnabled(button)) return false;
+    var title = new StringBuilder(100);
+    GetWindowText(button, title, title.Capacity);
+    string label = title.ToString().Replace("&", "").Trim().ToLowerInvariant();
+    if (!(label.Contains("finish") || label.Contains("fertig") || label.Contains("close") || label.Contains("schließen"))) return false;
+    return PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
   }
 
   private static double LitFraction(Bitmap image) {
@@ -124,12 +141,9 @@ while ([DateTime]::UtcNow -lt $deadline) {
   })
   foreach ($window in $windows) {
     [void]$observedWindows.Add("$($window.Id):$($window.ProcessName):$($window.MainWindowTitle.Trim())")
-    # NSIS nests the progress control differently in the real electron-builder
-    # package than in a small standalone probe. Keep the control check as
-    # diagnostics, but capture rendered frames instead of depending on its ID.
-    if ([BranchloomInstallerCapture]::ProgressVisible($window.MainWindowHandle)) {
-      $progressSeen = $true
-    }
+    # Capture the installation page, not the larger finish page.
+    if (-not [BranchloomInstallerCapture]::ProgressVisible($window.MainWindowHandle)) { continue }
+    $progressSeen = $true
     $captureAttempts++
     if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $framePath)) {
       $bytes = (Get-Item -LiteralPath $framePath).Length
@@ -157,7 +171,23 @@ if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
 if ((Get-Item -LiteralPath $evidence).Length -lt 2500) {
   throw 'The captured setup window appears blank.'
 }
-if (-not $setup.WaitForExit(180000)) {
+$installDeadline = [DateTime]::UtcNow.AddMinutes(3)
+$finishClicked = $false
+while ([DateTime]::UtcNow -lt $installDeadline) {
+  $setup.Refresh()
+  if ($setup.HasExited) { break }
+  $windows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.MainWindowHandle -ne [IntPtr]::Zero -and
+      ($_.MainWindowTitle -match '(?i)Branchloom.*Setup' -or $_.ProcessName -like 'Branchloom-Setup*')
+  })
+  foreach ($window in $windows) {
+    if ([BranchloomInstallerCapture]::ClickFinishIfReady($window.MainWindowHandle)) {
+      $finishClicked = $true
+    }
+  }
+  Start-Sleep -Milliseconds 200
+}
+if (-not $setup.HasExited) {
   $setup.Kill()
   throw 'The setup did not finish within three minutes.'
 }
@@ -171,4 +201,4 @@ if (-not $SkipInstalledCheck) {
     throw "Expected one installed Branchloom.exe below the per-user Programs directory; found $($installed.Count)."
   }
 }
-Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length) capture=$([BranchloomInstallerCapture]::LastStatus)"
+Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length) capture=$([BranchloomInstallerCapture]::LastStatus) finishClicked=$finishClicked"

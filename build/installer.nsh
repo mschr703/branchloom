@@ -1,14 +1,20 @@
-; Keep the tested one-click installer and change only its visible install page.
+; Use the styled NSIS install page while preserving the per-user target.
 ; Updated installations launched from Branchloom remain silent.
 !ifndef BUILD_UNINSTALLER
-!ifdef ONE_CLICK
+  ; Skip the install-mode choice in the assisted template.
+  !macro customInstallMode
+    StrCpy $isForceCurrentInstall "1"
+  !macroend
   !define MUI_BGCOLOR F6F5F2
   !define MUI_TEXTCOLOR 25262A
   !define MUI_INSTFILESPAGE_COLORS "373B46 F6F5F2"
   !define MUI_INSTFILESPAGE_PROGRESSBAR "smooth colored"
   !define MUI_PAGE_HEADER_TEXT "Setting up Branchloom"
   !define MUI_PAGE_HEADER_SUBTEXT "Your workspace will be ready in a moment."
-  !define MUI_PAGE_CUSTOMFUNCTION_SHOW BranchloomInstallPageShow
+
+  !macro customPageAfterChangeDir
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW BranchloomInstallPageShow
+  !macroend
 
   Function BranchloomInstallPageShow
     FindWindow $0 "#32770" "" $HWNDPARENT
@@ -24,5 +30,4 @@
     SendMessage $1 0x2001 0 0x00E0E5E7
   branchloom_install_page_done:
   FunctionEnd
-!endif
 !endif
