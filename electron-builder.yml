@@ -23,6 +23,7 @@ nsis:
   oneClick: true
   perMachine: false
   allowElevation: false
+  include: build/installer.nsh
   artifactName: Branchloom-Setup-${version}.${ext}
 publish:
   provider: github

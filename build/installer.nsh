@@ -1,0 +1,28 @@
+; Keep the tested one-click installer and change only its visible install page.
+; Updated installations launched from Branchloom remain silent.
+!ifndef BUILD_UNINSTALLER
+!ifdef ONE_CLICK
+  !define MUI_BGCOLOR F6F5F2
+  !define MUI_TEXTCOLOR 25262A
+  !define MUI_INSTFILESPAGE_COLORS "373B46 F6F5F2"
+  !define MUI_INSTFILESPAGE_PROGRESSBAR "smooth colored"
+  !define MUI_PAGE_HEADER_TEXT "Setting up Branchloom"
+  !define MUI_PAGE_HEADER_SUBTEXT "Your workspace will be ready in a moment."
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW BranchloomInstallPageShow
+
+  Function BranchloomInstallPageShow
+    FindWindow $0 "#32770" "" $HWNDPARENT
+    SetCtlColors $0 25262A F6F5F2
+    GetDlgItem $1 $0 1006
+    SetCtlColors $1 25262A F6F5F2
+
+    GetDlgItem $1 $0 1004
+    StrCmp $1 0 branchloom_install_page_done
+    ; Windows visual styles ignore PBM_SETBARCOLOR. Disable them for this control only.
+    System::Call 'UxTheme::SetWindowTheme(ir1,w"",w"")'
+    SendMessage $1 0x0409 0 0x00463B37
+    SendMessage $1 0x2001 0 0x00E0E5E7
+  branchloom_install_page_done:
+  FunctionEnd
+!endif
+!endif

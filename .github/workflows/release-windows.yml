@@ -52,6 +52,18 @@ jobs:
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --chat-canvas --timeout-ms 120000
       - run: node scripts/check-package.mjs out/installer/win-unpacked/resources/app
       - run: node scripts/check-installer.mjs
+      - name: Capture visible setup before publishing
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem out/installer -Filter 'Branchloom-Setup-*.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one installer.' }
+          ./scripts/smoke-installer-window.ps1 -InstallerPath $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: branchloom-release-setup-window
+          path: out/installer/setup-window.png
+          if-no-files-found: warn
       - name: Publish verified installer and update metadata
         shell: pwsh
         run: |
