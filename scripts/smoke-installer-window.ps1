@@ -197,11 +197,26 @@ if ($setup.ExitCode -ne 0) {
 if ($finishClicked) {
   throw 'The manual setup required an extra Finish click.'
 }
+$launchObserved = $false
 if (-not $SkipInstalledCheck) {
   $programs = Join-Path $env:LOCALAPPDATA 'Programs'
   $installed = @(Get-ChildItem -LiteralPath $programs -Filter Branchloom.exe -File -Recurse -ErrorAction SilentlyContinue)
   if ($installed.Count -ne 1) {
     throw "Expected one installed Branchloom.exe below the per-user Programs directory; found $($installed.Count)."
   }
+  $launchDeadline = [DateTime]::UtcNow.AddSeconds(25)
+  while ([DateTime]::UtcNow -lt $launchDeadline) {
+    $running = @(Get-Process -Name Branchloom -ErrorAction SilentlyContinue | Where-Object {
+      $_.Path -eq $installed[0].FullName
+    })
+    if ($running.Count -gt 0) {
+      $launchObserved = $true
+      break
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $launchObserved) {
+    throw 'The manual setup did not launch the installed Branchloom app.'
+  }
 }
-Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length) capture=$([BranchloomInstallerCapture]::LastStatus) finishClicked=$finishClicked"
+Write-Output "VISIBLE_INSTALLER_OK screenshot=$evidence bytes=$((Get-Item -LiteralPath $evidence).Length) capture=$([BranchloomInstallerCapture]::LastStatus) finishClicked=$finishClicked launchObserved=$launchObserved"
