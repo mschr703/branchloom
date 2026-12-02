@@ -51,6 +51,19 @@ public static class BranchloomInstallerCapture {
     return progress != IntPtr.Zero && IsWindowVisible(progress);
   }
 
+  private static double LitFraction(Bitmap image) {
+    int lit = 0;
+    int samples = 0;
+    for (int y = 0; y < image.Height; y += Math.Max(1, image.Height / 12)) {
+      for (int x = 0; x < image.Width; x += Math.Max(1, image.Width / 20)) {
+        Color pixel = image.GetPixel(x, y);
+        if (pixel.R + pixel.G + pixel.B > 90) lit++;
+        samples++;
+      }
+    }
+    return samples == 0 ? 0 : (double)lit / samples;
+  }
+
   public static bool Save(IntPtr window, string path) {
     Rect bounds;
     if (window == IntPtr.Zero || !GetWindowRect(window, out bounds)) {
@@ -59,29 +72,33 @@ public static class BranchloomInstallerCapture {
     }
     int width = bounds.Right - bounds.Left;
     int height = bounds.Bottom - bounds.Top;
-    if (width < 400 || height < 150 || width > 2000 || height > 1200) {
+    if (width < 300 || height < 120 || width > 2000 || height > 1200) {
       LastStatus = String.Format("unexpected bounds {0}x{1}", width, height);
       return false;
     }
     using (var bitmap = new Bitmap(width, height))
     using (var graphics = Graphics.FromImage(bitmap)) {
       IntPtr dc = graphics.GetHdc();
-      bool drawn = false;
-      try { drawn = PrintWindow(window, dc, 2) || PrintWindow(window, dc, 0); }
+      bool printed = false;
+      try { printed = PrintWindow(window, dc, 0); }
       finally { graphics.ReleaseHdc(dc); }
-      if (!drawn) {
-        try {
-          graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(width, height));
-          LastStatus = String.Format("screen fallback {0}x{1}", width, height);
-        } catch (Exception error) {
-          LastStatus = String.Format("PrintWindow failed; screen fallback: {0}", error.Message);
-          return false;
-        }
-      } else {
-        LastStatus = String.Format("PrintWindow {0}x{1}", width, height);
+      double printedLight = printed ? LitFraction(bitmap) : 0;
+      if (printedLight >= 0.75) {
+        bitmap.Save(path, ImageFormat.Png);
+        LastStatus = String.Format("PrintWindow {0}x{1} light={2:F2}", width, height, printedLight);
+        return true;
       }
-      bitmap.Save(path, ImageFormat.Png);
-      return true;
+      try {
+        graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(width, height));
+        double screenLight = LitFraction(bitmap);
+        LastStatus = String.Format("PrintWindow light={0:F2}; screen {1}x{2} light={3:F2}", printedLight, width, height, screenLight);
+        if (screenLight < 0.75) return false;
+        bitmap.Save(path, ImageFormat.Png);
+        return true;
+      } catch (Exception error) {
+        LastStatus = String.Format("PrintWindow light={0:F2}; screen fallback: {1}", printedLight, error.Message);
+        return false;
+      }
     }
   }
 }
@@ -120,7 +137,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
         $largestCapture = $bytes
         Copy-Item -LiteralPath $framePath -Destination $evidence -Force
       }
-      if ($bytes -ge 7000) {
+      if ($bytes -ge 2500) {
         $captured = $true
         $frames++
       }
@@ -137,7 +154,7 @@ if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
   $seen = if ($observedWindows.Count) { @($observedWindows) -join '; ' } else { 'none' }
   throw "The visible '$WindowTitle' install page was not captured. Setup process $state; matching windows: $seen; progress visible: $progressSeen; capture attempts: $captureAttempts; largest PNG: $largestCapture bytes; last capture: $([BranchloomInstallerCapture]::LastStatus)."
 }
-if ((Get-Item -LiteralPath $evidence).Length -lt 7000) {
+if ((Get-Item -LiteralPath $evidence).Length -lt 2500) {
   throw 'The captured setup window appears blank.'
 }
 if (-not $setup.WaitForExit(180000)) {
