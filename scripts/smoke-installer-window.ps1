@@ -78,6 +78,7 @@ $frames = 0
 $captureAttempts = 0
 $progressSeen = $false
 $largestCapture = 0
+$framePath = [IO.Path]::ChangeExtension($evidence, '.frame.png')
 $observedWindows = [System.Collections.Generic.HashSet[string]]::new()
 while ([DateTime]::UtcNow -lt $deadline) {
   $setup.Refresh()
@@ -89,23 +90,29 @@ while ([DateTime]::UtcNow -lt $deadline) {
   })
   foreach ($window in $windows) {
     [void]$observedWindows.Add("$($window.Id):$($window.ProcessName):$($window.MainWindowTitle.Trim())")
+    # NSIS nests the progress control differently in the real electron-builder
+    # package than in a small standalone probe. Keep the control check as
+    # diagnostics, but capture rendered frames instead of depending on its ID.
     if ([BranchloomInstallerCapture]::ProgressVisible($window.MainWindowHandle)) {
       $progressSeen = $true
-      $captureAttempts++
-      if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $evidence)) {
-        $bytes = (Get-Item -LiteralPath $evidence).Length
-        $largestCapture = [Math]::Max($largestCapture, $bytes)
-        if ($bytes -ge 7000) {
-          $captured = $true
-          $frames++
-          break
-        }
+    }
+    $captureAttempts++
+    if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $framePath)) {
+      $bytes = (Get-Item -LiteralPath $framePath).Length
+      if ($bytes -gt $largestCapture) {
+        $largestCapture = $bytes
+        Copy-Item -LiteralPath $framePath -Destination $evidence -Force
+      }
+      if ($bytes -ge 7000) {
+        $captured = $true
+        $frames++
       }
     }
   }
   if ($frames -ge 5 -or ($setup.HasExited -and $setup.ExitCode -ne 0)) { break }
   Start-Sleep -Milliseconds 100
 }
+Remove-Item -LiteralPath $framePath -ErrorAction SilentlyContinue
 
 if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
   $setup.Refresh()
