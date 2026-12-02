@@ -37,6 +37,18 @@ public static class BranchloomInstallerCapture {
   private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
   [DllImport("user32.dll")]
   private static extern bool PrintWindow(IntPtr window, IntPtr deviceContext, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetDlgItem(IntPtr dialog, int itemId);
+  [DllImport("user32.dll")]
+  private static extern bool IsWindowVisible(IntPtr window);
+
+  public static bool ProgressVisible(IntPtr window) {
+    IntPtr page = FindWindowEx(window, IntPtr.Zero, "#32770", null);
+    IntPtr progress = GetDlgItem(page == IntPtr.Zero ? window : page, 1004);
+    return progress != IntPtr.Zero && IsWindowVisible(progress);
+  }
 
   public static bool Save(IntPtr window, string path) {
     Rect bounds;
@@ -64,6 +76,8 @@ $captured = $false
 $deadline = [DateTime]::UtcNow.AddSeconds(40)
 $frames = 0
 $captureAttempts = 0
+$progressSeen = $false
+$largestCapture = 0
 $observedWindows = [System.Collections.Generic.HashSet[string]]::new()
 while ([DateTime]::UtcNow -lt $deadline) {
   $setup.Refresh()
@@ -75,11 +89,18 @@ while ([DateTime]::UtcNow -lt $deadline) {
   })
   foreach ($window in $windows) {
     [void]$observedWindows.Add("$($window.Id):$($window.ProcessName):$($window.MainWindowTitle.Trim())")
-    $captureAttempts++
-    if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $evidence)) {
-      $captured = $true
-      $frames++
-      break
+    if ([BranchloomInstallerCapture]::ProgressVisible($window.MainWindowHandle)) {
+      $progressSeen = $true
+      $captureAttempts++
+      if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $evidence)) {
+        $bytes = (Get-Item -LiteralPath $evidence).Length
+        $largestCapture = [Math]::Max($largestCapture, $bytes)
+        if ($bytes -ge 7000) {
+          $captured = $true
+          $frames++
+          break
+        }
+      }
     }
   }
   if ($frames -ge 5 -or ($setup.HasExited -and $setup.ExitCode -ne 0)) { break }
@@ -90,9 +111,9 @@ if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
   $setup.Refresh()
   $state = if ($setup.HasExited) { "exited with $($setup.ExitCode)" } else { 'still running' }
   $seen = if ($observedWindows.Count) { @($observedWindows) -join '; ' } else { 'none' }
-  throw "The visible '$WindowTitle' window was not captured. Setup process $state; matching windows: $seen; capture attempts: $captureAttempts."
+  throw "The visible '$WindowTitle' install page was not captured. Setup process $state; matching windows: $seen; progress visible: $progressSeen; capture attempts: $captureAttempts; largest PNG: $largestCapture bytes."
 }
-if ((Get-Item -LiteralPath $evidence).Length -lt 2000) {
+if ((Get-Item -LiteralPath $evidence).Length -lt 7000) {
   throw 'The captured setup window appears blank.'
 }
 if (-not $setup.WaitForExit(180000)) {
