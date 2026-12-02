@@ -194,6 +194,9 @@ if (-not $setup.HasExited) {
 if ($setup.ExitCode -ne 0) {
   throw "The setup failed with exit code $($setup.ExitCode)."
 }
+if ($finishClicked) {
+  throw 'The manual setup required an extra Finish click.'
+}
 if (-not $SkipInstalledCheck) {
   $programs = Join-Path $env:LOCALAPPDATA 'Programs'
   $installed = @(Get-ChildItem -LiteralPath $programs -Filter Branchloom.exe -File -Recurse -ErrorAction SilentlyContinue)

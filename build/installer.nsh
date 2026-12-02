@@ -1,9 +1,26 @@
 ; Use the styled NSIS install page while preserving the per-user target.
 ; Updated installations launched from Branchloom remain silent.
 !ifndef BUILD_UNINSTALLER
+  AutoCloseWindow true
+
   ; Skip the install-mode choice in the assisted template.
   !macro customInstallMode
     StrCpy $isForceCurrentInstall "1"
+  !macroend
+
+  ; Keep the manual setup direct: no extra finish screen after installation.
+  !macro customFinishPage
+  !macroend
+
+  !macro customInstall
+    ${ifNot} ${Silent}
+      ${if} ${isUpdated}
+        StrCpy $R0 "--updated"
+      ${else}
+        StrCpy $R0 ""
+      ${endif}
+      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$R0"
+    ${endif}
   !macroend
   !define MUI_BGCOLOR F6F5F2
   !define MUI_TEXTCOLOR 25262A
