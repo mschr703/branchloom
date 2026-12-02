@@ -10,6 +10,10 @@ $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') {
   throw 'The visible installer test requires Windows.'
 }
+if (-not $SkipInstalledCheck -and ($env:GITHUB_ACTIONS -ne 'true' -or
+    $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'mschr703/branchloom')) {
+  throw 'Run the real installer only on the dedicated GitHub-hosted CI runner.'
+}
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 $evidence = [IO.Path]::GetFullPath($EvidencePath)
 [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($evidence)) | Out-Null
@@ -59,23 +63,34 @@ $setup = Start-Process -FilePath $installer -PassThru
 $captured = $false
 $deadline = [DateTime]::UtcNow.AddSeconds(40)
 $frames = 0
+$captureAttempts = 0
+$observedWindows = [System.Collections.Generic.HashSet[string]]::new()
 while ([DateTime]::UtcNow -lt $deadline) {
   $setup.Refresh()
-  $window = @(
-    Get-Process -Id $setup.Id -ErrorAction SilentlyContinue |
-      Where-Object { $_.MainWindowTitle.Trim() -eq $WindowTitle -and $_.MainWindowHandle -ne [IntPtr]::Zero }
-  ) | Select-Object -First 1
-  if ($window -and [BranchloomInstallerCapture]::Save($window.MainWindowHandle, $evidence)) {
-    $captured = $true
-    $frames++
-    if ($frames -ge 5) { break }
+  # NSIS may hand its visible window to a child process; do not bind capture
+  # to the bootstrap PID or require an exact title with no version suffix.
+  $windows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.MainWindowHandle -ne [IntPtr]::Zero -and
+      ($_.MainWindowTitle -match '(?i)Branchloom.*Setup' -or $_.ProcessName -like 'Branchloom-Setup*')
+  })
+  foreach ($window in $windows) {
+    [void]$observedWindows.Add("$($window.Id):$($window.ProcessName):$($window.MainWindowTitle.Trim())")
+    $captureAttempts++
+    if ([BranchloomInstallerCapture]::Save($window.MainWindowHandle, $evidence)) {
+      $captured = $true
+      $frames++
+      break
+    }
   }
-  if ($setup.HasExited) { break }
+  if ($frames -ge 5 -or ($setup.HasExited -and $setup.ExitCode -ne 0)) { break }
   Start-Sleep -Milliseconds 100
 }
 
 if (-not $captured -or -not (Test-Path -LiteralPath $evidence)) {
-  throw "The visible '$WindowTitle' window was not captured."
+  $setup.Refresh()
+  $state = if ($setup.HasExited) { "exited with $($setup.ExitCode)" } else { 'still running' }
+  $seen = if ($observedWindows.Count) { @($observedWindows) -join '; ' } else { 'none' }
+  throw "The visible '$WindowTitle' window was not captured. Setup process $state; matching windows: $seen; capture attempts: $captureAttempts."
 }
 if ((Get-Item -LiteralPath $evidence).Length -lt 2000) {
   throw 'The captured setup window appears blank.'
