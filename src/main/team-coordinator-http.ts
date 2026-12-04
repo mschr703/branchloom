@@ -19,6 +19,7 @@ import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboar
   previewTeamPlanBundle, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
@@ -230,6 +231,18 @@ export class TeamCoordinatorHttp {
         return reply(response, 201, { member });
       }
       const actorCredential = credential(request);
+      if (path === '/v1/workspace/manager' && request.method === 'GET') {
+        return reply(response, 200, readTeamManagerSettings(this.store, actorCredential));
+      }
+      if (path === '/v1/workspace/manager' && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, saveTeamManagerSettings(this.store, {
+          credential: actorCredential, expectedRevision: value.expectedRevision as number,
+          agentId: value.agentId as string | null, model: value.model as string | null,
+          effort: value.effort as import('../shared/types').ColumnEffort | null,
+          initiative: value.initiative as import('./team-manager-settings').TeamManagerInitiative,
+        }));
+      }
       const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);
       if (memberResult && UUID.test(memberResult[1]!) && UUID.test(memberResult[2]!) &&
         (request.method === 'PUT' || request.method === 'GET')) {
@@ -702,6 +715,10 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Team manager settings changed. Reload before saving.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'Only the team owner can configure the manager.') {
+        reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {
@@ -727,7 +744,8 @@ export class TeamCoordinatorHttp {
         message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
         message.startsWith('Invalid Whiteboard promotion') ||
-        message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message')) {
+        message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message') ||
+        message.startsWith('Invalid team manager settings')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });

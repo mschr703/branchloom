@@ -1,0 +1,77 @@
+import type Database from 'better-sqlite3';
+import type { ColumnEffort } from '../shared/types';
+import type { StudioStore } from './store';
+import { authenticateTeamMember } from './team-workspace';
+
+export type TeamManagerInitiative = 'attentive' | 'balanced' | 'quiet';
+export interface TeamManagerSettings {
+  workspaceId: string;
+  agentId: string | null;
+  agentName: string | null;
+  model: string | null;
+  effort: ColumnEffort | null;
+  initiative: TeamManagerInitiative;
+  revision: number;
+  updatedAt: string | null;
+}
+
+type Row = { workspace_id: string; agent_id: string | null; model: string | null;
+  effort: ColumnEffort | null; initiative: TeamManagerInitiative; revision: number; updated_at: string };
+
+export function installTeamManagerSettings(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS team_manager_settings (
+    workspace_id TEXT PRIMARY KEY REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    model TEXT, effort TEXT, initiative TEXT NOT NULL DEFAULT 'attentive'
+      CHECK(initiative IN ('attentive','balanced','quiet')),
+    revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+  );`);
+}
+
+function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
+  const row = store.db.prepare('SELECT * FROM team_manager_settings WHERE workspace_id = ?')
+    .get(workspaceId) as Row | undefined;
+  const agent = row?.agent_id ? store.agents().find((item) => item.id === row.agent_id) : null;
+  return { workspaceId, agentId: row?.agent_id ?? null, agentName: agent?.name ?? null,
+    model: row?.agent_id ? row.model : null, effort: row?.agent_id ? row.effort : null,
+    initiative: row?.initiative ?? 'attentive', revision: row?.revision ?? 0,
+    updatedAt: row?.updated_at ?? null };
+}
+
+/** Team membership is checked on every read; this selection grants no agent execution rights. */
+export function readTeamManagerSettings(store: StudioStore, credential: string): TeamManagerSettings {
+  const member = authenticateTeamMember(store.db, credential);
+  return current(store, member.workspaceId);
+}
+
+/** Only the owner can select the single team manager profile on the host. */
+export function saveTeamManagerSettings(store: StudioStore, input: { credential: string;
+  expectedRevision: number; agentId: string | null; model: string | null;
+  effort: ColumnEffort | null; initiative: TeamManagerInitiative }): TeamManagerSettings {
+  if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+    (input.agentId !== null && (typeof input.agentId !== 'string' || !input.agentId)) ||
+    (input.agentId === null && (input.model !== null || input.effort !== null)) ||
+    (input.model !== null && (typeof input.model !== 'string' || !input.model.trim() ||
+      input.model.length > 200 || /[\r\n\0]/.test(input.model))) ||
+    (input.effort !== null && !['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(input.effort)) ||
+    !['attentive', 'balanced', 'quiet'].includes(input.initiative))
+    throw new Error('Invalid team manager settings.');
+  const actor = authenticateTeamMember(store.db, input.credential);
+  if (actor.role !== 'owner') throw new Error('Only the team owner can configure the manager.');
+  if (input.agentId && !store.agent(input.agentId).enabled) throw new Error('Choose an enabled manager agent.');
+  return store.db.transaction(() => {
+    const previous = current(store, actor.workspaceId);
+    if (previous.revision !== input.expectedRevision)
+      throw new Error('Team manager settings changed. Reload before saving.');
+    const now = new Date().toISOString();
+    store.db.prepare(`INSERT INTO team_manager_settings
+      (workspace_id, agent_id, model, effort, initiative, revision, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(workspace_id) DO UPDATE SET agent_id = excluded.agent_id, model = excluded.model,
+        effort = excluded.effort, initiative = excluded.initiative,
+        revision = excluded.revision, updated_at = excluded.updated_at`).run(actor.workspaceId,
+      input.agentId, input.model?.trim() ?? null, input.effort, input.initiative,
+      previous.revision + 1, now);
+    return current(store, actor.workspaceId);
+  }).immediate();
+}

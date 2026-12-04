@@ -39,6 +39,7 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installTeamWhiteboard } from './team-whiteboard';
 import { installTeamProjectDiscussion } from './team-project-discussion';
+import { installTeamManagerSettings } from './team-manager-settings';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
@@ -221,6 +222,7 @@ export class StudioStore {
     installTeamReview(this.db);
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
+    installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
     installBugReplay(this.db);

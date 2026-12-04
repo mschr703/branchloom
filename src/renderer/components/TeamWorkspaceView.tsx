@@ -18,6 +18,7 @@ import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
+import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -306,6 +307,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
       {workspace ? <TeamMemberOverview hosted={hosted} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} /> : null}
+      {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
       {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
         focusRequestId={focusPlanRequest?.workspaceId === workspaceId && focusPlanRequest?.projectId === remoteProjectId ? focusPlanRequest.requestId : null}

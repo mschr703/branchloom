@@ -7,6 +7,8 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole, TeamMemberRunEvent } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
+import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
+import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
@@ -317,6 +319,23 @@ export function checkedMemberRunEvents(value: unknown, afterSequence: number, pr
     return event as unknown as TeamMemberRunEvent;
   });
   return { events, hasMore: item.hasMore };
+}
+
+export function checkedTeamManagerSettings(value: unknown, workspaceId: string): TeamManagerSettings {
+  const item = record(value);
+  if (!item || item.workspaceId !== workspaceId ||
+    (item.agentId !== null && (typeof item.agentId !== 'string' || !UUID.test(item.agentId))) ||
+    (item.agentId === null && (item.agentName !== null || item.model !== null || item.effort !== null)) ||
+    (item.agentName !== null && (typeof item.agentName !== 'string' ||
+      !item.agentName.trim() || item.agentName.length > 80)) ||
+    (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
+    (item.effort !== null && !['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(String(item.effort))) ||
+    !['attentive', 'balanced', 'quiet'].includes(String(item.initiative)) ||
+    !Number.isSafeInteger(item.revision) || typeof item.revision !== 'number' || item.revision < 0 ||
+    (item.updatedAt !== null && (typeof item.updatedAt !== 'string' ||
+      !Number.isFinite(Date.parse(item.updatedAt)))))
+    throw new Error('Coordinator returned invalid team manager settings.');
+  return item as unknown as TeamManagerSettings;
 }
 
 function checkedPresence(value: unknown): TeamPresenceMember[] {
@@ -803,6 +822,22 @@ export class TeamRemoteClient {
       throw new Error('Invalid member event cursor.');
     return checkedMemberRunEvents(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/events?after=${after}`), after, input.projectId);
+  }
+
+  async teamManagerSettings(workspaceId: string): Promise<TeamManagerSettings> {
+    if (!UUID.test(workspaceId)) throw new Error('Invalid team workspace.');
+    return checkedTeamManagerSettings(await this.authenticated(workspaceId,
+      '/v1/workspace/manager'), workspaceId);
+  }
+
+  async saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
+    agentId: string | null; model: string | null; effort: ColumnEffort | null;
+    initiative: TeamManagerInitiative }): Promise<TeamManagerSettings> {
+    if (!UUID.test(input.workspaceId) || !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision < 0) throw new Error('Invalid team manager settings.');
+    return checkedTeamManagerSettings(await this.authenticated(input.workspaceId,
+      '/v1/workspace/manager', { expectedRevision: input.expectedRevision, agentId: input.agentId,
+        model: input.model, effort: input.effort, initiative: input.initiative }), input.workspaceId);
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string;

@@ -382,6 +382,9 @@ function installIpc(): void {
     void replayPendingMemberReports();
     return board;
   });
+  bind('teamManagerSettings', (workspaceId: string) => teamRemoteClient.teamManagerSettings(workspaceId));
+  bind('saveTeamManagerSettings', (input: Parameters<StudioAPI['saveTeamManagerSettings']>[0]) =>
+    teamRemoteClient.saveTeamManagerSettings(input));
   bind('teamMemberRunEvents', (input: Parameters<StudioAPI['teamMemberRunEvents']>[0]) =>
     teamRemoteClient.memberRunEvents(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
