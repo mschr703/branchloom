@@ -44,6 +44,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'>
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
+  recentMemberRuns: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
+    state: 'succeeded' | 'failed'; updatedAt: string; exitCode: number | null }>;
 }
 
 export interface TeamProjectMember {
@@ -225,7 +227,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     !['off', 'running', 'paused'].includes(String(item.queueState)) ||
     !['active', 'requested', 'paused'].includes(String(item.projectPauseState)) ||
     typeof item.truncated !== 'boolean' ||
-    !Array.isArray(item.columns) || item.columns.length > 50 || !Array.isArray(item.cards) || item.cards.length > 200) {
+    !Array.isArray(item.columns) || item.columns.length > 50 || !Array.isArray(item.cards) || item.cards.length > 200 ||
+    !Array.isArray(item.recentMemberRuns) || item.recentMemberRuns.length > 5) {
     throw new Error('Coordinator returned an invalid team board.');
   }
   const columns = item.columns.map((raw) => {
@@ -267,10 +270,27 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
         actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
         updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null } : null };
   });
+  const recentMemberRuns = item.recentMemberRuns.map((raw) => {
+    const run = record(raw);
+    if (!run || typeof run.runId !== 'string' || !UUID.test(run.runId) ||
+      typeof run.cardId !== 'string' || !cards.some((card) => card.id === run.cardId) ||
+      typeof run.actorId !== 'string' || !UUID.test(run.actorId) ||
+      typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
+      !['succeeded', 'failed'].includes(String(run.state)) ||
+      typeof run.updatedAt !== 'string' || !Number.isFinite(Date.parse(run.updatedAt)) ||
+      (run.exitCode !== null && (typeof run.exitCode !== 'number' ||
+        !Number.isSafeInteger(run.exitCode) || run.exitCode < 0))) {
+      throw new Error('Coordinator returned an invalid team board.');
+    }
+    return { runId: run.runId as string, cardId: run.cardId as string,
+      actorId: run.actorId as string, actorName: run.actorName as string,
+      state: run.state as 'succeeded' | 'failed', updatedAt: run.updatedAt as string,
+      exitCode: run.exitCode as number | null };
+  });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
-    truncated: item.truncated };
+    truncated: item.truncated, recentMemberRuns };
 }
 
 function checkedPresence(value: unknown): TeamPresenceMember[] {

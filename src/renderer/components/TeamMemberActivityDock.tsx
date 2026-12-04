@@ -7,13 +7,14 @@ import './board-session-dock.css';
 import './team-member-activity-dock.css';
 
 type MemberCard = CollaborativeTeamBoard['cards'][number];
+type MemberRun = NonNullable<MemberCard['memberRun']> | CollaborativeTeamBoard['recentMemberRuns'][number];
 type Scope = 'all' | 'mine' | 'team';
 type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
 
 /** The coordinator reports run state, not a live CLI transcript or a progress estimate. */
-export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
+export function TeamMemberActivityDock({ cards, recentMemberRuns = [], observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
   cards: MemberCard[]; observedAt: string; ownMemberId: string | null; onOpenCard: (cardId: string) => void;
-  localActivity?: LocalActivity; offline?: boolean;
+  recentMemberRuns?: CollaborativeTeamBoard['recentMemberRuns']; localActivity?: LocalActivity; offline?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [scope, setScope] = useState<Scope>('all');
@@ -21,15 +22,21 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
   const [rawView, setRawView] = useState(false);
   // The coordinator removes completed runs from its compact board response.
   // Keep the executing device's local transcript reachable after completion.
-  const runs = cards.filter((card) => card.memberRun ||
-    (ownMemberId && localActivity[card.id]?.actorId === ownMemberId));
-  const filtered = runs.filter((card) => scope === 'all' ||
-    (scope === 'mine' ? (!card.memberRun || card.memberRun.actorId === ownMemberId)
-      : Boolean(card.memberRun && card.memberRun.actorId !== ownMemberId)));
-  const selectedLog = selectedLogCardId ? filtered.find((card) => card.id === selectedLogCardId) : null;
+  const active = cards.filter((card) => card.memberRun ||
+    (ownMemberId && localActivity[card.id]?.actorId === ownMemberId &&
+      !recentMemberRuns.some((run) => run.cardId === card.id)))
+    .map((card) => ({ card, run: card.memberRun as MemberRun | null }));
+  const recent = recentMemberRuns.filter((run) => !active.some((item) => item.card.id === run.cardId))
+    .flatMap((run) => { const card = cards.find((item) => item.id === run.cardId); return card ? [{ card, run: run as MemberRun }] : []; });
+  const runs = [...active, ...recent];
+  const filtered = runs.filter(({ run }) => scope === 'all' ||
+    (scope === 'mine' ? (!run || run.actorId === ownMemberId)
+      : Boolean(run && run.actorId !== ownMemberId)));
+  const selectedLog = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.card : null;
+  const selectedRun = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.run : null;
   const selectedActivity = selectedLog && ownMemberId && localActivity[selectedLog.id]?.actorId === ownMemberId &&
-    (!selectedLog.memberRun || (selectedLog.memberRun.actorId === ownMemberId &&
-      localActivity[selectedLog.id]?.runId === selectedLog.memberRun.runId))
+    (!selectedRun || (selectedRun.actorId === ownMemberId &&
+      localActivity[selectedLog.id]?.runId === selectedRun.runId))
     ? localActivity[selectedLog.id] : null;
 
   useEffect(() => { if (runs.length) setExpanded(true); }, [runs.length]);
@@ -48,14 +55,18 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
         <button type="button" aria-pressed={scope === 'team'} disabled={!ownMemberId} onClick={() => setScope('team')}>Team</button>
       </div>
       <div className="team-member-activity-list" aria-live="polite">
-        {filtered.map((card) => {
-          const run = card.memberRun;
+        {filtered.map(({ card, run }) => {
           const reportedAt = run && Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
-          const report = run ? memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)
+          const report = run ? run.state === 'succeeded' ? 'Erfolgreich gemeldet'
+            : run.state === 'failed' ? 'Fehlgeschlagen gemeldet'
+              : memberRunReportLabel(run.state as 'reserved' | 'dispatching' | 'running',
+                run.updatedAt, observedAt, 'stopRequestedAt' in run ? run.stopRequestedAt : null)
             : 'Nur lokale Ausgabe · Ergebnis in der Karte prüfen';
           const label = offline && run ? `Letzter Stand: ${report}` : report;
-          const freshness = offline ? 'stale' : run ? memberRunFreshness(run.state, run.updatedAt, observedAt) : 'local';
+          const freshness = offline ? 'stale' : run && (run.state === 'succeeded' || run.state === 'failed')
+            ? 'fresh' : run ? memberRunFreshness(run.state as 'reserved' | 'dispatching' | 'running',
+              run.updatedAt, observedAt) : 'local';
           const local = localActivity[card.id];
           const activity = local?.actorId === ownMemberId && (!run ||
             (run.actorId === ownMemberId && local.runId === run.runId)) ? local : null;
@@ -81,7 +92,7 @@ export function TeamMemberActivityDock({ cards, observedAt, ownMemberId, onOpenC
         </div> : null}
         <pre role="log" aria-live="off">{readableSessionOutput(rawView && selectedActivity.raw ? selectedActivity.raw : selectedActivity.output)}</pre>
       </section> : null}
-      <p className="team-member-activity-limit">Der Status stammt aus der letzten Koordinator-Meldung. Lokale Agentenausgabe ist nur auf dem ausführenden Gerät sichtbar.</p>
+      <p className="team-member-activity-limit">Aktive und bis zu fünf zuletzt abgeschlossene Mitgliederläufe im sichtbaren Board. Der Status stammt aus der letzten Koordinator-Meldung und ist keine unabhängige Prüfung. Lokale Agentenausgabe ist nur auf dem ausführenden Gerät sichtbar.</p>
     </div> : null}
   </section>;
 }

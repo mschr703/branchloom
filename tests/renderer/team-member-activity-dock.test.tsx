@@ -162,3 +162,45 @@ it('does not show a previous local run under a new coordinator reservation on th
     expect(host.querySelector('.team-member-activity-open-log')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('keeps a colleague completion visible after the active run is removed from the board', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={[{ ...cards[1]!, memberRun: null }]}
+      recentMemberRuns={[{ runId: cards[1]!.memberRun!.runId, cardId: cards[1]!.id,
+        actorId: colleague, actorName: 'Same name', state: 'failed',
+        updatedAt: '2026-11-29T10:32:00.000Z', exitCode: 1 }]}
+      observedAt="2026-11-29T10:32:01.000Z" ownMemberId={own}
+      localActivity={{ [cards[1]!.id]: { actorId: colleague,
+        runId: cards[1]!.memberRun!.runId, state: 'Private', output: 'secret output' } }}
+      onOpenCard={open} />); });
+    expect(host.textContent).toContain('Team task');
+    expect(host.textContent).toContain('Fehlgeschlagen gemeldet');
+    expect(host.textContent).not.toContain('secret output');
+    expect(host.querySelector('.team-member-activity-open-log')).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-row')!.click(); });
+    expect(open).toHaveBeenCalledWith(cards[1]!.id);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('shows the confirmed finish together with the executing member’s local transcript', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={[{ ...cards[0]!, memberRun: null }]}
+      recentMemberRuns={[{ runId: cards[0]!.memberRun!.runId, cardId: cards[0]!.id,
+        actorId: own, actorName: 'Same name', state: 'succeeded',
+        updatedAt: '2026-11-29T10:32:00.000Z', exitCode: 0 }]}
+      observedAt="2026-11-29T10:32:01.000Z" ownMemberId={own}
+      localActivity={{ [cards[0]!.id]: { actorId: own,
+        runId: cards[0]!.memberRun!.runId, state: 'Local agent finished.', output: 'local result' } }}
+      onOpenCard={() => undefined} />); });
+    expect(host.textContent).toContain('Erfolgreich gemeldet');
+    expect(host.textContent).toContain('local result');
+    expect(host.textContent).not.toContain('Nur lokale Ausgabe');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
