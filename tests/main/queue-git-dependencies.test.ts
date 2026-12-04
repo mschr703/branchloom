@@ -272,4 +272,30 @@ describe('queued Git dependencies', () => {
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
     } finally { f.queue.dispose(); f.store.close(); }
   }, 120_000);
+
+  it('blocks unattended integration when the exact committed diff fails git diff --check', async () => {
+    const f = fixture(false);
+    try {
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: true, confirm: true });
+      const originalHead = git(f.repo, ['rev-parse', 'HEAD']);
+      f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+        runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+      finishParent(f, false);
+      const tree = f.store.cardWorktree(f.parent.id)!;
+      commit(tree.path, 'parent.txt', 'parent result with trailing whitespace \n');
+      enqueueIntegration(f.store, f.parent.id);
+      prepareIntegration(f.store, f.parent.id);
+      const activation = f.store.db.prepare('SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL')
+        .get(f.project.id) as { id: string };
+      const policy = f.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
+        .get(f.project.id) as { hash: string };
+      expect((await runIntegrationTest(f.store, f.parent.id, 30_000, policy.hash, activation.id)).state).toBe('passed');
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('git diff --check');
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
+    } finally { f.queue.dispose(); f.store.close(); }
+  }, 120_000);
 });

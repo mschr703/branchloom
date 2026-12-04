@@ -391,6 +391,17 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }
 
+/** A queue without individual diff review must at least reject Git's whitespace errors. */
+function checkUnreviewedQueueDiff(store: StudioStore, row: Row): void {
+  const result = spawnSync('git', ['diff', '--check', '--no-ext-diff',
+    `${row.target_head}..${row.source_head}`, '--'], {
+    cwd: store.project(row.project_id).path, encoding: 'utf8', windowsHide: true,
+    timeout: 30_000, maxBuffer: 64 * 1024, env: recoveryGitEnvironment(),
+  });
+  if (result.error || result.status !== 0)
+    throw new Error('The unattended queue diff failed git diff --check. Review its changes before integration.');
+}
+
 export function queueUnreviewedIntegrationAuthorized(store: StudioStore, cardId: string): boolean {
   const row = rowForCard(store, cardId);
   return Boolean(row && integrationPolicy(store, row.project_id).mode === 'automatic'
@@ -466,7 +477,9 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
   const config = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) throw new Error('Automatic integration requires a configured npm test.');
-  requireBoundEvidence(store, row, !unreviewedQueueIntegrationAuthorized(store, row));
+  const unattended = unreviewedQueueIntegrationAuthorized(store, row);
+  requireBoundEvidence(store, row, !unattended);
+  if (unattended) checkUnreviewedQueueDiff(store, row);
   const test = store.db.prepare(`SELECT id, state, exit_code, ended_at, script_name, source_head, target_head, card_fingerprint
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(row.id) as {
       id: number; state: string; exit_code: number | null; ended_at: string | null; script_name: string;

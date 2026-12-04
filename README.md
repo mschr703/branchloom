@@ -73,7 +73,7 @@ The v0.1.8 **Teamgespräch** area lets project members exchange saved messages i
 
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 
-For a time-bounded unattended local run, you can separately approve npm checks and automatic Git integration, then opt in to fast-forward merging the queue's own tested results without a per-card human diff review. If browser QA is enabled, its matching current receipt is also required. A pause, expired deadline, changed queue activation, divergent integration, or team member result stops this exception. The result record labels the missing individual review. Branchloom does not push commits. See [integration settings](docs/INTEGRATION_QUEUE.md).
+For a time-bounded unattended local run, you can separately approve npm checks and automatic Git integration, then opt in to fast-forward merging the queue's own tested results without a per-card human diff review. If browser QA is enabled, its matching current receipt is also required. A pause, expired deadline, changed queue activation, divergent integration, team member result, or Git diff whitespace error stops this exception. The result record labels the missing individual review. Branchloom does not push commits. See [integration settings](docs/INTEGRATION_QUEUE.md).
 
 A separate queue setting can preapprove the configured agent steps in a time-bounded route. Manual steps, wireframe gates, failed runs, and requests for human direction still pause the queue. The start review shows this grant before a card is claimed; the saved queue result identifies which steps received it. [Queue behavior](docs/QUEUE.md).
 
