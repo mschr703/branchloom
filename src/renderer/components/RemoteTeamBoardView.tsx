@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
-import type { TeamMemberRun } from '../../main/team-workspace';
+import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import type { AgentPreset } from '../../shared/types';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
@@ -41,6 +41,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [busyWorkerCards, setBusyWorkerCards] = useState<string[]>([]);
   const [workerActivity, setWorkerActivity] = useState<Record<string, { actorId: string; runId: string; output: string; raw: string; state: string }>>({});
   const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
+  const [runEvents, setRunEvents] = useState<TeamMemberRunEvent[]>([]);
+  const [runEventsError, setRunEventsError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -52,6 +54,33 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   }, [workspaceId, projectId]);
 
   useEffect(() => { setSelectedAgentId(''); }, [workspaceId, projectId, ownMemberId]);
+
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    let cursor = 0;
+    setRunEvents([]); setRunEventsError(false);
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, afterSequence: cursor });
+        if (!active) return;
+        cursor = page.events.at(-1)?.sequence ?? cursor;
+        setRunEvents((current) => cursor && current.length
+          ? [...current, ...page.events.filter((event) => !current.some((item) => item.sequence === event.sequence))].slice(-30)
+          : page.events.slice(-30));
+        setRunEventsError(false);
+      } catch (reason) {
+        if (!active) return;
+        if (!isTransportOutage(errorText(reason))) setRunEvents([]);
+        setRunEventsError(true);
+      } finally { loading = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 3_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [workspaceId, projectId]);
 
   useEffect(() => {
     setWorkerActivity({});
@@ -247,7 +276,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
-    })}</div><TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
+    })}</div><TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+      eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} />
       {board.truncated ? <p className="remote-team-board-limit">Der Koordinator zeigt derzeit höchstens 200 Karten und damit auch nur deren Mitgliederläufe. Nutze die Teamansicht für weitere Projektinformationen.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>

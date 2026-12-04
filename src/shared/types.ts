@@ -165,6 +165,8 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
   teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
+    Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;

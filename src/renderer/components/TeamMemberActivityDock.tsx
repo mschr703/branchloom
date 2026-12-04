@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, Terminal } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { observedSessionActivity, readableSessionOutput } from '../activity-transcript';
 import './board-session-dock.css';
@@ -10,11 +11,19 @@ type MemberCard = CollaborativeTeamBoard['cards'][number];
 type MemberRun = NonNullable<MemberCard['memberRun']> | CollaborativeTeamBoard['recentMemberRuns'][number];
 type Scope = 'all' | 'mine' | 'team';
 type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
+const eventLabels: Record<TeamMemberRunEvent['kind'], string> = {
+  reserved: 'Start reserviert', dispatching: 'Agentenstart beansprucht', running: 'Laufend gemeldet',
+  succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Start abgebrochen',
+  expired: 'Reservierung abgelaufen', stop_requested: 'Stopp angefragt',
+  owner_resolved: 'Unsicheren Lauf vom Owner geklärt',
+};
 
 /** The coordinator reports run state, not a live CLI transcript or a progress estimate. */
-export function TeamMemberActivityDock({ cards, recentMemberRuns = [], observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
+export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = [], eventsError = false,
+  observedAt, ownMemberId, onOpenCard, localActivity = {}, offline = false }: {
   cards: MemberCard[]; observedAt: string; ownMemberId: string | null; onOpenCard: (cardId: string) => void;
-  recentMemberRuns?: CollaborativeTeamBoard['recentMemberRuns']; localActivity?: LocalActivity; offline?: boolean;
+  recentMemberRuns?: CollaborativeTeamBoard['recentMemberRuns']; events?: TeamMemberRunEvent[];
+  eventsError?: boolean; localActivity?: LocalActivity; offline?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [scope, setScope] = useState<Scope>('all');
@@ -40,12 +49,13 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], observedA
     ? localActivity[selectedLog.id] : null;
 
   useEffect(() => { if (runs.length) setExpanded(true); }, [runs.length]);
+  useEffect(() => { if (events.length) setExpanded(true); }, [events.length]);
   useEffect(() => { if (!ownMemberId) setScope('all'); }, [ownMemberId]);
 
   return <section className="board-session-dock team-member-activity-dock" aria-label="Team-Agentenläufe">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
       <Terminal size={15} aria-hidden="true" /><span>Agentenläufe im Team</span>
-      <strong>{runs.length} {runs.length === 1 ? 'Lauf sichtbar' : 'Läufe sichtbar'}</strong>
+      <strong>{runs.length} {runs.length === 1 ? 'Lauf' : 'Läufe'} · {events.length} {events.length === 1 ? 'Ereignis' : 'Ereignisse'}</strong>
       <ChevronDown size={15} aria-hidden="true" />
     </button>
     {expanded ? <div className="team-member-activity-content">
@@ -84,6 +94,21 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], observedA
         })}
         {!filtered.length ? <p className="board-session-empty">{runs.length ? 'Für diese Auswahl ist kein Mitgliederlauf gemeldet.' : 'Kein Mitgliederlauf gemeldet.'}</p> : null}
       </div>
+      {events.length || eventsError ? <section className="team-member-event-feed" aria-label="Bestätigte Agentenereignisse">
+        <h3>Verlauf <small>{offline || eventsError ? 'Letzter bekannter Stand' : 'Koordinator-Meldungen'}</small></h3>
+        {events.slice(-8).reverse().map((event) => {
+          const visible = cards.some((card) => card.id === event.cardId);
+          return <button key={event.sequence} type="button" className="team-member-event" data-kind={event.kind}
+            disabled={!visible} onClick={() => onOpenCard(event.cardId)}
+            title={visible ? undefined : 'Karte außerhalb des geladenen Board-Ausschnitts'}>
+            <span className="team-member-event-mark" aria-hidden="true" />
+            <span><strong>{eventLabels[event.kind]}</strong><small>{event.cardTitle} · {event.actorName}</small></span>
+            <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time>
+          </button>;
+        })}
+        {eventsError && !events.length ? <p className="board-session-empty">Ereignisverlauf nicht verfügbar.</p> : null}
+        {events.length ? <p className="team-member-activity-limit">Letzte acht aus dem begrenzt geladenen Verlauf. Einträge sind Koordinator-Meldungen und enthalten keine Agentenausgabe.</p> : null}
+      </section> : null}
       {selectedActivity && (selectedActivity.output || selectedActivity.raw) ? <section className="team-member-activity-log" aria-label="Lokale Agentenausgabe">
         <header><strong>{selectedLog?.title}</strong><span>Letzter lokaler Ausschnitt · maximal 12.000 Zeichen</span></header>
         {selectedActivity.raw ? <div className="team-member-activity-log-tabs" role="group" aria-label="Ausgabeansicht">

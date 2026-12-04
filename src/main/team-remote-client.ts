@@ -4,7 +4,7 @@ import { TeamConnectionStore, teamCoordinatorTransport } from './team-connection
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { TeamMember, TeamRole } from './team-workspace';
+import type { TeamMember, TeamRole, TeamMemberRunEvent } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
@@ -291,6 +291,32 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
     truncated: item.truncated, recentMemberRuns };
+}
+
+export function checkedMemberRunEvents(value: unknown, afterSequence: number, projectId: string):
+  { events: TeamMemberRunEvent[]; hasMore: boolean } {
+  const item = record(value);
+  if (!item || !Array.isArray(item.events) || item.events.length > 100 ||
+    typeof item.hasMore !== 'boolean') throw new Error('Coordinator returned invalid member events.');
+  let previous = afterSequence;
+  const events = item.events.map((raw) => {
+    const event = record(raw);
+    if (!event || !Number.isSafeInteger(event.sequence) || typeof event.sequence !== 'number' ||
+      event.sequence <= previous ||
+      event.projectId !== projectId ||
+      ![event.cardId, event.runId, event.actorId].every((id) =>
+        typeof id === 'string' && UUID.test(id)) ||
+      typeof event.cardTitle !== 'string' || !event.cardTitle.trim() || event.cardTitle.length > 200 ||
+      typeof event.actorName !== 'string' || !event.actorName.trim() || event.actorName.length > 80 ||
+      !['reserved', 'dispatching', 'running', 'succeeded', 'failed', 'cancelled', 'expired',
+        'stop_requested', 'owner_resolved'].includes(String(event.kind)) ||
+      typeof event.occurredAt !== 'string' || !Number.isFinite(Date.parse(event.occurredAt))) {
+      throw new Error('Coordinator returned invalid member events.');
+    }
+    previous = event.sequence;
+    return event as unknown as TeamMemberRunEvent;
+  });
+  return { events, hasMore: item.hasMore };
 }
 
 function checkedPresence(value: unknown): TeamPresenceMember[] {
@@ -768,6 +794,15 @@ export class TeamRemoteClient {
   async board(input: { workspaceId: string; projectId: string }): Promise<CollaborativeTeamBoard> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
+  }
+
+  async memberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
+    Promise<{ events: TeamMemberRunEvent[]; hasMore: boolean }> {
+    const after = input.afterSequence ?? 0;
+    if (!UUID.test(input.projectId) || !Number.isSafeInteger(after) || after < 0)
+      throw new Error('Invalid member event cursor.');
+    return checkedMemberRunEvents(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/events?after=${after}`), after, input.projectId);
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string;

@@ -28,6 +28,7 @@ afterEach(() => {
 
 function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer') {
   const teamBoard = vi.fn().mockResolvedValue(board);
+  const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [], hasMore: false });
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role },
     projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
@@ -50,7 +51,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const sendTeamMemberResultShare = vi.fn();
   const checkTeamMemberResultShareReceipt = vi.fn().mockResolvedValue(null);
   const cancelTeamMemberResultShare = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard,
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers,
     teamMemberRunForCard, requestTeamMemberRunStop, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
@@ -65,7 +66,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
+  return { host, root, teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, localTeamMemberActivity, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
@@ -83,6 +84,24 @@ it('opens the canonical remote board but does not expose task controls to a read
     expect(view.host.textContent).not.toContain('wartet auf Bestätigung');
     expect(view.host.querySelector('select[aria-label="Teamkarten-Priorität"]')).toBeNull();
     expect(view.host.querySelector('select[aria-label="Teamkarten-Spalte"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('shows authenticated member transitions with their card source in the shared activity dock', async () => {
+  const view = setup(false);
+  view.teamMemberRunEvents.mockResolvedValue({ events: [{ sequence: 1, projectId, cardId,
+    cardTitle: 'Build sign-in', runId: uuid('000000000098'), actorId: uuid('000000000096'),
+    actorName: 'Alex', kind: 'dispatching', occurredAt: '2026-11-29T10:30:00.000Z' }], hasMore: false });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.teamMemberRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, afterSequence: 0 });
+    expect(view.host.querySelector('[aria-label="Bestätigte Agentenereignisse"]')?.textContent)
+      .toContain('Agentenstart');
+    const event = view.host.querySelector<HTMLButtonElement>('.team-member-event')!;
+    expect(event.textContent).toContain('Build sign-in');
+    await act(async () => { event.click(); });
+    expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')).not.toBeNull();
   } finally { await view.cleanup(); }
 });
 
@@ -518,7 +537,7 @@ it('restores only this member’s local worker transcript after returning to the
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     expect(view.localTeamMemberActivity).toHaveBeenCalledWith({ workspaceId, projectId });
-    expect(view.host.textContent).toContain('1 Lauf sichtbar');
+    expect(view.host.textContent).toContain('1 Lauf · 0 Ereignisse');
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click(); });
     expect(view.host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('Edited src/view.ts');
     view.localTeamMemberActivity.mockResolvedValue({ [cardId]: {

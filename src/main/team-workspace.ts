@@ -46,6 +46,13 @@ export interface TeamMemberRun {
   changedPaths: string[];
 }
 
+export type TeamMemberRunEventKind = 'reserved' | 'dispatching' | 'running' | 'succeeded' |
+  'failed' | 'cancelled' | 'expired' | 'stop_requested' | 'owner_resolved';
+export interface TeamMemberRunEvent {
+  sequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
+  actorId: string; actorName: string; kind: TeamMemberRunEventKind; occurredAt: string;
+}
+
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
 type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; expires_at: string;
   revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null };
@@ -138,6 +145,19 @@ export function installTeamWorkspaces(db: Database.Database): void {
     actor_id TEXT NOT NULL REFERENCES team_members(id), reason TEXT NOT NULL,
     resolved_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS team_member_run_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id),
+    kind TEXT NOT NULL CHECK(kind IN ('reserved','dispatching','running','succeeded','failed',
+      'cancelled','expired','stop_requested','owner_resolved')),
+    occurred_at TEXT NOT NULL,
+    UNIQUE(run_id, kind)
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_member_run_events_project
+    ON team_member_run_events(project_id, sequence);
   CREATE TABLE IF NOT EXISTS team_card_drafts (
     card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -190,9 +210,38 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
 }
 
+function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
+  'project_id' | 'card_id' | 'id' | 'actor_id'>, kind: TeamMemberRunEventKind,
+  occurredAt: string, actorId = row.actor_id): void {
+  db.prepare(`INSERT OR IGNORE INTO team_member_run_events
+    (project_id, card_id, run_id, actor_id, kind, occurred_at) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(row.project_id, row.card_id, row.id, actorId, kind, occurredAt);
+}
+
+/** Read only authenticated, bounded transition facts; no CLI text or changed paths. */
+export function listTeamMemberRunEvents(db: Database.Database, credential: string,
+  projectId: string, afterSequence = 0): { events: TeamMemberRunEvent[]; hasMore: boolean } {
+  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) throw new Error('Invalid event cursor.');
+  requireTeamProjectCapability(db, credential, projectId, 'read');
+  const order = afterSequence === 0 ? 'DESC' : 'ASC';
+  const rows = db.prepare(`SELECT event.sequence, event.project_id AS projectId,
+      event.card_id AS cardId, card.title AS cardTitle, event.run_id AS runId, event.actor_id AS actorId,
+      member.display_name AS actorName, event.kind, event.occurred_at AS occurredAt
+    FROM team_member_run_events event JOIN team_members member ON member.id = event.actor_id
+    JOIN cards card ON card.id = event.card_id
+    WHERE event.project_id = ? AND event.sequence > ? ORDER BY event.sequence ${order} LIMIT 101`)
+    .all(projectId, afterSequence) as TeamMemberRunEvent[];
+  const events = rows.slice(0, 100);
+  return { events: afterSequence === 0 ? events.reverse() : events, hasMore: rows.length > 100 };
+}
+
 function expireMemberReservations(db: Database.Database, now: string): void {
-  db.prepare("UPDATE team_member_runs SET state = 'expired', updated_at = ? WHERE state = 'reserved' AND expires_at <= ?")
-    .run(now, now);
+  db.transaction(() => {
+    const expired = db.prepare(`UPDATE team_member_runs SET state = 'expired', updated_at = ?
+      WHERE state = 'reserved' AND expires_at <= ?
+      RETURNING id, project_id, card_id, actor_id`).all(now, now) as TeamMemberRunRow[];
+    for (const row of expired) recordMemberRunEvent(db, row, 'expired', now);
+  }).immediate();
 }
 
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
@@ -238,6 +287,8 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
       baseCommit, card.title, card.description, timestamp, expiresAt, timestamp);
+    recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
+      'reserved', timestamp);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false };
   }).immediate();
 }
@@ -274,6 +325,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     const now = new Date().toISOString();
     store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")
       .run(now, row.id);
+    recordMemberRunEvent(store.db, row, 'dispatching', now);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), claimed: true };
   }).immediate();
 }
@@ -320,8 +372,10 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       input.state !== 'running' && !['dispatching', 'running'].includes(row.state))
       throw new Error('Team member run state changed. Reload before reporting.');
     const paths = input.changedPaths ?? [];
+    const now = new Date().toISOString();
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
-      .run(input.state, new Date().toISOString(), input.exitCode ?? null, JSON.stringify(paths), row.id);
+      .run(input.state, now, input.exitCode ?? null, JSON.stringify(paths), row.id);
+    recordMemberRunEvent(store.db, row, input.state, now);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
   }).immediate();
 }
@@ -353,6 +407,7 @@ export function requestTeamMemberRunStop(store: StudioStore, input: { credential
     store.db.prepare(`UPDATE team_member_runs SET stop_requested_at = ?, stop_requested_by = ?,
       stop_mutation_id = ? WHERE id = ? AND stop_requested_at IS NULL`)
       .run(requestedAt, actor.id, input.mutationId, row.id);
+    recordMemberRunEvent(store.db, row, 'stop_requested', requestedAt, actor.id);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), repeated: false };
   }).immediate();
 }
@@ -363,8 +418,10 @@ export function cancelTeamMemberRun(store: StudioStore, input: { credential: str
     const row = ownedMemberRun(store.db, input);
     if (row.state === 'cancelled') return memberRun(row);
     if (row.state !== 'reserved') throw new Error('A claimed run needs an explicit worker stop or owner review.');
+    const now = new Date().toISOString();
     store.db.prepare("UPDATE team_member_runs SET state = 'cancelled', updated_at = ? WHERE id = ?")
-      .run(new Date().toISOString(), row.id);
+      .run(now, row.id);
+    recordMemberRunEvent(store.db, row, 'cancelled', now);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
   }).immediate();
 }
@@ -396,6 +453,7 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
     store.db.prepare("UPDATE team_member_runs SET state = 'failed', updated_at = ? WHERE id = ?").run(now, row.id);
     store.db.prepare(`INSERT INTO team_member_run_resolutions (run_id, actor_id, reason, resolved_at)
       VALUES (?, ?, ?, ?)`).run(row.id, actor.id, input.reason.trim(), now);
+    recordMemberRunEvent(store.db, row, 'owner_resolved', now, actor.id);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
   }).immediate();
 }

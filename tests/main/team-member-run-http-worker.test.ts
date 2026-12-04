@@ -10,7 +10,7 @@ import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-o
 import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
 import { StudioStore } from '../../src/main/store';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
-  setTeamCapabilityGrant, setTeamCardPriority } from '../../src/main/team-workspace';
+  revokeTeamMember, setTeamCapabilityGrant, setTeamCardPriority } from '../../src/main/team-workspace';
 
 function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -80,8 +80,19 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
       cardId: card.id, actorId: member.member.id, state: 'succeeded', exitCode: 0 })]);
     expect(JSON.stringify(sharedBoard)).not.toContain('member-result.txt');
     expect(JSON.stringify(sharedBoard)).not.toContain('Local agent finished.');
+    const eventFeed = await call(`/v1/projects/${project.id}/member-runs/events`);
+    expect(eventFeed.events.map((event: { kind: string }) => event.kind))
+      .toEqual(['reserved', 'dispatching', 'running', 'succeeded']);
+    expect(eventFeed.events.every((event: { actorId: string; cardId: string }) =>
+      event.actorId === member.member.id && event.cardId === card.id)).toBe(true);
+    expect(JSON.stringify(eventFeed)).not.toContain('member-result.txt');
+    expect(JSON.stringify(eventFeed)).not.toContain('Local agent finished.');
+    expect((await call(`/v1/projects/${project.id}/member-runs/events?after=${eventFeed.events.at(-1).sequence}`)).events)
+      .toEqual([]);
     expect(setTeamCardPriority(store, { credential: owner.credential, projectId: project.id,
       cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
+    revokeTeamMember(store.db, owner.credential, member.member.id);
+    await expect(call(`/v1/projects/${project.id}/member-runs/events`)).rejects.toThrow('401');
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

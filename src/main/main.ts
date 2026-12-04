@@ -382,6 +382,8 @@ function installIpc(): void {
     void replayPendingMemberReports();
     return board;
   });
+  bind('teamMemberRunEvents', (input: Parameters<StudioAPI['teamMemberRunEvents']>[0]) =>
+    teamRemoteClient.memberRunEvents(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     teamMemberDevice.checkout(input.workspaceId, input.projectId));
   bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
