@@ -34,6 +34,7 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     const request = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('Aktivität zusammenfassen'));
     expect(request).toBeTruthy();
+    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
     await act(async () => { request!.click(); });
     expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('A member reported a failed run.');
