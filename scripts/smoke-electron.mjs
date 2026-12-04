@@ -22,6 +22,7 @@ const f03 = process.argv.includes('--f03');
 const g02 = process.argv.includes('--g02');
 const g02Staged = process.argv.includes('--g02-staged');
 const g02Auto = process.argv.includes('--g02-auto');
+const queueAutoQa = process.argv.includes('--queue-auto-qa');
 const usage = process.argv.includes('--usage');
 const changelog = process.argv.includes('--changelog');
 const whiteboard = process.argv.includes('--whiteboard');
@@ -31,7 +32,7 @@ const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
 const teamAiSuccess = teamWorkspace && Boolean(process.env.BRANCHLOOM_TEAM_AI_SUCCESS_MODEL);
 const designPreview = process.argv.includes('--design-preview');
-if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
+if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
 const mobilePreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT ?? join(previewDirectory, 'narrow.png') : null;
@@ -40,7 +41,7 @@ const executable = explicitExecutable ?? (packaged
   : require('electron'));
 if (!existsSync(executable)) throw new Error(`Electron-Binary fehlt: ${executable}`);
 const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02' : g02Staged ? '--studio-smoke-g02-staged'
-  : g02Auto ? '--studio-smoke-g02-auto' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
+  : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
 const child = spawn(executable, args, {
@@ -74,7 +75,7 @@ child.on('error', (error) => {
 child.on('exit', (code) => {
   clearTimeout(timeout);
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
-    : g02Auto ? 'G02_AUTO_SMOKE_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
+    : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
   if (code === 0 && stdout.includes(marker) && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
     if (designPreview) {
@@ -87,6 +88,7 @@ child.on('exit', (code) => {
       : g02 ? `${packaged ? 'Package' : 'Source build'}: two finished cards queued in order; first reviewed/tested fast-forward, then a separate staged merge, review, test and explicit second integration with a restart receipt passed.`
       : g02Staged ? `${packaged ? 'Package' : 'Source build'}: G02 staged diff, explicit result commit, exact merge parents/tree and untouched target/original card passed.`
       : g02Auto ? `${packaged ? 'Paket' : 'Quellbuild'}: G02 automatic policy, current review/test evidence, project pause, background fast-forward and restart receipt passed.`
+      : queueAutoQa ? `${packaged ? 'Package' : 'Source build'}: approved queue npm test, managed local preview, real Electron browser QA and screenshot, saved receipt, stopped server, and reviewed automatic fast-forward passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
       : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog integration receipt, Git ancestry, review/test snapshot, card link and saved-session link passed.`
       : whiteboard ? `${packaged ? 'Paket' : 'Quellbuild'}: saved Whiteboard, tracked-source preview, keyboard evidence and unchanged board passed.`
