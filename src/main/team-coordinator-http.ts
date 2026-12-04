@@ -530,9 +530,20 @@ export class TeamCoordinatorHttp {
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
               state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt }]));
+          const visibleCardIds = snapshot.cards.map((card) => card.id);
+          const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
+              run.card_id AS cardId, run.actor_id AS actorId, member.display_name AS actorName,
+              run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode
+            FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
+            WHERE run.project_id = ? AND run.state IN ('succeeded','failed')
+              AND run.card_id IN (${visibleCardIds.map(() => '?').join(',')})
+            ORDER BY run.updated_at DESC, run.id DESC LIMIT 5`)
+            .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
+              actorId: string; actorName: string; state: 'succeeded' | 'failed';
+              updatedAt: string; exitCode: number | null }> : [];
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             assigneeMemberId: assignees.get(card.id) ?? null,
-            memberRun: memberRuns.get(card.id) ?? null })) };
+            memberRun: memberRuns.get(card.id) ?? null })), recentMemberRuns };
         })();
         return reply(response, 200, view);
       }

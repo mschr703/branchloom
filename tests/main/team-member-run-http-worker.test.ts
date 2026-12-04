@@ -75,6 +75,11 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     expect(eventOwners.every((event) => event.actorId === member.member.id && event.runId === result.runId)).toBe(true);
     expect((await call(`/v1/projects/${project.id}/cards/${card.id}/member-runs`)).run)
       .toMatchObject({ id: result.runId, state: 'succeeded', changedPaths: ['member-result.txt'] });
+    const sharedBoard = await call(`/v1/projects/${project.id}/board`);
+    expect(sharedBoard.recentMemberRuns).toEqual([expect.objectContaining({ runId: result.runId,
+      cardId: card.id, actorId: member.member.id, state: 'succeeded', exitCode: 0 })]);
+    expect(JSON.stringify(sharedBoard)).not.toContain('member-result.txt');
+    expect(JSON.stringify(sharedBoard)).not.toContain('Local agent finished.');
     expect(setTeamCardPriority(store, { credential: owner.credential, projectId: project.id,
       cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
