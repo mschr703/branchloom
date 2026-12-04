@@ -1,6 +1,6 @@
 import { reviewCardWorktree } from './git-worktree';
 import { integrationEvidence } from './integration-evidence';
-import { integrationPolicy, integrationQueue } from './integration-queue';
+import { integrationPolicy, integrationQueue, queueUnreviewedIntegrationAuthorized } from './integration-queue';
 import { cardRunGate } from './parallel-runs';
 import { queueAutoQaCurrent } from './queue-auto-qa';
 import type { StudioStore } from './store';
@@ -38,13 +38,22 @@ export function queueCanWaitForAutomaticIntegration(store: StudioStore, projectI
     pending += 1;
     const item = items.find((entry) => entry.cardId === dependency.prerequisiteCardId);
     const evidence = integrationEvidence(store, dependency.prerequisiteCardId);
-    if (review.sourceStatus.length || item?.state !== 'ready' || item.reason
-      || !evidence.review?.current || evidence.test?.state !== 'passed' || !evidence.test.current) return false;
+    if (review.sourceStatus.length || item?.state !== 'ready'
+      || (!evidence.review?.current && !queueUnreviewedIntegrationAuthorized(store, dependency.prerequisiteCardId))
+      || evidence.test?.state !== 'passed' || !evidence.test.current) return false;
+    const proofTimes = [evidence.test.endedAt, evidence.review?.current ? evidence.review.reviewedAt : null]
+      .filter((value): value is string => Boolean(value)).map((value) => Date.parse(value)).filter(Number.isFinite);
     if (queue.autoQa) {
       const claimed = store.db.prepare('SELECT workflow_id AS workflowId FROM queue_runs WHERE project_id = ? AND card_id = ?')
         .get(projectId, dependency.prerequisiteCardId) as { workflowId: string } | undefined;
       if (!claimed || !queueAutoQaCurrent(store, projectId, claimed.workflowId, dependency.prerequisiteCardId)) return false;
+      const qa = store.db.prepare(`SELECT checked_at AS checkedAt FROM queue_auto_qa_receipts
+        WHERE project_id = ? AND workflow_id = ? AND card_id = ? ORDER BY rowid DESC LIMIT 1`)
+        .get(projectId, claimed.workflowId, dependency.prerequisiteCardId) as { checkedAt: string } | undefined;
+      if (qa?.checkedAt && Number.isFinite(Date.parse(qa.checkedAt))) proofTimes.push(Date.parse(qa.checkedAt));
     }
+    const proofAt = Math.max(...proofTimes);
+    if (item.reason && (!Number.isFinite(proofAt) || Date.parse(item.updatedAt) >= proofAt)) return false;
   }
   return pending > 0;
 }

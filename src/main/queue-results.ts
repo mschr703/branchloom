@@ -27,7 +27,7 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
   const latestSession = store.db.prepare(`SELECT s.id, s.state, s.exit_code FROM session_usage_origins o
     JOIN sessions s ON s.id = o.session_id WHERE o.workflow_id = ? AND s.card_id = ?
     ORDER BY s.started_at DESC, s.id DESC LIMIT 1`);
-  const integrationItem = store.db.prepare(`SELECT id, state, source_head, target_head, card_fingerprint, target_branch, integrated_head, approval_mode
+  const integrationItem = store.db.prepare(`SELECT id, state, source_head, target_head, card_fingerprint, target_branch, integrated_head, approval_mode, review_mode
     FROM integration_items WHERE project_id = ? AND card_id = ?`);
   const savedReview = store.db.prepare(`SELECT source_head, target_head, card_fingerprint, reviewed_at
     FROM integration_reviews WHERE item_id = ?`);
@@ -42,7 +42,7 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
     const session = latestSession.get(row.workflow_id, row.card_id) as { id: string; state: SessionState; exit_code: number | null } | undefined;
     const integration = integrationItem.get(projectId, row.card_id) as { id: number; state: IntegrationState;
       source_head: string; target_head: string; card_fingerprint: string; target_branch: string; integrated_head: string | null;
-      approval_mode: 'manual' | 'automatic' | null } | undefined;
+      approval_mode: 'manual' | 'automatic' | null; review_mode: 'human' | 'queue-unattended' | null } | undefined;
     const review = integration ? savedReview.get(integration.id) as { source_head: string; target_head: string;
       card_fingerprint: string; reviewed_at: string } | undefined : undefined;
     const test = integration ? latestTest.get(integration.id) as { id: number; state: IntegrationTestState;
@@ -57,7 +57,8 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       lastSession: session ? { id: session.id, state: session.state, exitCode: session.exit_code } : null,
       integration: integration ? { id: integration.id, state: integration.state, sourceHead: integration.source_head,
         targetBranch: integration.target_branch, integratedHead: integration.integrated_head,
-        approvalMode: integration.approval_mode } : null,
+        approvalMode: integration.approval_mode,
+        ...(integration.review_mode === 'queue-unattended' ? { reviewMode: integration.review_mode } : {}) } : null,
       test: test ? { id: test.id, state: test.state, scriptName: test.script_name, sourceHead: test.source_head,
         targetHead: test.target_head, endedAt: test.ended_at, queueActivationId: test.queue_activation_id } : null,
       review: review ? { sourceHead: review.source_head, targetHead: review.target_head, reviewedAt: review.reviewed_at,

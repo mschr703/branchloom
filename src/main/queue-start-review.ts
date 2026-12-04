@@ -20,6 +20,10 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const snapshot = store.snapshot(input.projectId);
   if (snapshot.queue.autoResumeAfterRestart && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
+  if (snapshot.queue.autoIntegrateUnreviewed && input.durationHours === 0 && !input.endAt)
+    throw new Error('Für die unbeaufsichtigte Integration zuerst eine Endzeit wählen.');
+  if (snapshot.queue.autoIntegrateUnreviewed && (!snapshot.queue.autoTest || integrationPolicy(store, input.projectId).mode !== 'automatic'))
+    throw new Error('Unbeaufsichtigte Integration: freigegebenen Queue-Test und separate automatische Integrationsregel erneut prüfen.');
   const autoQaPolicy = store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')
     .get(input.projectId) as { hash: string | null } | undefined;
   const qaProfile = devEnvironmentProfile(store, input.projectId);

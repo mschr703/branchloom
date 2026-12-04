@@ -12,6 +12,7 @@ export interface IntegrationResultEntry {
   targetBranch: string;
   integratedHead: string | null;
   approvalMode: 'manual' | 'automatic' | null;
+  reviewMode?: 'human' | 'queue-unattended' | null;
   updatedAt: string;
   review: { reviewedAt: string; matchesSavedSnapshot: boolean } | null;
   test: { scriptName: string; state: string; exitCode: number | null; endedAt: string | null;
@@ -49,7 +50,7 @@ export function integrationResultsMarkdown(folder: IntegrationResultFolder): str
     lines.push(`- **${md(entry.title)}** (\`${short(entry.sourceHead)}\`${target}, ${md(entry.targetBranch)})`);
     if (entry.sourceKind === 'member-transfer') lines.push(`  - Quelle: ausdrücklich geteiltes Mitgliederergebnis${entry.transferId ? ` (\`${short(entry.transferId)}\`)` : ''}.`);
     lines.push(`  - Zustand: ${entry.state}; Freigabe: ${entry.approvalMode ?? 'nicht gespeichert'}; aktuelles Ziel: ${entry.gitPresence ?? 'nicht geprüft'}${entry.currentTargetHead ? ` (\`${short(entry.currentTargetHead)}\`)` : ''}.`);
-    lines.push(`  - Diff-Prüfung: ${entry.review ? `${entry.review.matchesSavedSnapshot ? 'für gespeicherten Stand belegt' : 'anderer Stand'} am ${entry.review.reviewedAt}` : 'kein Beleg'}; Test: ${entry.test ? `${entry.test.state} (${md(entry.test.scriptName)}, Exit ${entry.test.exitCode ?? 'unbekannt'})${entry.test.matchesSavedSnapshot ? '' : ', anderer Stand'}` : 'kein Beleg'}.`);
+    lines.push(`  - Diff-Prüfung: ${entry.review ? `${entry.review.matchesSavedSnapshot ? 'für gespeicherten Stand belegt' : 'anderer Stand'} am ${entry.review.reviewedAt}` : entry.reviewMode === 'queue-unattended' ? 'per freigegebenem Queue-Nachtlauf ohne Einzelreview übernommen' : 'kein Beleg'}; Test: ${entry.test ? `${entry.test.state} (${md(entry.test.scriptName)}, Exit ${entry.test.exitCode ?? 'unbekannt'})${entry.test.matchesSavedSnapshot ? '' : ', anderer Stand'}` : 'kein Beleg'}.`);
     if (entry.qa) lines.push(`  - Browser-QA: ${entry.qa.status} am ${entry.qa.endedAt}; Screenshot ${entry.qa.screenshotAvailable ? 'gespeichert' : 'nicht gespeichert'}; Checkout ${entry.qa.checkoutRelation === 'matching-source' ? 'beobachteter Quell-Commit' : entry.qa.checkoutRelation === 'different-source' ? 'anderer Quell-Commit' : 'nicht zuordenbar'}. Die vom Dev-Server ausgelieferte Version ist dadurch nicht belegt.`);
     if (entry.reason) lines.push(`  - Blocker: ${md(entry.reason)}`);
   };

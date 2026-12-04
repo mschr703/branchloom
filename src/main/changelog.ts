@@ -23,7 +23,7 @@ type AgentRunRow = { id: string; card_id: string; card_title: string; agent_name
   started_at: string; ended_at: string | null };
 type IntegrationRow = {
   card_id: string; card_title: string; updated_at: string; integrated_head: string | null;
-  target_branch: string; approval_mode: 'manual' | 'automatic' | null; repository_key: string;
+  target_branch: string; approval_mode: 'manual' | 'automatic' | null; review_mode: 'human' | 'queue-unattended' | null; repository_key: string;
   source_head: string; target_head: string; card_fingerprint: string;
   reviewed_at: string | null; review_source_head: string | null; review_target_head: string | null; review_card_fingerprint: string | null;
   test_script_name: string | null; test_state: string | null; test_exit_code: number | null;
@@ -83,7 +83,7 @@ function integrationEvidence(store: StudioStore, projectId: string, since: strin
   const args = [projectId, projectId, since, until];
   const total = (store.db.prepare(`SELECT COUNT(*) AS count ${from} ${where}`).get(...args) as { count: number }).count;
   const rows = store.db.prepare(`SELECT i.card_id, c.title AS card_title, i.updated_at, i.integrated_head,
-    i.target_branch, i.approval_mode, i.repository_key, i.source_head, i.target_head, i.card_fingerprint,
+    i.target_branch, i.approval_mode, i.review_mode, i.repository_key, i.source_head, i.target_head, i.card_fingerprint,
     r.reviewed_at, r.source_head AS review_source_head, r.target_head AS review_target_head,
     r.card_fingerprint AS review_card_fingerprint,
     t.script_name AS test_script_name, t.state AS test_state, t.exit_code AS test_exit_code,
@@ -99,6 +99,7 @@ function integrationEvidence(store: StudioStore, projectId: string, since: strin
   const receipts = rows.map((row): ChangelogIntegrationReceipt => ({
     cardId: row.card_id, cardTitle: oneLine(row.card_title), integratedAt: row.updated_at,
     integratedHead: row.integrated_head, targetBranch: oneLine(row.target_branch), approvalMode: row.approval_mode,
+    ...(row.review_mode === 'queue-unattended' ? { reviewMode: row.review_mode } : {}),
     headPresence: 'unverified', review: row.reviewed_at ? { reviewedAt: row.reviewed_at, matchesSnapshot: matches(row, 'review') } : null,
     test: row.test_script_name ? { scriptName: oneLine(row.test_script_name), state: row.test_state ?? 'unknown',
       exitCode: row.test_exit_code, matchesSnapshot: matches(row, 'test') } : null,

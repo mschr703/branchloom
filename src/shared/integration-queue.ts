@@ -18,6 +18,7 @@ export interface IntegrationItem {
   updatedAt: string;
   integratedHead: string | null;
   approvalMode: 'manual' | 'automatic' | null;
+  reviewMode?: 'human' | 'queue-unattended' | null;
 }
 
 /** The exact member result displayed when the owner gave consent. */

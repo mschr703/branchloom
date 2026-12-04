@@ -90,6 +90,7 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
       state: item.state, reason: item.reason,
       sourceHead: item.sourceHead, targetHead: item.targetHead, targetBranch: item.targetBranch,
       integratedHead: item.integratedHead, approvalMode: item.approvalMode, updatedAt: item.updatedAt,
+      ...(item.reviewMode === 'queue-unattended' ? { reviewMode: item.reviewMode } : {}),
       cardFingerprint: item.cardFingerprint, manifestSha256: item.manifestSha256,
       review: null, test: null, qa: null, gitPresence: null, currentTargetHead: null,
     };
@@ -123,6 +124,7 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
       transferId: past.transferId, state: past.state, reason: past.reason,
       sourceHead: past.sourceHead, targetHead: past.targetHead, targetBranch: past.targetBranch,
       integratedHead: past.integratedHead, approvalMode: past.approvalMode, updatedAt: past.updatedAt,
+      ...(past.reviewMode === 'queue-unattended' ? { reviewMode: past.reviewMode } : {}),
       cardFingerprint: past.cardFingerprint, manifestSha256: past.manifestSha256,
       review: null, test: null, qa: null, gitPresence: null, currentTargetHead: null,
     };

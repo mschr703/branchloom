@@ -67,7 +67,7 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
         <h5>Übernommen</h5>
         {integrated.length ? <ol>{integrated.map((entry) => <li key={entry.cardId}>
           <strong>{entry.title}</strong><span><code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> → {entry.targetBranch} · {entry.approvalMode === 'automatic' ? 'automatisch' : entry.approvalMode === 'manual' ? 'manuell' : 'Freigabe nicht gespeichert'}</span>
-          <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
+          <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : entry.reviewMode === 'queue-unattended' ? 'bewusst ohne Einzelreview' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
           {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Noch keine Karte übernommen.</p>}
         <h5>Offen</h5>
