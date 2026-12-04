@@ -53,7 +53,7 @@ export function queueCanWaitForAutomaticIntegration(store: StudioStore, projectI
       if (qa?.checkedAt && Number.isFinite(Date.parse(qa.checkedAt))) proofTimes.push(Date.parse(qa.checkedAt));
     }
     const proofAt = Math.max(...proofTimes);
-    if (item.reason && (!Number.isFinite(proofAt) || Date.parse(item.updatedAt) >= proofAt)) return false;
+    if (item.reason && (!Number.isFinite(proofAt) || Date.parse(item.updatedAt) > proofAt)) return false;
   }
   return pending > 0;
 }
