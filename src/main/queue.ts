@@ -248,14 +248,20 @@ export class ProjectQueueEngine {
   }
 
   private deadlineReached(projectId: string): boolean {
-    const until = this.store.projectQueue(projectId).runUntil;
-    if (!until || Date.parse(until) > Date.now()) return false;
-    const activeId = this.store.projectQueue(projectId).activeWorkflowId;
+    const current = this.store.projectQueue(projectId);
+    if (current.state !== 'running') return false;
+    const until = current.runUntil;
+    const deadline = until ? Date.parse(until) : null;
+    if (deadline === null || deadline > Date.now()) return false;
+    const activeId = current.activeWorkflowId;
     if (activeId && this.store.workflow(activeId).state === 'running') {
       // Keep the PTY alive, but prevent WorkflowEngine.onSessionFinished from launching its next step.
       this.store.setWorkflowState(activeId, 'paused');
     }
-    this.pause(projectId, `Queue-Endzeit ${new Date(until).toLocaleString('de-DE')} erreicht. Ein bereits laufender Agent darf seinen Schritt beenden; es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
+    const reason = Number.isFinite(deadline)
+      ? `Queue-Endzeit ${new Date(deadline).toLocaleString('de-DE')} erreicht.`
+      : 'Gespeicherte Queue-Endzeit ist ungültig.';
+    this.pause(projectId, `${reason} Ein bereits laufender Agent darf seinen Schritt beenden; es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
     return true;
   }
 

@@ -270,6 +270,24 @@ describe('explicit durable project queue', () => {
     resumed.close();
   });
 
+  it('pauses on a malformed stored deadline without starting another card', () => {
+    const { store, project, template, started, queue } = fixture();
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString() });
+    expect(started).toHaveLength(1);
+    store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+      .run('not-a-date', project.id);
+    queue.onBoardChanged(project.id);
+    expect(store.projectQueue(project.id).state).toBe('paused');
+    expect(store.projectQueue(project.id).pauseReason).toContain('Queue-Endzeit ist ungültig');
+    expect(started).toHaveLength(1);
+    store.saveProjectQueue({ projectId: project.id, state: 'paused', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: 'Manually stopped after inspection.' });
+    queue.onBoardChanged(project.id);
+    expect(store.projectQueue(project.id).pauseReason).toBe('Manually stopped after inspection.');
+    queue.dispose(); store.close();
+  });
+
   it('does not start a later step of the same workflow after the deadline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T02:00:00.000Z'));
