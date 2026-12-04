@@ -40,6 +40,8 @@ export interface HostedTeamMemberActivity {
   truncated: boolean;
   runs: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
     state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null }>;
+  recent: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
+    state: 'succeeded' | 'failed'; updatedAt: string; exitCode: number | null }>;
 }
 
 export interface HostedCardAssigneeOptions {
@@ -155,8 +157,18 @@ export class TeamLocalService {
         AND (run.state != 'reserved' OR run.expires_at > ?)
       ORDER BY run.updated_at DESC, run.id DESC LIMIT 201`)
       .all(owned.row.id, projectId, observedAt) as HostedTeamMemberActivity['runs'];
+    const recent = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
+        run.actor_id AS actorId, member.display_name AS actorName,
+        run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode
+      FROM team_member_runs run
+      JOIN team_members member ON member.id = run.actor_id
+      JOIN cards card ON card.id = run.card_id AND card.project_id = run.project_id
+      WHERE run.workspace_id = ? AND run.project_id = ? AND card.archived_at IS NULL
+        AND run.state IN ('succeeded','failed')
+      ORDER BY run.updated_at DESC, run.id DESC LIMIT 5`)
+      .all(owned.row.id, projectId) as HostedTeamMemberActivity['recent'];
     return { ownerMemberId: owned.connection.memberId, observedAt,
-      runs: rows.slice(0, 200), truncated: rows.length > 200 };
+      runs: rows.slice(0, 200), recent, truncated: rows.length > 200 };
   }
 
   async hostedProject(projectId: string): Promise<HostedTeamWorkspace | null> {

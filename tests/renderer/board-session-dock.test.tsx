@@ -71,7 +71,7 @@ it('keeps local output separate from owner-visible coordinator member reports', 
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const memberActivity: HostedTeamMemberActivity = { ownerMemberId: 'owner', observedAt: startedAt,
     truncated: false, runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member',
-      actorName: 'Colleague', state: 'running', updatedAt: startedAt }] };
+      actorName: 'Colleague', state: 'running', updatedAt: startedAt, stopRequestedAt: null }], recent: [] };
   try {
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: 'edited local.ts' }] }}
       memberActivity={memberActivity} onOpenSession={onOpenSession} onOpenMemberCard={onOpenMemberCard} />); });
@@ -109,12 +109,16 @@ it('keeps local output separate from owner-visible coordinator member reports', 
 it('shows an old owner-visible running report as uncertain while retaining its card action', () => {
   const memberActivity: HostedTeamMemberActivity = { ownerMemberId: 'owner', observedAt: '2026-01-01T12:31:00.000Z',
     truncated: false, runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member', actorName: 'Colleague',
-      state: 'running', updatedAt: startedAt }] };
+      state: 'running', updatedAt: startedAt, stopRequestedAt: null }],
+    recent: [{ runId: 'finished-run', cardId: 'card', actorId: 'member', actorName: 'Colleague',
+      state: 'failed', updatedAt: startedAt, exitCode: 1 }] };
   const html = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} memberActivity={memberActivity}
     onOpenSession={() => undefined} onOpenMemberCard={() => undefined} />);
   expect(html).toContain('Zustand ungewiss · keine aktuelle Meldung');
   expect(html).toContain('data-freshness="stale"');
   expect(html).toContain('Review invitation flow');
+  expect(html).toContain('Fehlgeschlagen gemeldet');
+  expect(html).toContain('Abschluss gemeldet');
 });
 
 it('filters real running sessions by agent and opens the selected exact run', async () => {

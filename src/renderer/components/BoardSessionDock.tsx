@@ -42,7 +42,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const selectedCard = selected ? snapshot.cards.find((card) => card.id === selected.cardId) : null;
   const selectedAgent = selected ? snapshot.agents.find((agent) => agent.id === selected.agentId) : null;
   const excerpt = selected ? sessionOutputPreview(selected.output, 9, 1500) : '';
-  const memberRuns = memberActivity?.runs ?? [];
+  const memberRuns = [...(memberActivity?.runs ?? []), ...(memberActivity?.recent ?? [])];
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
 
@@ -107,8 +107,12 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         <div className="board-session-member-heading"><strong>Von Teammitgliedern gemeldet</strong><span>Stand {new Date(memberActivity!.observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
         {memberRuns.length ? <div className="board-session-member-list">{memberRuns.map((run) => {
           const card = snapshot.cards.find((item) => item.id === run.cardId);
-          const state = memberRunReportLabel(run.state, run.updatedAt, memberActivity!.observedAt, run.stopRequestedAt);
-          const freshness = memberRunFreshness(run.state, run.updatedAt, memberActivity!.observedAt);
+          const state = run.state === 'succeeded' ? 'Erfolgreich gemeldet'
+            : run.state === 'failed' ? 'Fehlgeschlagen gemeldet'
+              : memberRunReportLabel(run.state, run.updatedAt, memberActivity!.observedAt,
+                'stopRequestedAt' in run ? run.stopRequestedAt : null);
+          const freshness = run.state === 'succeeded' || run.state === 'failed' ? 'fresh'
+            : memberRunFreshness(run.state, run.updatedAt, memberActivity!.observedAt);
           const reportedAt = Number.isFinite(Date.parse(run.updatedAt))
             ? new Date(run.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'unbekannt';
           return <button key={run.runId} type="button" className="board-session-member-row"
@@ -116,11 +120,11 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             aria-label={`${card?.title ?? 'Karte nicht verfügbar'} öffnen, ${run.actorName}, ${state}, zuletzt gemeldet ${reportedAt}`}>
             <span className="board-session-member-marker" data-freshness={freshness} aria-hidden="true" />
             <span className="board-session-member-copy"><strong>{card?.title ?? 'Karte nicht verfügbar'}</strong><small>{run.actorName}</small></span>
-            <span className="board-session-member-state">{state}<small>Zuletzt {reportedAt}</small></span>
+            <span className="board-session-member-state">{state}<small>{run.state === 'succeeded' || run.state === 'failed' ? 'Abschluss gemeldet ' : 'Zuletzt '}{reportedAt}</small></span>
           </button>;
         })}</div> : <p className="board-session-empty">Kein Mitgliederlauf gemeldet.</p>}
         {memberActivity?.truncated ? <p className="board-session-member-note">Weitere Mitgliederläufe sind in dieser begrenzten Ansicht nicht enthalten.</p> : null}
-        <p className="board-session-member-note">Die letzte Meldung bestätigt nur den damaligen Zustand. Agentenausgabe bleibt auf dem ausführenden Gerät.</p>
+        <p className="board-session-member-note">Aktive und bis zu fünf zuletzt abgeschlossene Läufe. Die letzte Meldung bestätigt nur den damaligen Zustand und ist keine unabhängige Prüfung. Agentenausgabe bleibt auf dem ausführenden Gerät.</p>
       </div> : null}
       {memberActivityError ? <p className="board-session-member-note" role="status">Team-Meldungen sind derzeit nicht verfügbar.</p> : null}
     </div> : null}
