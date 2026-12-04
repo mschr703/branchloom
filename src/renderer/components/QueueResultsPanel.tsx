@@ -37,6 +37,10 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
             : `Sitzung ${session.state}`}</>
           : ' · Noch keine Sitzung'}
       </small>
+      {item.routeApprovals?.length ? <small>
+        Agentenschritte vorab freigegeben: {item.routeApprovals.map((approval) => approval.stepIndex + 1).join(', ')}
+        {' · '}Queue-Start {item.routeApprovals[0]!.activationId.slice(0, 8)}
+      </small> : null}
       {item.test ? <small title={`Testbeleg #${item.test.id} · Quell-Commit ${item.test.sourceHead} · Ziel-Commit ${item.test.targetHead}`}>
         Gespeicherter Test #{item.test.id}: npm run {item.test.scriptName} · {testLabels[item.test.state]}
         {item.test.endedAt ? <> · <time dateTime={item.test.endedAt}>{new Date(item.test.endedAt).toLocaleString('de-DE')}</time></> : null}

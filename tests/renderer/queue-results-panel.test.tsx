@@ -70,6 +70,7 @@ describe('queue results panel', () => {
       counts: { done: 1, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 }, latestActivation: null,
       items: [{ cardId: 'card', cardTitle: 'Finished card', workflowId: 'flow', workflowName: 'Route', activationId: null,
         status: 'done', updatedAt: '2026-11-26T01:00:00.000Z', lastSession: null,
+        routeApprovals: [{ stepIndex: 0, approvedAt: '2026-11-26T01:00:00.000Z', activationId: 'start-synthetic' }],
         integration: { id: 7, state: 'integrated', sourceHead, targetBranch: 'main', integratedHead: sourceHead, approvalMode: 'manual' },
         test: { id: 12, state: 'passed', scriptName: 'test', sourceHead, targetHead, endedAt: '2026-11-26T01:10:00.000Z', queueActivationId: null },
         review: { sourceHead, targetHead, reviewedAt: '2026-11-26T01:09:00.000Z', matchesSavedIntegration: true },
@@ -79,6 +80,7 @@ describe('queue results panel', () => {
           testId: 12, sourceHead, checkedAt: '2026-11-26T01:12:00.000Z' } }] };
     const html = renderToStaticMarkup(createElement(QueueResultsPanel, { results, error: null, onRetry: () => {} }));
     expect(html).toContain('Gespeicherter Test #12: npm run test · bestanden');
+    expect(html).toContain('Agentenschritte vorab freigegeben: 1 · Queue-Start start-s');
     expect(html).toContain('ohne Queue-Startbeleg');
     expect(html).toContain('Gespeicherte Integration #7: übernommen · Ziel main · manuell');
     expect(html).toContain('Gespeicherter Diff-Review');

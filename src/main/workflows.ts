@@ -19,17 +19,17 @@ export function hasCompletionMarker(output: string): boolean {
 }
 
 /** A reviewed, time-bounded queue start may approve only its own configured agent route gates. */
-function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepIndex: number): boolean {
+function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepIndex: number): string | null {
   const queue = store.projectQueue(workflow.projectId);
   if (queue.state !== 'running' || !queue.autoApproveRouteSteps || queue.activeWorkflowId !== workflow.id
     || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil)) || Date.parse(queue.runUntil) <= Date.now()
-    || !workflow.steps[stepIndex]?.agentId) return false;
+    || !workflow.steps[stepIndex]?.agentId) return null;
   const claimed = store.db.prepare(`SELECT q.activation_id AS activationId FROM queue_runs q
     WHERE q.project_id = ? AND q.workflow_id = ?`).get(workflow.projectId, workflow.id) as { activationId: string | null } | undefined;
   const active = store.db.prepare(`SELECT id FROM queue_activations
     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
     .get(workflow.projectId) as { id: string } | undefined;
-  return Boolean(active && claimed?.activationId === active.id);
+  return active && claimed?.activationId === active.id ? active.id : null;
 }
 
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
@@ -133,8 +133,9 @@ export class WorkflowEngine {
         const step = workflow.steps[workflow.currentStep];
         if (!step) { this.store.setWorkflowState(id, 'done'); return; }
         if (step.requireApproval && !this.store.isStepApproved(id, workflow.currentStep)) {
-          if (queueRouteStepPreapproved(this.store, workflow, workflow.currentStep))
-            this.store.approveStep(id, workflow.currentStep);
+          const queueActivationId = queueRouteStepPreapproved(this.store, workflow, workflow.currentStep);
+          if (queueActivationId)
+            this.store.approveStep(id, workflow.currentStep, queueActivationId);
           else {
             this.store.setWorkflowState(id, 'paused');
             return;

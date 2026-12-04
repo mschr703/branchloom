@@ -38,6 +38,9 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
   const autoQaReceipt = store.db.prepare(`SELECT id, activation_id, report_id, test_id, source_head, checked_at
     FROM queue_auto_qa_receipts WHERE project_id = ? AND card_id = ? AND workflow_id = ?
     ORDER BY rowid DESC LIMIT 1`);
+  const queueRouteApprovals = store.db.prepare(`SELECT step_index, approved_at, queue_activation_id
+    FROM workflow_step_approvals WHERE workflow_id = ? AND approval_source = 'queue'
+    ORDER BY step_index`);
   return rows.map((row) => {
     const session = latestSession.get(row.workflow_id, row.card_id) as { id: string; state: SessionState; exit_code: number | null } | undefined;
     const integration = integrationItem.get(projectId, row.card_id) as { id: number; state: IntegrationState;
@@ -52,9 +55,15 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       ended_at: string; viewport_width: number; viewport_height: number; page_check: CardQaPageCheck } | undefined;
     const autoQa = autoQaReceipt.get(projectId, row.card_id, row.workflow_id) as { id: string;
       activation_id: string; report_id: string; test_id: number; source_head: string; checked_at: string } | undefined;
+    const routeApprovals = (queueRouteApprovals.all(row.workflow_id) as Array<{
+      step_index: number; approved_at: string; queue_activation_id: string | null }>).filter(
+      (approval) => approval.queue_activation_id === row.activation_id);
     return { cardId: row.card_id, cardTitle: row.card_title, workflowId: row.workflow_id, workflowName: row.workflow_name,
       activationId: row.activation_id, status: row.status, updatedAt: row.updated_at,
       lastSession: session ? { id: session.id, state: session.state, exitCode: session.exit_code } : null,
+      ...(routeApprovals.length ? { routeApprovals: routeApprovals.map((approval) => ({
+        stepIndex: approval.step_index, approvedAt: approval.approved_at,
+        activationId: approval.queue_activation_id! })) } : {}),
       integration: integration ? { id: integration.id, state: integration.state, sourceHead: integration.source_head,
         targetBranch: integration.target_branch, integratedHead: integration.integrated_head,
         approvalMode: integration.approval_mode,
