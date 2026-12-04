@@ -55,6 +55,18 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
 }
 
 describe('queue start preview', () => {
+  it('shows when the next card depends on worktree changes outside the project branch', async () => {
+    const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
+      { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
+    review.gitDependencyWarning = 'Vorgänger „Parent“ liegt noch nicht im Projektbranch.';
+    vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
+      mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host?.textContent).toContain('Vor dem nächsten Kartenstart: Vorgänger „Parent“ liegt noch nicht im Projektbranch.');
+  });
+
   it('does not present Codex rights as active for a route without Codex', () => {
     const manual = { ...route, steps: [{ ...route.steps[0]!, agentId: null }] };
     const review = queueStartReview({ ...snapshot, workflows: [manual] }, route.id, [candidate],

@@ -3,6 +3,7 @@ import type { ProjectQueue } from '../shared/types';
 import { queueStartReview, type QueueStartReview } from '../shared/queue-start-review';
 import { integrationPolicy } from './integration-queue';
 import { devEnvironmentProfile } from './dev-environment';
+import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { validateQueueDeadline } from '../shared/queue-deadline';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
@@ -30,6 +31,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
   const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null);
+  review.gitDependencyWarning = !snapshot.queue.continueBlocked && candidates[0]
+    ? queueUnintegratedDependencies(store, candidates[0].id).join(' ') || null : null;
   const dependencies = store.db.prepare(`SELECT d.child_card_id, d.prerequisite_card_id, d.created_at
     FROM card_run_dependencies d JOIN cards c ON c.id = d.child_card_id
     WHERE c.project_id = ? ORDER BY d.child_card_id, d.prerequisite_card_id`).all(input.projectId);

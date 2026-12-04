@@ -100,6 +100,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
+import { WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
@@ -1042,7 +1043,9 @@ function installIpc(): void {
   });
   bind('approveIntegration', async (input: Parameters<StudioAPI['approveIntegration']>[0]) => {
     await requireMemberIntegrationOwner(input.cardId);
-    return approveIntegration(db, input);
+    const result = approveIntegration(db, input);
+    queueEngine.onBoardChanged(result.projectId);
+    return result;
   });
   bind('integrationEvidence', (cardId: string) => integrationEvidence(db, cardId));
   bind('setIntegrationTestScript', (input: Parameters<StudioAPI['setIntegrationTestScript']>[0]) => setIntegrationTestScript(db, input));
@@ -5219,7 +5222,12 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
   queueEngine.resumeIdleAfterRestart();
   integrationAutoTimer = setInterval(() => {
     if (!store) return;
-    try { advanceAutomaticIntegrations(store); }
+    try {
+      advanceAutomaticIntegrations(store);
+      const waiting = store.db.prepare(`SELECT project_id AS projectId FROM project_queues
+        WHERE state = 'running' AND pause_reason = ?`).all(WAITING_GIT_INTEGRATION) as Array<{ projectId: string }>;
+      for (const { projectId } of waiting) queueEngine.onBoardChanged(projectId);
+    }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }
   }, 10_000);
   integrationAutoTimer.unref();

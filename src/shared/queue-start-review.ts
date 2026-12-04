@@ -6,6 +6,7 @@ export interface QueueStartReview {
   project: { id: string; name: string; path: string };
   route: { id: string; name: string; steps: string[]; usesCodex: boolean };
   candidates: Array<{ id: string; title: string }>;
+  gitDependencyWarning: string | null;
   codexMode: ProjectCodexWorkflowAccess['mode'];
   integrationMode: IntegrationPolicy['mode'];
   continueBlocked: boolean;
@@ -35,6 +36,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
         return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${step.requireApproval ? ' · Freigabe' : ''}`;
       }) },
     candidates: candidates.map(({ id, title }) => ({ id, title })),
+    gitDependencyWarning: null,
     codexMode: codex.mode, integrationMode: integration.mode,
     continueBlocked: snapshot.queue.continueBlocked === true,
     autoResumeIdle: snapshot.queue.autoResumeIdle === true,
