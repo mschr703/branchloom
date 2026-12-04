@@ -150,7 +150,7 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   </button>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; token: number } | null; chatOverlayProjectId?: string | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [connections, setConnections] = useState<SavedTeamConnection[]>([]);
@@ -329,6 +329,9 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
           memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}
           canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
+          topicCards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
+          focusTopic={focusDiscussion?.workspaceId === workspaceId && focusDiscussion.projectId === remoteProjectId
+            ? { cardId: focusDiscussion.topicCardId, token: focusDiscussion.token } : null}
           active={workArea === 'discussion' && remoteProjectId !== chatOverlayProjectId} />
       </div> : null}
       {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`}

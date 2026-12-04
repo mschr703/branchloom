@@ -6,6 +6,8 @@ export interface TeamProjectMessage {
   authorId: string;
   authorName: string;
   body: string;
+  /** Null is the project-wide conversation; otherwise the saved Board card owns this thread. */
+  topicCardId: string | null;
   createdAt: string;
 }
 

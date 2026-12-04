@@ -2,7 +2,8 @@ import { useLayoutEffect, useState } from 'react';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-type Access = { workspaceId: string; memberId: string; canPost: boolean };
+type Access = { workspaceId: string; memberId: string; canPost: boolean;
+  topicCards: Array<{ id: string; title: string }> };
 
 /** A team-scoped conversation in the global chat surface. Never forwards private chat turns. */
 export function TeamProjectChatPane({ projectId, active }: { projectId: string; active: boolean }) {
@@ -21,9 +22,10 @@ export function TeamProjectChatPane({ projectId, active }: { projectId: string; 
         const workspace = await window.studio.teamWorkspace(link.workspaceId);
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!project) throw new Error('Das Teamprojekt ist für dieses Mitglied nicht erreichbar.');
+        const board = await window.studio.teamBoard({ workspaceId: link.workspaceId, projectId });
         if (current) {
           setAccess({ workspaceId: link.workspaceId, memberId: workspace.member.id,
-            canPost: project.canEditDraft });
+            canPost: project.canEditDraft, topicCards: board.cards.map((card) => ({ id: card.id, title: card.title })) });
           setLoading(false);
         }
       } catch (reason) { if (current) { setError(messageOf(reason)); setLoading(false); } }
@@ -37,6 +39,6 @@ export function TeamProjectChatPane({ projectId, active }: { projectId: string; 
     {!loading && !error && !access ? <p>Dieses lokale Projekt ist noch keinem Team-Workspace zugeordnet. Teile es im Team-Bereich, um hier gemeinsam zu schreiben.</p> : null}
     {access ? <TeamProjectDiscussion key={`${projectId}:${access.workspaceId}:${access.memberId}`}
       workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
-      canPost={access.canPost} active={active} /> : null}
+      canPost={access.canPost} topicCards={access.topicCards} active={active} /> : null}
   </section>;
 }

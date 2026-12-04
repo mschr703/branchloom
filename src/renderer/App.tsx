@@ -65,7 +65,7 @@ export function App() {
   const [chatScope, setChatScope] = useState<'private' | 'team'>('private');
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
   const [teamFocusRequest, setTeamFocusRequest] = useState<{ workspaceId: string; projectId: string; requestId: string } | null>(null);
-  const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string; token: number } | null>(null);
+  const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null>(null);
   useEffect(() => { if (view !== 'team') setTeamFocusDiscussion(null); }, [view]);
   const activeProjectId = useRef(projectId);
   activeProjectId.current = projectId;

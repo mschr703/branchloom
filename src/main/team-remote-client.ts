@@ -142,10 +142,11 @@ function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProje
     ['id', 'mutationId', 'authorId'].some((key) => !UUID.test(String(item[key]))) ||
     typeof item.authorName !== 'string' || !item.authorName.trim() || item.authorName.length > 80 ||
     typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2_000 ||
+    (item.topicCardId != null && !UUID.test(String(item.topicCardId))) ||
     typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
     new Date(item.createdAt).toISOString() !== item.createdAt)
     throw new Error('Coordinator returned an invalid team project message.');
-  return item as unknown as TeamProjectMessage;
+  return { ...item, topicCardId: item.topicCardId ?? null } as unknown as TeamProjectMessage;
 }
 
 function checkedMemberTransferManifest(value: unknown): MemberTransferManifest {
@@ -620,18 +621,22 @@ export class TeamRemoteClient {
     return { request, repeated: value.repeated };
   }
 
-  async listProjectMessages(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMessage[]> {
-    if (!UUID.test(input.projectId)) throw new Error('Invalid team project message.');
+  async listProjectMessages(input: { workspaceId: string; projectId: string;
+    topicCardId?: string | null }): Promise<TeamProjectMessage[]> {
+    if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)))
+      throw new Error('Invalid team project message.');
+    const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
     const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/discussion/messages`));
+      `/v1/projects/${input.projectId}/discussion/messages${topic}`));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     return value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
   }
 
   async postProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string;
-    body: string }): Promise<TeamProjectMessageResult> {
+    body: string; topicCardId?: string | null }): Promise<TeamProjectMessageResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) ||
+      (input.topicCardId != null && !UUID.test(input.topicCardId)) ||
       typeof input.body !== 'string' || !input.body.trim() || input.body.length > 2_000)
       throw new Error('Invalid team project message.');
     const connection = await this.connections.get(input.workspaceId);
@@ -642,15 +647,16 @@ export class TeamRemoteClient {
     this.messageSending.add(input.mutationId);
     try {
       // In the installed app a failed seal blocks the network request entirely.
-      await this.messageOutbox.enqueue({ ...input, body: input.body.trim(), memberId: connection.memberId });
+      await this.messageOutbox.enqueue({ ...input, topicCardId: input.topicCardId ?? null,
+        body: input.body.trim(), memberId: connection.memberId });
       const value = record(await this.authenticated(input.workspaceId,
         `/v1/projects/${input.projectId}/discussion/messages`, {
-          mutationId: input.mutationId, body: input.body }, MAX_RESPONSE, connection.memberId));
+          mutationId: input.mutationId, body: input.body, topicCardId: input.topicCardId ?? null }, MAX_RESPONSE, connection.memberId));
       if (!value || typeof value.repeated !== 'boolean')
         throw new Error('Coordinator returned an invalid team project message result.');
       const message = checkedTeamProjectMessage(value.message, input.projectId);
       if (message.mutationId !== input.mutationId || message.authorId !== connection.memberId ||
-        message.body !== input.body.trim())
+        message.body !== input.body.trim() || message.topicCardId !== (input.topicCardId ?? null))
         throw new Error('Coordinator returned an unrelated team project message.');
       await this.messageOutbox.discard({ ...input, memberId: connection.memberId });
       return { message, repeated: value.repeated };

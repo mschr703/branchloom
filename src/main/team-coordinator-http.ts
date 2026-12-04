@@ -361,14 +361,17 @@ export class TeamCoordinatorHttp {
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
       const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
       if (projectMessages && request.method === 'GET') {
+        const topic = requestUrl.searchParams.get('topic');
+        const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
         return reply(response, 200, { messages: listTeamProjectMessages(this.store,
-          { credential: actorCredential, projectId: projectMessages[1]! }) });
+          { credential: actorCredential, projectId: projectMessages[1]!, topicCardId }) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);
         return reply(response, 200, postTeamProjectMessage(this.store, {
           credential: actorCredential, projectId: projectMessages[1]!,
-          mutationId: value.mutationId as string, body: value.body }));
+          mutationId: value.mutationId as string, body: value.body,
+          topicCardId: value.topicCardId as string | null | undefined }));
       }
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,

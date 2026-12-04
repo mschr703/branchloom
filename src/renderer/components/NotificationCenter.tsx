@@ -117,7 +117,7 @@ const kindLabel: Record<GlobalInboxItem['kind'], string> = {
 export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, activeProjectId, language = 'de' }: {
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
-  onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string }) => void;
+  onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null }) => void;
   activeProjectId?: string | null;
   language?: LanguagePreference;
 }) {
@@ -272,15 +272,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                   return;
                 }
                 if (!messages.some((message) => message.id === item.message.id &&
-                  message.projectId === item.projectId && message.authorId === item.message.authorId)) {
+                  message.projectId === item.projectId && message.authorId === item.message.authorId &&
+                  (message.topicCardId ?? null) === (item.message.topicCardId ?? null))) {
                   setTeamNotices((current) => current.filter((other) => teamNoticeFingerprint(other) !== id));
                   setTeamError('Diese Teamnachricht ist nicht mehr im aktuellen Verlauf.');
                   return;
                 }
-                setTeamSeen((current) => recordSeenTeamMessages(availableStorage(), current,
-                teamNotices.filter((other) => other.workspaceId === item.workspaceId && other.projectId === item.projectId)
-                  .map(teamNoticeFingerprint)));
-                setOpen(false); onOpenTeamDiscussion({ workspaceId: item.workspaceId, projectId: item.projectId }); })
+                setTeamSeen((current) => recordSeenTeamMessages(availableStorage(), current, [id]));
+                setOpen(false); onOpenTeamDiscussion({ workspaceId: item.workspaceId,
+                  projectId: item.projectId, topicCardId: item.message.topicCardId ?? null }); })
               .catch(() => { setTeamNotices((current) => current.filter((other) => other.workspaceId !== item.workspaceId));
                 setTeamError('Teamzugriff konnte nicht bestätigt werden.'); })
               .finally(() => setTeamOpening(''));

@@ -7,6 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
+import { installTeamProjectDiscussion, listTeamProjectMessages } from '../../src/main/team-project-discussion';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
@@ -97,6 +98,78 @@ it('rejects empty, oversized and control-character messages before storing them'
     expect(store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages').get())
       .toEqual({ count: 0 });
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('keeps card topics separate, rejects foreign cards, and preserves topic in the sealed outbox', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-topics-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic project', path: root });
+  const otherPath = join(root, 'other'); mkdirSync(otherPath);
+  const other = store.createProject({ name: 'Other project', path: otherPath });
+  const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+    title: 'Card topic', description: 'Synthetic task' });
+  const foreign = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id,
+    title: 'Other card', description: 'Outside scope' });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+  const host = new TeamCoordinatorHttp(store);
+  const outbox = new TeamProjectMessageOutboxStore(join(root, 'outbox'), secure);
+  mkdirSync(join(root, 'outbox'));
+  try {
+    const base = await host.start();
+    const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: base,
+      credential: owner.credential, memberId: owner.owner.id }) } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, fetch, undefined, undefined, undefined, outbox);
+    const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+    const general = await client.postProjectMessage({ ...scope, mutationId: randomUUID(), body: 'General note' });
+    const mutationId = randomUUID();
+    const cardMessage = await client.postProjectMessage({ ...scope, mutationId, body: 'Card note', topicCardId: card.id });
+    expect(general.message.topicCardId).toBeNull();
+    expect(cardMessage.message.topicCardId).toBe(card.id);
+    expect((await client.listProjectMessages({ ...scope, topicCardId: null })).map((item) => item.body)).toEqual(['General note']);
+    expect((await client.listProjectMessages({ ...scope, topicCardId: card.id })).map((item) => item.body)).toEqual(['Card note']);
+    expect((await client.listProjectMessages(scope)).map((item) => item.body)).toEqual(['General note', 'Card note']);
+    store.db.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+    expect(await client.postProjectMessage({ ...scope, mutationId, body: 'Card note', topicCardId: card.id }))
+      .toEqual({ message: cardMessage.message, repeated: true });
+    const deletedCardMutationId = randomUUID();
+    await expect(client.postProjectMessage({ ...scope, mutationId: deletedCardMutationId, body: 'New note', topicCardId: card.id }))
+      .rejects.toThrow('HTTP 400');
+    await client.discardProjectMessage({ ...scope, mutationId: deletedCardMutationId });
+    await expect(client.postProjectMessage({ ...scope, mutationId, body: 'Card note', topicCardId: null }))
+      .rejects.toThrow('changed');
+    await client.discardProjectMessage({ ...scope, mutationId });
+    const foreignMutationId = randomUUID();
+    await expect(client.postProjectMessage({ ...scope, mutationId: foreignMutationId, body: 'Not allowed', topicCardId: foreign.id }))
+      .rejects.toThrow('HTTP 400');
+    await client.discardProjectMessage({ ...scope, mutationId: foreignMutationId });
+    const pendingId = randomUUID();
+    await outbox.enqueue({ ...scope, memberId: owner.owner.id, mutationId: pendingId,
+      body: 'Pending card note', topicCardId: card.id });
+    expect((await new TeamProjectMessageOutboxStore(join(root, 'outbox'), secure).list({ ...scope,
+      memberId: owner.owner.id }))[0]).toMatchObject({ mutationId: pendingId, topicCardId: card.id });
+  } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('migrates existing general messages without changing their content', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-topic-migration-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id,
+      ownerName: 'Owner' });
+    store.db.exec(`DROP TABLE team_project_messages;
+      CREATE TABLE team_project_messages (
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL,
+        mutation_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT NOT NULL,
+        body TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(workspace_id, mutation_id));`);
+    store.db.prepare(`INSERT INTO team_project_messages (id, workspace_id, project_id, mutation_id,
+      author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        randomUUID(), owner.workspaceId, project.id, randomUUID(), owner.owner.id, 'Owner',
+        'An earlier general discussion', '2026-11-29T05:00:00.000Z');
+    installTeamProjectDiscussion(store.db);
+    expect(listTeamProjectMessages(store, { credential: owner.credential, projectId: project.id,
+      topicCardId: null })).toMatchObject([{ body: 'An earlier general discussion', topicCardId: null }]);
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
 it('does not send a queued message under a switched account or accept an unrelated receipt', async () => {

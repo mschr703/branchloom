@@ -14,6 +14,7 @@ export interface PendingTeamProjectMessage {
   memberId: string;
   mutationId: string;
   body: string;
+  topicCardId: string | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -27,9 +28,10 @@ function checked(value: unknown): PendingTeamProjectMessage {
   if (![item.workspaceId, item.projectId, item.memberId, item.mutationId].every((id) =>
     typeof id === 'string' && UUID.test(id)) ||
     typeof item.body !== 'string' || !item.body.trim() || item.body !== item.body.trim() ||
+    (item.topicCardId != null && !UUID.test(item.topicCardId)) ||
     item.body.length > 2_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(item.body))
     throw new Error('Saved team project message is invalid.');
-  return item as PendingTeamProjectMessage;
+  return { ...item, topicCardId: item.topicCardId ?? null } as PendingTeamProjectMessage;
 }
 
 /** A pending message is sealed before its first network send; no background replay. */
