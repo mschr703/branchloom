@@ -61,7 +61,8 @@ describe('queue recovery view', () => {
   it('shows the separate unattended npm test setting and locks it during a run', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, autoTest: true } }, mutate }));
     expect(paused).toContain('Abgeschlossene Queue-Karten automatisch mit npm prüfen');
-    expect(paused).toContain('Integration und Push bleiben getrennte Entscheidungen');
+    expect(paused).toContain('separat bestätigte Integrationsautomatik und eine Queue-Endzeit');
+    expect(paused).toContain('Branchloom pusht keine Commits');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running', autoTest: true } }, mutate }));
     const control = running.match(/<input[^>]*type="checkbox"[^>]*><span>Abgeschlossene Queue-Karten automatisch mit npm prüfen/u)?.[0];
     expect(control).toContain('checked=""');
