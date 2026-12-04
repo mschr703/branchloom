@@ -11,23 +11,113 @@ const projectId = 'project';
 const memberId = 'member';
 const sample = (overrides: Partial<TeamProjectMessage> = {}): TeamProjectMessage => ({
   id: 'message-1', projectId, mutationId: 'mutation-1', authorId: 'peer', authorName: 'Alex Morgan',
-  body: 'Let us review the plan together.', createdAt: '2026-11-29T05:00:00.000Z', ...overrides,
+  body: 'Let us review the plan together.', topicCardId: null,
+  createdAt: '2026-11-29T05:00:00.000Z', ...overrides,
 });
 
 const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
-function mount(api: Record<string, unknown>, canPost = true) {
+function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{ id: string; title: string }> = []) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
     discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined), ...api,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  const view = (active = true, actorId = memberId) => <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
-    memberId={actorId} canPost={canPost} active={active} />;
+  const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number }) =>
+    <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
+      memberId={actorId} canPost={canPost} topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('keeps card-topic messages and sends scoped to the selected card', async () => {
+  const cardId = 'card-topic';
+  const listTeamProjectMessages = vi.fn(async (input: { topicCardId: string | null }) =>
+    input.topicCardId === cardId ? [sample({ body: 'Card planning', topicCardId: cardId })] :
+      [sample({ body: 'General planning' })]);
+  const postTeamProjectMessage = vi.fn(async (input: { mutationId: string; body: string; topicCardId: string | null }) => ({
+    message: sample({ mutationId: input.mutationId, authorId: memberId,
+      body: input.body, topicCardId: input.topicCardId }), repeated: false,
+  }));
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage }, true,
+    [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('General planning');
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      setter!.call(select, cardId); select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, topicCardId: cardId });
+    expect(view.host.textContent).toContain('Card planning');
+    expect(view.host.textContent).not.toContain('General planning');
+    await typeInto(view.host.querySelector('textarea')!, 'Let us inspect this card.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    expect(postTeamProjectMessage).toHaveBeenCalledWith(expect.objectContaining({ topicCardId: cardId,
+      body: 'Let us inspect this card.' }));
+  } finally { await view.unmount(); }
+});
+
+it('keeps unsent text with its original topic when switching threads', async () => {
+  const cardId = 'card-draft';
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]) }, true,
+    [{ id: cardId, title: 'Planning card' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await typeInto(view.host.querySelector('textarea')!, 'General draft');
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    const choose = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await choose(cardId);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
+    await typeInto(view.host.querySelector('textarea')!, 'Card draft');
+    await choose('');
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('General draft');
+    await choose(cardId);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Card draft');
+  } finally { await view.unmount(); }
+});
+
+it('opens a notified card topic without carrying over the general composer draft', async () => {
+  const cardId = 'card-notified';
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]) }, true,
+    [{ id: cardId, title: 'Planning card' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await typeInto(view.host.querySelector('textarea')!, 'General draft');
+    await act(async () => { view.root.render(view.view(true, memberId, { cardId, token: 1 })); });
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe(cardId);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
+    await act(async () => {
+      const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, '');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('General draft');
+  } finally { await view.unmount(); }
+});
+
+it('restores a pending card-topic send in its original thread without automatic replay', async () => {
+  const cardId = 'card-pending';
+  const postTeamProjectMessage = vi.fn();
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage,
+    pendingTeamProjectMessages: vi.fn().mockResolvedValue([{ workspaceId, projectId, memberId,
+      mutationId: 'pending-card', body: 'Check the API', topicCardId: cardId }]) }, true,
+    [{ id: cardId, title: 'API review' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe(cardId);
+    expect(view.host.textContent).toContain('Check the API');
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.disabled).toBe(true);
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, topicCardId: cardId });
+  } finally { await view.unmount(); }
+});
 
 async function typeInto(textarea: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -44,7 +134,7 @@ it('shows real project messages to a read-only member without a composer or AI c
     expect(view.host.textContent).toContain('Das AI-Projektgespräch ist ein eigener Bereich.');
     expect(view.host.querySelector('textarea')).toBeNull();
     expect(view.host.textContent).toContain('Zum Schreiben brauchst du Entwurfsrechte');
-    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: null });
   } finally { await view.unmount(); }
 });
 
@@ -125,7 +215,7 @@ it('restores a sealed pending message after remount without sending it automatic
     await act(async () => { [...second.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
       .find((button) => button.textContent?.includes('erneut senden'))!.click(); });
     expect(postTeamProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId,
-      mutationId: 'queued-1', body: 'Saved after outage.' });
+      mutationId: 'queued-1', body: 'Saved after outage.', topicCardId: null });
     expect(saved).toEqual([]);
   } finally { await second.unmount(); }
 });

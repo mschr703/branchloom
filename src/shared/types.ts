@@ -215,9 +215,9 @@ export interface StudioAPI {
     mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   decideTeamPlanBundle(input: { workspaceId: string; projectId: string; requestId: string;
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
-  listTeamProjectMessages(input: { workspaceId: string; projectId: string }):
+  listTeamProjectMessages(input: { workspaceId: string; projectId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
-  postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string }):
+  postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessageResult>;
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;

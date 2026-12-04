@@ -73,11 +73,11 @@ For new one-shot Codex JSONL runs, the current source keeps a bounded raw termin
 
 The v0.1.8 **Teamgespräch** area lets project members exchange saved messages in the shared Team workspace. Readers can follow the discussion; members with draft rights can post. It is a human conversation and does not call an AI agent or approve work. The host currently shows the latest 100 messages; [team behavior and limits](docs/TEAM_SYNC.md).
 
-In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. This configuration does not yet start a Manager, send automatic updates, or add chat topics or calendar actions.
+In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. This configuration does not yet start a Manager, send automatic updates, or add calendar actions.
 
 Team also shows a read-only, attention-filtered view of recent coordinator-confirmed member-run transitions, with actor, card, and time. It does not expose another member's CLI text or infer the agent's thoughts.
 
-For a local project already linked to a team workspace, the global Project Chat dock now switches between **Private** (the existing local AI discussion) and **Team** (the existing human project discussion). Opening Team rechecks the member's current access; switching views never sends a private turn to the team. This is not yet a shared AI chat or a topic system.
+For a local project already linked to a team workspace, the global Project Chat dock switches between **Private** (the existing local AI discussion) and **Team** (the existing human project discussion). Opening Team rechecks the member's current access; switching views never sends a private turn to the team. The Team conversation now has a general thread and a thread for each visible board card. Existing messages remain in General; unsent text stays with its selected thread, and the protected outbox retains a card topic during an uncertain send. A new-message notification opens the matching thread. This is still a human conversation, not a shared AI chat; run and meeting topics are not available yet.
 
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 

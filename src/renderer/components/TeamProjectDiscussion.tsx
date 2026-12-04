@@ -12,14 +12,17 @@ function initials(name: string): string {
   return words.length > 1 ? `${words[0]![0]}${words.at(-1)![0]}`.toLocaleUpperCase() : (words[0] ?? '?').slice(0, 2).toLocaleUpperCase();
 }
 
-type PendingSend = { mutationId: string; body: string };
+type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 
 /** A human conversation in one authenticated team project. AI Project Chat is separate. */
-export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, active }: {
+export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, active, topicCards = [], focusTopic }: {
   workspaceId: string; projectId: string; memberId: string; canPost: boolean; active: boolean;
+  topicCards?: Array<{ id: string; title: string }>;
+  focusTopic?: { cardId: string | null; token: number } | null;
 }) {
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
   const [body, setBody] = useState('');
+  const [topicCardId, setTopicCardId] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -30,21 +33,36 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   const generation = useRef(0);
   const fetchSequence = useRef(0);
   const pendingRef = useRef<PendingSend | null>(null);
+  const drafts = useRef(new Map<string, string>());
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
   const listRef = useRef<HTMLOListElement>(null);
   const nearBottom = useRef(true);
   const polling = useRef(false);
+
+  useEffect(() => {
+    if (!focusTopic || focusTopic.cardId === topicCardId || pendingRef.current) return;
+    drafts.current.set(topicCardId ?? '', body);
+    setBody(drafts.current.get(focusTopic.cardId ?? '') ?? '');
+    setTopicCardId(focusTopic.cardId);
+  }, [focusTopic?.token]);
 
   const load = useCallback(async () => {
     const scope = generation.current;
     const sequence = ++fetchSequence.current;
     try {
-      const next = await window.studio.listTeamProjectMessages({ workspaceId, projectId });
+      const next = await window.studio.listTeamProjectMessages({ workspaceId, projectId, topicCardId });
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       const saved = await window.studio.pendingTeamProjectMessages({ workspaceId, projectId });
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
-      const queued = saved[0] ?? null;
+      const queued = saved[0] ? { ...saved[0], topicCardId: saved[0].topicCardId ?? null } : null;
+      if (queued && queued.topicCardId !== topicCardId) {
+        drafts.current.set(topicCardId ?? '', bodyRef.current);
+        setMessages([]); setLoading(true); setTopicCardId(queued.topicCardId ?? null);
+        return;
+      }
       const confirmed = queued && next.some((message) => message.mutationId === queued.mutationId &&
-        message.authorId === memberId && message.body === queued.body);
+        message.authorId === memberId && message.body === queued.body && message.topicCardId === topicCardId);
       let reconciled = false;
       if (confirmed) {
         try {
@@ -66,7 +84,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       } else if (queued) {
         pendingRef.current = queued; setPending(queued); setBody(queued.body);
       } else if (pendingRef.current && next.some((message) => message.mutationId === pendingRef.current!.mutationId &&
-        message.authorId === memberId && message.body === pendingRef.current!.body)) {
+        message.authorId === memberId && message.body === pendingRef.current!.body && message.topicCardId === topicCardId)) {
         pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
         setNotice('Nachricht auf dem Team-Host bestätigt.');
       }
@@ -77,7 +95,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       // Preserve the member's own local draft across a transient outage. The
       // composer cannot send again until an authorized read succeeds.
     }
-  }, [workspaceId, projectId, memberId]);
+  }, [workspaceId, projectId, memberId, topicCardId]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -106,17 +124,20 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     if (current?.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX)) return;
     const text = current?.body ?? body.trim();
     if (!text || text.length > MAX_BODY) return;
-    const attempt = current ?? { mutationId: crypto.randomUUID(), body: text };
+    const attempt = current ?? { mutationId: crypto.randomUUID(), body: text, topicCardId };
+    if (attempt.topicCardId !== topicCardId) return;
     const scope = generation.current;
     pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
     try {
       const result = await window.studio.postTeamProjectMessage({ workspaceId, projectId,
-        mutationId: attempt.mutationId, body: attempt.body });
+        mutationId: attempt.mutationId, body: attempt.body, topicCardId: attempt.topicCardId });
       if (scope !== generation.current) return;
       if (result.message.mutationId !== attempt.mutationId || result.message.projectId !== projectId ||
-        result.message.authorId !== memberId || result.message.body !== attempt.body)
+        result.message.authorId !== memberId || result.message.body !== attempt.body ||
+        result.message.topicCardId !== attempt.topicCardId)
         throw new Error('Der Host bestätigte eine andere Nachricht.');
       pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false);
+      drafts.current.delete(topicCardId ?? '');
       setNotice('Nachricht gesendet.');
       await load();
     } catch (reason) {
@@ -125,11 +146,21 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   }
 
   const trimmed = body.trim();
+  const topicOptions = topicCardId && !topicCards.some((card) => card.id === topicCardId)
+    ? [{ id: topicCardId, title: 'Nicht auf dem aktuellen Board sichtbar' }, ...topicCards] : topicCards;
   return <section className="team-project-discussion" aria-label="Teamgespräch">
     <header className="team-discussion-heading"><div><h3>Teamgespräch</h3>
       <p>Nachrichten zwischen Projektmitgliedern. Das AI-Projektgespräch ist ein eigener Bereich.</p></div>
       <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
         aria-label="Teamgespräch aktualisieren"><RefreshCw size={16} aria-hidden="true" /></button></header>
+    <label className="team-discussion-topic">Thema<select value={topicCardId ?? ''} disabled={Boolean(pending) || busy}
+      onChange={(event) => {
+        drafts.current.set(topicCardId ?? '', body);
+        const next = event.currentTarget.value || null;
+        setTopicCardId(next); setBody(drafts.current.get(next ?? '') ?? ''); setNotice(''); setError('');
+      }}>
+      <option value="">Allgemeines Projektgespräch</option>{topicOptions.map((card) =>
+        <option key={card.id} value={card.id}>Karte · {card.title}</option>)}</select></label>
     {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">Nachrichten werden geladen…</p>
       : !readError && messages.length === 0 ? <p className="team-discussion-empty">Noch kein Gespräch. Beginne mit einer Frage zum gemeinsamen Projekt.</p> : null}

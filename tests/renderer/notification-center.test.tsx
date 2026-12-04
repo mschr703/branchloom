@@ -144,14 +144,15 @@ describe('notification center', () => {
     }
   });
 
-  it('rechecks team read access before opening a message and marks the project read', async () => {
+  it('rechecks team read access and opens the notified card topic', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const onOpenTeamDiscussion = vi.fn();
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const first = message('66666666-6666-4666-8666-666666666666');
-    const second = message('88888888-8888-4888-8888-888888888888');
+    const cardId = '99999999-9999-4999-8999-999999999999';
+    const second = { ...message('88888888-8888-4888-8888-888888888888'), topicCardId: cardId };
     const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([first])
       .mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first, second]);
     Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -172,7 +173,7 @@ describe('notification center', () => {
       expect(notice?.textContent).toContain('Team · aktuelles Projekt');
       await act(async () => { notice!.click(); });
       expect(listTeamProjectMessages).toHaveBeenCalledTimes(3);
-      expect(onOpenTeamDiscussion).toHaveBeenCalledWith({ workspaceId, projectId });
+      expect(onOpenTeamDiscussion).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: cardId });
       expect(host.querySelector('.notification-panel')).toBeNull();
       expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${second.id}`);
     } finally {

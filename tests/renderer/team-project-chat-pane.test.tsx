@@ -26,11 +26,12 @@ it('only opens a linked, currently authorized team conversation', async () => {
   }]);
   const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'workspace' }),
     teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'member' }, projects: [{ id: 'project', canEditDraft: false }] }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [] }),
     listTeamProjectMessages });
   try {
     expect(view.host.textContent).toContain('Shared plan');
     expect(view.host.querySelector('textarea')).toBeNull();
-    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
+    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', topicCardId: null });
   } finally { await view.unmount(); }
 });
 
