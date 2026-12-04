@@ -186,8 +186,10 @@ const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
-const smokeDataDirectory = smoke ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
+const boardDesignPreviewSmoke = process.argv.includes('--studio-smoke-board-design-preview');
+const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview || boardDesignPreviewSmoke;
+const smokeDataDirectory = smoke || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeDataDirectory) {
   app.setPath('userData', smokeDataDirectory);
@@ -1495,6 +1497,75 @@ async function runDesignPreviewSmoke(smokeWindow: BrowserWindow, smokeStore: Stu
   }
 }
 
+async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise<void> {
+  const outputDirectory = process.env.BRANCHLOOM_BOARD_PREVIEW_OUTPUT;
+  if (!outputDirectory || !isAbsolute(outputDirectory)) throw new Error('Board preview needs an absolute screenshot directory.');
+  mkdirSync(outputDirectory, { recursive: true });
+  await previewWindow.webContents.executeJavaScript(`(async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (document.querySelector('.board-study .study-task-row')) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Synthetic board preview did not render.');
+  })()`);
+  const variants = [
+    { file: 'table-light-area.png', width: 1440, height: 900, view: 'table', group: 'area', theme: 'light' },
+    { file: 'table-light-stage.png', width: 1440, height: 900, view: 'table', group: 'stage', theme: 'light' },
+    { file: 'kanban-light.png', width: 1440, height: 900, view: 'kanban', group: 'stage', theme: 'light' },
+    { file: 'table-dark-stage.png', width: 1440, height: 900, view: 'table', group: 'stage', theme: 'dark' },
+    { file: 'kanban-dark.png', width: 1440, height: 900, view: 'kanban', group: 'stage', theme: 'dark' },
+    { file: 'table-light-narrow.png', width: 430, height: 760, view: 'table', group: 'area', theme: 'light' },
+    { file: 'table-dark-narrow.png', width: 430, height: 760, view: 'table', group: 'area', theme: 'dark' },
+  ] as const;
+  for (const variant of variants) {
+    previewWindow.setSize(variant.width, variant.height);
+    const result = await previewWindow.webContents.executeJavaScript(`(async () => {
+      const click = (selector) => {
+        const button = document.querySelector(selector);
+        if (!(button instanceof HTMLButtonElement)) throw new Error('Missing preview control: ' + selector);
+        button.click();
+      };
+      if (document.querySelector('.board-study')?.dataset.previewTheme !== ${JSON.stringify(variant.theme)}) click('[data-preview-action="theme"]');
+      click('[data-preview-action="${variant.view}"]');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (${JSON.stringify(variant.view)} === 'table') click('[data-preview-action="group-${variant.group}"]');
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      const root = document.querySelector('.board-study');
+      const width = document.documentElement.clientWidth;
+      const overflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - width;
+      const rows = document.querySelectorAll('.study-task-row').length;
+      const cards = document.querySelectorAll('.study-kanban-card').length;
+      const groupCount = document.querySelectorAll('.study-table-group').length;
+      const search = document.querySelector('.study-local-search input');
+      if (!(search instanceof HTMLInputElement)) throw new Error('Board search is missing.');
+      search.focus();
+      if (document.activeElement !== search) throw new Error('Board search cannot receive focus.');
+      search.blur();
+      return { theme: root?.dataset.previewTheme, view: root?.dataset.previewView, group: root?.dataset.previewGroup,
+        overflow, rows, cards, groupCount, hasAgentDock: Boolean(document.querySelector('.study-agent-dock')) };
+    })()`);
+    if (result.theme !== variant.theme || result.view !== variant.view || result.overflow > 1 || !result.hasAgentDock || (variant.view === 'table' ? result.rows !== 8 || result.groupCount !== (variant.group === 'area' ? 3 : 4) : result.cards !== 8)) {
+      throw new Error(`Board preview ${variant.file} failed: ${JSON.stringify(result)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    writeFileSync(join(outputDirectory, variant.file), (await previewWindow.capturePage()).toPNG());
+  }
+  await previewWindow.webContents.executeJavaScript(`(async () => {
+    if (document.querySelector('.study-table')?.textContent?.includes('Technischer Kontext')) throw new Error('Technical details leaked into table.');
+    const row = document.querySelector('.study-task-row');
+    if (!(row instanceof HTMLButtonElement)) throw new Error('Preview task is not keyboard reachable.');
+    row.click();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const drawer = document.querySelector('.study-detail[role="dialog"]');
+    if (!drawer?.textContent?.includes('Technischer Kontext')) throw new Error('Task detail did not open.');
+    if (document.activeElement?.getAttribute('aria-label') !== 'Details schließen') throw new Error('Drawer close control did not receive focus.');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    if (document.querySelector('.study-detail')) throw new Error('Escape did not close task detail.');
+    return true;
+  })()`);
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1500,
@@ -1502,7 +1573,7 @@ function createWindow(): void {
     minWidth: 420,
     minHeight: 650,
     show: !smoke,
-    title: 'Branchloom',
+    title: boardDesignPreview ? 'Branchloom · Board design preview' : 'Branchloom',
     icon: join(__dirname, '..', '..', 'assets', 'branchloom.ico'),
     backgroundColor: '#f6f7f5',
     webPreferences: {
@@ -1527,9 +1598,17 @@ function createWindow(): void {
   // `npm start` runs the built renderer from source, while `npm run dev`
   // explicitly opts into Vite. Electron's app.isPackaged is false in both
   // source modes, so it cannot decide this on its own.
-  if (!app.isPackaged && process.env.JARVIS_STUDIO_DEV_SERVER === '1') void window.loadURL('http://127.0.0.1:5181');
+  if (boardDesignPreview) void window.loadFile(join(__dirname, '../../dist/renderer/index.html'), { query: { preview: 'board-design' } });
+  else if (!app.isPackaged && process.env.JARVIS_STUDIO_DEV_SERVER === '1') void window.loadURL('http://127.0.0.1:5181');
   else void window.loadFile(join(__dirname, '../../dist/renderer/index.html'));
-  if (smokeDesignPreview) {
+  if (boardDesignPreviewSmoke) {
+    window.webContents.once('did-finish-load', () => {
+      void runBoardDesignPreviewSmoke(window!).then(() => {
+        process.stdout.write(`STUDIO_SMOKE_BOARD_DESIGN_PREVIEW_OK ${process.env.BRANCHLOOM_BOARD_PREVIEW_OUTPUT}\n`);
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_BOARD_DESIGN_PREVIEW_FAILED', error); app.exit(1); });
+    });
+  } else if (smokeDesignPreview) {
     window.webContents.once('did-finish-load', () => {
       void runDesignPreviewSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
         process.stdout.write('STUDIO_SMOKE_DESIGN_PREVIEW_OK\n');

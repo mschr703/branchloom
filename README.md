@@ -6,6 +6,8 @@
 
 *A board in the current light appearance. This image uses generated tasks, a simulated running session, and sample output to show the session rail; no CLI process or user account is involved. Other screenshots below also use disposable project data.*
 
+An [isolated board layout study](docs/BOARD_LAYOUT_STUDY.md) is available from source for feedback on a calmer project header and a planning-first table. It uses synthetic data and is not yet a saved view in the installed app.
+
 <details>
 <summary>The same board in dark mode</summary>
 
