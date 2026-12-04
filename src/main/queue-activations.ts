@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3';
 
+export const IDLE_QUEUE_RESTART_PAUSE_REASON = 'App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.';
+
 /** Track explicit queue activations across internal updates, safe pause, and app restart. */
 export function installQueueActivations(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS queue_activations (

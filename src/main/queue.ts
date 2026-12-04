@@ -7,6 +7,7 @@ import { AgentSpawnError } from './cli';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
+import { IDLE_QUEUE_RESTART_PAUSE_REASON } from './queue-activations';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
 
@@ -78,6 +79,8 @@ export class ProjectQueueEngine {
     const templateWorkflowId = input.templateWorkflowId ?? current.templateWorkflowId;
     if (input.state === 'running') {
       const runUntil = input.runUntil === undefined ? current.runUntil ?? null : input.runUntil;
+      if (current.autoResumeAfterRestart && runUntil === null)
+        throw new Error('Für die Wiederaufnahme nach App-Neustart ist eine Queue-Endzeit nötig.');
       if (runUntil !== null) {
         const remaining = typeof runUntil === 'string' ? Date.parse(runUntil) - Date.now() : NaN;
         if (!Number.isFinite(remaining) || remaining < 1_000 || remaining > 24 * 60 * 60 * 1_000) {
@@ -176,6 +179,39 @@ export class ProjectQueueEngine {
       } catch (error) {
         this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
           activeWorkflowId: null, pauseReason: `Automatische Wiederaufnahme der ruhenden Queue fehlgeschlagen: ${error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240)}. Bitte prüfen und bewusst starten.` });
+      }
+    }
+  }
+
+  /** Resume only an opt-in idle queue whose pre-restart state proved no work was in flight. */
+  resumeIdleAfterRestart(): void {
+    const rows = this.store.db.prepare(`SELECT project_id FROM project_queues
+      WHERE state = 'paused' AND auto_resume_after_restart = 1 AND active_workflow_id IS NULL
+        AND pause_reason = ?`).all(IDLE_QUEUE_RESTART_PAUSE_REASON) as Array<{ project_id: string }>;
+    if (!this.deviceOnline()) {
+      for (const { project_id: projectId } of rows) {
+        const current = this.store.projectQueue(projectId);
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: 'App neu gestartet ohne Netz. Queue nach Netzprüfung bewusst fortsetzen.' });
+      }
+      return;
+    }
+    for (const { project_id: projectId } of rows) {
+      const current = this.store.projectQueue(projectId);
+      if (this.store.activeSessionForProject(projectId) || projectPauseRequested(this.store, projectId)) {
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: 'Automatische Wiederaufnahme nach App-Neustart durch laufende Projektarbeit oder sichere Pause gesperrt. Prüfen und bewusst starten.' });
+        continue;
+      }
+      if (!current.runUntil || Date.parse(current.runUntil) - Date.now() < 1_000) {
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: 'Queue-Endzeit beim App-Neustart erreicht. Ergebnisse prüfen und bewusst neu starten.' });
+        continue;
+      }
+      try { this.setState({ projectId, state: 'running' }); }
+      catch (error) {
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: `Automatische Wiederaufnahme nach App-Neustart fehlgeschlagen: ${error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240)}. Prüfen und bewusst starten.` });
       }
     }
   }

@@ -16,6 +16,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
     validateQueueDeadline(input.endAt);
   }
   const snapshot = store.snapshot(input.projectId);
+  if (snapshot.queue.autoResumeAfterRestart && input.durationHours === 0 && !input.endAt)
+    throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
   const candidates = snapshot.queue.continueBlocked
     ? store.runnableQueueCandidates(input.projectId, 5)
     : store.queueCandidates(input.projectId, 5);

@@ -84,7 +84,7 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
           : <p>Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.</p>}
           {review.candidates.length > 5 ? <small>Weitere Karten folgen gemäß Board-Reihenfolge und Abhängigkeiten.</small> : null}
         </div>
-        <p className="queue-start-policy">{review.continueBlocked ? 'Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.' : 'Bei einer blockierten Karte hält die Queue an.'} {review.autoResumeIdle ? 'Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.' : 'Nach einem Netzverlust bleibt die Queue angehalten.'}</p>
+        <p className="queue-start-policy">{review.continueBlocked ? 'Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.' : 'Bei einer blockierten Karte hält die Queue an.'} {review.autoResumeIdle ? 'Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.' : 'Nach einem Netzverlust bleibt die Queue angehalten.'} {review.autoResumeAfterRestart ? 'Eine ruhende Queue darf nach App-Neustart innerhalb ihrer Endzeit weiterlaufen.' : 'Nach App-Neustart bleibt die Queue angehalten.'}</p>
         {review.queueState === 'paused' && review.pauseReason ? <p className="queue-start-policy" role="status">Vorheriger Halt: {review.pauseReason}</p> : null}
       </> : !error ? <p role="status">Aktuellen Projektstand laden …</p> : null}
       {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{error}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => setRetry((value) => value + 1)}>Erneut laden</button> : null}</div> : null}

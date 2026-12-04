@@ -22,7 +22,7 @@ import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
 import { installManualRevisions } from './manual-revision';
 import { installIntegrationEvidence, npmScriptApprovalHash } from './integration-evidence';
-import { installQueueActivations } from './queue-activations';
+import { IDLE_QUEUE_RESTART_PAUSE_REASON, installQueueActivations } from './queue-activations';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
 import { installSessionEvidence } from './session-evidence';
@@ -92,7 +92,7 @@ interface CommandTerminalRow { id: string; project_id: string; shell: CommandShe
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
 interface WorktreeRow { card_id: string; project_id: string; source_root: string; path: string; branch: string; created_at: string }
 interface WorkflowRow { id: string; project_id: string; name: string; card_ids_json: string; steps_json: string; state: WorkflowState; current_step: number; created_at: string; updated_at: string }
-interface QueueRow { project_id: string; state: QueueState; template_workflow_id: string | null; active_workflow_id: string | null; pause_reason: string | null; updated_at: string; continue_blocked: number; auto_resume_idle: number; auto_test: number; run_until: string | null }
+interface QueueRow { project_id: string; state: QueueState; template_workflow_id: string | null; active_workflow_id: string | null; pause_reason: string | null; updated_at: string; continue_blocked: number; auto_resume_idle: number; auto_resume_after_restart: number; auto_test: number; run_until: string | null }
 interface QueueLaunchRetryRow { project_id: string; workflow_id: string; attempt_count: number; retry_at: string; last_error: string }
 interface NoteRow { id: string; project_id: string; title: string; body: string; tags_json: string; links_json: string; created_at: string; updated_at: string }
 interface AttachmentRow { id: string; card_id: string; path: string; name: string; size: number; added_at: string }
@@ -148,7 +148,7 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS trello_imports (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, source_id TEXT NOT NULL, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, imported_at TEXT NOT NULL, PRIMARY KEY (project_id, source_id));
       CREATE TABLE IF NOT EXISTS card_worktrees (card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, source_root TEXT NOT NULL, path TEXT NOT NULL UNIQUE, branch TEXT NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS project_queues (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, state TEXT NOT NULL, template_workflow_id TEXT REFERENCES workflows(id), active_workflow_id TEXT REFERENCES workflows(id), pause_reason TEXT, updated_at TEXT NOT NULL, continue_blocked INTEGER NOT NULL DEFAULT 0 CHECK (continue_blocked IN (0, 1)), auto_resume_idle INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_idle IN (0, 1)), auto_test INTEGER NOT NULL DEFAULT 0 CHECK (auto_test IN (0, 1)), auto_test_script_hash TEXT, run_until TEXT);
+      CREATE TABLE IF NOT EXISTS project_queues (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, state TEXT NOT NULL, template_workflow_id TEXT REFERENCES workflows(id), active_workflow_id TEXT REFERENCES workflows(id), pause_reason TEXT, updated_at TEXT NOT NULL, continue_blocked INTEGER NOT NULL DEFAULT 0 CHECK (continue_blocked IN (0, 1)), auto_resume_idle INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_idle IN (0, 1)), auto_resume_after_restart INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_after_restart IN (0, 1)), auto_test INTEGER NOT NULL DEFAULT 0 CHECK (auto_test IN (0, 1)), auto_test_script_hash TEXT, run_until TEXT);
       CREATE TABLE IF NOT EXISTS queue_runs (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, workflow_id TEXT NOT NULL UNIQUE REFERENCES workflows(id) ON DELETE CASCADE, PRIMARY KEY (project_id, card_id));
       CREATE TABLE IF NOT EXISTS queue_run_skips (workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE, reason TEXT NOT NULL, skipped_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS queue_launch_retries (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, attempt_count INTEGER NOT NULL CHECK (attempt_count BETWEEN 1 AND 2), retry_at TEXT NOT NULL, last_error TEXT NOT NULL);
@@ -184,6 +184,7 @@ export class StudioStore {
     const queueColumns = this.db.pragma('table_info(project_queues)') as Array<{ name: string }>;
     if (!queueColumns.some((item) => item.name === 'continue_blocked')) this.db.exec('ALTER TABLE project_queues ADD COLUMN continue_blocked INTEGER NOT NULL DEFAULT 0 CHECK (continue_blocked IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'auto_resume_idle')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_resume_idle INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_idle IN (0, 1))');
+    if (!queueColumns.some((item) => item.name === 'auto_resume_after_restart')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_resume_after_restart INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_after_restart IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'auto_test')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_test INTEGER NOT NULL DEFAULT 0 CHECK (auto_test IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'auto_test_script_hash')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_test_script_hash TEXT');
     if (!queueColumns.some((item) => item.name === 'run_until')) this.db.exec('ALTER TABLE project_queues ADD COLUMN run_until TEXT');
@@ -257,13 +258,31 @@ export class StudioStore {
     // A process crash cannot leave an old PTY marked live. Restarting an agent
     // is a deliberate action; a possibly completed external write is never replayed.
     const interruptedAt = now();
+    // Inspect the old session state before changing it. A previously running
+    // process can have produced external effects even if its workflow row is stale.
+    const hasIntegrationQueue = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'integration_items'").get());
+    const integrationInFlight = "EXISTS (SELECT 1 FROM integration_items i WHERE i.project_id = project_queues.project_id AND i.state = 'integrating')";
+    const integrationPauseCase = hasIntegrationQueue
+      ? `WHEN ${integrationInFlight} THEN 'App neu gestartet während einer Git-Integration. Git-Ziel und Beleg prüfen; Queue bewusst neu starten.'`
+      : '';
+    const noActiveIntegration = hasIntegrationQueue ? `AND NOT ${integrationInFlight}` : '';
+    this.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = CASE
+      WHEN EXISTS (SELECT 1 FROM queue_launch_retries r WHERE r.project_id = project_queues.project_id)
+        THEN 'App neu gestartet während eines CLI-Startfehlers. Es lief kein automatischer Retry nach Neustart; prüfe den Workflow und starte ihn ausdrücklich.'
+      ${integrationPauseCase}
+      WHEN auto_resume_after_restart = 1 AND active_workflow_id IS NULL AND run_until IS NOT NULL
+        AND julianday(run_until) > julianday(?)
+        AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = project_queues.project_id AND s.state = 'running')
+        AND NOT EXISTS (SELECT 1 FROM workflows w WHERE w.project_id = project_queues.project_id AND w.state = 'running')
+        ${noActiveIntegration} THEN ?
+      ELSE 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.'
+      END, updated_at = ? WHERE state = 'running'`).run(interruptedAt, IDLE_QUEUE_RESTART_PAUSE_REASON, interruptedAt);
     this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000) WHERE state = 'running'")
       .run(interruptedAt, interruptedAt, '\n[Branchloom restarted; this session was not replayed.]\n');
     this.db.prepare("UPDATE command_terminals SET state = 'failed', ended_at = ?, output = substr(output || ?, -100000) WHERE state = 'running'")
       .run(now(), '\n[Branchloom restarted; this terminal was not replayed.]\n');
     this.db.prepare("UPDATE workflows SET state = 'paused', updated_at = ? WHERE state = 'running'").run(now());
     this.db.prepare("UPDATE workflow_progress SET state = 'needs_review' WHERE state = 'running'").run();
-    this.db.prepare("UPDATE project_queues SET state = 'paused', pause_reason = CASE WHEN EXISTS (SELECT 1 FROM queue_launch_retries r WHERE r.project_id = project_queues.project_id) THEN 'App neu gestartet während eines CLI-Startfehlers. Es lief kein automatischer Retry nach Neustart; prüfe den Workflow und starte ihn ausdrücklich.' ELSE 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.' END, updated_at = ? WHERE state = 'running'").run(now());
     this.db.prepare('DELETE FROM queue_launch_retries').run();
     installActiveCardIndex(this.db);
     installIntegrationQueue(this);
@@ -427,8 +446,8 @@ export class StudioStore {
     this.project(projectId);
     const row = this.db.prepare('SELECT * FROM project_queues WHERE project_id = ?').get(projectId) as QueueRow | undefined;
     const completedCount = (this.db.prepare("SELECT COUNT(*) AS count FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id WHERE q.project_id = ? AND w.state = 'done' AND w.current_step >= json_array_length(w.steps_json)").get(projectId) as { count: number }).count;
-    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: row.active_workflow_id, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoTest: row.auto_test === 1, runUntil: row.run_until }
-      : { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount, updatedAt: null, continueBlocked: false, autoResumeIdle: false, autoTest: false, runUntil: null };
+    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: row.active_workflow_id, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoResumeAfterRestart: row.auto_resume_after_restart === 1, autoTest: row.auto_test === 1, runUntil: row.run_until }
+      : { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount, updatedAt: null, continueBlocked: false, autoResumeIdle: false, autoResumeAfterRestart: false, autoTest: false, runUntil: null };
   }
   setQueueContinueBlocked(input: { projectId: string; enabled: boolean }): ProjectQueue {
     if (!input || typeof input.projectId !== 'string' || typeof input.enabled !== 'boolean') throw new Error('Invalid queue continuation policy.');
@@ -448,6 +467,17 @@ export class StudioStore {
       if (queue.state === 'running') throw new Error('Pause the queue before changing its reconnect policy.');
       if (queue.updatedAt === null) this.saveProjectQueue({ projectId: input.projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
       this.db.prepare('UPDATE project_queues SET auto_resume_idle = ?, updated_at = ? WHERE project_id = ?')
+        .run(Number(input.enabled), now(), input.projectId);
+      return this.projectQueue(input.projectId);
+    }).immediate();
+  }
+  setQueueAutoResumeAfterRestart(input: { projectId: string; enabled: boolean }): ProjectQueue {
+    if (!input || typeof input.projectId !== 'string' || typeof input.enabled !== 'boolean') throw new Error('Invalid queue restart policy.');
+    return this.db.transaction(() => {
+      const queue = this.projectQueue(input.projectId);
+      if (queue.state === 'running') throw new Error('Pause the queue before changing its restart policy.');
+      if (queue.updatedAt === null) this.saveProjectQueue({ projectId: input.projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+      this.db.prepare('UPDATE project_queues SET auto_resume_after_restart = ?, updated_at = ? WHERE project_id = ?')
         .run(Number(input.enabled), now(), input.projectId);
       return this.projectQueue(input.projectId);
     }).immediate();

@@ -107,6 +107,19 @@ describe('queue start preview', () => {
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
   });
 
+  it('shows the idle restart permission and reconfirms when it changes', async () => {
+    let autoResumeAfterRestart = false;
+    const studio = await mount(() => 'workspace', vi.fn(async () => snapshot.queue), vi.fn(),
+      () => ({ ...snapshot, queue: { ...snapshot.queue, autoResumeAfterRestart } }));
+    expect(host?.textContent).toContain('Nach App-Neustart bleibt die Queue angehalten');
+    autoResumeAfterRestart = true;
+    await act(async () => button('Queue starten').click());
+    expect(studio.setProjectQueue).not.toHaveBeenCalled();
+    expect(host?.textContent).toContain('Eine ruhende Queue darf nach App-Neustart');
+    await act(async () => button('Queue starten').click());
+    expect(studio.setProjectQueue).toHaveBeenCalledOnce();
+  });
+
   it('keeps the previous pause reason visible before resuming', async () => {
     await mount(() => 'workspace', vi.fn(async () => snapshot.queue), vi.fn(),
       () => ({ ...snapshot, queue: { ...snapshot.queue, state: 'paused', pauseReason: 'Synthetic test failed' } }));
