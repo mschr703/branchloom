@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react';
+import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team-manager-settings';
+import type { AgentPreset, ColumnEffort } from '../../shared/types';
+
+const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const initiativeLabels: Record<TeamManagerInitiative, string> = {
+  attentive: 'Aufmerksam', balanced: 'Ausgewogen', quiet: 'Zurückhaltend',
+};
+
+export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId: string; isOwner: boolean }) {
+  const [saved, setSaved] = useState<TeamManagerSettings | null>(null);
+  const [agents, setAgents] = useState<AgentPreset[]>([]);
+  const [agentId, setAgentId] = useState('');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState<ColumnEffort | ''>('');
+  const [initiative, setInitiative] = useState<TeamManagerInitiative>('attentive');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setSaved(null); setError(''); setNotice('');
+    void window.studio.teamManagerSettings(workspaceId).then((value) => {
+      if (!active) return;
+      setSaved(value); setAgentId(value.agentId ?? ''); setModel(value.model ?? '');
+      setEffort(value.effort ?? ''); setInitiative(value.initiative);
+    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+    if (isOwner) void window.studio.agents().then((items) => {
+      if (active) setAgents(items.filter((item) => item.enabled));
+    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+    return () => { active = false; };
+  }, [workspaceId, isOwner]);
+
+  const save = async () => {
+    if (!saved || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const next = await window.studio.saveTeamManagerSettings({
+        workspaceId, expectedRevision: saved.revision, agentId: agentId || null,
+        model: agentId ? model.trim() || null : null, effort: agentId ? effort || null : null,
+        initiative,
+      });
+      setSaved(next); setAgentId(next.agentId ?? ''); setModel(next.model ?? '');
+      setEffort(next.effort ?? ''); setInitiative(next.initiative);
+      setNotice('Auswahl gespeichert. Der Manager startet dadurch noch nicht.');
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  };
+
+  return <details className="team-manager-settings">
+    <summary><span>Team-Manager</span><small>{saved?.agentName ?? 'Noch kein Agent gewählt'} · {initiativeLabels[saved?.initiative ?? 'attentive']}</small></summary>
+    <div className="team-manager-settings-body">
+      <p>Ein Manager-Profil für das ganze Team. Agentenläufe und Freigaben bleiben getrennt.</p>
+      {!saved && !error ? <p>Lade Einstellung …</p> : null}
+      {saved && isOwner ? <>
+        <div className="team-manager-fields">
+          <label>Agent<select value={agentId} onChange={(event) => {
+            const id = event.currentTarget.value;
+            setAgentId(id); setModel(agents.find((item) => item.id === id)?.model ?? ''); setEffort('');
+          }}><option value="">Kein Agent</option>{agentId && !agents.some((item) => item.id === agentId) ?
+            <option value={agentId} disabled>{saved.agentName ?? 'Nicht verfügbar'} (nicht verfügbar)</option> : null}{agents.map((item) =>
+            <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label>Modell<input value={model} disabled={!agentId} maxLength={200} onChange={(event) => setModel(event.currentTarget.value)} placeholder="CLI-Standard" /></label>
+          <label>Effort<select value={effort} disabled={!agentId} onChange={(event) => setEffort(event.currentTarget.value as ColumnEffort | '')}>
+            <option value="">CLI-Standard</option>{(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) =>
+              <option key={value} value={value}>{value}</option>)}</select></label>
+          <label>Aufmerksamkeit<select value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
+            {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        </div>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
+      </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
+      {notice ? <p role="status">{notice}</p> : null}
+      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+      <p className="team-manager-limitation">Diese Auswahl ist vorbereitet. Automatische Manager-Nachrichten, Themen und Kalenderaktionen sind noch nicht aktiv.</p>
+    </div>
+  </details>;
+}
