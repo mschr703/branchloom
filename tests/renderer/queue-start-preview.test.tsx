@@ -55,6 +55,19 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
 }
 
 describe('queue start preview', () => {
+  it('states when a time-bounded queue may integrate locally without per-card review', async () => {
+    const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
+      { projectId: 'project', mode: 'automatic', updatedAt: null }, 1);
+    review.autoIntegrateUnreviewed = true;
+    vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
+      mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host?.textContent).toContain('Lokaler Fast-Forward ohne einzelne Diff-Freigabe');
+    expect(host?.textContent).toContain('Branchloom startet keinen Git-Push');
+  });
+
   it('shows when the next card depends on worktree changes outside the project branch', async () => {
     const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
       { projectId: 'project', mode: 'manual', updatedAt: null }, 1);

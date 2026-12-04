@@ -153,7 +153,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
     </div>
     {loading ? <p className="inline-note" role="status">Integrationsliste wird geladen…</p> : items.length ? <ol className="integration-queue-list">{items.map((entry, index) => <li key={entry.id} aria-current={entry.cardId === card.id ? 'true' : undefined}>
       <strong>{cards.find((candidate) => candidate.id === entry.cardId)?.title ?? 'Entfernte Karte'}</strong>
-      <span>Platz {index + 1} · {entry.sourceKind === 'member-transfer' ? 'Team-Ergebnis · ' : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? 'Automatik prüft' : names[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell'}` : ''}</span>
+      <span>Platz {index + 1} · {entry.sourceKind === 'member-transfer' ? 'Team-Ergebnis · ' : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? 'Automatik prüft' : names[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell'}` : ''}{entry.reviewMode === 'queue-unattended' ? ' · ohne Einzelreview' : ''}</span>
       {entry.reason ? <small>{entry.reason}</small> : null}
       {entry.integratedHead ? <small>Git-Ziel: <code title={entry.integratedHead}>{entry.integratedHead.slice(0, 12)}</code></small> : null}
     </li>)}</ol> : <p className="inline-note">Noch keine Karten zur Integration vorgemerkt.</p>}

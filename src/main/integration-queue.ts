@@ -15,6 +15,7 @@ interface Row {
   source_head: string; target_head: string; card_fingerprint: string; preview_token: string | null;
   state: IntegrationState; reason: string | null; created_at: string; updated_at: string; integrated_head: string | null;
   owner_pid: number | null; approval_mode: 'manual' | 'automatic' | null;
+  review_mode: 'human' | 'queue-unattended' | null;
 }
 
 const item = (row: Row): IntegrationItem => ({ id: row.id, projectId: row.project_id, cardId: row.card_id,
@@ -22,7 +23,8 @@ const item = (row: Row): IntegrationItem => ({ id: row.id, projectId: row.projec
   previewToken: row.preview_token,
   targetBranch: row.target_branch, sourceHead: row.source_head, targetHead: row.target_head,
   cardFingerprint: row.card_fingerprint, state: row.state, reason: row.reason, createdAt: row.created_at,
-  updatedAt: row.updated_at, integratedHead: row.integrated_head, approvalMode: row.approval_mode });
+  updatedAt: row.updated_at, integratedHead: row.integrated_head, approvalMode: row.approval_mode,
+  reviewMode: row.review_mode });
 const stamp = () => new Date().toISOString();
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function cardFingerprint(store: StudioStore, cardId: string): string {
@@ -53,7 +55,8 @@ export function installIntegrationQueue(store: StudioStore): void {
     source_head TEXT NOT NULL, target_head TEXT NOT NULL, card_fingerprint TEXT NOT NULL,
     preview_token TEXT, state TEXT NOT NULL CHECK (state IN ('queued','ready','blocked','integrating','integrated')),
     reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, integrated_head TEXT,
-    owner_pid INTEGER, approval_mode TEXT CHECK (approval_mode IN ('manual','automatic')));
+    owner_pid INTEGER, approval_mode TEXT CHECK (approval_mode IN ('manual','automatic')),
+    review_mode TEXT CHECK (review_mode IN ('human','queue-unattended')));
     CREATE INDEX IF NOT EXISTS idx_integration_order ON integration_items(repository_key, target_branch, state, id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_target_lock ON integration_items(repository_key, target_branch) WHERE state = 'integrating';
     CREATE TABLE IF NOT EXISTS integration_policies (
@@ -65,6 +68,8 @@ export function installIntegrationQueue(store: StudioStore): void {
     store.db.exec('ALTER TABLE integration_items ADD COLUMN owner_pid INTEGER');
   if (!columns.some((column) => column.name === 'approval_mode'))
     store.db.exec("ALTER TABLE integration_items ADD COLUMN approval_mode TEXT CHECK (approval_mode IN ('manual','automatic'))");
+  if (!columns.some((column) => column.name === 'review_mode'))
+    store.db.exec("ALTER TABLE integration_items ADD COLUMN review_mode TEXT CHECK (review_mode IN ('human','queue-unattended'))");
   if (!columns.some((column) => column.name === 'source_kind'))
     store.db.exec("ALTER TABLE integration_items ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'local-run' CHECK (source_kind IN ('local-run','member-transfer'))");
   if (!columns.some((column) => column.name === 'transfer_id'))
@@ -333,13 +338,13 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
   return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token };
 }
 
-function requireBoundEvidence(store: StudioStore, row: Row): void {
+function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true): void {
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
     .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
       transfer_id: string | null; manifest_sha256: string | null } | undefined;
-  if (!review || review.source_head !== row.source_head || review.target_head !== row.target_head
+  if (reviewRequired && (!review || review.source_head !== row.source_head || review.target_head !== row.target_head
     || review.card_fingerprint !== row.card_fingerprint || review.transfer_id !== row.transfer_id ||
-    review.manifest_sha256 !== row.manifest_sha256) throw new Error('Review this exact prepared Git diff before integration.');
+    review.manifest_sha256 !== row.manifest_sha256)) throw new Error('Review this exact prepared Git diff before integration.');
   const test = store.db.prepare('SELECT state, source_head, target_head, card_fingerprint, script_name, transfer_id, manifest_sha256 FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
     .get(row.id) as { state: string; source_head: string; target_head: string; card_fingerprint: string;
       script_name: string; transfer_id: string | null; manifest_sha256: string | null } | undefined;
@@ -358,6 +363,38 @@ function requireBoundEvidence(store: StudioStore, row: Row): void {
     || test.card_fingerprint !== row.card_fingerprint || test.script_name !== config.script_name ||
     test.transfer_id !== row.transfer_id || test.manifest_sha256 !== row.manifest_sha256)
     throw new Error('Run the configured test script successfully for this exact source and target before integration.');
+}
+
+/** A time-bounded, currently running queue may replace per-card human review only for its own tested result. */
+function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boolean {
+  if (row.source_kind !== 'local-run') return false;
+  if (store.db.prepare('SELECT item_id FROM divergent_integration_attempts WHERE item_id = ?').get(row.id)) return false;
+  const queue = store.projectQueue(row.project_id);
+  if (queue.state !== 'running' || !queue.autoTest || !queue.autoIntegrateUnreviewed
+    || !queue.runUntil || Date.parse(queue.runUntil) <= Date.now()) return false;
+  const activation = store.db.prepare(`SELECT id FROM queue_activations
+    WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(row.project_id) as { id: string } | undefined;
+  const claimed = store.db.prepare(`SELECT q.workflow_id AS workflowId, q.activation_id AS activationId,
+    w.state AS workflowState, w.current_step AS currentStep, json_array_length(w.steps_json) AS stepCount
+    FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id
+    WHERE q.project_id = ? AND q.card_id = ?`).get(row.project_id, row.card_id) as {
+      workflowId: string; activationId: string | null; workflowState: string; currentStep: number; stepCount: number;
+    } | undefined;
+  if (!activation || !claimed || claimed.activationId !== activation.id
+    || claimed.workflowState !== 'done' || claimed.currentStep < claimed.stepCount) return false;
+  const test = store.db.prepare(`SELECT id, queue_activation_id AS activationId, script_hash AS scriptHash FROM integration_test_runs
+    WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(row.id) as { id: number; activationId: string | null; scriptHash: string } | undefined;
+  const approval = store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
+    .get(row.project_id) as { hash: string | null } | undefined;
+  if (!test || test.activationId !== activation.id || !approval?.hash || test.scriptHash !== approval.hash) return false;
+  return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
+    cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
+}
+
+export function queueUnreviewedIntegrationAuthorized(store: StudioStore, cardId: string): boolean {
+  const row = rowForCard(store, cardId);
+  return Boolean(row && integrationPolicy(store, row.project_id).mode === 'automatic'
+    && unreviewedQueueIntegrationAuthorized(store, row));
 }
 
 function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem {
@@ -393,7 +430,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
     }
     requireBoundEvidence(store, current);
     store.db.prepare(`UPDATE integration_items SET state = 'integrating', reason = NULL, updated_at = ?,
-      integrated_head = NULL, owner_pid = ?, approval_mode = 'manual' WHERE id = ?`)
+      integrated_head = NULL, owner_pid = ?, approval_mode = 'manual', review_mode = 'human' WHERE id = ?`)
       .run(stamp(), process.pid, row.id);
   }).immediate();
   try {
@@ -429,7 +466,7 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
   const config = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) throw new Error('Automatic integration requires a configured npm test.');
-  requireBoundEvidence(store, row);
+  requireBoundEvidence(store, row, !unreviewedQueueIntegrationAuthorized(store, row));
   const test = store.db.prepare(`SELECT id, state, exit_code, ended_at, script_name, source_head, target_head, card_fingerprint
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(row.id) as {
       id: number; state: string; exit_code: number | null; ended_at: string | null; script_name: string;
@@ -477,7 +514,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   const attempt = divergentIntegration(store, input.cardId);
   if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-  requireBoundEvidence(store, row);
+  requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row));
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
@@ -489,10 +526,12 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
     if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
       throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-    requireBoundEvidence(store, current);
+    requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current));
     if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
-    store.db.prepare("UPDATE integration_items SET state = 'integrating', reason = NULL, updated_at = ?, integrated_head = NULL, owner_pid = ?, approval_mode = ? WHERE id = ?")
-      .run(stamp(), process.pid, input.mode, row.id);
+    const reviewMode = input.mode === 'automatic' && unreviewedQueueIntegrationAuthorized(store, current)
+      ? 'queue-unattended' : 'human';
+    store.db.prepare("UPDATE integration_items SET state = 'integrating', reason = NULL, updated_at = ?, integrated_head = NULL, owner_pid = ?, approval_mode = ?, review_mode = ? WHERE id = ?")
+      .run(stamp(), process.pid, input.mode, reviewMode, row.id);
   }).immediate();
   try {
     // The durable reservation above survives a crash. This second transaction
@@ -505,7 +544,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
       if (cardFingerprint(store, input.cardId) !== current.card_fingerprint
         || !latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
         throw new Error('Card run or browser QA changed during integration.');
-      requireBoundEvidence(store, current);
+      requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current));
       if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
       if (attempt) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head);
       else mergeCardWorktree(store, { cardId: input.cardId, previewToken, confirm: true });

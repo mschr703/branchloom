@@ -14,6 +14,7 @@ export interface QueueStartReview {
   autoResumeAfterRestart: boolean;
   autoTest: boolean;
   autoQa: boolean;
+  autoIntegrateUnreviewed: boolean;
   queueState: ProjectQueue['state'];
   pauseReason: string | null;
   durationHours: 0 | 1 | 4 | 8;
@@ -43,6 +44,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
     autoResumeAfterRestart: snapshot.queue.autoResumeAfterRestart === true,
     autoTest: snapshot.queue.autoTest === true,
     autoQa: snapshot.queue.autoQa === true,
+    autoIntegrateUnreviewed: snapshot.queue.autoIntegrateUnreviewed === true,
     queueState: snapshot.queue.state,
     pauseReason: snapshot.queue.pauseReason,
     durationHours,

@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
-import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, integrationQueue, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
+import { integrationResultFolder } from '../../src/main/integration-results';
 import { setCardRunDependencies, cardRunGate, reserveCardSession } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueUnintegratedDependencies } from '../../src/main/queue-git-dependencies';
 import { queueStartPreview } from '../../src/main/queue-start-review';
+import { queueResults } from '../../src/main/queue-results';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 import type { Session } from '../../src/shared/types';
@@ -146,6 +148,74 @@ describe('queued Git dependencies', () => {
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id, f.child.id]);
       expect(git(f.store.cardWorktree(f.child.id)!.path, ['merge-base', 'HEAD', sourceHead])).toBe(sourceHead);
+    } finally { f.queue.dispose(); f.store.close(); }
+  }, 120_000);
+
+  it('allows an explicitly time-bounded queue to integrate its own tested result without a per-card review', async () => {
+    const f = fixture(false);
+    try {
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      expect(f.store.projectQueue(f.project.id).autoIntegrateUnreviewed).toBe(false);
+      expect(() => f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: true, confirm: true }))
+        .toThrow('Approve automatic queue npm tests');
+      f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      expect(() => f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: true, confirm: false }))
+        .toThrow('Explicit unattended integration consent');
+      f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: true, confirm: true });
+      expect(() => queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id,
+        durationHours: 0 })).toThrow('Endzeit');
+      expect(() => f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id }))
+        .toThrow('Queue-Endzeit');
+      f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+        runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+      expect(() => f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: false, confirm: false }))
+        .toThrow('Pause the queue');
+      const sourceHead = finishParent(f, false);
+      enqueueIntegration(f.store, f.parent.id);
+      expect(prepareIntegration(f.store, f.parent.id).state).toBe('ready');
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('Review this exact prepared Git diff');
+      const activation = f.store.db.prepare(`SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL`)
+        .get(f.project.id) as { id: string };
+      const policy = f.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
+        .get(f.project.id) as { hash: string };
+      expect((await runIntegrationTest(f.store, f.parent.id, 30_000, policy.hash, activation.id)).state).toBe('passed');
+      expect(() => approveIntegration(f.store, { cardId: f.parent.id, confirm: true })).toThrow('Review this exact prepared Git diff');
+      f.queue.onBoardChanged(f.project.id);
+      expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Wartet auf automatische Git-Integration');
+      expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ approvalMode: 'automatic', reviewMode: 'queue-unattended' }]);
+      f.queue.onBoardChanged(f.project.id);
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
+      expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id, f.child.id]);
+      expect(integrationResultFolder(f.store, f.project.id).entries.find((item) => item.cardId === f.parent.id))
+        .toMatchObject({ reviewMode: 'queue-unattended', review: null });
+      expect(queueResults(f.store, f.project.id).items.find((item) => item.cardId === f.parent.id)?.integration)
+        .toMatchObject({ reviewMode: 'queue-unattended', approvalMode: 'automatic' });
+    } finally { f.queue.dispose(); f.store.close(); }
+  }, 120_000);
+
+  it('revokes unreviewed integration when the queue is paused before the Git write', async () => {
+    const f = fixture(false);
+    try {
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      f.store.setQueueAutoIntegrateUnreviewed({ projectId: f.project.id, enabled: true, confirm: true });
+      const originalHead = git(f.repo, ['rev-parse', 'HEAD']);
+      f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+        runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+      finishParent(f, false);
+      enqueueIntegration(f.store, f.parent.id);
+      prepareIntegration(f.store, f.parent.id);
+      const activation = f.store.db.prepare(`SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL`)
+        .get(f.project.id) as { id: string };
+      const policy = f.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
+        .get(f.project.id) as { hash: string };
+      expect((await runIntegrationTest(f.store, f.parent.id, 30_000, policy.hash, activation.id)).state).toBe('passed');
+      f.queue.setState({ projectId: f.project.id, state: 'paused' });
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
     } finally { f.queue.dispose(); f.store.close(); }
   }, 120_000);
 });

@@ -88,6 +88,8 @@ export class ProjectQueueEngine {
       const runUntil = input.runUntil === undefined ? current.runUntil ?? null : input.runUntil;
       if (current.autoResumeAfterRestart && runUntil === null)
         throw new Error('Für die Wiederaufnahme nach App-Neustart ist eine Queue-Endzeit nötig.');
+      if (current.autoIntegrateUnreviewed && runUntil === null)
+        throw new Error('Für die unbeaufsichtigte Integration ist eine Queue-Endzeit nötig.');
       if (runUntil !== null) {
         const remaining = typeof runUntil === 'string' ? Date.parse(runUntil) - Date.now() : NaN;
         if (!Number.isFinite(remaining) || remaining < 1_000 || remaining > 24 * 60 * 60 * 1_000) {

@@ -59,6 +59,7 @@ export interface ChangelogIntegrationReceipt {
   integratedHead: string | null;
   targetBranch: string;
   approvalMode: 'manual' | 'automatic' | null;
+  reviewMode?: 'queue-unattended';
   headPresence: 'present' | 'missing' | 'unverified';
   review: { reviewedAt: string; matchesSnapshot: boolean } | null;
   test: { scriptName: string; state: string; exitCode: number | null; matchesSnapshot: boolean } | null;

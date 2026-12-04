@@ -68,7 +68,7 @@ export function changelogMarkdown(changelog: ProjectChangelog): string {
     '',
     '## Karten-Übernahmen',
     ...(changelog.integrationReceipts.length ? changelog.integrationReceipts.map((receipt) =>
-      `- ${markdownText(receipt.cardTitle)} (${markdownText(receipt.cardId)}): ${integrationStatus(receipt)}, Ziel ${markdownText(receipt.targetBranch)}, Ergebnis ${receipt.integratedHead ?? 'unbekannt'}, ${receipt.approvalMode ?? 'Modus nicht gespeichert'} am ${receipt.integratedAt}. Diff: ${receipt.review?.matchesSnapshot ? `für diesen Stand geprüft am ${receipt.review.reviewedAt}` : receipt.review ? 'anderer Stand' : 'kein Beleg'}; Test: ${markdownText(integrationTest(receipt))}.`)
+      `- ${markdownText(receipt.cardTitle)} (${markdownText(receipt.cardId)}): ${integrationStatus(receipt)}, Ziel ${markdownText(receipt.targetBranch)}, Ergebnis ${receipt.integratedHead ?? 'unbekannt'}, ${receipt.approvalMode ?? 'Modus nicht gespeichert'} am ${receipt.integratedAt}. Diff: ${receipt.review?.matchesSnapshot ? `für diesen Stand geprüft am ${receipt.review.reviewedAt}` : receipt.review ? 'anderer Stand' : receipt.reviewMode === 'queue-unattended' ? 'bewusst ohne Einzelreview' : 'kein Beleg'}; Test: ${markdownText(integrationTest(receipt))}.`)
       : ['Keine gespeicherte Karten-Übernahme in diesem Zeitraum.']),
     ...(changelog.integrationTotal > changelog.integrationReceipts.length ? [`${changelog.integrationTotal - changelog.integrationReceipts.length} weitere Übernahmebelege sind nicht einzeln aufgeführt.`] : []),
     '',
@@ -151,7 +151,7 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSess
       {result.integrationReceipts.length ? <ol>{result.integrationReceipts.map((receipt) => <li key={`${receipt.cardId}:${receipt.integratedAt}`} className={receipt.headPresence === 'present' ? 'is-present' : 'is-uncertain'}>
         <div><button type="button" className="changelog-source-link" disabled={!onOpenCard} onClick={() => onOpenCard?.(receipt.cardId)}>{receipt.cardTitle}<ArrowUpRight size={14} aria-hidden="true" /></button><span className="changelog-integration-status">{integrationStatus(receipt)}</span></div>
         <p>{receipt.approvalMode === 'automatic' ? 'Automatisch nach Projektfreigabe' : receipt.approvalMode === 'manual' ? 'Manuell bestätigt' : 'Übernahmemodus nicht gespeichert'} · <time dateTime={receipt.integratedAt}>{displayTime(receipt.integratedAt)}</time> · <code title={receipt.integratedHead ?? undefined}>{receipt.integratedHead?.slice(0, 12) ?? 'Gitstand unbekannt'}</code></p>
-        <small>Diff: {receipt.review?.matchesSnapshot ? `für diesen Stand geprüft` : receipt.review ? 'Beleg für anderen Stand' : 'kein Beleg'} · Test: {integrationTest(receipt)}</small>
+        <small>Diff: {receipt.review?.matchesSnapshot ? `für diesen Stand geprüft` : receipt.review ? 'Beleg für anderen Stand' : receipt.reviewMode === 'queue-unattended' ? 'bewusst ohne Einzelreview' : 'kein Beleg'} · Test: {integrationTest(receipt)}</small>
       </li>)}</ol> : <p className="changelog-empty">Keine gespeicherte Karten-Übernahme in diesem Zeitraum. Der Git-Verlauf steht darunter.</p>}
       {result.integrationTotal > result.integrationReceipts.length ? <p className="changelog-limit">{result.integrationTotal - result.integrationReceipts.length} weitere Übernahmebelege sind nicht einzeln aufgeführt.</p> : null}
     </section>

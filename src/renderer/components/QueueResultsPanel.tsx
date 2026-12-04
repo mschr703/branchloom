@@ -61,6 +61,7 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
       {item.integration ? <small title={`Integrationsbeleg #${item.integration.id} · Quell-Commit ${item.integration.sourceHead}${item.integration.integratedHead ? ` · gespeicherter Ziel-Commit ${item.integration.integratedHead}` : ''}`}>
         Gespeicherte Integration #{item.integration.id}: {integrationLabels[item.integration.state]} · Ziel {item.integration.targetBranch}
         {item.integration.approvalMode ? ` · ${item.integration.approvalMode === 'automatic' ? 'Projekt-Automatik' : 'manuell'}` : null}
+        {item.integration.reviewMode === 'queue-unattended' ? ' · ohne Einzelreview' : null}
       </small> : null}
     </li>;
   })}</ol>;

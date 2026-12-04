@@ -14,7 +14,8 @@ export interface QueueResultItem {
   updatedAt: string;
   lastSession: { id: string; state: SessionState; exitCode: number | null } | null;
   integration: { id: number; state: IntegrationState; sourceHead: string; targetBranch: string;
-    integratedHead: string | null; approvalMode: 'manual' | 'automatic' | null } | null;
+    integratedHead: string | null; approvalMode: 'manual' | 'automatic' | null;
+    reviewMode?: 'human' | 'queue-unattended' | null } | null;
   test: { id: number; state: IntegrationTestState; scriptName: string; sourceHead: string;
     targetHead: string; endedAt: string | null; queueActivationId: string | null } | null;
   review: { sourceHead: string; targetHead: string; reviewedAt: string; matchesSavedIntegration: boolean } | null;
