@@ -9,6 +9,7 @@ import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
 import { npmScriptApprovalHash, setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
@@ -44,6 +45,27 @@ function enableAutomaticTest(f: ReturnType<typeof fixture>): void {
 }
 
 describe('session recovery after a device network signal changes', () => {
+  it('requires a separate approved preview profile for unattended browser QA', () => {
+    const f = fixture();
+    expect(() => f.store.setQueueAutoQa({ projectId: f.project.id, enabled: true, confirm: true })).toThrow('npm queue test');
+    enableAutomaticTest(f);
+    expect(() => f.store.setQueueAutoQa({ projectId: f.project.id, enabled: true, confirm: true })).toThrow('managed card preview');
+    const profile = { projectId: f.project.id, executable: 'node',
+      args: ['server.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'Synthetic ready' };
+    const saved = saveDevEnvironmentProfile(f.store, profile);
+    expect(() => f.store.setQueueAutoQa({ projectId: f.project.id, enabled: true, confirm: false })).toThrow('consent');
+    expect(f.store.setQueueAutoQa({ projectId: f.project.id, enabled: true, confirm: true }).autoQa).toBe(true);
+    expect((f.store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')
+      .get(f.project.id) as { hash: string }).hash).toBe(saved.fingerprint);
+    expect(() => f.store.setQueueAutoTest({ projectId: f.project.id, enabled: false, confirm: false })).toThrow('Disable automatic browser QA');
+    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
+    expect(() => saveDevEnvironmentProfile(f.store, { ...profile, healthMarker: 'Changed marker' })).toThrow('Pause the project queue');
+    f.queue.setState({ projectId: f.project.id, state: 'paused' });
+    expect(f.store.setQueueAutoQa({ projectId: f.project.id, enabled: false, confirm: false }).autoQa).toBe(false);
+    expect(f.store.setQueueAutoTest({ projectId: f.project.id, enabled: false, confirm: false }).autoTest).toBe(false);
+    f.queue.dispose(); f.store.close();
+  });
+
   it('requires explicit consent and pins the chosen npm script before unattended tests', () => {
     const f = fixture();
     expect(() => f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true })).toThrow('Configure');

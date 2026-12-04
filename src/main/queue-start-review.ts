@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ProjectQueue } from '../shared/types';
 import { queueStartReview, type QueueStartReview } from '../shared/queue-start-review';
 import { integrationPolicy } from './integration-queue';
+import { devEnvironmentProfile } from './dev-environment';
 import { validateQueueDeadline } from '../shared/queue-deadline';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
@@ -18,6 +19,11 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const snapshot = store.snapshot(input.projectId);
   if (snapshot.queue.autoResumeAfterRestart && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
+  const autoQaPolicy = store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')
+    .get(input.projectId) as { hash: string | null } | undefined;
+  const qaProfile = devEnvironmentProfile(store, input.projectId);
+  if (snapshot.queue.autoQa && (!snapshot.queue.autoTest || !autoQaPolicy?.hash || qaProfile?.fingerprint !== autoQaPolicy.hash))
+    throw new Error('Automatische Browser-QA: npm-Test und freigegebenes Vorschauprofil erneut prüfen.');
   const candidates = snapshot.queue.continueBlocked
     ? store.runnableQueueCandidates(input.projectId, 5)
     : store.queueCandidates(input.projectId, 5);
@@ -37,7 +43,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const token = createHash('sha256').update(JSON.stringify({ review, project: snapshot.project,
     columns: snapshot.columns, cards: snapshot.cards, workflows: snapshot.workflows, agents: snapshot.agents,
     queue: snapshot.queue, runPause: snapshot.runPause, dependencies, approvals, codex, integration,
-    autoTestScriptHash: autoTest?.hash ?? null, testScript: testConfig?.script_name ?? null })).digest('hex');
+    autoTestScriptHash: autoTest?.hash ?? null, testScript: testConfig?.script_name ?? null,
+    autoQaProfileHash: autoQaPolicy?.hash ?? null, qaProfile: qaProfile?.fingerprint ?? null })).digest('hex');
   return { ...review, token };
 }
 

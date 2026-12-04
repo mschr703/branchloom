@@ -99,6 +99,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
+import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
@@ -296,15 +297,16 @@ function installIpc(): void {
   }, agentCardMetadataBridge, agentBrowserBridge);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
-  queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline());
+  const devRunner = new DevEnvironmentRunner(db);
+  devEnvironmentRunner = devRunner;
+  queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
+    (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId));
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();
   commandRunner = new CommandTerminalRunner(db, (event: CommandTerminalEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:command-terminal-event', event);
   });
-  const devRunner = new DevEnvironmentRunner(db);
-  devEnvironmentRunner = devRunner;
   const devGuide = new GuidedDevEnvironment(db, devRunner);
   devAccountBrowser = new DevAccountBrowser(db, devRunner, () => window);
 
@@ -915,6 +917,7 @@ function installIpc(): void {
   bind('setQueueAutoResumeIdle', (input: Parameters<StudioAPI['setQueueAutoResumeIdle']>[0]) => db.setQueueAutoResumeIdle(input));
   bind('setQueueAutoResumeAfterRestart', (input: Parameters<StudioAPI['setQueueAutoResumeAfterRestart']>[0]) => db.setQueueAutoResumeAfterRestart(input));
   bind('setQueueAutoTest', (input: Parameters<StudioAPI['setQueueAutoTest']>[0]) => db.setQueueAutoTest(input));
+  bind('setQueueAutoQa', (input: Parameters<StudioAPI['setQueueAutoQa']>[0]) => db.setQueueAutoQa(input));
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
     if (input.paused) queueEngine.cancelProjectRetry(input.projectId);

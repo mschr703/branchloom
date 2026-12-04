@@ -62,6 +62,20 @@ async function ready(runner: DevEnvironmentRunner, cardId: string) {
 }
 
 describe('manual card development environments', () => {
+  it('checks an unattended start permission again immediately before spawning', async () => {
+    const { store, first, profile } = fixture();
+    saveDevEnvironmentProfile(store, profile);
+    const runner = new DevEnvironmentRunner(store); runners.push(runner);
+    let checks = 0;
+    await expect(runner.start(first.id, () => {
+      checks += 1;
+      if (checks === 2) throw new Error('Queue was paused during port allocation');
+    })).rejects.toThrow('Queue was paused');
+    expect(checks).toBe(2);
+    expect(runner.card(first.id)?.state).toBe('failed');
+    expect(runner.card(first.id)?.pid).toBeNull();
+  });
+
   it('validates and persists a direct executable profile without starting a process', () => {
     const { store, project, profile, dbPath } = fixture();
     expect(devEnvironmentProfile(store, project.id)).toBeNull();

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
+import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { setProjectCodexWorkflowAccess } from '../../src/main/project-agent-rights';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
@@ -78,6 +80,28 @@ describe('reviewed project queue start', () => {
     expect(() => queueStartPreview(store, { ...input, durationHours: 0 })).toThrow('Endzeit');
     expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('changed');
     expect(queueStartPreview(store, input).autoResumeAfterRestart).toBe(true);
+    expect(setState).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it('rejects a stale browser QA profile and requires another reviewed start', () => {
+    const { store, project, template, engine, setState } = fixture();
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };
+    writeFileSync(join(project.path, 'package.json'), JSON.stringify({ scripts: { verify: 'node --test' } }));
+    setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+    store.setQueueAutoTest({ projectId: project.id, enabled: true, confirm: true });
+    const profile = { projectId: project.id, executable: 'node', args: ['server.js', '127.0.0.1', '{port}'],
+      healthPath: '/', healthMarker: 'Ready' };
+    saveDevEnvironmentProfile(store, profile);
+    store.setQueueAutoQa({ projectId: project.id, enabled: true, confirm: true });
+    const reviewed = queueStartPreview(store, input);
+    expect(reviewed.autoQa).toBe(true);
+    saveDevEnvironmentProfile(store, { ...profile, healthMarker: 'Changed' });
+    expect(() => queueStartPreview(store, input)).toThrow('Browser-QA');
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: reviewed.token })).toThrow('Browser-QA');
+    store.setQueueAutoQa({ projectId: project.id, enabled: true, confirm: true });
+    const updated = queueStartPreview(store, input);
+    expect(updated.token).not.toBe(reviewed.token);
     expect(setState).not.toHaveBeenCalled();
     store.close();
   });
