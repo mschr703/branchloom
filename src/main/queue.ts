@@ -9,6 +9,7 @@ import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON } from './queue-activations';
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
+import { queueCanWaitForAutomaticIntegration, queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
 
@@ -387,6 +388,16 @@ export class ProjectQueueEngine {
         if (this.store.activeSessionForProject(projectId)) return;
         const next = this.store.nextQueueCard(projectId);
         if (!next) return; // Running but idle: newly created To-Do cards can be picked up.
+        const gitBlockers = queueUnintegratedDependencies(this.store, next.id);
+        if (gitBlockers.length) {
+          if (queueCanWaitForAutomaticIntegration(this.store, projectId, next.id)) {
+            this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
+              activeWorkflowId: null, pauseReason: WAITING_GIT_INTEGRATION });
+            return;
+          }
+          this.pause(projectId, `${gitBlockers.join(' ')} Danach Queue bewusst fortsetzen; unabhängige Karten können mit der gesonderten Fortsetzungsoption weiterlaufen.`);
+          return;
+        }
         const flow = this.store.claimQueueCard(projectId, next.id, queue.templateWorkflowId);
         try { this.workflows.setState({ id: flow.id, state: 'running' }); }
         catch (error) {

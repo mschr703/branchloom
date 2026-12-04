@@ -15,6 +15,7 @@ import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
+import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
@@ -582,7 +583,8 @@ export class StudioStore {
   runnableQueueCandidates(projectId: string, limit = 5): Card[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid queue preview size.');
     return this.eligibleQueueCards(projectId)
-      .filter((item) => !cardRunGate(this, item.id).dependencies.some((dependency) => dependency.status === 'blocked'))
+      .filter((item) => !cardRunGate(this, item.id).dependencies.some((dependency) => dependency.status === 'blocked')
+        && queueUnintegratedDependencies(this, item.id).length === 0)
       .slice(0, limit);
   }
   nextQueueCard(projectId: string): Card | null {
@@ -594,6 +596,8 @@ export class StudioStore {
       const queue = this.projectQueue(projectId);
       if (queue.state !== 'running' || queue.activeWorkflowId || queue.templateWorkflowId !== templateWorkflowId) throw new Error('Warteschlange ist nicht bereit.');
       if (this.nextQueueCard(projectId)?.id !== cardId) throw new Error('Karte ist nicht die nächste freie To-Do-Karte.');
+      const gitBlockers = queueUnintegratedDependencies(this, cardId);
+      if (gitBlockers.length) throw new Error(gitBlockers.join(' '));
       const template = this.workflow(templateWorkflowId);
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       const card = this.card(cardId);
