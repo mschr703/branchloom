@@ -1048,6 +1048,38 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
   if (guestVisible && typeof guestVisible === 'object' && 'smokeError' in guestVisible)
     throw new Error(String(guestVisible.smokeError));
+  const globalChat = await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const value = predicate(); if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Global chat smoke timed out: ' + label);
+    };
+    const trigger = document.querySelector('.topbar-actions button[title*="Projektgespräch"]');
+    if (!(trigger instanceof HTMLButtonElement)) throw new Error('Global project chat button is missing.');
+    trigger.click();
+    const scope = (name) => [...document.querySelectorAll('.project-chat-scope button')]
+      .find((button) => button.textContent === name);
+    const team = await wait(() => scope('Team'), 'Team scope');
+    team.click();
+    await wait(() => document.querySelector('.project-chat-host .team-project-discussion')?.textContent
+      ?.includes(${JSON.stringify(ownerMessage)}), 'shared team transcript in global chat');
+    const privateTab = scope('Privat');
+    if (!(privateTab instanceof HTMLButtonElement)) throw new Error('Private scope is missing.');
+    privateTab.click();
+    const privateView = await wait(() => document.querySelector('.project-chat-host > div:not([hidden]) .project-chat'),
+      'private chat view');
+    if (privateView.textContent?.includes(${JSON.stringify(ownerMessage)}))
+      throw new Error('A team message leaked into private project chat.');
+    document.querySelector('.project-chat-close')?.click();
+    await wait(() => document.querySelector('.team-work-area-switch button[aria-current="page"]')
+      ?.textContent === 'Teamgespräch' && !document.querySelector('.team-workspace-content .team-project-discussion')
+        ?.parentElement?.hidden, 'background team discussion restored');
+    return true;
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (globalChat && typeof globalChat === 'object' && 'smokeError' in globalChat)
+    throw new Error(String(globalChat.smokeError));
   if (store.activeSessionForProject(project.id)) throw new Error('Human team discussion started an agent.');
   // The real renderer must expose a protected, unconfirmed Whiteboard edit after
   // its coordinator disappears, then retry it only when the member asks.
