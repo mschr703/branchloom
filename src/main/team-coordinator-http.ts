@@ -22,6 +22,7 @@ import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
+import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
@@ -145,7 +146,8 @@ export class TeamCoordinatorHttp {
   constructor(private readonly store: StudioStore,
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
     private readonly now: () => number = Date.now,
-    private readonly liveState = new TeamCoordinatorLiveState()) {
+    private readonly liveState = new TeamCoordinatorLiveState(),
+    private readonly managerExecutor: PlannerExecutor = executePlanner) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -603,7 +605,7 @@ export class TeamCoordinatorHttp {
         this.managerBriefBusy.add(projectId);
         try {
           return reply(response, 200, await createTeamManagerBrief(this.store,
-            { credential: actorCredential, projectId }));
+            { credential: actorCredential, projectId }, this.managerExecutor));
         } finally { this.managerBriefBusy.delete(projectId); }
       }
       if (memberEvents && request.method === 'GET') {
