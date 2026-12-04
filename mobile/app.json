@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Branchloom",
+    "slug": "branchloom-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "platforms": ["ios"],
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.mschr703.branchloom",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocalNetworkUsageDescription": "Branchloom connects to your explicitly selected team coordinator over Tailscale."
+      }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a5487d23-f3f5-4d34-bd02-89873cf4adca"
+      }
+    },
+    "owner": "qravyy"
+  }
+}
