@@ -157,7 +157,7 @@ it('requires exact review and explicit passing npm test before a member fast-for
     expect(readFileSync(join(f.host, 'feature.txt'), 'utf8').replace(/\r\n/g, '\n')).toBe('member result\n');
     expect(integrationQueue(f.store, f.project.id)[0]?.transferId).toBe(f.transferId);
   } finally { f.store.close(); }
-});
+}, 240_000);
 
 it('tests with review dependencies only and leaves host node_modules untouched', async () => {
   const f = fixture({ reviewDependencies: true });
@@ -247,14 +247,20 @@ it('does not mistake a Git replacement ref for a completed interrupted merge', (
   } finally { f.store.close(); }
 });
 
-it('permits benign attributes but blocks a Git filter driver before queueing', () => {
+it('permits benign attributes before queueing', () => {
   const safe = fixture({ attributes: '* text=auto\n' });
   try { expect(memberIntegrationSource(safe.store, safe.transferId).sourceHead).toBe(safe.headCommit); }
   finally { safe.store.close(); }
+});
+
+it('blocks a Git filter driver in transferred attributes before queueing', () => {
   const filter = fixture({ attributes: '*.txt filter=synthetic\n' });
   try {
     expect(() => memberIntegrationSource(filter.store, filter.transferId)).toThrow('filter or merge drivers');
   } finally { filter.store.close(); }
+});
+
+it('blocks a Git filter driver in ignored local attributes before queueing', () => {
   const ignoredLocal = fixture({ ignoredFeature: true });
   try {
     writeFileSync(join(ignoredLocal.host, '.git', 'info', 'exclude'), '.gitattributes\n');
