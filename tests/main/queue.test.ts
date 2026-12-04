@@ -60,9 +60,11 @@ describe('explicit durable project queue', () => {
   it('migrates an existing queue database with restart opt-in disabled', () => {
     const { store, dbPath, project, queue } = fixture();
     store.db.exec('ALTER TABLE project_queues DROP COLUMN auto_resume_after_restart');
+    store.db.exec('ALTER TABLE project_queues DROP COLUMN auto_approve_route_steps');
     queue.dispose(); store.close();
     const reopened = new StudioStore(dbPath);
     expect(reopened.projectQueue(project.id).autoResumeAfterRestart).toBe(false);
+    expect(reopened.projectQueue(project.id).autoApproveRouteSteps).toBe(false);
     reopened.close();
   });
 
@@ -543,6 +545,77 @@ describe('explicit durable project queue', () => {
     expect(new Set(runs.map((workflow) => workflow.cardIds[0]))).toEqual(new Set([first.id, second.id]));
     expect(runs.every((workflow) => workflow.queueSkip?.reason.includes('approval'))).toBe(true);
     store.close();
+  });
+
+  it('preapproves only agent route gates of its own bounded queue run', () => {
+    const { store, dbPath, project, template, first, started, workflows, queue } = fixture();
+    const route = store.createWorkflow({ projectId: project.id, name: 'Bounded agent route', cardIds: template.cardIds,
+      steps: [
+        { ...template.steps[0]!, id: 'plan', requireApproval: true },
+        { ...template.steps[0]!, id: 'execute', requireApproval: true },
+      ] });
+    expect(store.projectQueue(project.id).autoApproveRouteSteps).toBe(false);
+    expect(() => store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: true, confirm: false }))
+      .toThrow('Explicit unattended route approval consent');
+    store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: true, confirm: true });
+    expect(() => queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: route.id }))
+      .toThrow('Queue-Endzeit');
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: route.id,
+      runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+    const claimedId = store.projectQueue(project.id).activeWorkflowId!;
+    expect(started.map((session) => session.cardId)).toEqual([first.id]);
+    expect(store.isStepApproved(claimedId, 0)).toBe(true);
+    expect(() => store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: false, confirm: false }))
+      .toThrow('Pause the queue');
+    const completed = store.finishSession(started[0]!.id, 'exited', 0);
+    workflows.onSessionFinished(completed, `Done\n${DONE_MARKER}`);
+    expect(store.isStepApproved(claimedId, 1)).toBe(true);
+    expect(started).toHaveLength(2);
+    queue.dispose(); store.close();
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).autoApproveRouteSteps).toBe(true);
+    reopened.close();
+  });
+
+  it('keeps manual steps and independent workflows behind their own approvals', () => {
+    const { store, project, template, started, workflows, queue } = fixture();
+    const manualRoute = store.createWorkflow({ projectId: project.id, name: 'Manual route', cardIds: template.cardIds,
+      steps: [{ ...template.steps[0]!, id: 'manual', agentId: null, requireApproval: true }] });
+    const independent = store.createWorkflow({ projectId: project.id, name: 'Independent', cardIds: template.cardIds,
+      steps: [{ ...template.steps[0]!, id: 'independent', requireApproval: true }] });
+    store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: true, confirm: true });
+    workflows.setState({ id: independent.id, state: 'running' });
+    expect(store.workflow(independent.id).pauseReason).toBe('approval');
+    expect(store.isStepApproved(independent.id, 0)).toBe(false);
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: manualRoute.id,
+      runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+    const claimedId = store.projectQueue(project.id).activeWorkflowId!;
+    expect(store.workflow(claimedId).pauseReason).toBe('approval');
+    expect(store.isStepApproved(claimedId, 0)).toBe(false);
+    expect(started).toHaveLength(0);
+    queue.dispose(); store.close();
+  });
+
+  it('does not preapprove the next route gate after the queue deadline', () => {
+    const { store, project, template, started, workflows, queue } = fixture();
+    const route = store.createWorkflow({ projectId: project.id, name: 'Two approvals', cardIds: template.cardIds,
+      steps: [
+        { ...template.steps[0]!, id: 'first', requireApproval: true },
+        { ...template.steps[0]!, id: 'second', requireApproval: true },
+      ] });
+    store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: true, confirm: true });
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: route.id,
+      runUntil: new Date(Date.now() + 3_600_000).toISOString() });
+    const claimedId = store.projectQueue(project.id).activeWorkflowId!;
+    expect(started).toHaveLength(1);
+    store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+      .run(new Date(Date.now() - 1_000).toISOString(), project.id);
+    const completed = store.finishSession(started[0]!.id, 'exited', 0);
+    workflows.onSessionFinished(completed, `Done\n${DONE_MARKER}`);
+    expect(store.workflow(claimedId).pauseReason).toBe('approval');
+    expect(store.isStepApproved(claimedId, 1)).toBe(false);
+    expect(started).toHaveLength(1);
+    queue.dispose(); store.close();
   });
 
   it('respects a deliberate queue pause even when continuation is enabled', () => {

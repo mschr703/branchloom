@@ -18,6 +18,20 @@ export function hasCompletionMarker(output: string): boolean {
   return clean.trimEnd().split('\n').at(-1)?.trim() === DONE_MARKER;
 }
 
+/** A reviewed, time-bounded queue start may approve only its own configured agent route gates. */
+function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepIndex: number): boolean {
+  const queue = store.projectQueue(workflow.projectId);
+  if (queue.state !== 'running' || !queue.autoApproveRouteSteps || queue.activeWorkflowId !== workflow.id
+    || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil)) || Date.parse(queue.runUntil) <= Date.now()
+    || !workflow.steps[stepIndex]?.agentId) return false;
+  const claimed = store.db.prepare(`SELECT q.activation_id AS activationId FROM queue_runs q
+    WHERE q.project_id = ? AND q.workflow_id = ?`).get(workflow.projectId, workflow.id) as { activationId: string | null } | undefined;
+  const active = store.db.prepare(`SELECT id FROM queue_activations
+    WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+    .get(workflow.projectId) as { id: string } | undefined;
+  return Boolean(active && claimed?.activationId === active.id);
+}
+
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
 export class WorkflowEngine {
   private readonly pumping = new Set<string>();
@@ -119,8 +133,12 @@ export class WorkflowEngine {
         const step = workflow.steps[workflow.currentStep];
         if (!step) { this.store.setWorkflowState(id, 'done'); return; }
         if (step.requireApproval && !this.store.isStepApproved(id, workflow.currentStep)) {
-          this.store.setWorkflowState(id, 'paused');
-          return;
+          if (queueRouteStepPreapproved(this.store, workflow, workflow.currentStep))
+            this.store.approveStep(id, workflow.currentStep);
+          else {
+            this.store.setWorkflowState(id, 'paused');
+            return;
+          }
         }
         this.store.ensureWorkflowProgress(id, workflow.currentStep, workflow.cardIds);
         const progress = this.store.workflowProgress(id, workflow.currentStep);

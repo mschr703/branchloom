@@ -55,6 +55,44 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
 }
 
 describe('queue start preview', () => {
+  it('asks for consent before enabling unattended agent route approvals in Workflows', async () => {
+    const setPolicy = vi.fn(async () => ({ ...snapshot.queue, autoApproveRouteSteps: true }));
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
+    vi.stubGlobal('studio', {
+      queueCandidates: vi.fn(async () => []), queueResults: vi.fn(async () => ({ projectId: 'project', total: 0,
+        truncated: false, counts: { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 },
+        items: [], latestActivation: null, latestItems: [], latestTruncated: false })),
+      setQueueAutoApproveRouteSteps: setPolicy,
+      workflowAgentSettings: vi.fn(async () => ({ agentId: null, model: null, effort: null })),
+      detectAgents: vi.fn(async () => []), reviewedPlans: vi.fn(async () => []), reviewRules: vi.fn(async () => []),
+    });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<WorkflowView snapshot={snapshot}
+      mutate={async <T,>(action: () => Promise<T>) => action()} />));
+    const toggle = [...(host?.querySelectorAll('label') ?? [])]
+      .find((label) => label.textContent?.includes('Agentenschritte der Route im begrenzten Lauf vorab freigeben'))
+      ?.querySelector('input');
+    expect(toggle).toBeInstanceOf(HTMLInputElement);
+    await act(async () => (toggle as HTMLInputElement).click());
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(setPolicy).toHaveBeenCalledWith({ projectId: 'project', enabled: true, confirm: true });
+  });
+
+  it('shows a separate grant for agent route approvals while keeping manual gates visible', async () => {
+    const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
+      { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
+    review.autoApproveRouteSteps = true;
+    vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
+      mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host?.textContent).toContain('Agentenschritte dieser Queue-Route vorab freigegeben');
+    expect(host?.textContent).toContain('Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an');
+  });
+
   it('states when a time-bounded queue may integrate locally without per-card review', async () => {
     const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
       { projectId: 'project', mode: 'automatic', updatedAt: null }, 1);

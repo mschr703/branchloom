@@ -922,6 +922,7 @@ function installIpc(): void {
   bind('setQueueAutoTest', (input: Parameters<StudioAPI['setQueueAutoTest']>[0]) => db.setQueueAutoTest(input));
   bind('setQueueAutoQa', (input: Parameters<StudioAPI['setQueueAutoQa']>[0]) => db.setQueueAutoQa(input));
   bind('setQueueAutoIntegrateUnreviewed', (input: Parameters<StudioAPI['setQueueAutoIntegrateUnreviewed']>[0]) => db.setQueueAutoIntegrateUnreviewed(input));
+  bind('setQueueAutoApproveRouteSteps', (input: Parameters<StudioAPI['setQueueAutoApproveRouteSteps']>[0]) => db.setQueueAutoApproveRouteSteps(input));
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
     if (input.paused) queueEngine.cancelProjectRetry(input.projectId);

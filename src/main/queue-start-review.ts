@@ -22,6 +22,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
     throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoIntegrateUnreviewed && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die unbeaufsichtigte Integration zuerst eine Endzeit wählen.');
+  if (snapshot.queue.autoApproveRouteSteps && input.durationHours === 0 && !input.endAt)
+    throw new Error('Für die automatische Freigabe von Routenschritten zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoIntegrateUnreviewed && (!snapshot.queue.autoTest || integrationPolicy(store, input.projectId).mode !== 'automatic'))
     throw new Error('Unbeaufsichtigte Integration: freigegebenen Queue-Test und separate automatische Integrationsregel erneut prüfen.');
   const autoQaPolicy = store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')

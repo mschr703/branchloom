@@ -321,6 +321,7 @@ const studio: StudioAPI = {
   setQueueAutoTest: (input) => invoke('setQueueAutoTest', input),
   setQueueAutoQa: (input) => invoke('setQueueAutoQa', input),
   setQueueAutoIntegrateUnreviewed: (input) => invoke('setQueueAutoIntegrateUnreviewed', input),
+  setQueueAutoApproveRouteSteps: (input) => invoke('setQueueAutoApproveRouteSteps', input),
   setProjectRunPause: (input) => invoke('setProjectRunPause', input),
   queueCandidates: (projectId) => invoke('queueCandidates', projectId),
   queueResults: (projectId) => invoke('queueResults', projectId),
