@@ -40,6 +40,7 @@ import { installWhiteboard } from './whiteboard';
 import { installTeamWhiteboard } from './team-whiteboard';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerSettings } from './team-manager-settings';
+import { installTeamTopicMutes } from './team-topic-mutes';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
@@ -225,6 +226,7 @@ export class StudioStore {
     installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
+    installTeamTopicMutes(this.db);
     installBugReplay(this.db);
     installQaCoverage(this.db);
     installCardAcceptance(this.db);

@@ -149,6 +149,17 @@ function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProje
   return { ...item, topicCardId: item.topicCardId ?? null } as unknown as TeamProjectMessage;
 }
 
+function checkedTeamTopicMutes(value: unknown): Array<string | null> {
+  const item = record(value);
+  if (!item || !Array.isArray(item.mutedTopics) || item.mutedTopics.length > 500 ||
+    item.mutedTopics.some((cardId: unknown) => cardId !== null &&
+      (typeof cardId !== 'string' || !UUID.test(cardId))))
+    throw new Error('Coordinator returned invalid muted team topics.');
+  const keys = item.mutedTopics.map((cardId: string | null) => cardId ?? 'general');
+  if (new Set(keys).size !== keys.length) throw new Error('Coordinator returned duplicate muted team topics.');
+  return item.mutedTopics as Array<string | null>;
+}
+
 function checkedMemberTransferManifest(value: unknown): MemberTransferManifest {
   const item = record(value);
   const keys = ['baseCommit', 'bundleBytes', 'bundleSha256', 'cardId', 'changedPaths',
@@ -631,6 +642,25 @@ export class TeamRemoteClient {
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     return value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
+  }
+
+  async listTeamTopicMutes(input: { workspaceId: string; projectId: string }): Promise<Array<string | null>> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team topic mute.');
+    return checkedTeamTopicMutes(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/mutes`));
+  }
+
+  async setTeamTopicMute(input: { workspaceId: string; projectId: string;
+    topicCardId: string | null; muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }> {
+    if (!UUID.test(input.projectId) || (input.topicCardId !== null &&
+      (typeof input.topicCardId !== 'string' || !UUID.test(input.topicCardId))) ||
+      typeof input.muted !== 'boolean') throw new Error('Invalid team topic mute.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/mutes`, {
+        topicCardId: input.topicCardId, muted: input.muted }));
+    if (!value || value.topicCardId !== input.topicCardId || value.muted !== input.muted)
+      throw new Error('Coordinator returned an invalid team topic mute receipt.');
+    return { topicCardId: input.topicCardId, muted: input.muted };
   }
 
   async postProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string;

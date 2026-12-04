@@ -21,7 +21,10 @@ afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, 
 function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{ id: string; title: string }> = []) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
-    discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined), ...api,
+    discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined),
+    listTeamTopicMutes: vi.fn().mockResolvedValue([]),
+    setTeamTopicMute: vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input),
+    ...api,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -98,6 +101,21 @@ it('opens a notified card topic without carrying over the general composer draft
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('General draft');
+  } finally { await view.unmount(); }
+});
+
+it('lets a read-only member mute one topic without hiding its messages', async () => {
+  const setTeamTopicMute = vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input);
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    setTeamTopicMute }, false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const button = view.host.querySelector<HTMLButtonElement>('.team-discussion-mute')!;
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => { button.click(); });
+    expect(setTeamTopicMute).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: null, muted: true });
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(view.host.textContent).toContain('Let us review the plan together.');
   } finally { await view.unmount(); }
 });
 
