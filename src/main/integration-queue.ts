@@ -7,6 +7,7 @@ import { divergentIntegration, divergentPreviewToken, installDivergentIntegratio
 import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
+import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -429,14 +430,24 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) throw new Error('Automatic integration requires a configured npm test.');
   requireBoundEvidence(store, row);
-  const test = store.db.prepare(`SELECT state, exit_code, ended_at, script_name, source_head, target_head, card_fingerprint
+  const test = store.db.prepare(`SELECT id, state, exit_code, ended_at, script_name, source_head, target_head, card_fingerprint
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(row.id) as {
-      state: string; exit_code: number | null; ended_at: string | null; script_name: string;
+      id: number; state: string; exit_code: number | null; ended_at: string | null; script_name: string;
       source_head: string; target_head: string; card_fingerprint: string;
     } | undefined;
   if (!test || test.state !== 'passed' || test.exit_code !== 0 || !test.ended_at || test.script_name !== config.script_name
     || test.source_head !== row.source_head || test.target_head !== row.target_head || test.card_fingerprint !== row.card_fingerprint)
     throw new Error('Automatic integration needs a current, passing npm test for this exact Git and card revision.');
+  if (store.projectQueue(row.project_id).autoQa) {
+    const claimed = store.db.prepare('SELECT workflow_id FROM queue_runs WHERE project_id = ? AND card_id = ?')
+      .get(row.project_id, row.card_id) as { workflow_id: string } | undefined;
+    const activation = store.db.prepare(`SELECT id FROM queue_activations
+      WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+      .get(row.project_id) as { id: string } | undefined;
+    if (claimed && !queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflow_id,
+      cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation?.id }))
+      throw new Error('Automatic integration waits for the approved queue browser QA receipt for this exact test and card commit.');
+  }
 }
 
 /** Shared durable target slot and ff-only checks for both deliberate policies. */

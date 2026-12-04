@@ -3,12 +3,8 @@ import type Database from 'better-sqlite3';
 import { runCardQa } from './card-qa';
 import { devEnvironmentProfile, type DevEnvironmentRunner } from './dev-environment';
 import { integrationEvidence } from './integration-evidence';
+import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import type { StudioStore } from './store';
-
-interface QaReceiptRow {
-  id: string; activation_id: string; workflow_id: string; card_id: string; test_id: number;
-  report_id: string; preview_run_id: string; source_head: string; profile_fingerprint: string;
-}
 
 export function installQueueAutoQa(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS queue_auto_qa_receipts (
@@ -49,30 +45,10 @@ export function queueAutoQaSuperseded(store: StudioStore, projectId: string, car
 export function queueAutoQaCurrent(store: StudioStore, projectId: string, workflowId: string, cardId: string): boolean {
   const activationId = currentActivationId(store, projectId);
   if (!activationId) return false;
-  const receipt = store.db.prepare(`SELECT id, activation_id, workflow_id, card_id, test_id,
-    report_id, preview_run_id, source_head, profile_fingerprint FROM queue_auto_qa_receipts
-    WHERE activation_id = ? AND card_id = ?`).get(activationId, cardId) as QaReceiptRow | undefined;
-  if (!receipt || receipt.workflow_id !== workflowId) return false;
-  if (queueAutoQaSuperseded(store, projectId, cardId)) return false;
   const test = integrationEvidence(store, cardId).test;
-  if (!test || test.state !== 'passed' || !test.current || test.id !== receipt.test_id || test.sourceHead !== receipt.source_head) return false;
-  const policy = store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')
-    .get(projectId) as { hash: string | null } | undefined;
-  const profile = devEnvironmentProfile(store, projectId);
-  if (!policy?.hash || !profile || profile.fingerprint !== policy.hash || receipt.profile_fingerprint !== policy.hash) return false;
-  const report = store.db.prepare(`SELECT status, page_check, screenshot_png, git_evidence_json
-    FROM card_qa_reports WHERE id = ? AND card_id = ?`).get(receipt.report_id, cardId) as {
-      status: string; page_check: string; screenshot_png: Buffer | null; git_evidence_json: string;
-    } | undefined;
-  const preview = store.db.prepare('SELECT state, card_id FROM dev_environment_runs WHERE id = ?')
-    .get(receipt.preview_run_id) as { state: string; card_id: string } | undefined;
-  if (!report || report.status !== 'passed' || report.page_check !== 'complete' || !report.screenshot_png?.length
-    || !preview || preview.card_id !== cardId || preview.state !== 'stopped') return false;
-  try {
-    const git = JSON.parse(report.git_evidence_json) as { state?: string; scope?: string; startHead?: string; endHead?: string };
-    return git.state === 'clean' && git.scope === 'card-worktree'
-      && git.startHead === receipt.source_head && git.endHead === receipt.source_head;
-  } catch { return false; }
+  return Boolean(test && test.state === 'passed' && test.current && queueAutoQaReceiptMatches(store, {
+    projectId, workflowId, cardId, testId: test.id, sourceHead: test.sourceHead, activationId,
+  }));
 }
 
 /** Runs one bounded page-load check against this card's owned local preview. */
