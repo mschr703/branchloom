@@ -6,6 +6,8 @@ import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceVi
 
 vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWorkspaceSettings: () => null }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
+vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
+vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
 vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId }: {
   workspaceId: string; projectId: string; focusRequestId: string | null;
 }) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId} /> }));
