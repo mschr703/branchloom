@@ -913,6 +913,7 @@ function installIpc(): void {
   bind('setProjectQueue', (input: Parameters<StudioAPI['setProjectQueue']>[0]) => startReviewedProjectQueue(db, queueEngine, input));
   bind('setQueueContinueBlocked', (input: Parameters<StudioAPI['setQueueContinueBlocked']>[0]) => db.setQueueContinueBlocked(input));
   bind('setQueueAutoResumeIdle', (input: Parameters<StudioAPI['setQueueAutoResumeIdle']>[0]) => db.setQueueAutoResumeIdle(input));
+  bind('setQueueAutoResumeAfterRestart', (input: Parameters<StudioAPI['setQueueAutoResumeAfterRestart']>[0]) => db.setQueueAutoResumeAfterRestart(input));
   bind('setQueueAutoTest', (input: Parameters<StudioAPI['setQueueAutoTest']>[0]) => db.setQueueAutoTest(input));
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
@@ -5203,6 +5204,7 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
   void teamLocalService?.resumeSavedHost().catch((error: unknown) =>
     console.error('[Branchloom] saved local team coordinator could not restart', error));
   createWindow();
+  queueEngine.resumeIdleAfterRestart();
   integrationAutoTimer = setInterval(() => {
     if (!store) return;
     try { advanceAutomaticIntegrations(store); }

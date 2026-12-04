@@ -10,6 +10,7 @@ export interface QueueStartReview {
   integrationMode: IntegrationPolicy['mode'];
   continueBlocked: boolean;
   autoResumeIdle: boolean;
+  autoResumeAfterRestart: boolean;
   autoTest: boolean;
   queueState: ProjectQueue['state'];
   pauseReason: string | null;
@@ -36,6 +37,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
     codexMode: codex.mode, integrationMode: integration.mode,
     continueBlocked: snapshot.queue.continueBlocked === true,
     autoResumeIdle: snapshot.queue.autoResumeIdle === true,
+    autoResumeAfterRestart: snapshot.queue.autoResumeAfterRestart === true,
     autoTest: snapshot.queue.autoTest === true,
     queueState: snapshot.queue.state,
     pauseReason: snapshot.queue.pauseReason,

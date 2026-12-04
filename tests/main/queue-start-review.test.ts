@@ -70,6 +70,18 @@ describe('reviewed project queue start', () => {
     store.close();
   });
 
+  it('requires a deadline and a fresh review for idle restart permission', () => {
+    const { store, project, template, engine, setState } = fixture();
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };
+    const before = queueStartPreview(store, input);
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    expect(() => queueStartPreview(store, { ...input, durationHours: 0 })).toThrow('Endzeit');
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('changed');
+    expect(queueStartPreview(store, input).autoResumeAfterRestart).toBe(true);
+    expect(setState).not.toHaveBeenCalled();
+    store.close();
+  });
+
   it('rejects a newly added dependency even when the visible queue order is unchanged', () => {
     const { store, project, templateCard, queued, template, engine, setState } = fixture();
     const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };

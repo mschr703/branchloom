@@ -57,6 +57,117 @@ function fixture(spawnFailures = 0, failureKind: 'spawn' | 'other' = 'spawn') {
 }
 
 describe('explicit durable project queue', () => {
+  it('resumes only an opted-in idle queue after restart, within its saved deadline', () => {
+    const { store, dbPath, project, template, first, queue } = fixture();
+    const runUntil = new Date(Date.now() + 60_000).toISOString();
+    expect(store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true }).autoResumeAfterRestart).toBe(true);
+    expect(() => queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id }))
+      .toThrow('Queue-Endzeit');
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil });
+    queue.dispose(); store.close();
+
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null,
+      pauseReason: 'App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.', runUntil });
+    const interruptedStart = queueResults(reopened, project.id).latestActivation!;
+    expect(interruptedStart.endedAt).not.toBeNull();
+    const started: Session[] = [];
+    const runner = { start: ({ cardId, agentId }: { cardId: string; agentId: string }) => {
+      const session = reopened.createSession({ cardId, agentId }); started.push(session); return session;
+    }, stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    restored.resumeIdleAfterRestart();
+    expect(started.map((session) => session.cardId)).toEqual([first.id]);
+    expect(reopened.projectQueue(project.id).state).toBe('running');
+    expect(queueResults(reopened, project.id).latestActivation).toMatchObject({ endedAt: null, total: 1 });
+    expect(queueResults(reopened, project.id).latestActivation?.id).not.toBe(interruptedStart.id);
+    restored.dispose(); reopened.close();
+  });
+
+  it('leaves a restart candidate paused when the app opens offline, even after a later signal', () => {
+    const { store, dbPath, project, template, queue } = fixture();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+    queue.dispose(); store.close();
+    const reopened = new StudioStore(dbPath);
+    let online = false;
+    const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner), () => online);
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id)).toMatchObject({ state: 'paused', pauseReason: 'App neu gestartet ohne Netz. Queue nach Netzprüfung bewusst fortsetzen.' });
+    online = true;
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
+    restored.dispose(); reopened.close();
+  });
+
+  it('does not treat an unrelated running workflow as an idle restart', () => {
+    const { store, dbPath, project, template, queue } = fixture();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.db.prepare("UPDATE workflows SET state = 'running' WHERE id = ?").run(template.id);
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+    queue.dispose(); store.close();
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('aktiven Workflow und Agentenlauf prüfen');
+    const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
+    restored.dispose(); reopened.close();
+  });
+
+  it('does not auto-resume while a Git integration has an uncertain outcome', () => {
+    const { store, dbPath, project, template, first, queue } = fixture();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.db.prepare(`INSERT INTO integration_items
+      (project_id, card_id, repository_key, target_branch, source_head, target_head,
+        card_fingerprint, state, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'integrating', ?, ?)`).run(
+      project.id, first.id, 'synthetic-repository', 'main', 'a'.repeat(40), 'b'.repeat(40),
+      'synthetic-fingerprint', new Date().toISOString(), new Date().toISOString());
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+    queue.dispose(); store.close();
+
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('während einer Git-Integration');
+    const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
+    restored.dispose(); reopened.close();
+  });
+
+  it('does not restart a queue with a possibly active session or an expired deadline', () => {
+    const { store, dbPath, project, template, first, queue } = fixture();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+    store.createSession({ cardId: first.id, agentId: store.agents()[0]!.id });
+    queue.dispose(); store.close();
+    const reopened = new StudioStore(dbPath);
+    const runner = { start: () => { throw new Error('Must not replay'); }, stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('aktiven Workflow und Agentenlauf prüfen');
+    restored.dispose(); reopened.close();
+
+    const expiry = new StudioStore(dbPath);
+    expiry.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() - 1_000).toISOString() });
+    expiry.close();
+    const expired = new StudioStore(dbPath);
+    const expiredQueue = new ProjectQueueEngine(expired, new WorkflowEngine(expired, runner));
+    expiredQueue.resumeIdleAfterRestart();
+    expect(expired.projectQueue(project.id).state).toBe('paused');
+    expiredQueue.dispose(); expired.close();
+  });
   it('persists an end time and stops new work without killing an active agent', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T01:00:00.000Z'));
@@ -202,7 +313,9 @@ describe('explicit durable project queue', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-24T02:00:00.000Z'));
     const { store, dbPath, project, template, attempts, queue } = fixture(2);
-    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id });
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      runUntil: '2026-11-24T03:00:00.000Z' });
     queue.dispose();
     store.close();
     const reopened = new StudioStore(dbPath);
