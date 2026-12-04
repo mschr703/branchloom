@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { buildAgentArgs, SessionRunner, stepLaunchOverrides } from '../../src/main/cli';
+import { buildAgentArgs, DONE_MARKER, SessionRunner, stepLaunchOverrides } from '../../src/main/cli';
 import { WorkflowEngine } from '../../src/main/workflows';
 
 const roots: string[] = [];
@@ -22,6 +22,32 @@ function fixture() {
 }
 
 describe('workflow step model and effort', () => {
+  it('gives each agent the current route stage instead of the same generic card instruction', () => {
+    const { store, project, card, codex } = fixture();
+    try {
+      const columns = store.snapshot(project.id).columns;
+      const flow = store.createWorkflow({ projectId: project.id, name: 'Plan then review', cardIds: [card.id], steps: [
+        { id: 'plan', columnId: columns[1]!.id, agentId: codex.id, requireApproval: false },
+        { id: 'review', columnId: columns[3]!.id, agentId: codex.id, requireApproval: false },
+      ] });
+      const starts: Array<{ prompt: string; sessionId: string }> = [];
+      const runner = { start: (input: Parameters<SessionRunner['start']>[0]) => {
+        const session = store.createSession({ cardId: input.cardId, agentId: input.agentId });
+        starts.push({ prompt: input.prompt ?? '', sessionId: session.id });
+        return session;
+      }, stop: () => undefined } as unknown as SessionRunner;
+      const engine = new WorkflowEngine(store, runner);
+      engine.setState({ id: flow.id, state: 'running' });
+      expect(starts[0]?.prompt).toContain('Workflow: Plan then review');
+      expect(starts[0]?.prompt).toContain(`Current stage: ${columns[1]!.name} (step 1 of 2)`);
+      const finished = store.finishSession(starts[0]!.sessionId, 'exited', 0);
+      engine.onSessionFinished(finished, `Checked\n${DONE_MARKER}`);
+      expect(starts[1]?.prompt).toContain(`Current stage: ${columns[3]!.name} (step 2 of 2)`);
+      expect(starts[1]?.prompt).toContain('inspect the actual repository state');
+      expect(starts[1]?.prompt).not.toContain(`Current stage: ${columns[1]!.name} (step 1 of 2)`);
+    } finally { store.close(); }
+  });
+
   it('inherits missing fields and keeps a different agent independent of column settings', () => {
     const { store, column, codex } = fixture();
     try {
