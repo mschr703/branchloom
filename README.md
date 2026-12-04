@@ -77,6 +77,8 @@ In the current source, the Team owner can save one shared Manager agent profile,
 
 Team also shows a read-only, attention-filtered view of recent coordinator-confirmed member-run transitions, with actor, card, and time. It does not expose another member's CLI text or infer the agent's thoughts.
 
+For a local project already linked to a team workspace, the global Project Chat dock now switches between **Private** (the existing local AI discussion) and **Team** (the existing human project discussion). Opening Team rechecks the member's current access; switching views never sends a private turn to the team. This is not yet a shared AI chat or a topic system.
+
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 
 For a time-bounded unattended local run, you can separately approve npm checks and automatic Git integration, then opt in to fast-forward merging the queue's own tested results without a per-card human diff review. If browser QA is enabled, its matching current receipt is also required. A pause, expired deadline, changed queue activation, divergent integration, team member result, or Git diff whitespace error stops this exception. The result record labels the missing individual review. Branchloom does not push commits. See [integration settings](docs/INTEGRATION_QUEUE.md).
