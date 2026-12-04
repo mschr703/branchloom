@@ -266,15 +266,23 @@ export class StudioStore {
       ? `WHEN ${integrationInFlight} THEN 'App neu gestartet während einer Git-Integration. Git-Ziel und Beleg prüfen; Queue bewusst neu starten.'`
       : '';
     const noActiveIntegration = hasIntegrationQueue ? `AND NOT ${integrationInFlight}` : '';
+    const hasTable = (name: string): boolean => Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+    const externalWork = [
+      "EXISTS (SELECT 1 FROM command_terminals t WHERE t.project_id = project_queues.project_id AND t.state = 'running')",
+      ...(hasTable('dev_environment_runs') ? ["EXISTS (SELECT 1 FROM dev_environment_runs d WHERE d.project_id = project_queues.project_id AND d.state IN ('starting', 'ready'))"] : []),
+      ...(hasIntegrationQueue && hasTable('integration_test_runs') ? ["EXISTS (SELECT 1 FROM integration_test_runs t JOIN integration_items i ON i.id = t.item_id WHERE i.project_id = project_queues.project_id AND t.state = 'running')"] : []),
+    ].join(' OR ');
+    const externalPauseCase = `WHEN (${externalWork}) THEN 'App neu gestartet während weiterer Projektarbeit. Terminal, Vorschau oder Integrationstest prüfen; Queue bewusst neu starten.'`;
     this.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = CASE
       WHEN EXISTS (SELECT 1 FROM queue_launch_retries r WHERE r.project_id = project_queues.project_id)
         THEN 'App neu gestartet während eines CLI-Startfehlers. Es lief kein automatischer Retry nach Neustart; prüfe den Workflow und starte ihn ausdrücklich.'
       ${integrationPauseCase}
+      ${externalPauseCase}
       WHEN auto_resume_after_restart = 1 AND active_workflow_id IS NULL AND run_until IS NOT NULL
         AND julianday(run_until) > julianday(?)
         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = project_queues.project_id AND s.state = 'running')
         AND NOT EXISTS (SELECT 1 FROM workflows w WHERE w.project_id = project_queues.project_id AND w.state = 'running')
-        ${noActiveIntegration} THEN ?
+        ${noActiveIntegration} AND NOT (${externalWork}) THEN ?
       ELSE 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.'
       END, updated_at = ? WHERE state = 'running'`).run(interruptedAt, IDLE_QUEUE_RESTART_PAUSE_REASON, interruptedAt);
     this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000) WHERE state = 'running'")

@@ -73,7 +73,7 @@ The v0.1.8 **Teamgespräch** area lets project members exchange saved messages i
 
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 
-An optional, separate per-project setting lets an idle queue continue after an app restart only when it had no active workflow or agent session and its saved end time has not passed. Any started or uncertain work remains paused for review. See [queue behavior](docs/QUEUE.md).
+An optional, separate per-project setting lets an idle queue continue after an app restart only when it had no active workflow, agent session, terminal, development preview, integration test, or Git integration and its saved end time has not passed. Any started or uncertain work remains paused for review. See [queue behavior](docs/QUEUE.md).
 
 The Workflow planner can use current board card titles as context. You can send feedback to its read-only Codex planner, edit the proposed cards and route, and review each saved version before explicitly adding it to the board. The Changelog combines recorded agent runs, integrations, QA, reviews, and source-backed commits. A run links to its saved session; a successful CLI exit alone does not mean its changes were integrated. Its Git-author filter does not identify Branchloom team members.
 
