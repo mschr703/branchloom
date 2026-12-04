@@ -6,11 +6,20 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { TeamConnectionStore } from '../../src/main/team-connection-store';
+import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   listTeamMemberRunEvents, reserveTeamMemberRun,
   setTeamCapabilityGrant } from '../../src/main/team-workspace';
+
+const secure = {
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (value: string) => Buffer.from(`sealed:${value}`),
+  decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
+};
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-brief-test-'));
@@ -84,7 +93,13 @@ it('sends only bounded coordinator facts to read-only CLI and rejects fabricated
 
 it('rechecks owner rights after the model returns and rejects a member over HTTP', async () => {
   const f = fixture();
-  const coordinator = new TeamCoordinatorHttp(f.store);
+  let sequence = 0;
+  const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined,
+    async (invocation) => {
+      expect(invocation.args).toContain('--sandbox');
+      writeFileSync(invocation.outputPath, JSON.stringify({ summary: 'Ein Mitglied hat eine Aufgabe reserviert.',
+        citedSequences: [sequence] }));
+    });
   try {
     const base = await coordinator.start();
     const denied = await fetch(`${base}/v1/projects/${f.project.id}/manager/brief`, {
@@ -96,11 +111,19 @@ it('rechecks owner rights after the model returns and rejects a member over HTTP
         'Content-Type': 'application/json' }, body: '{}' });
     expect(empty.status).toBe(200);
     expect(await empty.json()).toMatchObject({ generated: false, projectId: f.project.id, sources: [] });
+    const connections = new TeamConnectionStore(f.root, secure);
+    await connections.save({ workspaceId: f.owner.workspaceId, memberId: f.owner.owner.id,
+      displayName: f.owner.owner.displayName, role: 'owner', credential: f.owner.credential,
+      coordinatorUrl: base });
+    const remote = new TeamRemoteClient(connections, new TeamJoinAttemptStore(f.root, secure));
     setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
       f.member.member.id, 'start_agent', true);
     reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
-    const sequence = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!.sequence;
+    sequence = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!.sequence;
+    expect(await remote.teamManagerBrief({ workspaceId: f.owner.workspaceId, projectId: f.project.id }))
+      .toMatchObject({ generated: true, summary: 'Ein Mitglied hat eine Aufgabe reserviert.',
+        sources: [expect.objectContaining({ sequence, cardId: f.card.id })] });
     await expect(createTeamManagerBrief(f.store,
       { credential: f.owner.credential, projectId: f.project.id }, async (invocation) => {
         saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
