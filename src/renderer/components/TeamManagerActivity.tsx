@@ -3,6 +3,7 @@ import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { visibleTeamManagerActivity } from '../team-manager-activity';
+import { teamManagerUpdates } from '../team-manager-updates';
 
 const labels: Record<TeamMemberRunEvent['kind'], string> = {
   reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Lauf gemeldet',
@@ -56,6 +57,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   }, [workspaceId, projectId]);
 
   const shown = visibleTeamManagerActivity(events, settings?.initiative ?? 'attentive');
+  const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
   const cardIds = new Set(visibleCards);
   const requestBrief = async () => {
     setBriefBusy(true); setBriefError(''); setBrief(null);
@@ -84,13 +86,22 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     </div> : null}
     {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
     {!loaded && !error ? <p role="status">Lade Aktivität …</p> : null}
-    {loaded && !error && !shown.length ? <p>Keine passenden Meldungen für diese Aufmerksamkeitsstufe.</p> : null}
-    {shown.length ? <ol>{shown.map((event) => <li key={event.sequence}>
+    {loaded && !error && !updates.length ? <p>Keine fälligen Laufmeldungen für diese Aufmerksamkeitsstufe.</p> : null}
+    {updates.length ? <ol className="team-manager-update-list">{updates.map((update) => <li key={update.id}
+      data-event-kind={update.sources.at(-1)?.kind}>
+      <span className="team-manager-activity-kind">{update.text}</span>
+      <span>{update.actorName}</span>
+      {cardIds.has(update.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(update.cardId)}>{update.cardTitle}</button>
+        : <span>{update.cardTitle}</span>}
+      <time dateTime={update.occurredAt}>{new Date(update.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}</small>
+    </li>)}</ol> : null}
+    {shown.length ? <details className="team-manager-event-details"><summary>Bestätigte Einzelereignisse ({shown.length})</summary><ol>{shown.map((event) => <li key={event.sequence}>
       <span className="team-manager-activity-kind">{labels[event.kind]}</span>
       <span>{event.actorName}</span>
       {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>
         : <span>{event.cardTitle}</span>}
       <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
-    </li>)}</ol> : null}
+    </li>)}</ol></details> : null}
   </section>;
 }
