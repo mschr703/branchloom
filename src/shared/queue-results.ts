@@ -13,6 +13,7 @@ export interface QueueResultItem {
   status: QueueResultStatus;
   updatedAt: string;
   lastSession: { id: string; state: SessionState; exitCode: number | null } | null;
+  routeApprovals?: Array<{ stepIndex: number; approvedAt: string; activationId: string }>;
   integration: { id: number; state: IntegrationState; sourceHead: string; targetBranch: string;
     integratedHead: string | null; approvalMode: 'manual' | 'automatic' | null;
     reviewMode?: 'human' | 'queue-unattended' | null } | null;

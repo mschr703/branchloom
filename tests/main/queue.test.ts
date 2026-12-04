@@ -6,6 +6,7 @@ import type { Session } from '../../src/shared/types';
 import { AgentSpawnError, DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueResults } from '../../src/main/queue-results';
+import { queueResultsMarkdown } from '../../src/shared/queue-results-markdown';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -58,13 +59,18 @@ function fixture(spawnFailures = 0, failureKind: 'spawn' | 'other' = 'spawn') {
 
 describe('explicit durable project queue', () => {
   it('migrates an existing queue database with restart opt-in disabled', () => {
-    const { store, dbPath, project, queue } = fixture();
+    const { store, dbPath, project, template, queue } = fixture();
+    store.approveStep(template.id, 0);
     store.db.exec('ALTER TABLE project_queues DROP COLUMN auto_resume_after_restart');
     store.db.exec('ALTER TABLE project_queues DROP COLUMN auto_approve_route_steps');
+    store.db.exec('ALTER TABLE workflow_step_approvals DROP COLUMN queue_activation_id');
+    store.db.exec('ALTER TABLE workflow_step_approvals DROP COLUMN approval_source');
     queue.dispose(); store.close();
     const reopened = new StudioStore(dbPath);
     expect(reopened.projectQueue(project.id).autoResumeAfterRestart).toBe(false);
     expect(reopened.projectQueue(project.id).autoApproveRouteSteps).toBe(false);
+    expect(reopened.db.prepare('SELECT approval_source, queue_activation_id FROM workflow_step_approvals WHERE workflow_id = ?')
+      .get(template.id)).toEqual({ approval_source: 'manual', queue_activation_id: null });
     reopened.close();
   });
 
@@ -565,11 +571,16 @@ describe('explicit durable project queue', () => {
     const claimedId = store.projectQueue(project.id).activeWorkflowId!;
     expect(started.map((session) => session.cardId)).toEqual([first.id]);
     expect(store.isStepApproved(claimedId, 0)).toBe(true);
+    const activationId = queueResults(store, project.id).latestActivation!.id;
+    expect(queueResults(store, project.id).latestItems[0]?.routeApprovals).toMatchObject([
+      { stepIndex: 0, activationId },
+    ]);
     expect(() => store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: false, confirm: false }))
       .toThrow('Pause the queue');
     const completed = store.finishSession(started[0]!.id, 'exited', 0);
     workflows.onSessionFinished(completed, `Done\n${DONE_MARKER}`);
     expect(store.isStepApproved(claimedId, 1)).toBe(true);
+    expect(queueResultsMarkdown(queueResults(store, project.id))).toContain('Vorab freigegebene Agentenschritte: 1');
     expect(started).toHaveLength(2);
     queue.dispose(); store.close();
     const reopened = new StudioStore(dbPath);

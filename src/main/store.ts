@@ -143,7 +143,7 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS workflow_progress (workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, step_index INTEGER NOT NULL, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, session_id TEXT REFERENCES sessions(id), state TEXT NOT NULL, PRIMARY KEY (workflow_id, step_index, card_id));
       CREATE TABLE IF NOT EXISTS session_usage_origins (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, origin TEXT NOT NULL CHECK (origin IN ('direct', 'workflow', 'queue')), workflow_id TEXT, workflow_name TEXT);
       CREATE TABLE IF NOT EXISTS workflow_start_errors (workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE, message TEXT NOT NULL, failed_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS workflow_step_approvals (workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, step_index INTEGER NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY (workflow_id, step_index));
+      CREATE TABLE IF NOT EXISTS workflow_step_approvals (workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, step_index INTEGER NOT NULL, approved_at TEXT NOT NULL, approval_source TEXT NOT NULL DEFAULT 'manual' CHECK (approval_source IN ('manual', 'queue')), queue_activation_id TEXT, PRIMARY KEY (workflow_id, step_index));
       CREATE TABLE IF NOT EXISTS workflow_step_haltpoints (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, after_step_index INTEGER NOT NULL, step_id TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('requested', 'reached', 'released', 'cancelled')), requested_at TEXT NOT NULL, reached_at TEXT, closed_at TEXT);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_active_haltpoint ON workflow_step_haltpoints(workflow_id) WHERE state IN ('requested', 'reached');
       CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, tags_json TEXT NOT NULL, links_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -183,6 +183,9 @@ export class StudioStore {
     if (!sessionColumns.some((item) => item.name === 'interruption_reviewed_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN interruption_reviewed_at TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_interruption ON sessions(project_id, interrupted_at DESC) WHERE interrupted_at IS NOT NULL AND interruption_reviewed_at IS NULL');
     const cardColumns = this.db.pragma('table_info(cards)') as Array<{ name: string }>;
+    const approvalColumns = this.db.pragma('table_info(workflow_step_approvals)') as Array<{ name: string }>;
+    if (!approvalColumns.some((item) => item.name === 'approval_source')) this.db.exec("ALTER TABLE workflow_step_approvals ADD COLUMN approval_source TEXT NOT NULL DEFAULT 'manual' CHECK (approval_source IN ('manual', 'queue'))");
+    if (!approvalColumns.some((item) => item.name === 'queue_activation_id')) this.db.exec('ALTER TABLE workflow_step_approvals ADD COLUMN queue_activation_id TEXT');
     const queueColumns = this.db.pragma('table_info(project_queues)') as Array<{ name: string }>;
     if (!queueColumns.some((item) => item.name === 'continue_blocked')) this.db.exec('ALTER TABLE project_queues ADD COLUMN continue_blocked INTEGER NOT NULL DEFAULT 0 CHECK (continue_blocked IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'auto_resume_idle')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_resume_idle INTEGER NOT NULL DEFAULT 0 CHECK (auto_resume_idle IN (0, 1))');
@@ -1387,8 +1390,10 @@ export class StudioStore {
   isStepApproved(id: string, stepIndex: number): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? AND step_index = ?').get(id, stepIndex));
   }
-  approveStep(id: string, stepIndex: number): void {
-    this.db.prepare('INSERT OR IGNORE INTO workflow_step_approvals VALUES (?, ?, ?)').run(id, stepIndex, now());
+  approveStep(id: string, stepIndex: number, queueActivationId?: string): void {
+    this.db.prepare(`INSERT OR IGNORE INTO workflow_step_approvals
+      (workflow_id, step_index, approved_at, approval_source, queue_activation_id) VALUES (?, ?, ?, ?, ?)`)
+      .run(id, stepIndex, now(), queueActivationId ? 'queue' : 'manual', queueActivationId ?? null);
   }
   resetWorkflowReview(id: string, stepIndex: number): void {
     this.db.prepare("UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review'").run(id, stepIndex);

@@ -2,6 +2,8 @@
 
 Stand: 04.12.2026 (Europe/Berlin). Dies ist ein Entwicklungsstand, keine vollständige Kangentic-Parität.
 
+- **P02, Herkunft der Schrittfreigabe (Quellstand, noch kein Release):** Die vorab freigegebenen Queue-Agentenschritte speichern nun Schrittzahl, Zeitpunkt und Startkennung getrennt von manuellen Einzelklicks. Ergebnisansicht und kopierbare Zusammenfassung zeigen diese Herkunft; ältere Freigaben werden bei der Datenbankmigration als manuell behandelt. 47 gezielte Queue-/Ergebnis-/UI-Tests und der Datenbank-Migrationsfall, Typprüfung, Build und Public-Scan bestanden; Main-CI für diesen Nachtrag steht noch aus. Die Freigabe ist kein Erfolgs- oder Codequalitätsbeleg.
+
 - **Main-CI-Nachtrag:** Der Lauf für `efaa50f` scheiterte in einem bestehenden Test wegen eines geänderten Fehlermeldungstextes beim Abschalten des Queue-npm-Tests (1 von 1.597 Tests fehlgeschlagen; 1.588 bestanden, 8 übersprungen). Der Wortlaut wurde im aktuellen Quellstand kompatibel korrigiert; der gezielte Fehlerfall bestand erneut. Neue Main-CI steht aus.
 
 - **Abhängigkeitsprüfung am 04.12.2026:** `npm audit --audit-level=critical` beendet sich erfolgreich, meldet aber einen hohen Fund für das transitive Build-Paket `tar@7.5.24` sowie sechs moderate Funde. `npm audit --omit=dev --audit-level=high` meldet null Laufzeitfunde; `tar` liegt nur im Build-Werkzeugpfad. Eine kompatible Aktualisierung und der Paket-Build danach sind noch zu prüfen; dieser Quellstand ist kein neuer Windows-Release.
