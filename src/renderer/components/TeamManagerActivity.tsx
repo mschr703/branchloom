@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
+import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { visibleTeamManagerActivity } from '../team-manager-activity';
 
@@ -11,14 +12,18 @@ const labels: Record<TeamMemberRunEvent['kind'], string> = {
 };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
-/** Read-only view of coordinator facts; no model answer or inferred progress. */
-export function TeamManagerActivity({ workspaceId, projectId, visibleCards, onOpenCard }: {
-  workspaceId: string; projectId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
+/** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
+export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard }: {
+  workspaceId: string; projectId: string; visibleCards: string[]; isOwner: boolean;
+  onOpenCard: (cardId: string) => void;
 }) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [brief, setBrief] = useState<TeamManagerBrief | null>(null);
+  const [briefError, setBriefError] = useState('');
+  const [briefBusy, setBriefBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -38,7 +43,9 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, onOp
       } finally { pending = false; }
     };
     const changed = (event: Event) => {
-      if ((event as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) void load();
+      if ((event as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) {
+        setBrief(null); void load();
+      }
     };
     void load();
     const timer = setInterval(() => { void load(); }, 5_000);
@@ -50,9 +57,31 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, onOp
 
   const shown = visibleTeamManagerActivity(events, settings?.initiative ?? 'attentive');
   const cardIds = new Set(visibleCards);
+  const requestBrief = async () => {
+    setBriefBusy(true); setBriefError(''); setBrief(null);
+    try { setBrief(await window.studio.teamManagerBrief({ workspaceId, projectId })); }
+    catch (reason) { setBriefError(messageOf(reason)); }
+    finally { setBriefBusy(false); }
+  };
   return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
     <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
-    <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken oder generierten Manager-Antworten.</p>
+    <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
+    {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
+      disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
+      {briefBusy ? 'Manager fasst zusammen …' : 'Aktivität zusammenfassen'}
+    </button> : null}
+    {briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
+    {brief ? <div className="team-manager-brief" role="status">
+      <div className="team-manager-brief-heading"><strong>{brief.generated ? 'Manager-Zusammenfassung' : 'Keine neuen Laufereignisse'}</strong>
+        <time dateTime={brief.observedAt}>{new Date(brief.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+      <p>{brief.summary}</p>
+      {brief.generated ? <p className="team-manager-brief-note">AI-Einordnung bestätigter Koordinator-Meldungen; kein Einblick in Gedanken, Dateien oder Testergebnisse.</p> : null}
+      {brief.sources.length ? <details><summary>Belege ({brief.sources.length})</summary><ol>{brief.sources.map((source) =>
+        <li key={source.sequence}><span>#{source.sequence} · {labels[source.kind]} · {source.actorName}</span>
+          {cardIds.has(source.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(source.cardId)}>{source.cardTitle}</button>
+            : <span>{source.cardTitle}</span>}
+          <time dateTime={source.occurredAt}>{new Date(source.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></li>)}</ol></details> : null}
+    </div> : null}
     {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
     {!loaded && !error ? <p role="status">Lade Aktivität …</p> : null}
     {loaded && !error && !shown.length ? <p>Keine passenden Meldungen für diese Aufmerksamkeitsstufe.</p> : null}

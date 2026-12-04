@@ -73,7 +73,7 @@ For new one-shot Codex JSONL runs, the current source keeps a bounded raw termin
 
 The v0.1.8 **Teamgespräch** area lets project members exchange saved messages in the shared Team workspace. Readers can follow the discussion; members with draft rights can post. It is a human conversation and does not call an AI agent or approve work. The host currently shows the latest 100 messages; [team behavior and limits](docs/TEAM_SYNC.md).
 
-In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. This configuration does not yet start a Manager, send automatic updates, or add calendar actions.
+In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. The owner can explicitly ask an enabled Codex CLI profile for a brief of the last 24 hours of coordinator-confirmed member-run events. The answer displays its event sources and does not expose members' CLI output or claim to know agent thoughts. This does not start a background Manager, send automatic updates, or add calendar actions.
 
 Team also shows a read-only, attention-filtered view of recent coordinator-confirmed member-run transitions, with actor, card, and time. It does not expose another member's CLI text or infer the agent's thoughts.
 

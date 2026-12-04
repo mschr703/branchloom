@@ -8,6 +8,7 @@ import type { TeamMember, TeamRole, TeamMemberRunEvent } from './team-workspace'
 import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
+import type { TeamManagerBrief } from './team-manager-brief';
 import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
@@ -860,6 +861,21 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/member-runs/events?after=${after}`), after, input.projectId);
   }
 
+  async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
+    const item = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/manager/brief`, {}, MAX_RESPONSE, undefined, 100_000));
+    if (!item || item.projectId !== input.projectId || typeof item.generated !== 'boolean' ||
+      typeof item.summary !== 'string' || !item.summary.trim() || item.summary.length > 1_000 ||
+      typeof item.observedAt !== 'string' || !Number.isFinite(Date.parse(item.observedAt)) ||
+      !Array.isArray(item.sources) || item.sources.length > 10 ||
+      (item.generated && item.sources.length === 0) || (!item.generated && item.sources.length !== 0))
+      throw new Error('Coordinator returned an invalid manager brief.');
+    const sources = checkedMemberRunEvents({ events: item.sources, hasMore: false }, 0, input.projectId).events;
+    return { projectId: input.projectId, generated: item.generated, summary: item.summary,
+      observedAt: item.observedAt, sources };
+  }
+
   async teamManagerSettings(workspaceId: string): Promise<TeamManagerSettings> {
     if (!UUID.test(workspaceId)) throw new Error('Invalid team workspace.');
     return checkedTeamManagerSettings(await this.authenticated(workspaceId,
@@ -1306,7 +1322,7 @@ export class TeamRemoteClient {
   }
 
   private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
-    maxResponse = MAX_RESPONSE, expectedMemberId?: string): Promise<unknown> {
+    maxResponse = MAX_RESPONSE, expectedMemberId?: string, timeoutMs = 15_000): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (expectedMemberId && connection.memberId !== expectedMemberId)
@@ -1316,7 +1332,7 @@ export class TeamRemoteClient {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(15_000),
+        body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
@@ -1329,7 +1345,15 @@ export class TeamRemoteClient {
       if (detail?.error === PROJECT_PAUSE_MESSAGE) throw new Error(PROJECT_PAUSE_MESSAGE);
       throw new Error('Pause the project queue and finish the active run before moving this card.');
     }
+    if (response.status === 503 && path.endsWith('/manager/brief'))
+      throw new Error('Selected team manager CLI is unavailable or failed. Check its login and model.');
     if (response.status === 503) throw new Error('Team agent worker is unavailable.');
+    if (response.status === 429 && path.endsWith('/manager/brief'))
+      throw new Error('Team manager is already preparing a brief.');
+    if (response.status === 502 && path.endsWith('/manager/brief'))
+      throw new Error('Team manager returned an invalid answer. Try again.');
+    if (response.status === 400 && path.endsWith('/manager/brief'))
+      throw new Error('Choose an enabled Codex CLI agent for the team manager.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
     return limitedJson(response, maxResponse);
   }
