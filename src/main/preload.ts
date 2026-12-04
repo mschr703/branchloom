@@ -319,6 +319,7 @@ const studio: StudioAPI = {
   setQueueAutoResumeIdle: (input) => invoke('setQueueAutoResumeIdle', input),
   setQueueAutoResumeAfterRestart: (input) => invoke('setQueueAutoResumeAfterRestart', input),
   setQueueAutoTest: (input) => invoke('setQueueAutoTest', input),
+  setQueueAutoQa: (input) => invoke('setQueueAutoQa', input),
   setProjectRunPause: (input) => invoke('setProjectRunPause', input),
   queueCandidates: (projectId) => invoke('queueCandidates', projectId),
   queueResults: (projectId) => invoke('queueResults', projectId),

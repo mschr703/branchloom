@@ -8,6 +8,7 @@ import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON } from './queue-activations';
+import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
 
@@ -59,13 +60,18 @@ function pauseMessage(workflow: Workflow): string {
 export class ProjectQueueEngine {
   private readonly pumping = new Set<string>();
   private readonly postChecks = new Set<string>();
+  private readonly qaChecks = new Set<string>();
+  private disposed = false;
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(private readonly store: StudioStore, private readonly workflows: WorkflowEngine,
     private readonly deviceOnline: () => boolean = () => true,
-    private readonly postCheck: typeof testCompletedQueueCard = testCompletedQueueCard) {}
+    private readonly postCheck: typeof testCompletedQueueCard = testCompletedQueueCard,
+    private readonly autoQaCheck: (store: StudioStore, projectId: string, workflowId: string, cardId: string) => Promise<void>
+      = async () => { throw new Error('Automatic browser QA runner is unavailable.'); }) {}
 
   dispose(): void {
+    this.disposed = true;
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
     for (const timer of this.deadlineTimers.values()) clearTimeout(timer);
@@ -277,7 +283,8 @@ export class ProjectQueueEngine {
   }
 
   private pump(projectId: string): void {
-    if (this.pumping.has(projectId) || this.postChecks.has(projectId) || this.store.projectQueue(projectId).state !== 'running') return;
+    if (this.disposed || this.pumping.has(projectId) || this.postChecks.has(projectId) || this.qaChecks.has(projectId)
+      || this.store.projectQueue(projectId).state !== 'running') return;
     if (this.deadlineReached(projectId)) return;
     if (projectPauseRequested(this.store, projectId)) {
       this.pause(projectId, 'Projektweite sichere Pause angefordert. Queue nach Prüfung bewusst fortsetzen.');
@@ -339,6 +346,39 @@ export class ProjectQueueEngine {
             if (!approved?.hash || test?.state !== 'passed' || !test.current || test.scriptHash !== approved.hash
               || !queueTestMatchesActiveStart(this.store, projectId, test)) {
               this.pause(projectId, 'Automatischer npm-Test für die abgeschlossene Karte fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen; danach Test erneut ausführen oder die Einstellung bewusst ausschalten.');
+              return;
+            }
+          }
+          if (queue.autoQa) {
+            const cardId = active.cardIds[0];
+            if (!queue.autoTest || !cardId) {
+              this.pause(projectId, 'Automatische Browser-QA braucht einen freigegebenen npm-Test und eine aktive Karte.');
+              return;
+            }
+            if (!queueAutoQaCurrent(this.store, projectId, active.id, cardId)) {
+              if (queueAutoQaSuperseded(this.store, projectId, cardId)) {
+                this.pause(projectId, 'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen; Queue bewusst erneut freigeben.');
+                return;
+              }
+              const activation = this.store.db.prepare(`SELECT id FROM queue_activations
+                WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+                .get(projectId) as { id: string } | undefined;
+              if (!activation) { this.pause(projectId, 'Queue-Startbeleg für Browser-QA fehlt.'); return; }
+              this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
+                activeWorkflowId: active.id, pauseReason: 'Automatische Browser-QA prüft die lokale Karten-Vorschau.' });
+              this.qaChecks.add(projectId);
+              void this.autoQaCheck(this.store, projectId, active.id, cardId).then(
+                () => { this.qaChecks.delete(projectId); if (!this.disposed) this.pump(projectId); },
+                (error: unknown) => {
+                  this.qaChecks.delete(projectId);
+                  if (this.disposed) return;
+                  const current = this.store.db.prepare(`SELECT id FROM queue_activations
+                    WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+                    .get(projectId) as { id: string } | undefined;
+                  if (current?.id === activation.id && this.store.projectQueue(projectId).state === 'running')
+                    this.pause(projectId, `Automatische Browser-QA angehalten: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`);
+                },
+              );
               return;
             }
           }

@@ -71,6 +71,9 @@ export function saveDevEnvironmentProfile(store: StudioStore, input: SaveDevEnvi
   source: 'manual' | 'guided' = 'manual'): DevEnvironmentProfile {
   const checked = checkedDevEnvironmentProfile(input);
   store.project(checked.projectId);
+  const queue = store.projectQueue(checked.projectId);
+  if (queue.state === 'running' && queue.autoQa)
+    throw new Error('Pause the project queue before changing its approved browser QA preview profile.');
   const updatedAt = stamp();
   const fingerprint = devEnvironmentProfileFingerprint(checked);
   store.db.transaction(() => {
@@ -305,8 +308,9 @@ export class DevEnvironmentRunner {
     }
   }
 
-  async start(cardId: string): Promise<CardDevEnvironment> {
+  async start(cardId: string, mayStart?: () => void): Promise<CardDevEnvironment> {
     if (this.disposed) throw new Error('Development runner is closed.');
+    mayStart?.();
     const card = this.store.card(cardId);
     if (card.archivedAt) throw new Error('Restore the card before starting its development preview.');
     const profile = devEnvironmentProfile(this.store, card.projectId);
@@ -339,6 +343,9 @@ export class DevEnvironmentRunner {
     const args = profile.args.map((arg) => arg.replaceAll('{port}', String(row!.port)));
     let child: ChildProcessWithoutNullStreams;
     try {
+      // Queue permissions may have been withdrawn while port allocation awaited I/O.
+      // This final check and spawn share one main-process event turn.
+      mayStart?.();
       child = spawn(profile.executable, args, { cwd: worktree.cwd, env: { ...process.env, PORT: String(row.port), HOST: '127.0.0.1', BRANCHLOOM_DEV_PORT: String(row.port) },
         shell: false, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       // A failed spawn reports asynchronously even when no PID was assigned.
