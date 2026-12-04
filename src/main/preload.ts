@@ -43,6 +43,7 @@ const studio: StudioAPI = {
   teamManagerSettings: (workspaceId) => invoke('teamManagerSettings', workspaceId),
   saveTeamManagerSettings: (input) => invoke('saveTeamManagerSettings', input),
   teamMemberRunEvents: (input) => invoke('teamMemberRunEvents', input),
+  teamManagerBrief: (input) => invoke('teamManagerBrief', input),
   teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
   teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),

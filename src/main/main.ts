@@ -387,6 +387,8 @@ function installIpc(): void {
     teamRemoteClient.saveTeamManagerSettings(input));
   bind('teamMemberRunEvents', (input: Parameters<StudioAPI['teamMemberRunEvents']>[0]) =>
     teamRemoteClient.memberRunEvents(input));
+  bind('teamManagerBrief', (input: Parameters<StudioAPI['teamManagerBrief']>[0]) =>
+    teamRemoteClient.teamManagerBrief(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     teamMemberDevice.checkout(input.workspaceId, input.projectId));
   bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {

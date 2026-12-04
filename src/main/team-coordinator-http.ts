@@ -21,6 +21,7 @@ import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboar
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
+import { createTeamManagerBrief } from './team-manager-brief';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
@@ -139,6 +140,7 @@ export class TeamCoordinatorHttp {
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
   private readonly memberTransfers: TeamMemberTransferStore;
+  private readonly managerBriefBusy = new Set<string>();
 
   constructor(private readonly store: StudioStore,
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
@@ -589,6 +591,21 @@ export class TeamCoordinatorHttp {
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
+      const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);
+      if (managerBrief && request.method === 'POST') {
+        const projectId = managerBrief[1]!;
+        await body(request);
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        if (authenticateTeamMember(this.store.db, actorCredential).role !== 'owner')
+          return reply(response, 403, { error: 'Team action is not permitted' });
+        if (this.managerBriefBusy.has(projectId))
+          return reply(response, 429, { error: 'Manager is already preparing a brief.' });
+        this.managerBriefBusy.add(projectId);
+        try {
+          return reply(response, 200, await createTeamManagerBrief(this.store,
+            { credential: actorCredential, projectId }));
+        } finally { this.managerBriefBusy.delete(projectId); }
+      }
       if (memberEvents && request.method === 'GET') {
         const after = requestUrl.searchParams.get('after') ?? '0';
         if (!/^(?:0|[1-9][0-9]{0,15})$/.test(after) || !Number.isSafeInteger(Number(after)))
@@ -732,8 +749,20 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager settings changed. Reload before saving.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Team manager access or settings changed. Request a fresh brief.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Only the team owner can configure the manager.') {
         reply(response, 403, { error: 'Team action is not permitted' });
+      } else if (message === 'Only the team owner can request a manager brief.') {
+        reply(response, 403, { error: 'Team action is not permitted' });
+      } else if (message === 'Choose a team manager agent first.') {
+        reply(response, 400, { error: message });
+      } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
+        message === 'The selected team manager CLI is unavailable.' ||
+        message.startsWith('Workflow agent failed or timed out')) {
+        reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });
+      } else if (message.startsWith('Team manager returned')) {
+        reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {

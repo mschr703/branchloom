@@ -172,6 +172,7 @@ export interface StudioAPI {
     Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
     Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
+  teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;

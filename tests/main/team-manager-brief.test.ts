@@ -1,0 +1,112 @@
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
+import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
+  listTeamMemberRunEvents, reserveTeamMemberRun,
+  setTeamCapabilityGrant } from '../../src/main/team-workspace';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-brief-test-'));
+  const git = (args: string[]) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) throw new Error(String(result.stderr));
+  };
+  git(['init', '-q']);
+  git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '--allow-empty', '-qm', 'base']);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic project', path: root });
+  const card = store.createCard({ projectId: project.id,
+    columnId: store.snapshot(project.id).columns[0]!.id,
+    title: 'Review a sample task', description: 'Synthetic only.' });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team',
+    projectId: project.id, ownerName: 'Owner' });
+  const member = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret,
+    'Colleague');
+  const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex',
+    command: process.execPath, args: [], model: null, enabled: true });
+  saveTeamManagerSettings(store, { credential: owner.credential, expectedRevision: 0,
+    agentId: agent.id, model: null, effort: 'medium', initiative: 'attentive' });
+  return { root, store, project, card, owner, member, dispose: () => {
+    store.close(); rmSync(root, { recursive: true, force: true });
+  } };
+}
+
+it('returns no invented activity and never calls a model when no run event exists', async () => {
+  const f = fixture();
+  try {
+    const result = await createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id },
+      async () => { throw new Error('Model must not run'); });
+    expect(result).toMatchObject({ generated: false, sources: [] });
+    await expect(createTeamManagerBrief(f.store,
+      { credential: f.member.credential, projectId: f.project.id },
+      async () => { throw new Error('Model must not run'); })).rejects.toThrow('Only the team owner');
+  } finally { f.dispose(); }
+});
+
+it('sends only bounded coordinator facts to read-only CLI and rejects fabricated citations', async () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+      f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+    const source = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!;
+    const call = (citedSequences: number[]) => createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id },
+      async (invocation) => {
+        expect(invocation.executable).toBe(process.execPath);
+        expect(invocation.args).toContain('--ignore-user-config');
+        expect(invocation.args).toContain('--ephemeral');
+        expect(invocation.args.slice(invocation.args.indexOf('--sandbox'),
+          invocation.args.indexOf('--sandbox') + 2)).toEqual(['--sandbox', 'read-only']);
+        expect(invocation.cwd).not.toBe(f.root);
+        expect(invocation.stdin).toContain(source.cardTitle);
+        expect(invocation.stdin).not.toContain(f.root);
+        expect(invocation.stdin).not.toContain(f.member.credential);
+        writeFileSync(invocation.outputPath, JSON.stringify({ summary: 'A member reserved a task.',
+          citedSequences }));
+      });
+    expect(await call([source.sequence])).toMatchObject({ generated: true,
+      sources: [expect.objectContaining({ sequence: source.sequence, cardId: f.card.id })] });
+    await expect(call([source.sequence + 1])).rejects.toThrow('not supplied');
+  } finally { f.dispose(); }
+});
+
+it('rechecks owner rights after the model returns and rejects a member over HTTP', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    const base = await coordinator.start();
+    const denied = await fetch(`${base}/v1/projects/${f.project.id}/manager/brief`, {
+      method: 'POST', headers: { Authorization: `Bearer ${f.member.credential}`,
+        'Content-Type': 'application/json' }, body: '{}' });
+    expect(denied.status).toBe(403);
+    const empty = await fetch(`${base}/v1/projects/${f.project.id}/manager/brief`, {
+      method: 'POST', headers: { Authorization: `Bearer ${f.owner.credential}`,
+        'Content-Type': 'application/json' }, body: '{}' });
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toMatchObject({ generated: false, projectId: f.project.id, sources: [] });
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+      f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+    const sequence = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!.sequence;
+    await expect(createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id }, async (invocation) => {
+        saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+          agentId: null, model: null, effort: null, initiative: 'quiet' });
+        writeFileSync(invocation.outputPath, JSON.stringify({ summary: 'A member reserved a task.',
+          citedSequences: [sequence] }));
+      })).rejects.toThrow('access or settings changed');
+  } finally { await coordinator.close(); f.dispose(); }
+});

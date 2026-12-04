@@ -311,6 +311,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
       {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
       {workspace && remoteProjectId ? <TeamManagerActivity key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
         projectId={remoteProjectId} visibleCards={board?.cards.map((card) => card.id) ?? []}
+        isOwner={workspace.member.role === 'owner'}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }} /> : null}
       {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
