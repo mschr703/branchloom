@@ -73,7 +73,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
       </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
-      <p className="team-manager-limitation">Diese Auswahl ist vorbereitet. Automatische Manager-Nachrichten, Themen und Kalenderaktionen sind noch nicht aktiv.</p>
+      <p className="team-manager-limitation">Kartenthemen im menschlichen Teamgespräch sind verfügbar. Die Manager-Auswahl startet noch keine automatischen Nachrichten oder Kalenderaktionen.</p>
     </div>
   </details>;
 }

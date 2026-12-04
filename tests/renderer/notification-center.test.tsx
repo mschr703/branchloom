@@ -96,6 +96,28 @@ describe('notification center', () => {
     }
   });
 
+  it('filters only the current member’s muted card topic from team notices', async () => {
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const cardId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
+        projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages: vi.fn().mockResolvedValue([
+        { ...message('66666666-6666-4666-8666-666666666666'), topicCardId: cardId },
+        { ...message('77777777-7777-4777-8777-777777777777'), topicCardId: null },
+      ]),
+      listTeamTopicMutes: vi.fn().mockResolvedValue([cardId]),
+    } });
+    try {
+      const result = await loadTeamDiscussionNotices(projectId);
+      expect(result.limited).toBe(false);
+      expect(result.items.map((item) => item.message.id)).toEqual(['77777777-7777-4777-8777-777777777777']);
+    } finally {
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+    }
+  });
+
   it('starts from a read baseline, then shows new peer messages and clears revoked access', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

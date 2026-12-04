@@ -63,9 +63,14 @@ export async function loadTeamDiscussionNotices(projectId: string): Promise<{ it
     if (workspace.member.id !== connection.memberId) return null;
     const project = workspace.projects.find((item) => item.id === projectId);
     if (!project) return null;
-    const messages = await window.studio.listTeamProjectMessages({ workspaceId: connection.workspaceId, projectId });
+    const [messages, muted] = await Promise.all([
+      window.studio.listTeamProjectMessages({ workspaceId: connection.workspaceId, projectId }),
+      typeof window.studio.listTeamTopicMutes === 'function'
+        ? window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, projectId }) : Promise.resolve([]),
+    ]);
     return { scope: { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId },
-      items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId)
+      items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId &&
+        !muted.includes(message.topicCardId ?? null))
       .map((message) => ({ workspaceId: connection.workspaceId, projectId,
         memberId: connection.memberId, message })) };
   }));
@@ -186,9 +191,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     };
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('branchloom:team-discussion-read', read);
+    const muteChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId: string; projectId: string }>).detail;
+      if (detail?.projectId === activeProjectId) refresh();
+    };
+    window.addEventListener('branchloom:team-topic-mute-changed', muteChanged);
     return () => { alive = false; generation++; clearInterval(timer); teamRefresh.current = null;
       document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('branchloom:team-discussion-read', read); };
+      window.removeEventListener('branchloom:team-discussion-read', read);
+      window.removeEventListener('branchloom:team-topic-mute-changed', muteChanged); };
   }, [activeProjectId, Boolean(onOpenTeamDiscussion)]);
 
   useEffect(() => {

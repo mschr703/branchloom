@@ -495,6 +495,8 @@ function installIpc(): void {
   bind('decideTeamPlanBundle', (input: Parameters<StudioAPI['decideTeamPlanBundle']>[0]) =>
     teamRemoteClient.decideTeamPlanBundle(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
+  bind('listTeamTopicMutes', (input: Parameters<StudioAPI['listTeamTopicMutes']>[0]) => teamRemoteClient.listTeamTopicMutes(input));
+  bind('setTeamTopicMute', (input: Parameters<StudioAPI['setTeamTopicMute']>[0]) => teamRemoteClient.setTeamTopicMute(input));
   bind('postTeamProjectMessage', (input: Parameters<StudioAPI['postTeamProjectMessage']>[0]) => teamRemoteClient.postProjectMessage(input));
   bind('pendingTeamProjectMessages', (input: Parameters<StudioAPI['pendingTeamProjectMessages']>[0]) =>
     teamRemoteClient.pendingProjectMessages(input));

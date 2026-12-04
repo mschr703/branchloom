@@ -217,6 +217,9 @@ export interface StudioAPI {
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   listTeamProjectMessages(input: { workspaceId: string; projectId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
+  listTeamTopicMutes(input: { workspaceId: string; projectId: string }): Promise<Array<string | null>>;
+  setTeamTopicMute(input: { workspaceId: string; projectId: string; topicCardId: string | null;
+    muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }>;
   postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessageResult>;
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string }):

@@ -21,12 +21,14 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   focusTopic?: { cardId: string | null; token: number } | null;
 }) {
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
+  const [mutedTopics, setMutedTopics] = useState<Array<string | null>>([]);
   const [body, setBody] = useState('');
   const [topicCardId, setTopicCardId] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [muteBusy, setMuteBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
@@ -51,7 +53,10 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     const scope = generation.current;
     const sequence = ++fetchSequence.current;
     try {
-      const next = await window.studio.listTeamProjectMessages({ workspaceId, projectId, topicCardId });
+      const [next, mutes] = await Promise.all([
+        window.studio.listTeamProjectMessages({ workspaceId, projectId, topicCardId }),
+        window.studio.listTeamTopicMutes({ workspaceId, projectId }),
+      ]);
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       const saved = await window.studio.pendingTeamProjectMessages({ workspaceId, projectId });
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
@@ -74,7 +79,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
         }
         if (scope !== generation.current || sequence !== fetchSequence.current) return;
       }
-      setMessages(next); setLoading(false); setReadError('');
+      setMessages(next); setMutedTopics(mutes); setLoading(false); setReadError('');
       window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
         detail: { workspaceId, projectId, memberId, messageIds: next.map((message) => message.id) },
       }));
@@ -91,7 +96,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     } catch (reason) {
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       // A revoked project must not keep showing cached conversation text.
-      setMessages([]); setLoading(false); setReadError(`Teamgespräch nicht erreichbar: ${errorText(reason)}`);
+      setMessages([]); setMutedTopics([]); setLoading(false); setReadError(`Teamgespräch nicht erreichbar: ${errorText(reason)}`);
       // Preserve the member's own local draft across a transient outage. The
       // composer cannot send again until an authorized read succeeds.
     }
@@ -146,6 +151,22 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   }
 
   const trimmed = body.trim();
+  const muted = mutedTopics.includes(topicCardId);
+  const toggleMute = async () => {
+    if (muteBusy || loading || readError) return;
+    setMuteBusy(true); setError('');
+    try {
+      const next = await window.studio.setTeamTopicMute({ workspaceId, projectId,
+        topicCardId, muted: !muted });
+      if (next.topicCardId !== topicCardId || next.muted !== !muted)
+        throw new Error('Der Host bestätigte eine andere Themen-Einstellung.');
+      setMutedTopics((current) => next.muted ? [...new Set([...current, topicCardId])]
+        : current.filter((value) => value !== topicCardId));
+      window.dispatchEvent(new CustomEvent('branchloom:team-topic-mute-changed',
+        { detail: { workspaceId, projectId } }));
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setMuteBusy(false); }
+  };
   const topicOptions = topicCardId && !topicCards.some((card) => card.id === topicCardId)
     ? [{ id: topicCardId, title: 'Nicht auf dem aktuellen Board sichtbar' }, ...topicCards] : topicCards;
   return <section className="team-project-discussion" aria-label="Teamgespräch">
@@ -153,7 +174,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       <p>Nachrichten zwischen Projektmitgliedern. Das AI-Projektgespräch ist ein eigener Bereich.</p></div>
       <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
         aria-label="Teamgespräch aktualisieren"><RefreshCw size={16} aria-hidden="true" /></button></header>
-    <label className="team-discussion-topic">Thema<select value={topicCardId ?? ''} disabled={Boolean(pending) || busy}
+    <div className="team-discussion-topic"><label>Thema<select value={topicCardId ?? ''} disabled={Boolean(pending) || busy}
       onChange={(event) => {
         drafts.current.set(topicCardId ?? '', body);
         const next = event.currentTarget.value || null;
@@ -161,6 +182,8 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       }}>
       <option value="">Allgemeines Projektgespräch</option>{topicOptions.map((card) =>
         <option key={card.id} value={card.id}>Karte · {card.title}</option>)}</select></label>
+      <button type="button" className="team-discussion-mute" aria-pressed={muted} disabled={muteBusy || loading || Boolean(readError)}
+        onClick={() => void toggleMute()}>{muteBusy ? 'Speichert…' : muted ? 'Hinweise einschalten' : 'Hinweise stummschalten'}</button></div>
     {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">Nachrichten werden geladen…</p>
       : !readError && messages.length === 0 ? <p className="team-discussion-empty">Noch kein Gespräch. Beginne mit einer Frage zum gemeinsamen Projekt.</p> : null}

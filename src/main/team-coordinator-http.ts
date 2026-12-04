@@ -19,6 +19,7 @@ import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboar
   previewTeamPlanBundle, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
@@ -359,6 +360,17 @@ export class TeamCoordinatorHttp {
       const planBundleAccept = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/accept$/.exec(path);
       const planBundleDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/([0-9a-f-]{36})\/decision$/.exec(path);
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
+      const topicMutes = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/mutes$/.exec(path);
+      if (topicMutes && request.method === 'GET') {
+        return reply(response, 200, { mutedTopics: listTeamTopicMutes(this.store.db,
+          { credential: actorCredential, projectId: topicMutes[1]! }) });
+      }
+      if (topicMutes && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, setTeamTopicMute(this.store.db, { credential: actorCredential,
+          projectId: topicMutes[1]!, topicCardId: value.topicCardId as string | null,
+          muted: value.muted as boolean }));
+      }
       const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
       if (projectMessages && request.method === 'GET') {
         const topic = requestUrl.searchParams.get('topic');
@@ -748,7 +760,8 @@ export class TeamCoordinatorHttp {
         message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
         message.startsWith('Invalid Whiteboard promotion') ||
         message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message') ||
-        message.startsWith('Invalid team manager settings')) {
+        message.startsWith('Invalid team manager settings') ||
+        message.startsWith('Invalid team topic mute')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {
         reply(response, 400, { error: 'Invalid team command' });
