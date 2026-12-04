@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { queueResults } from '../../src/main/queue-results';
+import { queueResultsMarkdown } from '../../src/shared/queue-results-markdown';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -74,11 +75,20 @@ describe('project queue result sources', () => {
       VALUES (@projectId, @cardId, 'synthetic', 'main', @sourceHead, @targetHead, 'fingerprint',
         'integrated', NULL, @timestamp, @timestamp, @sourceHead, 'manual')`)
       .run({ projectId: project.id, cardId: queued.id, sourceHead, targetHead, timestamp });
-    store.db.prepare(`INSERT INTO integration_test_runs
+    const testReceipt = store.db.prepare(`INSERT INTO integration_test_runs
       (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
         state, exit_code, output_tail, started_at, ended_at)
       VALUES (?, ?, ?, ?, 'fingerprint', 'test', 'script-hash', 'passed', 0, 'synthetic pass', ?, ?)`)
       .run(receipt.lastInsertRowid, queued.id, sourceHead, targetHead, timestamp, timestamp);
+    store.db.prepare(`INSERT INTO dev_environment_runs
+      (id, project_id, card_id, worktree_path, branch, port, state, started_at, ended_at)
+      VALUES ('preview-synthetic', ?, ?, ?, 'synthetic-card', 43125, 'stopped', ?, ?)`)
+      .run(project.id, queued.id, root, timestamp, timestamp);
+    store.db.prepare(`INSERT INTO queue_auto_qa_receipts
+      (id, project_id, activation_id, workflow_id, card_id, test_id, report_id, preview_run_id,
+        source_head, profile_fingerprint, checked_at)
+      VALUES ('auto-qa-synthetic', ?, ?, ?, ?, ?, 'qa-new', 'preview-synthetic', ?, 'synthetic-profile', ?)`)
+      .run(project.id, firstActivation!.id, flow.id, queued.id, testReceipt.lastInsertRowid, sourceHead, timestamp);
     store.db.prepare(`INSERT INTO integration_reviews
       (item_id, card_id, source_head, target_head, card_fingerprint, reviewed_at)
       VALUES (?, ?, ?, ?, 'fingerprint', ?)`).run(receipt.lastInsertRowid, queued.id, sourceHead, targetHead, timestamp);
@@ -87,7 +97,13 @@ describe('project queue result sources', () => {
       test: { state: 'passed', scriptName: 'test', sourceHead, targetHead, endedAt: timestamp, queueActivationId: null },
       review: { sourceHead, targetHead, reviewedAt: timestamp, matchesSavedIntegration: true },
       qa: { id: 'qa-new', status: 'passed' },
+      autoQa: { id: 'auto-qa-synthetic', activationId: firstActivation?.id,
+        reportId: 'qa-new', testId: testReceipt.lastInsertRowid, sourceHead, checkedAt: timestamp },
     });
+    const markdown = queueResultsMarkdown(queueResults(store, project.id));
+    expect(markdown).toContain('Automatischer Queue-QA-Übergang');
+    expect(markdown).toContain('auto-qa-synthetic');
+    expect(markdown).not.toContain('fixture-internal-route');
     store.db.prepare('UPDATE integration_reviews SET target_head = ? WHERE item_id = ?')
       .run('c'.repeat(40), receipt.lastInsertRowid);
     expect(queueResults(store, project.id).items[0]?.review?.matchesSavedIntegration).toBe(false);
@@ -111,6 +127,7 @@ describe('project queue result sources', () => {
     expect(queueResults(reopened, project.id).items.find((item) => item.cardId === queued.id)).toMatchObject({
       integration: { state: 'integrated', sourceHead }, test: { state: 'passed', sourceHead },
       review: { matchesSavedIntegration: false }, qa: { id: 'qa-new' },
+      autoQa: { id: 'auto-qa-synthetic', reportId: 'qa-new' },
     });
     reopened.close();
   });
