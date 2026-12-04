@@ -8,6 +8,8 @@
 
 An [isolated board layout study](docs/BOARD_LAYOUT_STUDY.md) is available from source for feedback on a calmer project header and a planning-first table. It uses synthetic data and is not yet a saved view in the installed app.
 
+An [iPhone team companion preview](docs/MOBILE_IOS.md) is in source development. It reads permitted team projects, board cards and reported agent state through an authenticated coordinator. Its first physical TestFlight run is still pending; the Windows app remains the main workspace.
+
 <details>
 <summary>The same board in dark mode</summary>
 
