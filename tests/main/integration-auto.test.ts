@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, integrationPolicy, integrationQueue, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
 
@@ -123,6 +124,63 @@ describe('opt-in automatic integration', () => {
       } finally { reopened.close(); }
     } finally { if (f.store.db.open) f.store.close(); }
   });
+
+  it('waits for the approved queue QA receipt before an automatic merge of a queued card', async () => {
+    const f = fixture();
+    try {
+      const first = f.completedCard('Checked card', 'checked.txt');
+      const original = git(f.repo, ['rev-parse', 'HEAD']);
+      const columns = f.store.snapshot(f.project.id).columns;
+      const agent = f.store.agents()[0]!;
+      const templateCard = f.store.createCard({ projectId: f.project.id, columnId: columns[0]!.id, title: 'Template' });
+      const template = f.store.createWorkflow({ projectId: f.project.id, name: 'Run', cardIds: [templateCard.id],
+        steps: [{ id: 'execute', columnId: columns[2]!.id, agentId: agent.id, requireApproval: false }] });
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+      const profile = saveDevEnvironmentProfile(f.store, { projectId: f.project.id, executable: 'node',
+        args: ['server.js', '127.0.0.1', '{port}'], healthPath: '/', healthMarker: 'Ready' });
+      f.store.setQueueAutoQa({ projectId: f.project.id, enabled: true, confirm: true });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: template.id,
+        activeWorkflowId: null, pauseReason: null });
+      const workflow = f.store.claimQueueCard(f.project.id, first.card.id, template.id);
+      f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: template.id,
+        activeWorkflowId: workflow.id, pauseReason: null });
+      attestIntegrationReview(f.store, { cardId: first.card.id, confirm: true });
+      const test = await runIntegrationTest(f.store, first.card.id);
+      expect(test).toMatchObject({ state: 'passed', current: true });
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('queue browser QA receipt');
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(original);
+
+      const stamp = new Date().toISOString();
+      const activation = f.store.db.prepare('SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL')
+        .get(f.project.id) as { id: string };
+      f.store.db.prepare(`INSERT INTO dev_environment_runs
+        (id, project_id, card_id, worktree_path, branch, port, state, started_at, ended_at)
+        VALUES ('synthetic-qa-preview', ?, ?, ?, 'synthetic-card', 43126, 'stopped', ?, ?)`)
+        .run(f.project.id, first.card.id, first.tree.path, stamp, stamp);
+      f.store.db.prepare(`INSERT INTO card_qa_reports
+        (id, card_id, project_id, requested_url, started_at, ended_at, status, diagnostics_json,
+          page_check, page_observations_json, screenshot_png, viewport_width, viewport_height, git_evidence_json)
+        VALUES ('synthetic-qa-report', ?, ?, 'http://127.0.0.1:43126/', ?, ?, 'passed', '[]',
+          'complete', '[]', ?, 1280, 800, ?)`).run(first.card.id, f.project.id, stamp, stamp,
+          Buffer.from('synthetic PNG'), JSON.stringify({ state: 'clean', scope: 'card-worktree',
+            startHead: first.head, endHead: first.head }));
+      f.store.db.prepare(`INSERT INTO queue_auto_qa_receipts
+        (id, project_id, activation_id, workflow_id, card_id, test_id, report_id, preview_run_id,
+          source_head, profile_fingerprint, checked_at)
+        VALUES ('synthetic-qa-receipt', ?, ?, ?, ?, ?, 'synthetic-qa-report', 'synthetic-qa-preview', ?, ?, ?)`)
+        .run(f.project.id, activation.id, workflow.id, first.card.id, test.id, '0'.repeat(40), profile.fingerprint, stamp);
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(original);
+      f.store.db.prepare('UPDATE queue_auto_qa_receipts SET source_head = ? WHERE id = ?')
+        .run(first.head, 'synthetic-qa-receipt');
+      expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ cardId: first.card.id,
+        state: 'integrated', integratedHead: first.head, approvalMode: 'automatic' }]);
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(first.head);
+    } finally { f.store.close(); }
+  }, 120_000);
 
   it('respects project pause and does not skip an earlier card with a stale base', async () => {
     const f = fixture();
