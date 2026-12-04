@@ -62,6 +62,7 @@ import { integrationResultFolder } from './integration-results';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02StagedSmoke } from './smoke-g02-staged';
 import { runG02AutoSmoke } from './smoke-g02-auto';
+import { runQueueAutoQaSmoke } from './smoke-queue-auto-qa';
 import { runUsageSmoke } from './smoke-usage';
 import { runChatCanvasSmoke } from './smoke-chat-canvas';
 import { runMemoryLinkSmoke } from './smoke-memory-link';
@@ -175,6 +176,7 @@ const smokeF03 = process.argv.includes('--studio-smoke-f03');
 const g02Smoke = process.argv.includes('--studio-smoke-g02');
 const g02StagedSmoke = process.argv.includes('--studio-smoke-g02-staged');
 const smokeG02Auto = process.argv.includes('--studio-smoke-g02-auto');
+const smokeQueueAutoQa = process.argv.includes('--studio-smoke-queue-auto-qa');
 const smokeUsage = process.argv.includes('--studio-smoke-usage');
 const smokeChangelog = process.argv.includes('--studio-smoke-changelog');
 const smokeWhiteboard = process.argv.includes('--studio-smoke-whiteboard');
@@ -183,7 +185,7 @@ const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview;
 const smokeDataDirectory = smoke ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeDataDirectory) {
@@ -1591,6 +1593,13 @@ function createWindow(): void {
         process.stdout.write('G02_AUTO_SMOKE_OK\n');
         app.quit();
       }).catch((error: unknown) => { console.error('G02_AUTO_SMOKE_FAILED', error); app.exit(1); });
+    });
+  } else if (smokeQueueAutoQa) {
+    window.webContents.once('did-finish-load', () => {
+      void runQueueAutoQaSmoke(mustStore(), devEnvironmentRunner!, smokeDataDirectory!).then(() => {
+        process.stdout.write('STUDIO_SMOKE_QUEUE_AUTO_QA_OK\n');
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_QUEUE_AUTO_QA_FAILED', error); app.exit(1); });
     });
   } else if (smokeF03) {
     window.webContents.once('did-finish-load', () => {

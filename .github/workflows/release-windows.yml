@@ -40,6 +40,7 @@ jobs:
       - run: node scripts/smoke-team-two-process.mjs --crash-owner --restart-member-before-reconnect
       - run: npm run smoke:f17
       - run: node scripts/smoke-electron.mjs --g02-staged --timeout-ms 180000
+      - run: node scripts/smoke-electron.mjs --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --usage --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --changelog --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000
@@ -48,6 +49,7 @@ jobs:
       - run: node scripts/check-public.mjs
       - run: npm run make:installer
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
+      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --chat-canvas --timeout-ms 120000
       - run: node scripts/check-package.mjs out/installer/win-unpacked/resources/app

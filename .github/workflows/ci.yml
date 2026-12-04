@@ -41,6 +41,7 @@ jobs:
       - run: node scripts/smoke-electron.mjs --g02 --timeout-ms 240000
       - run: node scripts/smoke-electron.mjs --g02-staged --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --g02-auto --timeout-ms 180000
+      - run: node scripts/smoke-electron.mjs --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --usage --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --changelog --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000
@@ -102,6 +103,7 @@ jobs:
           }
       - run: npm run make:installer
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
+      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
       - run: node scripts/check-package.mjs out/installer/win-unpacked/resources/app
       - run: node scripts/check-installer.mjs
