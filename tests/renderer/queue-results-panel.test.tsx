@@ -74,7 +74,9 @@ describe('queue results panel', () => {
         test: { id: 12, state: 'passed', scriptName: 'test', sourceHead, targetHead, endedAt: '2026-11-26T01:10:00.000Z', queueActivationId: null },
         review: { sourceHead, targetHead, reviewedAt: '2026-11-26T01:09:00.000Z', matchesSavedIntegration: true },
         qa: { id: 'qa-synthetic', status: 'failed', endedAt: '2026-11-26T01:11:00.000Z',
-          viewportWidth: 390, viewportHeight: 844, pageCheck: 'complete' } }] };
+          viewportWidth: 390, viewportHeight: 844, pageCheck: 'complete' },
+        autoQa: { id: 'auto-qa-synthetic', activationId: 'start-synthetic', reportId: 'qa-accepted',
+          testId: 12, sourceHead, checkedAt: '2026-11-26T01:12:00.000Z' } }] };
     const html = renderToStaticMarkup(createElement(QueueResultsPanel, { results, error: null, onRetry: () => {} }));
     expect(html).toContain('Gespeicherter Test #12: npm run test · bestanden');
     expect(html).toContain('ohne Queue-Startbeleg');
@@ -82,6 +84,7 @@ describe('queue results panel', () => {
     expect(html).toContain('Gespeicherter Diff-Review');
     expect(html).toContain('passt zum gespeicherten Integrationsstand');
     expect(html).toContain('Gespeicherte Browser-QA qa-synth · mit Fehlern · 390 × 844 px');
+    expect(html).toContain('Automatischer QA-Übergang · Test #12 · Browser-Bericht qa-accep · Start start-s');
     expect(html).toContain(sourceHead);
     expect(html).toContain(targetHead);
     expect(html).toContain('Git-Stand und die vom Dev-Server ausgelieferte Codeversion werden hier nicht erneut geprüft');

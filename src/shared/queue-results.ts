@@ -20,6 +20,8 @@ export interface QueueResultItem {
   review: { sourceHead: string; targetHead: string; reviewedAt: string; matchesSavedIntegration: boolean } | null;
   qa?: { id: string; status: CardQaReport['status']; endedAt: string; viewportWidth: number;
     viewportHeight: number; pageCheck: CardQaPageCheck } | null;
+  autoQa?: { id: string; activationId: string; reportId: string; testId: number;
+    sourceHead: string; checkedAt: string } | null;
 }
 
 export interface QueueActivationSummary {

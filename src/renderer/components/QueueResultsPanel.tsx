@@ -53,6 +53,11 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
         {item.qa.viewportWidth > 0 && item.qa.viewportHeight > 0 ? ` · ${item.qa.viewportWidth} × ${item.qa.viewportHeight} px` : ''}
         {' · '}<time dateTime={item.qa.endedAt}>{new Date(item.qa.endedAt).toLocaleString('de-DE')}</time>
       </small> : null}
+      {item.autoQa ? <small title={`Gespeicherter Queue-QA-Übergang ${item.autoQa.id} · Karten-Commit ${item.autoQa.sourceHead}`}>
+        Automatischer QA-Übergang · Test #{item.autoQa.testId} · Browser-Bericht {item.autoQa.reportId.slice(0, 8)}
+        {' · '}Start {item.autoQa.activationId.slice(0, 8)}
+        {' · '}<time dateTime={item.autoQa.checkedAt}>{new Date(item.autoQa.checkedAt).toLocaleString('de-DE')}</time>
+      </small> : null}
       {item.integration ? <small title={`Integrationsbeleg #${item.integration.id} · Quell-Commit ${item.integration.sourceHead}${item.integration.integratedHead ? ` · gespeicherter Ziel-Commit ${item.integration.integratedHead}` : ''}`}>
         Gespeicherte Integration #{item.integration.id}: {integrationLabels[item.integration.state]} · Ziel {item.integration.targetBranch}
         {item.integration.approvalMode ? ` · ${item.integration.approvalMode === 'automatic' ? 'Projekt-Automatik' : 'manuell'}` : null}

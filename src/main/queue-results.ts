@@ -35,6 +35,9 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`);
   const latestQa = store.db.prepare(`SELECT id, status, ended_at, viewport_width, viewport_height, page_check
     FROM card_qa_reports WHERE project_id = ? AND card_id = ? ORDER BY rowid DESC LIMIT 1`);
+  const autoQaReceipt = store.db.prepare(`SELECT id, activation_id, report_id, test_id, source_head, checked_at
+    FROM queue_auto_qa_receipts WHERE project_id = ? AND card_id = ? AND workflow_id = ?
+    ORDER BY rowid DESC LIMIT 1`);
   return rows.map((row) => {
     const session = latestSession.get(row.workflow_id, row.card_id) as { id: string; state: SessionState; exit_code: number | null } | undefined;
     const integration = integrationItem.get(projectId, row.card_id) as { id: number; state: IntegrationState;
@@ -47,6 +50,8 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       queue_activation_id: string | null } | undefined : undefined;
     const qa = latestQa.get(projectId, row.card_id) as { id: string; status: CardQaReport['status'];
       ended_at: string; viewport_width: number; viewport_height: number; page_check: CardQaPageCheck } | undefined;
+    const autoQa = autoQaReceipt.get(projectId, row.card_id, row.workflow_id) as { id: string;
+      activation_id: string; report_id: string; test_id: number; source_head: string; checked_at: string } | undefined;
     return { cardId: row.card_id, cardTitle: row.card_title, workflowId: row.workflow_id, workflowName: row.workflow_name,
       activationId: row.activation_id, status: row.status, updatedAt: row.updated_at,
       lastSession: session ? { id: session.id, state: session.state, exitCode: session.exit_code } : null,
@@ -59,7 +64,9 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
         matchesSavedIntegration: review.source_head === integration?.source_head
           && review.target_head === integration.target_head && review.card_fingerprint === integration.card_fingerprint } : null,
       qa: qa ? { id: qa.id, status: qa.status, endedAt: qa.ended_at, viewportWidth: qa.viewport_width,
-        viewportHeight: qa.viewport_height, pageCheck: qa.page_check } : null };
+        viewportHeight: qa.viewport_height, pageCheck: qa.page_check } : null,
+      autoQa: autoQa ? { id: autoQa.id, activationId: autoQa.activation_id, reportId: autoQa.report_id,
+        testId: autoQa.test_id, sourceHead: autoQa.source_head, checkedAt: autoQa.checked_at } : null };
   });
 }
 
