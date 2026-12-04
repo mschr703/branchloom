@@ -57,6 +57,15 @@ function fixture(spawnFailures = 0, failureKind: 'spawn' | 'other' = 'spawn') {
 }
 
 describe('explicit durable project queue', () => {
+  it('migrates an existing queue database with restart opt-in disabled', () => {
+    const { store, dbPath, project, queue } = fixture();
+    store.db.exec('ALTER TABLE project_queues DROP COLUMN auto_resume_after_restart');
+    queue.dispose(); store.close();
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).autoResumeAfterRestart).toBe(false);
+    reopened.close();
+  });
+
   it('resumes only an opted-in idle queue after restart, within its saved deadline', () => {
     const { store, dbPath, project, template, first, queue } = fixture();
     const runUntil = new Date(Date.now() + 60_000).toISOString();
@@ -142,6 +151,45 @@ describe('explicit durable project queue', () => {
     expect(reopened.projectQueue(project.id).state).toBe('paused');
     restored.dispose(); reopened.close();
   });
+
+  it.each(['terminal', 'preview', 'integration test'] as const)(
+    'does not resume an otherwise idle queue after a %s was in flight', (kind) => {
+      const { store, dbPath, project, template, first, queue } = fixture();
+      store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+      const startedAt = new Date().toISOString();
+      if (kind === 'terminal') {
+        store.db.prepare(`INSERT INTO command_terminals (id, project_id, shell, state, started_at)
+          VALUES (?, ?, 'powershell', 'running', ?)`).run('synthetic-terminal', project.id, startedAt);
+      } else if (kind === 'preview') {
+        store.db.prepare(`INSERT INTO dev_environment_runs
+          (id, project_id, card_id, worktree_path, branch, port, state, started_at)
+          VALUES (?, ?, ?, ?, 'test', 45678, 'ready', ?)`).run(
+          'synthetic-preview', project.id, first.id, project.path, startedAt);
+      } else {
+        const item = store.db.prepare(`INSERT INTO integration_items
+          (project_id, card_id, repository_key, target_branch, source_head, target_head,
+            card_fingerprint, state, created_at, updated_at)
+          VALUES (?, ?, ?, 'main', ?, ?, 'synthetic-fingerprint', 'ready', ?, ?)`).run(
+          project.id, first.id, 'synthetic-repository', 'a'.repeat(40), 'b'.repeat(40), startedAt, startedAt);
+        store.db.prepare(`INSERT INTO integration_test_runs
+          (item_id, card_id, source_head, target_head, card_fingerprint, script_name,
+            script_hash, state, output_tail, started_at)
+          VALUES (?, ?, ?, ?, 'synthetic-fingerprint', 'test', 'synthetic-hash', 'running', '', ?)`)
+          .run(Number(item.lastInsertRowid), first.id, 'a'.repeat(40), 'b'.repeat(40), startedAt);
+      }
+      store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+        activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+      queue.dispose(); store.close();
+
+      const reopened = new StudioStore(dbPath);
+      expect(reopened.projectQueue(project.id).pauseReason).toContain('während weiterer Projektarbeit');
+      const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
+      const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+      restored.resumeIdleAfterRestart();
+      expect(reopened.projectQueue(project.id).state).toBe('paused');
+      restored.dispose(); reopened.close();
+    },
+  );
 
   it('does not restart a queue with a possibly active session or an expired deadline', () => {
     const { store, dbPath, project, template, first, queue } = fixture();
