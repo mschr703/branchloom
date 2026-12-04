@@ -75,6 +75,8 @@ The v0.1.8 **Teamgespräch** area lets project members exchange saved messages i
 
 In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. This configuration does not yet start a Manager, send automatic updates, or add chat topics or calendar actions.
 
+Team also shows a read-only, attention-filtered view of recent coordinator-confirmed member-run transitions, with actor, card, and time. It does not expose another member's CLI text or infer the agent's thoughts.
+
 During an active queue, the launch settings of agents and columns used by its route remain fixed until you pause the queue. New automatic column starts cannot be enabled mid-run.
 
 For a time-bounded unattended local run, you can separately approve npm checks and automatic Git integration, then opt in to fast-forward merging the queue's own tested results without a per-card human diff review. If browser QA is enabled, its matching current receipt is also required. A pause, expired deadline, changed queue activation, divergent integration, team member result, or Git diff whitespace error stops this exception. The result record labels the missing individual review. Branchloom does not push commits. See [integration settings](docs/INTEGRATION_QUEUE.md).

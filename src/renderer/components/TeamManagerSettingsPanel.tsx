@@ -43,6 +43,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
       });
       setSaved(next); setAgentId(next.agentId ?? ''); setModel(next.model ?? '');
       setEffort(next.effort ?? ''); setInitiative(next.initiative);
+      window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed', { detail: { workspaceId } }));
       setNotice('Auswahl gespeichert. Der Manager startet dadurch noch nicht.');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
