@@ -371,7 +371,8 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   if (store.db.prepare('SELECT item_id FROM divergent_integration_attempts WHERE item_id = ?').get(row.id)) return false;
   const queue = store.projectQueue(row.project_id);
   if (queue.state !== 'running' || !queue.autoTest || !queue.autoIntegrateUnreviewed
-    || !queue.runUntil || Date.parse(queue.runUntil) <= Date.now()) return false;
+    || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil))
+    || Date.parse(queue.runUntil) <= Date.now()) return false;
   const activation = store.db.prepare(`SELECT id FROM queue_activations
     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(row.project_id) as { id: string } | undefined;
   const claimed = store.db.prepare(`SELECT q.workflow_id AS workflowId, q.activation_id AS activationId,

@@ -207,7 +207,7 @@ export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): 
   };
 }
 
-/** The only automatic merge is a reviewed fast-forward. No reset, force, delete or conflict resolution. */
+/** Local integration uses only fast-forward merges after the caller's evidence gates. No reset, force, delete or conflict resolution. */
 export function mergeCardWorktree(store: StudioStore, input: { cardId: string; previewToken: string; confirm: boolean }): WorktreeReview {
   if (input.confirm !== true) throw new Error('Der Merge braucht eine ausdrückliche Bestätigung.');
   if (typeof input.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.previewToken)) throw new Error('Ungültige Merge-Vorschau.');
