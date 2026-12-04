@@ -46,17 +46,21 @@ it('shows only bounded active member reports to the authenticated owner without 
     };
     const runId = add(runningCard, 'running', later);
     add(expiredCard, 'reserved', earlier);
-    add(finishedCard, 'succeeded', later);
+    const finishedId = add(finishedCard, 'succeeded', later);
     await host.close();
     const report = await host.hostedMemberActivity(project.id);
     expect(report).toMatchObject({ ownerMemberId: workspace.members[0]!.id, truncated: false,
       runs: [{ runId, cardId: runningCard.id, actorId: member.id, actorName: 'Colleague',
         state: 'running', updatedAt: now }] });
     expect(report?.runs).toHaveLength(1);
+    expect(report?.recent).toEqual([{ runId: finishedId, cardId: finishedCard.id,
+      actorId: member.id, actorName: 'Colleague', state: 'succeeded', updatedAt: now, exitCode: null }]);
     await expect(fetch(`${workspace.coordinatorUrl}/v1/instance`,
       { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
     store.db.prepare("UPDATE team_member_runs SET state = 'succeeded' WHERE id = ?").run(runId);
     expect((await host.hostedMemberActivity(project.id))?.runs).toEqual([]);
+    expect((await host.hostedMemberActivity(project.id))?.recent.map((item) => item.runId))
+      .toEqual(expect.arrayContaining([runId, finishedId]));
     const saved = await connections.get(workspace.workspaceId);
     await connections.save({ ...saved!, memberId: member.id });
     await expect(host.hostedMemberActivity(project.id)).rejects.toThrow('owner credential');
