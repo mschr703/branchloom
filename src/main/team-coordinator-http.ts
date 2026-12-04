@@ -9,6 +9,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
+  listTeamMemberRunEvents,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
@@ -558,6 +559,14 @@ export class TeamCoordinatorHttp {
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
         return reply(response, result.repeated ? 200 : 201, result);
+      }
+      const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
+      if (memberEvents && request.method === 'GET') {
+        const after = requestUrl.searchParams.get('after') ?? '0';
+        if (!/^(?:0|[1-9][0-9]{0,15})$/.test(after) || !Number.isSafeInteger(Number(after)))
+          return reply(response, 400, { error: 'Invalid event cursor' });
+        return reply(response, 200, listTeamMemberRunEvents(this.store.db, actorCredential,
+          memberEvents[1]!, Number(after)));
       }
       const memberRunCollisions = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/collisions$/.exec(path);
       if (memberRunCollisions && request.method === 'GET') {

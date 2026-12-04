@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { checkedBoard } from '../../src/main/team-remote-client';
+import { checkedBoard, checkedMemberRunEvents } from '../../src/main/team-remote-client';
 
 const uuid = (end: string) => `00000000-0000-4000-8000-${end}`;
 const columnId = uuid('000000000001');
@@ -44,4 +44,21 @@ it('accepts a bounded completed report for a visible card and rejects malformed 
   }
   expect(() => checkedBoard({ ...board, recentMemberRuns: Array(6).fill(completed) }))
     .toThrow('invalid team board');
+});
+
+it('validates ordered, source-linked member transitions at the client boundary', () => {
+  const event = { sequence: 3, projectId: uuid('000000000010'), cardId, cardTitle: 'Build sign-in',
+    runId: run.runId, actorId: run.actorId, actorName: 'Ada',
+    kind: 'running', occurredAt: '2026-11-29T10:30:00.000Z' };
+  expect(checkedMemberRunEvents({ events: [event], hasMore: false }, 2, event.projectId).events).toEqual([event]);
+  for (const invalid of [{ ...event, sequence: 2 }, { ...event, actorId: 'unknown' },
+    { ...event, projectId: uuid('000000000011') },
+    { ...event, kind: 'thinking' }, { ...event, occurredAt: 'invalid' }]) {
+    expect(() => checkedMemberRunEvents({ events: [invalid], hasMore: false }, 2, event.projectId))
+      .toThrow('invalid member events');
+  }
+  expect(() => checkedMemberRunEvents({ events: [event, event], hasMore: false }, 2, event.projectId))
+    .toThrow('invalid member events');
+  expect(() => checkedMemberRunEvents({ events: Array(101).fill(event), hasMore: true }, 2, event.projectId))
+    .toThrow('invalid member events');
 });
