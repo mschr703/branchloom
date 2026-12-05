@@ -20,7 +20,8 @@ afterEach(async () => {
 
 function setup(requests: TeamCardPlanningRequest[] = [], source?: TeamCardPlanningSource) {
   const teamCardPlanningRequests = vi.fn(async () => requests);
-  const proposeTeamCardPlanning = vi.fn(async () => ({ request: requests[0], repeated: false }));
+  const proposeTeamCardPlanning = vi.fn(async (_input: Parameters<typeof window.studio.proposeTeamCardPlanning>[0]) =>
+    ({ request: requests[0], repeated: false }));
   const decideTeamCardPlanning = vi.fn(async () => ({ request: requests[0], repeated: false }));
   const teamCardPlanningSource = vi.fn(async () => source!);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -82,6 +83,48 @@ it('submits a member proposal without directly editing the canonical card', asyn
     nextStep: 'Confirm roles', plannedDueDate: '2026-12-10', baseRevision: 1,
     rationale: 'The team needs a named next action.' }));
   expect(mount?.textContent).toContain('bestätigte Karte bleibt unverändert');
+});
+
+it.each([
+  ['board card', false],
+  ['planning table', true],
+] as const)('omits an unchanged date for a %s proposal on an older coordinator', async (_path, focusProposal) => {
+  const api = setup();
+  api.proposeTeamCardPlanning.mockImplementation(async (proposal) => {
+    if (Object.hasOwn(proposal, 'plannedDueDate')) throw new Error('Coordinator has no date capability');
+    return { request: undefined, repeated: false };
+  });
+  await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+    projectId={projectId} card={card} canPropose canDecide={false} offline={false}
+    focusProposal={focusProposal} onReload={async () => undefined} />); });
+  const rationale = mount!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Begründung des Planungsvorschlags"]')!;
+  await act(async () => {
+    change(input('Vorgeschlagener nächster Schritt'), 'Confirm roles');
+    change(rationale, 'Only the next action changes.');
+  });
+  await act(async () => { (mount!.querySelector('button[type="submit"]') as HTMLButtonElement).click(); });
+  expect(api.proposeTeamCardPlanning).toHaveBeenCalledTimes(1);
+  const proposal = api.proposeTeamCardPlanning.mock.calls[0]![0];
+  expect(Object.hasOwn(proposal, 'plannedDueDate')).toBe(false);
+  expect(proposal.nextStep).toBe('Confirm roles');
+  expect(mount?.textContent).toContain('Vorschlag eingereicht');
+});
+
+it('keeps an explicit date removal in the proposal so an older coordinator rejects before writing', async () => {
+  const api = setup();
+  api.proposeTeamCardPlanning.mockRejectedValue(new Error('No proposal was sent.'));
+  await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+    projectId={projectId} card={card} canPropose canDecide={false} offline={false}
+    onReload={async () => undefined} />); });
+  const rationale = mount!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Begründung des Planungsvorschlags"]')!;
+  await act(async () => {
+    change(input('Vorgeschlagener Termin'), '');
+    change(rationale, 'Remove the outdated date.');
+  });
+  await act(async () => { (mount!.querySelector('button[type="submit"]') as HTMLButtonElement).click(); });
+  expect(api.proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ plannedDueDate: null }));
+  expect(mount?.textContent).toContain('No proposal was sent.');
+  expect(mount?.textContent).not.toContain('Vorschlag eingereicht');
 });
 
 it('requires a readable exact source before an admin accepts a sourced proposal', async () => {
