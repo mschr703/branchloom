@@ -6,6 +6,7 @@ import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { assertProjectCanStart } from './project-pause';
+import { assertSafeModelContext } from './sensitive-content';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
@@ -48,6 +49,9 @@ export interface TeamMemberRun {
   stopRequestedAt: string | null;
   changedPaths: string[];
 }
+
+/** Generic status and review view. The reserved CLI prompt is only for its owning worker. */
+export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext'>;
 
 export type TeamMemberRunEventKind = 'reserved' | 'dispatching' | 'running' | 'succeeded' |
   'failed' | 'cancelled' | 'expired' | 'stop_requested' | 'owner_resolved';
@@ -263,6 +267,12 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
 }
 
+function assertSafeMemberPrompt(title: string, brief: string, plan: string): void {
+  assertSafeModelContext([{ field: 'Team card title', text: title },
+    { field: 'Team card brief', text: brief },
+    { field: 'Saved team card planning', text: plan }]);
+}
+
 function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
   'project_id' | 'card_id' | 'id' | 'actor_id'>, kind: TeamMemberRunEventKind,
   occurredAt: string, actorId = row.actor_id): void {
@@ -314,11 +324,14 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
         previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
         throw new Error('Mutation ID was already used for another action.');
+      assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
       return { run: memberRun(previous), repeated: true };
     }
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    const planningContext = savedCardPlanningContext(card);
+    assertSafeMemberPrompt(card.title, card.description, planningContext);
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
     if (revision.revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     if (store.projectQueue(input.projectId).state === 'running' ||
@@ -339,7 +352,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       mutation_id, card_revision, base_commit, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      baseCommit, card.title, card.description, savedCardPlanningContext(card), timestamp, expiresAt, timestamp);
+      baseCommit, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false };
@@ -480,7 +493,7 @@ export function cancelTeamMemberRun(store: StudioStore, input: { credential: str
 }
 
 export function teamMemberRunForCard(db: Database.Database, credential: string, projectId: string,
-  cardId: string): Omit<TeamMemberRun, 'cardBrief'> | null {
+  cardId: string): TeamMemberRunSummary | null {
   requireTeamProjectCapability(db, credential, projectId, 'read');
   expireMemberReservations(db, new Date().toISOString());
   const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC LIMIT 1')

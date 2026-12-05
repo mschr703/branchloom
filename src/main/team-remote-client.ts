@@ -5,7 +5,7 @@ import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole, TeamMemberRunEvent } from './team-workspace';
-import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
+import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
@@ -477,8 +477,8 @@ function checkedPresence(value: unknown): TeamPresenceMember[] {
 }
 
 function checkedMemberRun(value: unknown, projectId: string, includeBrief: true): TeamMemberRun;
-function checkedMemberRun(value: unknown, projectId: string, includeBrief: false): Omit<TeamMemberRun, 'cardBrief'>;
-function checkedMemberRun(value: unknown, projectId: string, includeBrief: boolean): TeamMemberRun | Omit<TeamMemberRun, 'cardBrief'> {
+function checkedMemberRun(value: unknown, projectId: string, includeBrief: false): TeamMemberRunSummary;
+function checkedMemberRun(value: unknown, projectId: string, includeBrief: boolean): TeamMemberRun | TeamMemberRunSummary {
   const item = record(value);
   if (!item || item.projectId !== projectId ||
     !['id', 'workspaceId', 'cardId', 'actorId', 'deviceId', 'mutationId'].every((key) =>
@@ -503,7 +503,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     return item as unknown as TeamMemberRun;
   }
   const { cardBrief: _ignored, cardPlanningContext: _privatePlan, ...visible } = item;
-  return visible as unknown as Omit<TeamMemberRun, 'cardBrief'>;
+  return visible as unknown as TeamMemberRunSummary;
 }
 
 function checkedMemberCollisions(value: unknown, runId: string): TeamMemberCollisionAssessment {
@@ -1081,7 +1081,7 @@ export class TeamRemoteClient {
   }
 
   async memberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }):
-    Promise<Omit<TeamMemberRun, 'cardBrief'> | null> {
+    Promise<TeamMemberRunSummary | null> {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId)) throw new Error('Invalid member run target.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
@@ -1090,7 +1090,7 @@ export class TeamRemoteClient {
   }
 
   async requestMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }):
-    Promise<{ run: Omit<TeamMemberRun, 'cardBrief'>; repeated: boolean }> {
+    Promise<{ run: TeamMemberRunSummary; repeated: boolean }> {
     if (![input.projectId, input.runId, input.mutationId].every((value) => UUID.test(value)))
       throw new Error('Invalid member run stop request.');
     const value = record(await this.authenticated(input.workspaceId,

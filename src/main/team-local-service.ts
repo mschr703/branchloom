@@ -8,7 +8,7 @@ import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } fro
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   resolveTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
   assignTeamCard, listTeamProjectMembers,
-  type TeamCapability, type TeamMember, type TeamMemberRun, type TeamProjectMember, type TeamRole } from './team-workspace';
+  type TeamCapability, type TeamMember, type TeamMemberRunSummary, type TeamProjectMember, type TeamRole } from './team-workspace';
 
 export interface HostedTeamMember extends TeamMember {
   roleRevision: number;
@@ -195,7 +195,7 @@ export class TeamLocalService {
       defaultMemberAccess: projectDefault?.access ?? 'edit', members };
   }
 
-  async memberRunForCard(projectId: string, cardId: string): Promise<Omit<TeamMemberRun, 'cardBrief'> | null> {
+  async memberRunForCard(projectId: string, cardId: string): Promise<TeamMemberRunSummary | null> {
     const hosted = await this.hostedProject(projectId);
     if (!hosted) return null;
     const owner = await this.ownerConnection(hosted.workspaceId);
@@ -209,7 +209,7 @@ export class TeamLocalService {
     return assessTeamMemberRunCollisions(this.store.db, { credential: owner.credential, projectId, runId });
   }
 
-  async resolveMemberRun(projectId: string, runId: string, reason: string): Promise<Omit<TeamMemberRun, 'cardBrief'>> {
+  async resolveMemberRun(projectId: string, runId: string, reason: string): Promise<TeamMemberRunSummary> {
     const hosted = await this.hostedProject(projectId);
     if (!hosted) throw new Error('This project has no team workspace.');
     const owner = await this.ownerConnection(hosted.workspaceId);
@@ -220,7 +220,7 @@ export class TeamLocalService {
 
   /** Direct local request while the host listener may be deliberately offline. */
   async requestMemberRunStop(projectId: string, runId: string, mutationId: string):
-    Promise<{ run: Omit<TeamMemberRun, 'cardBrief'>; repeated: boolean }> {
+    Promise<{ run: TeamMemberRunSummary; repeated: boolean }> {
     const owned = await this.ownedProject(projectId);
     if (!owned) throw new Error('This project has no team workspace.');
     const result = requestTeamMemberRunStop(this.store, { credential: owned.connection.credential,

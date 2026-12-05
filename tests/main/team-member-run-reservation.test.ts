@@ -62,6 +62,28 @@ it('reserves one card on an authorized member device, persists it, and never dup
   } finally { try { f.store.close(); } catch { /* Already closed above. */ } }
 });
 
+it('blocks sensitive title, brief and saved planning before a member reservation is persisted', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const secret = `sk-${'A'.repeat(26)}`;
+    f.store.updateCard({ id: f.card.id, title: `Sample ${secret}`,
+      description: `Do not transmit ${secret}`, nextStep: `Review ${secret}` });
+    const revision = (f.store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+      .get(f.card.id) as { revision: number }).revision;
+    let message = '';
+    try { reserveTeamMemberRun(f.store, { ...f.request, expectedRevision: revision }); }
+    catch (error) { message = error instanceof Error ? error.message : String(error); }
+    expect(message).toContain('Modellübergabe gesperrt');
+    expect(message).toContain('Team card title');
+    expect(message).toContain('Team card brief');
+    expect(message).toContain('Saved team card planning');
+    expect(message).not.toContain(secret);
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_member_runs').get() as { count: number }).count)
+      .toBe(0);
+  } finally { f.store.close(); }
+});
+
 it('keeps two members on separate cards when both bring their own agent', () => {
   const f = fixture();
   try {
