@@ -213,7 +213,7 @@ export class TeamLocalService {
     const hosted = await this.hostedProject(projectId);
     if (!hosted) throw new Error('This project has no team workspace.');
     const owner = await this.ownerConnection(hosted.workspaceId);
-    const { cardBrief: _privateBrief, ...visible } = resolveTeamMemberRun(this.store,
+    const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = resolveTeamMemberRun(this.store,
       { credential: owner.credential, projectId, runId, reason });
     return visible;
   }
@@ -225,7 +225,7 @@ export class TeamLocalService {
     if (!owned) throw new Error('This project has no team workspace.');
     const result = requestTeamMemberRunStop(this.store, { credential: owned.connection.credential,
       projectId, runId, mutationId });
-    const { cardBrief: _privateBrief, ...run } = result.run;
+    const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...run } = result.run;
     return { run, repeated: result.repeated };
   }
 

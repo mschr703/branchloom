@@ -241,6 +241,19 @@ it('does not launch when the coordinator changes the card brief between reservat
   expect(existsSync(join(f.input.worktreeBase, f.input.projectId, f.run.id, 'src', 'member.txt'))).toBe(false);
 });
 
+it('does not launch when the coordinator changes the saved plan between reservation and claim', async () => {
+  const f = fixture();
+  const plan = 'Saved card plan (current card data, not completion evidence):\nPlanning area: Interface';
+  const remote = { ...f.remote,
+    async reserveMemberRun() { f.calls.push('reserve'); return { run: { ...f.run, cardPlanningContext: plan }, repeated: false }; },
+    async claimMemberRun() { f.calls.push('claim'); return { run: { ...f.run, state: 'dispatching' as const,
+      cardPlanningContext: plan.replace('Interface', 'Payments') }, claimed: true }; },
+  };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('changed between reservation and claim');
+  expect(f.calls).not.toContain('running');
+  expect(existsSync(join(f.input.worktreeBase, f.input.projectId, f.run.id, 'src', 'member.txt'))).toBe(false);
+});
+
 it('rejects a reservation without a valid member identity before creating a worktree', async () => {
   const f = fixture();
   const remote = { ...f.remote, async reserveMemberRun() {

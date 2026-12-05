@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative as relativePath, resolve } from 'node:path';
 import { spawn as spawnPty } from 'node-pty';
-import type { AgentCapability, AgentDetection, AgentPreset, Card, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
+import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
@@ -29,15 +30,7 @@ import type { AgentBrowserBridge } from './agent-browser-bridge';
 const DONE_MARKER = '[JARVIS_STEP_DONE]';
 export { DONE_MARKER };
 
-/** Saved planning fields are card data, not a claim that the work is done. */
-export function savedCardPlanningContext(card: Pick<Card, 'planningArea' | 'nextStep' | 'plannedDueDate'>): string {
-  const lines = [
-    card.planningArea?.trim() ? `Planning area: ${card.planningArea.trim()}` : null,
-    card.nextStep?.trim() ? `Next planned step: ${card.nextStep.trim()}` : null,
-    card.plannedDueDate ? `Planned date: ${card.plannedDueDate}` : null,
-  ].filter((line): line is string => Boolean(line));
-  return lines.length ? `Saved card plan (current card data, not completion evidence):\n${lines.join('\n')}` : '';
-}
+export { savedCardPlanningContext } from '../shared/card-planning-context';
 
 /** Search PATH, never the untrusted project working directory. */
 export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = process.env): string | null {
