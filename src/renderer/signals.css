@@ -583,6 +583,11 @@
   :root[data-theme] .remote-team-board .board-filters.is-table .board-table-sort:not(.remote-team-assignee-filter) { grid-column: 2; grid-row: 3; }
   :root[data-theme] .remote-team-board .board-filters .board-filter-count { grid-column: 1; }
   :root[data-theme] .remote-team-board .board-filters > .text-button { grid-column: 2; }
+  :root[data-theme] .board-session-toggle { display: grid; grid-template-columns: 15px minmax(0, 1fr) 15px; column-gap: 8px; row-gap: 2px; }
+  :root[data-theme] .board-session-toggle > svg:first-child { grid-column: 1; grid-row: 1; }
+  :root[data-theme] .board-session-toggle > span { grid-column: 2; grid-row: 1; }
+  :root[data-theme] .board-session-toggle > strong { grid-column: 2; grid-row: 2; min-width: 0; margin-left: 0; text-align: left; line-height: 1.3; }
+  :root[data-theme] .board-session-toggle > svg:last-child { grid-column: 3; grid-row: 1 / 3; justify-self: end; }
 }
 @media (forced-colors: active) {
   :root[data-theme] .column-indicator { color: ButtonText; }

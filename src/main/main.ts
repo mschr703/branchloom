@@ -1734,6 +1734,11 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     setter.call(select, ${JSON.stringify(project.id)});
     select.dispatchEvent(new Event('change', { bubbles: true }));
     const toggle = await wait(() => document.querySelector('.board-session-toggle'), 'session dock');
+    if (toggle.getAttribute('aria-expanded') !== 'false' ||
+      !toggle.textContent?.includes('0 aktiv · 1 zuletzt') ||
+      !toggle.getAttribute('aria-label')?.includes('1 zuletzt gespeicherter lokaler Lauf')) {
+      throw new Error('Collapsed session dock did not count the saved finished run after reload.');
+    }
     if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
     const detail = await wait(() => document.querySelector('.board-session-detail'), 'saved session detail');
     if (!detail.textContent?.includes('Review the account flow') ||
@@ -1758,10 +1763,19 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     if (!toggle || !detail) throw new Error('Narrow session dock is missing.');
     toggle.scrollIntoView({ block: 'start' });
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    toggle.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const collapsedOverflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth;
+    const collapsedSummary = toggle.textContent;
+    const summaryFits = toggle.querySelector('strong')?.getBoundingClientRect().right <= toggle.getBoundingClientRect().right;
+    toggle.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return { overflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth,
-      detailWidth: detail.getBoundingClientRect().width, viewportWidth: document.documentElement.clientWidth };
+      detailWidth: detail.getBoundingClientRect().width, viewportWidth: document.documentElement.clientWidth,
+      collapsedOverflow, collapsedSummary, summaryFits };
   })()`);
-  if (narrowDock.overflow > 1 || narrowDock.detailWidth > narrowDock.viewportWidth) {
+  if (narrowDock.overflow > 1 || narrowDock.collapsedOverflow > 1 || !narrowDock.summaryFits ||
+    !narrowDock.collapsedSummary?.includes('0 aktiv · 1 zuletzt') || narrowDock.detailWidth > narrowDock.viewportWidth) {
     throw new Error(`Narrow session dock overflow: ${JSON.stringify(narrowDock)}`);
   }
   writeFileSync(join(outputDirectory, 'sessions-narrow.png'), (await smokeWindow.capturePage()).toPNG());
