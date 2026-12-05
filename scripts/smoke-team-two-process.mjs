@@ -580,8 +580,45 @@ try {
   })()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .team-planner-table-note')
     ?.textContent.includes('Board- und Agentenreihenfolge bleiben unverändert')`), 'member due sort is view only');
+  await member.page.evaluate(`(() => {
+    const select = document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]');
+    if (!select) throw new Error('Shared Board assignee filter is missing.');
+    select.value = 'unassigned';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .board-filter-count')
+    ?.textContent.includes('1 Treffer') && Boolean([...document.querySelectorAll('.remote-team-board .team-planner-table tr')]
+      .find((row) => row.textContent.includes(${JSON.stringify(card.title)})))`), 'personal assignee filter on shared table');
+  await member.page.command('Emulation.setDeviceMetricsOverride', {
+    width: 430, height: 800, deviceScaleFactor: 1, mobile: false,
+  });
+  const narrowToolbar = await member.page.evaluate(`(() => {
+    const selectors = ['.board-search', '.remote-team-assignee-filter', '.board-group-switch',
+      '.board-table-sort:not(.remote-team-assignee-filter)', '.board-filter-count', '.board-filters > .text-button'];
+    const controls = selectors.map((selector) => {
+      const element = document.querySelector('.remote-team-board ' + selector);
+      const rect = element?.getBoundingClientRect();
+      return { selector, left: rect?.left, right: rect?.right, top: rect?.top, bottom: rect?.bottom, width: rect?.width };
+    });
+    return { viewport: innerWidth, controls };
+  })()`);
+  const overlapping = narrowToolbar.controls.some((first, index) => narrowToolbar.controls.slice(index + 1).some((second) =>
+    first.right > second.left + 1 && second.right > first.left + 1 &&
+    first.bottom > second.top + 1 && second.bottom > first.top + 1));
+  if (narrowToolbar.viewport !== 430 || narrowToolbar.controls.some((item) =>
+    !Number.isFinite(item.left) || item.width < 40 || item.left < 0 || item.right > narrowToolbar.viewport + 1) || overlapping)
+    throw new Error(`Shared Board table toolbar overlaps at 430 CSS px: ${JSON.stringify(narrowToolbar)}`);
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
     .find((button) => button.textContent.trim() === 'Kanban')).click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]')
+    ?.value === 'unassigned' && Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+      .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'same assignee filter on shared Kanban');
+  await member.page.evaluate(`(() => {
+    const select = document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]');
+    select.value = 'all';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await member.page.command('Emulation.clearDeviceMetricsOverride', {});
   const deniedPlanningWrite = await member.page.evaluate(`window.studio.setTeamCardPlanning({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)}, planningArea: 'Member override', nextStep: null,

@@ -170,6 +170,67 @@ it('keeps table due sorting per member and project without mutating canonical ca
   } finally { await view.cleanup(); localStorage.removeItem(layoutKey); localStorage.removeItem(sortKey); }
 });
 
+it('uses one personal assignee filter for Kanban, table, search and due sorting without writing cards', async () => {
+  const memberId = uuid('000000000097');
+  const colleagueId = uuid('000000000098');
+  const scope = `team:${workspaceId}:${projectId}:${memberId}`;
+  const filterKey = `branchloom:team-board-assignee:v1:${encodeURIComponent(scope)}`;
+  const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(scope)}`;
+  const sortKey = `branchloom:board-table-sort:v1:${encodeURIComponent(scope)}`;
+  localStorage.removeItem(filterKey); localStorage.removeItem(layoutKey); localStorage.removeItem(sortKey);
+  let view = setup(false);
+  const cards = [
+    { ...board.cards[0]!, id: uuid('000000000011'), title: 'Mine later', planningArea: 'Interface', nextStep: null, plannedDueDate: '2026-12-10', completedAt: null, assigneeMemberId: memberId, memberRun: null },
+    { ...board.cards[0]!, id: uuid('000000000012'), title: 'Unassigned', planningArea: 'Interface', nextStep: null, plannedDueDate: null, completedAt: null, assigneeMemberId: null, memberRun: null },
+    { ...board.cards[0]!, id: uuid('000000000013'), title: 'Colleague', planningArea: 'Interface', nextStep: null, plannedDueDate: '2026-12-08', completedAt: null, assigneeMemberId: colleagueId, memberRun: null },
+    { ...board.cards[0]!, id: uuid('000000000014'), title: 'Mine soon', planningArea: 'Interface', nextStep: null, plannedDueDate: '2026-12-09', completedAt: null, assigneeMemberId: memberId, memberRun: null },
+  ];
+  const renderView = async () => {
+    view.teamBoard.mockResolvedValue({ ...board, cards });
+    view.teamProjectMembers.mockResolvedValue([{ id: memberId, displayName: 'Ada', role: 'developer', roleRevision: 0,
+      projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true },
+    { id: colleagueId, displayName: 'Kai', role: 'editor', roleRevision: 0,
+      projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }]);
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+  };
+  try {
+    await renderView();
+    const filter = () => view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamkarten nach Verantwortung filtern"]')!;
+    const choose = async (value: string) => { await act(async () => { filter().value = value; filter().dispatchEvent(new Event('change', { bubbles: true })); }); };
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(4);
+    await choose(`member:${memberId}`);
+    expect([...view.host.querySelectorAll('.task-card')].map((item) => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Mine later'), expect.stringContaining('Mine soon')]));
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(2);
+    expect(localStorage.getItem(filterKey)).toBe(`member:${memberId}`);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    const rows = () => [...view.host.querySelectorAll<HTMLTableRowElement>('.team-planner-table tr[data-card-id]')].map((row) => row.dataset.cardId);
+    expect(rows()).toEqual([cards[0]!.id, cards[3]!.id]);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-group-switch button:last-child')!.click(); });
+    const sort = view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamaufgaben sortieren"]')!;
+    await act(async () => { sort.value = 'due'; sort.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(rows()).toEqual([cards[3]!.id, cards[0]!.id]);
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
+    const setInputValue = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => { setInputValue('later'); });
+    expect(rows()).toEqual([cards[0]!.id]);
+    await act(async () => { setInputValue(''); });
+    await choose('unassigned');
+    expect(rows()).toEqual([cards[1]!.id]);
+    await choose(`member:${colleagueId}`);
+    expect(rows()).toEqual([cards[2]!.id]);
+    expect(view.assignTeamCard).not.toHaveBeenCalled();
+    expect(view.setTeamCardPriority).not.toHaveBeenCalled();
+    await view.cleanup();
+    view = setup(false);
+    await renderView();
+    expect(filter().value).toBe(`member:${colleagueId}`);
+    expect(rows()).toEqual([cards[2]!.id]);
+  } finally { await view.cleanup(); localStorage.removeItem(filterKey); localStorage.removeItem(layoutKey); localStorage.removeItem(sortKey); }
+});
+
 it('opens the canonical proposal form from a member table row without a direct card write', async () => {
   const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(`team:${workspaceId}:${projectId}:${uuid('000000000097')}`)}`;
   localStorage.removeItem(layoutKey);
