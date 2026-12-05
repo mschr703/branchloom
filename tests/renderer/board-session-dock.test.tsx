@@ -342,7 +342,11 @@ it('shows lifecycle times, observed lines and failed state without treating outp
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'failed', endedAt: '2026-01-01T12:34:00.000Z', output: 'read route\ncheck layout\n' }] }} onOpenSession={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
     const timeline = host.querySelector('.board-session-timeline')!;
-    expect(timeline.textContent).toContain('Letzte Laufmeldungen');
+    expect(timeline.textContent).toContain('Laufmeldungen und Zeiten');
+    expect((timeline as HTMLDetailsElement).open).toBe(false);
+    expect(host.querySelector('.board-session-now')?.textContent).toContain('Zuletzt aufgezeichnetcheck layout');
+    await act(async () => { timeline.querySelector('summary')!.click(); });
+    expect((timeline as HTMLDetailsElement).open).toBe(true);
     expect(timeline.textContent).toContain('read route');
     expect(timeline.textContent).toContain('check layout');
     expect(timeline.textContent).toContain('Lauf fehlgeschlagen');

@@ -1717,6 +1717,14 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const detail = await wait(() => document.querySelector('.board-session-detail'), 'saved session detail');
     if (!detail.textContent?.includes('Review the account flow') ||
       !detail.textContent?.includes('Read the setup route')) throw new Error('Session dock did not show the saved card and observed output.');
+    const now = detail.querySelector('.board-session-now');
+    const timeline = detail.querySelector('.board-session-timeline');
+    const summary = timeline?.querySelector('summary');
+    if (!now?.textContent?.includes('Read the setup route') || !(timeline instanceof HTMLDetailsElement)
+      || !(summary instanceof HTMLElement) || timeline.open) throw new Error('Compact session activity is missing.');
+    summary.click();
+    if (!timeline.open || !timeline.textContent?.includes('Prozess gestartet')) throw new Error('Session activity details did not open.');
+    summary.click();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return true;
   })()`);

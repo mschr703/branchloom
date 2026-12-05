@@ -181,7 +181,11 @@
 :root[data-theme] .board-session-now small { color: var(--muted); font-size: 11px; }
 :root[data-theme] .board-session-now strong { color: var(--text); font-size: 13px; font-weight: 630; overflow-wrap: anywhere; }
 :root[data-theme] .board-session-timeline { padding: 11px 15px; background: color-mix(in srgb, var(--focus) 3%, var(--surface)); }
-:root[data-theme] .board-session-timeline-heading { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12px; }
+:root[data-theme] .board-session-timeline-heading { display: flex; align-items: center; gap: 7px; list-style: none; color: var(--text); font-size: 12px; cursor: pointer; }
+:root[data-theme] .board-session-timeline-heading::-webkit-details-marker { display: none; }
+:root[data-theme] .board-session-timeline-heading::after { content: ''; width: 6px; height: 6px; flex: none; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform 140ms ease; }
+:root[data-theme] .board-session-timeline[open] .board-session-timeline-heading::after { transform: rotate(225deg); }
+:root[data-theme] .board-session-timeline-heading:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 :root[data-theme] .board-session-timeline-heading strong { font-weight: 650; }
 :root[data-theme] .board-session-timeline-heading small { margin-left: auto; color: var(--muted); font-size: 11px; }
 :root[data-theme] .board-session-timeline ol { list-style: none; display: grid; gap: 0; margin: 8px 0 0 3px; padding: 0; border-left: 1px solid var(--border); }
