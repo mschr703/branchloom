@@ -125,7 +125,8 @@ describe('notification center', () => {
     const root = createRoot(host);
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    const allOff = { teamMessages: false, agentRuns: false, workflows: false, reviews: false, updates: false, mutedAgentIds: [] };
+    const allOff = { ...DEFAULT_NOTIFICATION_PREFERENCES, teamMessages: false, agentRuns: false,
+      workflows: false, reviews: false, updates: false };
     saveNotificationPreferences(window.localStorage, allOff);
     const unknown = { ...item, id: 'unknown:sample', kind: 'unexpected' } as unknown as GlobalInboxItem;
     expect(showInboxNotification(unknown, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(false);

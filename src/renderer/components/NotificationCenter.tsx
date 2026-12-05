@@ -8,6 +8,8 @@ import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
+import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
+  type TeamCardDueNotice } from '../team-card-due-notices';
 import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
   readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
   type TeamReminderPreferences } from '../team-calendar-reminders';
@@ -126,12 +128,13 @@ const kindLabel: Record<GlobalInboxItem['kind'], string> = {
   diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback',
 };
 
-export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar,
+export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,
   activeProjectId, language = 'de' }: {
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
   onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null }) => void;
   onOpenTeamCalendar?: (target: { workspaceId: string; projectId: string; eventId: string; startsAt: string }) => void;
+  onOpenTeamCard?: (target: { workspaceId: string; projectId: string; projectName: string; cardId: string }) => void;
   activeProjectId?: string | null;
   language?: LanguagePreference;
 }) {
@@ -158,13 +161,49 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [calendarLimited, setCalendarLimited] = useState(false);
   const [calendarError, setCalendarError] = useState('');
   const [calendarOpening, setCalendarOpening] = useState('');
+  const [dueCards, setDueCards] = useState<TeamCardDueNotice[]>([]);
+  const [dueCardsLimited, setDueCardsLimited] = useState(false);
+  const [dueCardsError, setDueCardsError] = useState<'' | 'load' | 'stale' | 'access'>('');
+  const [dueCardOpening, setDueCardOpening] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const teamRefresh = useRef<(() => void) | null>(null);
   const calendarRefresh = useRef<(() => void) | null>(null);
+  const dueCardRefresh = useRef<(() => void) | null>(null);
   const currentTeamProject = useRef(activeProjectId);
   currentTeamProject.current = activeProjectId;
+
+  useEffect(() => {
+    if (!activeProjectId || !onOpenTeamCard || !preferences.teamCardDue ||
+      typeof window.studio?.teamConnections !== 'function') {
+      setDueCards([]); setDueCardsLimited(false); setDueCardsError(''); dueCardRefresh.current = null; return;
+    }
+    let active = true;
+    let generation = 0;
+    const refresh = () => {
+      if (document.hidden) return;
+      const requestId = ++generation;
+      setDueCards([]); setDueCardsLimited(false); setDueCardsError('');
+      void loadTeamCardDueNotices(activeProjectId, true,
+        { start: reminderPreferences.quietStart, end: reminderPreferences.quietEnd },
+        availableStorage()).then((page) => {
+          if (active && requestId === generation) {
+            setDueCards(page.items); setDueCardsLimited(page.limited);
+          }
+        }).catch(() => {
+          if (active && requestId === generation) setDueCardsError('load');
+        });
+    };
+    dueCardRefresh.current = refresh;
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    const visible = () => { if (document.hidden) { generation++; setDueCards([]); } else refresh(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => { active = false; generation++; clearInterval(timer); dueCardRefresh.current = null;
+      document.removeEventListener('visibilitychange', visible); };
+  }, [activeProjectId, Boolean(onOpenTeamCard), preferences.teamCardDue,
+    reminderPreferences.quietStart, reminderPreferences.quietEnd]);
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamCalendar || typeof window.studio?.teamConnections !== 'function') {
@@ -319,10 +358,11 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
     !teamSeen.includes(teamNoticeFingerprint(item)));
-  const badge = unseen + unreadTeam.length + calendarNotices.length + updateCount;
+  const badge = unseen + unreadTeam.length + calendarNotices.length + dueCards.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
   const preferenceOptions: Array<{ key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>; de: string; en: string }> = [
     { key: 'teamMessages', de: 'Teamnachrichten', en: 'Team messages' },
+    { key: 'teamCardDue', de: 'Meine fälligen Teamaufgaben', en: 'My due team tasks' },
     { key: 'agentRuns', de: 'Unterbrochene Agentenläufe', en: 'Interrupted agent runs' },
     { key: 'workflows', de: 'Pausierte Abläufe', en: 'Paused workflows' },
     { key: 'reviews', de: 'Reviews und QA', en: 'Reviews and QA' },
@@ -361,7 +401,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${badge} ${language === 'en' ? 'new' : 'neu'}` : ''}`}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => {
-        if (!open) { teamRefresh.current?.(); calendarRefresh.current?.(); }
+        if (!open) { teamRefresh.current?.(); calendarRefresh.current?.(); dueCardRefresh.current?.(); }
         setOpen((value) => !value);
       }}>
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
@@ -383,14 +423,14 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               <option value={0}>{language === 'en' ? 'At start' : 'Zum Beginn'}</option><option value={5}>5 Min.</option>
               <option value={15}>15 Min.</option><option value={30}>30 Min.</option><option value={60}>1 Std.</option>
               <option value={1440}>1 Tag</option></select></label>
-          <div className="notification-reminder-quiet"><span>{language === 'en' ? 'Quiet hours' : 'Ruhezeit'}</span>
+          <div className="notification-reminder-quiet"><span>{language === 'en' ? 'Quiet hours for team reminders' : 'Ruhezeit für Team-Erinnerungen'}</span>
             <label><span>{language === 'en' ? 'From' : 'Von'}</span><input type="time" value={reminderPreferences.quietStart}
-              disabled={!reminderPreferences.enabled} onChange={(event) =>
+              disabled={!reminderPreferences.enabled && !preferences.teamCardDue} onChange={(event) =>
                 changeReminderPreferences({ quietStart: event.currentTarget.value })} /></label>
             <label><span>{language === 'en' ? 'Until' : 'Bis'}</span><input type="time" value={reminderPreferences.quietEnd}
-              disabled={!reminderPreferences.enabled} onChange={(event) =>
+              disabled={!reminderPreferences.enabled && !preferences.teamCardDue} onChange={(event) =>
                 changeReminderPreferences({ quietEnd: event.currentTarget.value })} /></label></div>
-          <p>{language === 'en' ? 'In-app only, on this device. An offline reminder can appear up to 24 hours after the meeting starts.' : 'Nur in Branchloom auf diesem Gerät. Nach Offline-Zeit kann ein Hinweis bis zu 24 Stunden nach Terminbeginn erscheinen.'}</p>
+          <p>{language === 'en' ? 'In-app only, on this device. Calendar reminders can appear up to 24 hours after a meeting starts; due task notices cover today and the previous 14 days when enabled.' : 'Nur in Branchloom auf diesem Gerät. Kalenderhinweise können bis zu 24 Stunden nach Terminbeginn erscheinen; eingeschaltete Aufgabenhinweise betreffen heute und die letzten 14 Tage.'}</p>
         </div>
         <p>{language === 'en' ? 'These settings affect this device only. Work remains available in its original view.' : 'Diese Auswahl gilt nur auf diesem Gerät. Die Vorgänge bleiben in ihren Ansichten erhalten.'}</p></fieldset> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
@@ -448,6 +488,60 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         {calendarNotices.length > 5 || calendarLimited ? <p className="notification-more">{calendarLimited
           ? (language === 'en' ? 'Some team calendars could not be checked.' : 'Einige Teamkalender konnten nicht geprüft werden.')
           : (language === 'en' ? 'More due reminders are waiting.' : 'Weitere Erinnerungen sind fällig.')}</p> : null}
+      </> : null}
+      {preferences.teamCardDue && activeProjectId && onOpenTeamCard &&
+        (dueCards.length > 0 || dueCardsError || dueCardsLimited) ? <>
+        <div className="notification-list-heading"><strong>{language === 'en' ? 'My due team tasks' : 'Meine fälligen Teamaufgaben'}</strong>
+          {dueCards.length ? <span>{dueCards.length} {language === 'en' ? 'due' : 'fällig'}</span> : null}</div>
+        {dueCardsError ? <p className="notification-error" role="status">{{
+          load: language === 'en' ? 'Assigned tasks could not be checked.' : 'Teamaufgaben konnten nicht geprüft werden.',
+          stale: language === 'en' ? 'This task is no longer a due assignment.' : 'Diese Aufgabe ist nicht mehr als fällige Zuweisung verfügbar.',
+          access: language === 'en' ? 'Team access could not be confirmed.' : 'Teamzugriff konnte nicht bestätigt werden.',
+        }[dueCardsError]}</p> : null}
+        {dueCards.map((item) => <div key={`${item.scope.workspaceId}:${item.key}`}
+          className="notification-item notification-reminder notification-due-card">
+          <button type="button" className="notification-reminder-open" disabled={dueCardOpening === item.key}
+            onClick={() => {
+              setDueCardOpening(item.key);
+              void Promise.all([
+                window.studio.teamWorkspace(item.scope.workspaceId),
+                window.studio.teamBoard({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId }),
+              ]).then(([workspace, board]) => {
+                const current = dueAssignedTeamCards(board, item.scope, [], new Date())
+                  .find((entry) => entry.key === item.key);
+                const project = workspace.projects.find((entry) => entry.id === item.scope.projectId);
+                if (currentTeamProject.current !== item.scope.projectId ||
+                  workspace.member.id !== item.scope.memberId || !project || !current) {
+                  setDueCards((entries) => entries.filter((entry) =>
+                    !(entry.scope.workspaceId === item.scope.workspaceId && entry.key === item.key)));
+                  setDueCardsError('stale');
+                  return;
+                }
+                dismissTeamCardDueNotice(availableStorage(), item.scope, item.key);
+                setDueCards((entries) => entries.filter((entry) =>
+                  !(entry.scope.workspaceId === item.scope.workspaceId && entry.key === item.key)));
+                setOpen(false);
+                onOpenTeamCard({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
+                  projectName: project.name, cardId: item.card.id });
+              }).catch(() => {
+                setDueCards([]); setDueCardsError('access');
+              }).finally(() => setDueCardOpening(''));
+            }}>
+            <span className="notification-item-meta"><span>{item.overdue ? (language === 'en' ? 'Overdue' : 'Überfällig') : (language === 'en' ? 'Due today' : 'Heute fällig')}
+              {' · '}{item.card.plannedDueDate}</span><span className="notification-new">{language === 'en' ? 'Task' : 'Aufgabe'}</span></span>
+            <strong>{item.card.title}</strong>
+            <span className="notification-item-detail">{language === 'en' ? 'Open the assigned card' : 'Zugewiesene Karte öffnen'}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+          <div className="notification-reminder-actions"><button type="button" onClick={() => {
+            dismissTeamCardDueNotice(availableStorage(), item.scope, item.key);
+            setDueCards((entries) => entries.filter((entry) =>
+              !(entry.scope.workspaceId === item.scope.workspaceId && entry.key === item.key)));
+          }}>{language === 'en' ? 'Dismiss' : 'Hinweis erledigen'}</button></div>
+        </div>)}
+        {dueCardsLimited ? <p className="notification-more">{language === 'en'
+          ? 'More assignments may exist outside the checked board or visible list.'
+          : 'Weitere Aufgaben können außerhalb des geprüften Board-Ausschnitts oder dieser Liste liegen.'}</p> : null}
       </> : null}
       {preferences.teamMessages && activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
         <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>

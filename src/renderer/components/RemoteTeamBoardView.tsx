@@ -28,8 +28,9 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
 
 /** A member's board reads the host's canonical cards; it never writes a local project copy. */
-export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTeam }: {
+export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTeam, focusCardId, focusToken }: {
   workspaceId: string; projectId: string; projectName: string; onTeam: () => void;
+  focusCardId?: string; focusToken?: number;
 }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
@@ -62,6 +63,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     setSelectedId(null); setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
   }, [workspaceId, projectId]);
+
+  useEffect(() => {
+    if (focusToken && focusCardId) setSelectedId(focusCardId);
+  }, [focusToken, focusCardId]);
 
   useEffect(() => { setSelectedAgentId(''); }, [workspaceId, projectId, ownMemberId]);
 

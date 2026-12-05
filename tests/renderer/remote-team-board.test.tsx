@@ -88,6 +88,16 @@ it('opens the canonical remote board but does not expose task controls to a read
   } finally { await view.cleanup(); }
 });
 
+it('opens an explicitly focused card from a rechecked team reminder', async () => {
+  const view = setup(false);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined}
+      focusCardId={cardId} focusToken={1} />); });
+    expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')).not.toBeNull();
+  } finally { await view.cleanup(); }
+});
+
 it('switches the same authorized cards between Kanban and a member-specific planning table', async () => {
   const memberId = uuid('000000000097');
   const preference = `team:${workspaceId}:${projectId}:${memberId}`;
