@@ -208,7 +208,8 @@ export interface StudioAPI {
     Promise<import('../main/team-card-planning-requests').TeamCardPlanningRequest[]>;
   proposeTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
     planningArea: string | null; nextStep: string | null; rationale: string;
-    baseRevision: number; mutationId: string }): Promise<{
+    baseRevision: number; mutationId: string; sourceMessageId?: string | null;
+    sourceManagerReplyId?: string | null }): Promise<{
       request: import('../main/team-card-planning-requests').TeamCardPlanningRequest; repeated: boolean }>;
   decideTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
     requestId: string; decision: 'accept' | 'reject'; reason: string;

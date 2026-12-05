@@ -20,7 +20,7 @@ const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
 function mount(api: Record<string, unknown>, canPost = true,
-  topicCards: Array<{ id: string; title: string }> = [], canAskManager = false) {
+  topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
     discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined),
@@ -35,10 +35,50 @@ function mount(api: Record<string, unknown>, canPost = true,
   const root = createRoot(host);
   const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number }) =>
     <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
-      memberId={actorId} canPost={canPost} canAskManager={canAskManager}
+      memberId={actorId} canPost={canPost} canAskManager={canAskManager} canPropose={canPropose}
       topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('makes a sourced, editable proposal for a current card and leaves acceptance to an admin', async () => {
+  const source = sample();
+  const reply = { id: 'manager-reply', projectId, mutationId: 'reply-mutation', sourceMessageId: source.id,
+    sourceCreatedAt: source.createdAt, topicCardId: null, question: 'What next?',
+    body: 'Review the handoff first.', citedMessageIds: [source.id], agentId: 'codex',
+    agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' };
+  const board = { cards: [{ id: 'card-1', title: 'Review setup', planningArea: 'Current area',
+    nextStep: 'Current step', revision: 3 }] };
+  const proposeTeamCardPlanning = vi.fn(async (input: Record<string, unknown>) => ({
+    request: { id: 'request-1', cardId: input.cardId, sourceMessageId: input.sourceMessageId,
+      sourceManagerReplyId: input.sourceManagerReplyId }, repeated: false }));
+  const teamBoard = vi.fn().mockResolvedValue(board);
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([reply]), teamBoard, proposeTeamCardPlanning },
+  true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const human = [...view.host.querySelectorAll('button')].find((item) =>
+      item.textContent === 'Planung aus Nachricht vorschlagen')!;
+    await act(async () => { human.click(); });
+    expect(view.host.textContent).toContain('Entwurf aus Teamnachricht');
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Planungsbereich aus Gespräch"]')?.value).toBe('Current area');
+    await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
+      'The team agreed to review ownership.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'card-1', baseRevision: 3,
+      sourceMessageId: source.id, sourceManagerReplyId: null, rationale: 'The team agreed to review ownership.' }));
+    expect(view.host.textContent).toContain('bis zur Prüfung durch Owner oder Projekt-Admin unverändert');
+    const manager = [...view.host.querySelectorAll('button')].find((item) =>
+      item.textContent === 'Planung aus Antwort vorschlagen')!;
+    await act(async () => { manager.click(); });
+    expect(view.host.textContent).toContain('Entwurf aus Manager-Antwort');
+    await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
+      'The reply suggests a review.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(proposeTeamCardPlanning).toHaveBeenLastCalledWith(expect.objectContaining({
+      sourceMessageId: source.id, sourceManagerReplyId: reply.id }));
+  } finally { await view.unmount(); }
+});
 
 it('shows a cited manager reply as AI, not a human post, and clears it after a failed authorized refresh', async () => {
   const source = sample();

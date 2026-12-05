@@ -739,7 +739,9 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, proposeTeamCardPlanning(this.store, { credential: actorCredential,
           projectId: planningRequests[1]!, cardId: planningRequests[2]!, planningArea: value.planningArea as string | null,
           nextStep: value.nextStep as string | null, rationale: value.rationale as string,
-          baseRevision: value.baseRevision as number, mutationId: value.mutationId as string }));
+          baseRevision: value.baseRevision as number, mutationId: value.mutationId as string,
+          sourceMessageId: value.sourceMessageId as string | null | undefined,
+          sourceManagerReplyId: value.sourceManagerReplyId as string | null | undefined }));
       }
       if (request.method === 'POST' && planningDecision) {
         const value = await body(request);

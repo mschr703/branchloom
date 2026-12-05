@@ -70,6 +70,21 @@
 .team-discussion-error { color: var(--danger, var(--text)); }
 .team-discussion-notice, .team-discussion-readonly { color: var(--muted); }
 .team-discussion-readonly { padding: 15px 0 0; border-top: 1px solid var(--border); }
+.team-chat-planning-draft { margin: 14px 0; padding: 15px 0; border-block: 1px solid var(--border); }
+.team-chat-planning-draft header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.team-chat-planning-draft header div { display: grid; gap: 3px; }
+.team-chat-planning-draft strong { color: var(--text); font-size: 13px; }
+.team-chat-planning-draft header span, .team-chat-planning-draft form p { color: var(--muted); font-size: 11px; }
+.team-chat-planning-draft blockquote { margin: 12px 0; padding: 9px 12px; border-inline-start: 2px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 110px; overflow: auto; }
+.team-chat-planning-draft form { display: grid; gap: 10px; }
+.team-chat-planning-draft label { display: grid; gap: 4px; color: var(--text); font-size: 12px; font-weight: 600; }
+.team-chat-planning-draft input, .team-chat-planning-draft select, .team-chat-planning-draft textarea { box-sizing: border-box; width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-weight: 400; }
+.team-chat-planning-draft textarea { min-height: 68px; resize: vertical; }
+.team-chat-planning-draft button { width: fit-content; min-height: 30px; border: 1px solid var(--border); border-radius: 5px; padding: 5px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.team-chat-planning-draft form > button { border-color: var(--text); background: var(--text); color: var(--surface); }
+.team-chat-planning-draft button:disabled { opacity: .5; cursor: not-allowed; }
+.team-chat-planning-draft form p { margin: 0; }
+.team-chat-planning-draft form p[role="alert"] { color: var(--danger, var(--text)); }
 @media (max-width: 650px) {
   .team-project-discussion { margin-top: 15px; }
   .team-discussion-messages { max-height: 42vh; }

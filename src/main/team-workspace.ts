@@ -123,6 +123,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     author_id TEXT NOT NULL REFERENCES team_members(id),
     planning_area TEXT, next_step TEXT, rationale TEXT NOT NULL,
+    source_message_id TEXT, source_manager_reply_id TEXT,
     base_revision INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected')),
     created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT REFERENCES team_members(id),
     decision_reason TEXT, committed_revision INTEGER,
@@ -223,6 +224,11 @@ export function installTeamWorkspaces(db: Database.Database): void {
     PRIMARY KEY (workspace_id, mutation_id)
   );`);
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
+  const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
+  if (!planningColumns.some((column) => column.name === 'source_message_id'))
+    db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_message_id TEXT');
+  if (!planningColumns.some((column) => column.name === 'source_manager_reply_id'))
+    db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_manager_reply_id TEXT');
   if (!memberColumns.some((column) => column.name === 'role_revision')) {
     db.exec('ALTER TABLE team_members ADD COLUMN role_revision INTEGER NOT NULL DEFAULT 0');
   }

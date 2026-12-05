@@ -365,6 +365,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
           memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}
           canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
+          canPropose={workspace.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
           canAskManager={workspace.member.role === 'owner'}
           topicCards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
           focusTopic={focusDiscussion?.workspaceId === workspaceId && focusDiscussion.projectId === remoteProjectId

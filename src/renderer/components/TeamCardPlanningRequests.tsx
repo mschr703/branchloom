@@ -104,6 +104,10 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
       <div><strong>{request.authorName}</strong><time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE')}</time></div>
       <p>{request.planningArea || 'Ohne Bereich'} · {request.nextStep || 'Ohne nächsten Schritt'}</p>
       <p>{request.rationale}</p>
+      {request.sourceMessageId ? <p className="inline-note" title={request.sourceMessageId}>
+        Quelle: {request.sourceManagerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} · Nachricht #{request.sourceMessageId.slice(0, 8)}
+        {request.sourceManagerReplyId ? ` · Antwort #${request.sourceManagerReplyId.slice(0, 8)}` : ''}
+      </p> : null}
       {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}
       {canDecide && !offline ? <div className="team-planning-request-actions">
         <input aria-label={`Entscheidungsgrund für ${request.authorName}`} placeholder="Grund für Ablehnung" maxLength={500}
