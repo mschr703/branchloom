@@ -4,6 +4,7 @@ const STORAGE_KEY = 'branchloom:notification-preferences:v1';
 
 export interface NotificationPreferences {
   teamMessages: boolean;
+  teamCardDue: boolean;
   agentRuns: boolean;
   workflows: boolean;
   reviews: boolean;
@@ -13,6 +14,7 @@ export interface NotificationPreferences {
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   teamMessages: true,
+  teamCardDue: false,
   agentRuns: true,
   workflows: true,
   reviews: true,
@@ -20,7 +22,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   mutedAgentIds: [],
 };
 
-const booleanKeys = ['teamMessages', 'agentRuns', 'workflows', 'reviews', 'updates'] as const;
+const booleanKeys = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflows', 'reviews', 'updates'] as const;
 const AGENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Local display preference only. The underlying work remains in its source view. */

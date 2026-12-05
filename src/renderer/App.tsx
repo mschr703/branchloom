@@ -53,7 +53,8 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectOrganization, setProjectOrganization] = useState<ProjectOrganization>({ groups: [], assignments: {}, sort: 'name' });
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [remoteBoard, setRemoteBoard] = useState<{ workspaceId: string; projectId: string; projectName: string } | null>(null);
+  const [remoteBoard, setRemoteBoard] = useState<{ workspaceId: string; projectId: string; projectName: string;
+    focusCardId?: string; focusToken?: number } | null>(null);
   const activeRemoteBoard = useRef(remoteBoard);
   activeRemoteBoard.current = remoteBoard;
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
@@ -475,6 +476,12 @@ export function App() {
             }} onOpenTeamCalendar={(target) => {
               setTeamCalendarFocus((current) => ({ ...target, token: (current?.token ?? 0) + 1 }));
               setView('team');
+            }} onOpenTeamCard={(target) => {
+              setProjectId(null);
+              setRemoteBoard((current) => ({ workspaceId: target.workspaceId, projectId: target.projectId,
+                projectName: target.projectName, focusCardId: target.cardId,
+                focusToken: (current?.focusToken ?? 0) + 1 }));
+              setView('board');
             }} />
           <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" /></button>
           <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</button>
