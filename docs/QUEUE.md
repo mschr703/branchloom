@@ -1,5 +1,11 @@
 # Automatische To-Do-Warteschlange
 
+## Synthetischer Ende-zu-Ende-Feldcheck
+
+`BRANCHLOOM_RUN_QUEUE_ACCEPTANCE=1 npx vitest run tests/main/queue-unattended.live-manual.test.ts` startet ausschließlich auf einem frisch erzeugten Git-Projekt unter dem temporären Systemordner. Der optionale Test nutzt den echten Branchloom-SessionRunner und einen kontrollierten lokalen Node-CLI als Agentenersatz. Er prüft eine bewusst geprüfte Queue-Vorschau samt fünfminütiger Endzeit, den vorab freigegebenen Agentenschritt, den Karten-Worktree, einen neuen Commit, den freigegebenen npm-Test und die erst nach dessen Beleg erlaubte lokale Fast-Forward-Integration. Ein zweiter Lauf lässt den CLI mit Exit 7 scheitern und prüft Queue-Pause, fehlenden Test-/Integrationsbeleg und unveränderten Projekt-HEAD. Mit `BRANCHLOOM_KEEP_QUEUE_ACCEPTANCE_EVIDENCE=1` bleiben die wegwerfbaren Projekte und je eine `evidence.json` zur lokalen Prüfung im temporären Ordner erhalten; ohne diese Option werden sie nach dem Test entfernt. Der Test enthält keine persönlichen Projektdaten und pusht nichts.
+
+Dieser Feldcheck belegt den technischen Pfad mit einem deterministischen CLI, **nicht** das Verhalten eines echten Modellagenten, eine automatische Codequalitätsbewertung, Browser-QA, einen GitHub-Push oder einen unbeaufsichtigten Nachtlauf auf einem Nutzerprojekt. Der gesonderte echte Codex-CLI-Feldcheck steht unter `tests/main/agent-session-output.live-manual.test.ts` und prüft eine lesende Antwort, keine Umsetzung oder Integration.
+
 ## Einen begrenzten lokalen Lauf starten
 
 1. Ein vorhandenes Git-Projekt öffnen, den gewünschten CLI-Agenten installieren und anmelden. Unter **Workflows** eine gespeicherte Route mit Agenten und den benötigten Karten-Worktree-Schritten wählen; die zu bearbeitenden Karten in **To Do** halten.
