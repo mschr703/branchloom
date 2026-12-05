@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -149,6 +149,58 @@ it('emits terminal state before Git evidence and advances a same-checkout follow
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
     expect(store.session(independentCardRun.id).state).toBe('exited');
   } finally { runner?.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+}, 15_000);
+
+it('shares a pending capture gate across Git root and nested project paths, then releases both', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-root-gate-'));
+  const nested = join(root, 'packages', 'web');
+  mkdirSync(nested, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  let store: StudioStore | null = null;
+  let runner: SessionRunner | null = null;
+  try {
+    git('init', '-q');
+    writeFileSync(join(root, '.gitignore'), 'studio.sqlite*\n');
+    writeFileSync(join(nested, 'index.txt'), 'synthetic');
+    git('add', '.');
+    git('-c', 'user.name=Acceptance Test', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Baseline');
+    store = new StudioStore(join(root, 'studio.sqlite'));
+    const rootProject = store.createProject({ name: 'Root', path: root });
+    const nestedProject = store.createProject({ name: 'Nested', path: nested });
+    const rootCard = store.createCard({ projectId: rootProject.id,
+      columnId: store.snapshot(rootProject.id).columns[0]!.id, title: 'Root run' });
+    const nestedCard = store.createCard({ projectId: nestedProject.id,
+      columnId: store.snapshot(nestedProject.id).columns[0]!.id, title: 'Nested run' });
+    const agent = store.saveAgent({ name: 'Quick process', kind: 'custom', command: process.execPath,
+      args: ['-e', "console.log('done')"], model: null, enabled: true });
+    let releaseRoot: ((saved: boolean) => void) | null = null;
+    const completed: string[] = [];
+    const recorder = vi.fn((_store: StudioStore, _id: string, _cwd: string) => {
+      if (recorder.mock.calls.length === 1) return new Promise<boolean>((resolveResult) => { releaseRoot = resolveResult; });
+      return Promise.resolve(false);
+    });
+    runner = new SessionRunner(store, () => undefined, (session) => completed.push(session.id), null, null, recorder);
+    const rootRun = runner.start({ cardId: rootCard.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false });
+    for (let attempt = 0; attempt < 120 && !releaseRoot; attempt += 1)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    expect(releaseRoot).not.toBeNull();
+    expect(store.session(rootRun.id).state).toBe('exited');
+    expect(() => runner!.start({ cardId: nestedCard.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false }))
+      .toThrow('Git-Ergebnisaufnahme');
+    expect(completed).toHaveLength(0);
+    releaseRoot!(false);
+    for (let attempt = 0; attempt < 120 && completed.length === 0; attempt += 1)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    expect(completed).toEqual([rootRun.id]);
+    const nestedRun = runner.start({ cardId: nestedCard.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false });
+    for (let attempt = 0; attempt < 120 && store.session(nestedRun.id).state === 'running'; attempt += 1)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    expect(store.session(nestedRun.id).state).toBe('exited');
+  } finally {
+    runner?.dispose(); if (store?.db.open) store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
 }, 15_000);
 
 it('keeps a manual stop immediate and emits no late evidence after runner disposal', async () => {
