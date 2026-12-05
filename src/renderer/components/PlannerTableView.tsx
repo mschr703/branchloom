@@ -28,7 +28,10 @@ const priorityLabels = {
 function dueDate(value: string | null | undefined, language: LanguagePreference): string | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const parsed = new Date(`${value}T12:00:00`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;
+  // Planned dates have no timezone. Comparing their UTC representation hides
+  // valid dates on devices east of UTC+12 (for example Pacific/Auckland).
+  if (Number.isNaN(parsed.getTime()) ||
+    `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}` !== value) return null;
   return new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'de-DE', { day: '2-digit', month: 'short', year: 'numeric' }).format(parsed);
 }
 

@@ -7,17 +7,47 @@ import './team-calendar-view.css';
 
 type CardOption = { id: string; title: string };
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
-  { startLocal: string; endLocal: string };
+  { startLocal: string; endLocal: string; startInstant: string | null; endInstant: string | null };
 const emptyForm = (): Form => ({ kind: 'meeting', title: '', startLocal: '', endLocal: '',
-  agenda: '', participantIds: [], cardId: null });
+  startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted/i.test(messageOf(reason));
 const localInput = (iso: string): string => {
   const date = new Date(iso);
   return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
+
+// datetime-local has no offset. Enumerate the device zone's offsets around this
+// wall time, then retain only instants that actually render as the entered time.
+// A spring gap has zero matches; an autumn overlap has two.
+export function localTimeInstants(value: string): string[] {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!parts) return [];
+  const [, yearText, monthText, dayText, hourText, minuteText] = parts;
+  const year = Number(yearText); const month = Number(monthText); const day = Number(dayText);
+  const hour = Number(hourText); const minute = Number(minuteText);
+  const naive = Date.UTC(year, month - 1, day, hour, minute);
+  const check = new Date(naive);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 ||
+      check.getUTCDate() !== day || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute) return [];
+  const offsets = new Set<number>();
+  for (let delta = -24 * 60; delta <= 24 * 60; delta += 30) {
+    offsets.add(new Date(naive + delta * 60_000).getTimezoneOffset());
+  }
+  return [...offsets].map((offset) => new Date(naive + offset * 60_000))
+    .filter((date) => localInput(date.toISOString()) === value)
+    .map((date) => date.toISOString()).sort();
+}
+
+function occurrenceLabel(iso: string, index: number): string {
+  const offset = -new Date(iso).getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const absolute = Math.abs(offset);
+  return `${index === 0 ? 'Erste' : 'Zweite'} Stunde · UTC${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
+}
 const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title: event.title,
   startLocal: localInput(event.startsAt), endLocal: localInput(event.endsAt), agenda: event.agenda,
+  startInstant: event.startsAt, endInstant: event.endsAt,
   participantIds: event.participantIds, cardId: event.cardId });
 const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(event.startsAt));
 
@@ -108,6 +138,8 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const memberNames = new Map((members ?? []).map((member) => [member.id, member.displayName]));
   const cardNames = new Map(cards.map((card) => [card.id, card.title]));
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const startInstants = useMemo(() => form.startLocal ? localTimeInstants(form.startLocal) : [], [form.startLocal]);
+  const endInstants = useMemo(() => form.endLocal ? localTimeInstants(form.endLocal) : [], [form.endLocal]);
 
   function change(patch: Partial<Form>) {
     setForm((current) => ({ ...current, ...patch }));
@@ -128,12 +160,16 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
     if (!form.title.trim() || !form.startLocal || !form.endLocal) {
       setError('Titel, Anfang und Ende sind erforderlich.'); return;
     }
-    const start = new Date(form.startLocal);
-    const end = new Date(form.endLocal);
-    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start ||
-      localInput(start.toISOString()) !== form.startLocal || localInput(end.toISOString()) !== form.endLocal) {
-      setError('Der Termin braucht einen gültigen Anfang und ein späteres Ende.'); return;
+    if (!startInstants.length || !endInstants.length) {
+      setError('Eine Uhrzeit liegt in einer Zeitumstellungslücke oder ist ungültig. Bitte eine andere Uhrzeit wählen.'); return;
     }
+    const startIso = startInstants.length === 1 ? startInstants[0] : form.startInstant;
+    const endIso = endInstants.length === 1 ? endInstants[0] : form.endInstant;
+    if (!startIso || !endIso || !startInstants.includes(startIso) || !endInstants.includes(endIso)) {
+      setError('Diese Uhrzeit kommt zweimal vor. Bitte für Anfang und Ende die erste oder zweite Stunde wählen.'); return;
+    }
+    const start = new Date(startIso); const end = new Date(endIso);
+    if (end <= start) { setError('Das Ende muss nach dem Anfang liegen.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       mutationId.current ??= crypto.randomUUID();
@@ -209,9 +245,13 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
         {!canManage && !editing ? <p>Wähle einen Termin in der Agenda, um seine Details zu lesen.</p> : <>
           <fieldset disabled={!canManage || busy || Boolean(editing?.cancelledAt)}><label>Art<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">Meeting</option><option value="review">Review</option></select></label>
             <label>Titel<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label>
-            <div className="team-calendar-time"><label>Anfang<input type="datetime-local" value={form.startLocal} onChange={(event) => change({ startLocal: event.currentTarget.value })} /></label>
-              <label>Ende<input type="datetime-local" value={form.endLocal} onChange={(event) => change({ endLocal: event.currentTarget.value })} /></label></div>
-            <small>Zeiten auf diesem Gerät: {zone}. Andere Mitglieder sehen dieselben Zeitpunkte in ihrer Zeitzone. Bei der Zeitumstellung eine doppelt vorkommende Stunde nach dem Speichern kontrollieren.</small>
+            <div className={`team-calendar-time${startInstants.length > 1 || endInstants.length > 1 ? ' has-ambiguity' : ''}`}><label>Anfang<input type="datetime-local" value={form.startLocal} onChange={(event) => change({ startLocal: event.currentTarget.value, startInstant: null })} />
+              {startInstants.length > 1 ? <select aria-label="Anfang bei doppelter Stunde" value={form.startInstant ?? ''} onChange={(event) => change({ startInstant: event.currentTarget.value || null })}>
+                <option value="">Stunde wählen</option>{startInstants.map((instant, index) => <option key={instant} value={instant}>{occurrenceLabel(instant, index)}</option>)}</select> : null}</label>
+              <label>Ende<input type="datetime-local" value={form.endLocal} onChange={(event) => change({ endLocal: event.currentTarget.value, endInstant: null })} />
+              {endInstants.length > 1 ? <select aria-label="Ende bei doppelter Stunde" value={form.endInstant ?? ''} onChange={(event) => change({ endInstant: event.currentTarget.value || null })}>
+                <option value="">Stunde wählen</option>{endInstants.map((instant, index) => <option key={instant} value={instant}>{occurrenceLabel(instant, index)}</option>)}</select> : null}</label></div>
+            <small>Zeiten auf diesem Gerät: {zone}. Andere Mitglieder sehen dieselben Zeitpunkte in ihrer Zeitzone. Ausgelassene Stunden können nicht gespeichert werden; doppelte Stunden brauchen eine Auswahl.</small>
             <label>Agenda<textarea value={form.agenda} maxLength={4_000} rows={4} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
             <label>Karte<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">Keine Karte</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>Karte nicht im aktuellen Board</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
             <fieldset className="team-calendar-participants"><legend>Teilnehmende</legend>{members?.map((member) => <label key={member.id}><input type="checkbox" checked={form.participantIds.includes(member.id)}

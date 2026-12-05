@@ -46,6 +46,19 @@ it('shows only saved responsibility, date and observed session state', () => {
   expect(html).not.toContain('70%');
 });
 
+it('keeps a date-only planned deadline visible east of UTC+12', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'Pacific/Auckland';
+    const html = renderToStaticMarkup(<PlannerTableView cards={cards} columns={columns} sessions={sessions}
+      projectMembers={null} groupBy="area" language="en" onOpenCard={() => undefined} />);
+    expect(html).toContain('11 Feb 2026');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
 it('uses the dedicated area and manual next step while retaining actual run status', () => {
   const planned = { ...cards[0]!, planningArea: 'Access', nextStep: 'Agree on roles', labels: ['Team'] };
   const ungrouped = { ...cards[1]!, planningArea: null, nextStep: null };
