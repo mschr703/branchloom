@@ -6,11 +6,12 @@ import { expect, it, vi } from 'vitest';
 import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/components/BoardSessionDock';
 import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
-import { sessionAttention } from '../../src/renderer/session-dock-model';
+import { sessionAttention, workflowAttentionForSession } from '../../src/renderer/session-dock-model';
 import { inputModeFromEvidence } from '../../src/renderer/session-input-mode';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
 import type { SessionRunEvidence } from '../../src/shared/session-evidence';
 import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
+import type { WorkflowRunEvidence } from '../../src/shared/workflow-evidence';
 
 const startedAt = '2026-01-01T12:30:00.000Z';
 const session: Session = { id: 'run', projectId: 'p', cardId: 'card', agentId: 'agent', state: 'running', startedAt, endedAt: null, exitCode: null, output: '' };
@@ -34,6 +35,59 @@ it('shows review or failure only when a saved state supports it', () => {
     workflowId: 'w', workflowName: 'Check', states: ['needs_review'], summary: 'Review recorded',
   }, true)?.kind).toBe('review');
   expect(sessionAttention({ ...session, state: 'failed', exitCode: 2 }, null)?.detail).toContain('Exit-Code 2');
+});
+
+it('finds the exact run review wait even when a newer workflow owns the card signal', async () => {
+  const finished = { ...session, state: 'exited' as const, endedAt: '2026-01-01T12:40:00.000Z' };
+  const step = { id: 'step', columnId: 'todo', agentId: 'agent', requireApproval: false };
+  const review = { id: 'review', projectId: 'p', name: 'Release review', cardIds: ['card'], steps: [step],
+    state: 'paused' as const, currentStep: 0, createdAt: startedAt, updatedAt: '2026-01-01T12:41:00.000Z' };
+  const newer = { ...review, id: 'newer', name: 'Other workflow', state: 'running' as const,
+    updatedAt: '2026-01-01T12:42:00.000Z' };
+  const run = { id: 'run', agentName: 'Codex', state: 'exited' as const, startedAt, endedAt: finished.endedAt, exitCode: 0 };
+  const evidence: Record<string, WorkflowRunEvidence> = {
+    review: { projectId: 'p', workflowId: 'review', moreAvailable: false,
+      rows: [{ stepIndex: 0, cardId: 'card', cardTitle: null, state: 'needs_review', session: run, missingSession: false }] },
+    newer: { projectId: 'p', workflowId: 'newer', moreAvailable: false,
+      rows: [{ stepIndex: 0, cardId: 'card', cardTitle: null, state: 'complete',
+        session: { ...run, id: 'different-run' }, missingSession: false }] },
+  };
+  const attention = workflowAttentionForSession(finished, [review, newer], evidence);
+  expect(attention?.kind).toBe('review');
+  expect(attention?.detail).toContain('Release review');
+  expect(attention?.detail).toContain('Schritt 1');
+  expect(workflowAttentionForSession({ ...finished, id: 'other' }, [review, newer], evidence)).toBeNull();
+  expect(workflowAttentionForSession({ ...finished, state: 'running' }, [review, newer], evidence)).toBeNull();
+  expect(workflowAttentionForSession(finished, [review, newer], { ...evidence, review: { ...evidence.review!, projectId: 'other' } })).toBeNull();
+
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [finished], workflows: [review, newer] }}
+      workflowEvidence={evidence} onOpenSession={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(host.querySelector('.board-session-agent')?.getAttribute('data-attention')).toBe('review');
+    expect(host.querySelector('.board-session-agent-state')?.textContent).toContain('Review nötig');
+    expect(host.querySelector('.board-session-attention')?.textContent).toContain('Release review');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('distinguishes a stored manual wait from a review wait for the selected session', () => {
+  const finished = { ...session, state: 'exited' as const };
+  const workflow = { id: 'manual', projectId: 'p', name: 'Human check', cardIds: ['card'],
+    steps: [{ id: 'step', columnId: 'todo', agentId: 'agent', requireApproval: false }],
+    state: 'paused' as const, currentStep: 0, createdAt: startedAt, updatedAt: startedAt };
+  const evidence: Record<string, WorkflowRunEvidence> = { manual: { projectId: 'p', workflowId: 'manual', moreAvailable: false,
+    rows: [{ stepIndex: 0, cardId: 'card', cardTitle: null, state: 'manual_wait', missingSession: false,
+      session: { id: 'run', agentName: 'Codex', state: 'exited', startedAt, endedAt: startedAt, exitCode: 0 } }] } };
+  expect(workflowAttentionForSession(finished, [workflow], evidence)).toMatchObject({ kind: 'manual', title: 'Manueller Schritt offen' });
 });
 
 it('follows a new saved card run of the selected agent without inventing progress', async () => {

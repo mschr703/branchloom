@@ -1,5 +1,6 @@
-import type { Card, Session } from '../shared/types';
+import type { Card, Session, Workflow } from '../shared/types';
 import type { BoardWorkflowSignal } from './board-workflow-signals';
+import type { WorkflowRunEvidence, WorkflowRunEvidenceRow } from '../shared/workflow-evidence';
 
 export interface SessionAttention {
   kind: 'review' | 'manual' | 'failed' | 'stopped';
@@ -31,6 +32,36 @@ export function sessionAttention(session: Session, signal: BoardWorkflowSignal |
     next: 'Karte öffnen und angefragten Schritt prüfen',
   };
   return null;
+}
+
+/** Review and manual waits must belong to this exact saved run, even when another workflow is newer on the card. */
+export function workflowAttentionForSession(session: Session, workflows: Workflow[],
+  evidence: Record<string, WorkflowRunEvidence>): SessionAttention | null {
+  if (session.state !== 'exited') return null;
+  const matches: Array<{ workflow: Workflow; row: WorkflowRunEvidenceRow }> = [];
+  for (const workflow of workflows) {
+    if ((workflow.state !== 'running' && workflow.state !== 'paused') || workflow.projectId !== session.projectId
+      || !workflow.cardIds.includes(session.cardId)) continue;
+    const saved = evidence[workflow.id];
+    if (!saved || saved.projectId !== session.projectId || saved.workflowId !== workflow.id) continue;
+    for (const row of saved.rows) {
+      if (row.cardId === session.cardId && row.session?.id === session.id && !row.missingSession
+        && Number.isInteger(row.stepIndex) && row.stepIndex >= 0 && row.stepIndex < workflow.steps.length
+        && (row.state === 'needs_review' || row.state === 'manual_wait')) matches.push({ workflow, row });
+    }
+  }
+  matches.sort((a, b) => Number(b.row.state === 'needs_review') - Number(a.row.state === 'needs_review')
+    || b.workflow.updatedAt.localeCompare(a.workflow.updatedAt) || a.row.stepIndex - b.row.stepIndex);
+  const match = matches[0];
+  if (!match) return null;
+  const context = `Workflow „${match.workflow.name}", Schritt ${match.row.stepIndex + 1}`;
+  return match.row.state === 'needs_review'
+    ? { kind: 'review', title: 'Review nötig',
+      detail: `${context} wartet laut gespeichertem Laufbeleg auf Review. Das belegt keine fertige Karte.`,
+      next: 'Karte öffnen und Review-Beleg prüfen' }
+    : { kind: 'manual', title: 'Manueller Schritt offen',
+      detail: `${context} wartet laut gespeichertem Laufbeleg auf einen manuellen Schritt.`,
+      next: 'Karte öffnen und angefragten Schritt prüfen' };
 }
 
 /** One entry per card, ordered by the latest saved run for this agent. */
