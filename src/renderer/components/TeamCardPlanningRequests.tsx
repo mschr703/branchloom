@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../main/team-card-planning-requests';
+import { validCalendarDate } from '../../shared/card-schedule';
 import './team-card-planning-requests.css';
 
 const hidden = '[Sensitive planning text hidden]';
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Proposal history is separate from the canonical planning fields and never starts work. */
-export function TeamCardPlanningRequests({ workspaceId, projectId, card, canPropose, canDecide, offline, onReload }: {
+export function TeamCardPlanningRequests({ workspaceId, projectId, card, canPropose, canDecide, offline, onReload,
+  focusProposal, focusRequestId }: {
   workspaceId: string; projectId: string;
-  card: { id: string; planningArea: string | null; nextStep: string | null; revision: number };
+  card: { id: string; planningArea: string | null; nextStep: string | null;
+    plannedDueDate?: string | null; revision: number };
   canPropose: boolean; canDecide: boolean; offline: boolean; onReload: () => Promise<void>;
+  focusProposal?: boolean; focusRequestId?: string | null;
 }) {
   const [requests, setRequests] = useState<TeamCardPlanningRequest[]>([]);
   const [area, setArea] = useState(card.planningArea ?? '');
   const [step, setStep] = useState(card.nextStep ?? '');
+  const [date, setDate] = useState(card.plannedDueDate ?? '');
   const [rationale, setRationale] = useState('');
   const [baseRevision, setBaseRevision] = useState(card.revision);
   const [decisionReason, setDecisionReason] = useState<Record<string, string>>({});
@@ -27,6 +32,16 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const decisionMutations = useRef(new Map<string, { id: string; reason: string }>());
   const protectedText = card.planningArea === hidden || card.nextStep === hidden;
   const staleDraft = card.revision !== baseRevision;
+  useEffect(() => {
+    if (focusProposal && canPropose && !canDecide) {
+      document.getElementById(`team-proposal-area-${card.id}`)?.focus();
+    }
+  }, [focusProposal, canPropose, canDecide, card.id]);
+  useEffect(() => {
+    if (focusRequestId && requests.some((request) => request.id === focusRequestId)) {
+      document.getElementById(`team-planning-request-${focusRequestId}`)?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [focusRequestId, requests]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -51,10 +66,12 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!canPropose || offline || protectedText || busy || staleDraft || !rationale.trim()) return;
+    if (date && !validCalendarDate(date)) { setError('Bitte einen gültigen Kalendertag wählen.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
-        planningArea: area.trim() || null, nextStep: step.trim() || null, rationale: rationale.trim(),
+        planningArea: area.trim() || null, nextStep: step.trim() || null,
+        plannedDueDate: date || null, rationale: rationale.trim(),
         baseRevision, mutationId: proposalMutation.current ??= crypto.randomUUID() });
       proposalMutation.current = null;
       setRationale(''); setNotice('Vorschlag eingereicht. Die bestätigte Karte bleibt unverändert.');
@@ -115,23 +132,28 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     {canPropose && !canDecide && !protectedText ? <form onSubmit={(event) => void submit(event)}>
       <p>Schlag eine Änderung vor. Owner oder Projekt-Admin prüft sie vor der Übernahme.</p>
       <div className="team-card-planning-fields">
-        <label>Planungsbereich<input aria-label="Vorgeschlagener Planungsbereich" value={area} maxLength={80}
+        <label>Planungsbereich<input id={`team-proposal-area-${card.id}`} aria-label="Vorgeschlagener Planungsbereich" value={area} maxLength={80}
           disabled={busy || offline} onChange={(event) => { setArea(event.currentTarget.value); proposalMutation.current = null; }} /></label>
         <label>Nächster Schritt<input aria-label="Vorgeschlagener nächster Schritt" value={step} maxLength={240}
           disabled={busy || offline} onChange={(event) => { setStep(event.currentTarget.value); proposalMutation.current = null; }} /></label>
+        <label>Termin<input type="date" aria-label="Vorgeschlagener Termin" value={date}
+          disabled={busy || offline} onChange={(event) => { setDate(event.currentTarget.value); proposalMutation.current = null; }} /></label>
         <label>Warum diese Änderung?<textarea aria-label="Begründung des Planungsvorschlags" value={rationale} maxLength={500}
           disabled={busy || offline} onChange={(event) => { setRationale(event.currentTarget.value); proposalMutation.current = null; }} /></label>
       </div>
       {staleDraft ? <p role="status">Die Karte hat sich geändert. Dein Entwurf bleibt erhalten. Prüfe den neuen Stand, bevor du ihn einreichst.
         <button type="button" className="text-button" onClick={() => {
-          setArea(card.planningArea ?? ''); setStep(card.nextStep ?? ''); setBaseRevision(card.revision);
+          setArea(card.planningArea ?? ''); setStep(card.nextStep ?? ''); setDate(card.plannedDueDate ?? '');
+          setBaseRevision(card.revision);
           proposalMutation.current = null;
         }}>Entwurf auf aktuellen Stand zurücksetzen</button></p> : null}
       <button type="submit" className="secondary-button small" disabled={busy || offline || staleDraft || !rationale.trim()}>Zur Prüfung einreichen</button>
     </form> : null}
-    {pending.map((request) => <article className="team-planning-request" key={request.id}>
+    {pending.map((request) => <article className="team-planning-request" id={`team-planning-request-${request.id}`}
+      data-focused={focusRequestId === request.id || undefined} key={request.id}>
       <div><strong>{request.authorName}</strong><time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE')}</time></div>
       <p>{request.planningArea || 'Ohne Bereich'} · {request.nextStep || 'Ohne nächsten Schritt'}</p>
+      {request.updatesPlannedDueDate ? <p>Vorgeschlagener Termin: {request.plannedDueDate ?? 'Kein Termin'}</p> : null}
       <p>{request.rationale}</p>
       {request.sourceMessageId ? <p className="inline-note" title={request.sourceMessageId}>
         Quelle: {request.sourceManagerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} · Nachricht #{request.sourceMessageId.slice(0, 8)}

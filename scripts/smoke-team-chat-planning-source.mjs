@@ -350,6 +350,78 @@ try {
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) => item.id === ${JSON.stringify(proposal.id)}))`);
   if (accepted?.status !== 'accepted') throw new Error('Member did not receive the accepted planning decision.');
+
+  // The same two independent profiles also exercise the table-to-proposal path.
+  await member.page.command('Page.bringToFront');
+  await member.page.evaluate('window.focus()');
+  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-board .board-layout-switch"))'),
+    'member shared board');
+  await waitFor(() => member.page.evaluate(`(() => {
+    if (document.querySelector('.team-planner-table')) return true;
+    const table = [...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
+      .find((button) => button.textContent === 'Tabelle');
+    table?.click(); return false;
+  })()`), 'member table layout');
+  try {
+    await waitFor(() => member.page.evaluate(`(() => { const button = [...document.querySelectorAll('.team-planner-table [data-card-id=${JSON.stringify(card.id)}] button')]
+      .find((item) => item.textContent.includes('Änderung vorschlagen'));
+      if (button) { button.click(); return true; }
+      [...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
+        .find((item) => item.textContent === 'Tabelle')?.click();
+      return false; })()`), 'member table proposal action');
+  } catch (error) {
+    const state = await member.page.evaluate(`({ table: Boolean(document.querySelector('.team-planner-table')),
+      card: Boolean(document.querySelector('.team-planner-table [data-card-id=${JSON.stringify(card.id)}]')),
+      actions: [...document.querySelectorAll('.team-planner-table-action button')].map((item) => item.textContent),
+      boardText: document.querySelector('.remote-team-board')?.textContent.slice(0, 500) })`);
+    throw new Error(`${error.message} ${JSON.stringify(state)}`);
+  }
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-card-detail .team-planning-requests form"))'),
+    'member canonical proposal editor');
+  const tableStep = 'Verify the shared table planning handoff';
+  const proposedDate = '2026-12-10';
+  await member.page.evaluate(`(() => { const root = document.querySelector('.remote-team-card-detail .team-planning-requests form');
+    const set = (field, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      .set.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })); };
+    set(root.querySelector('input[aria-label="Vorgeschlagener nächster Schritt"]'), ${JSON.stringify(tableStep)});
+    set(root.querySelector('input[aria-label="Vorgeschlagener Termin"]'), ${JSON.stringify(proposedDate)});
+    const reason = root.querySelector('textarea[aria-label="Begründung des Planungsvorschlags"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reason,
+      'The shared table needs an explicit review day.');
+    reason.dispatchEvent(new Event('input', { bubbles: true })); root.querySelector('button[type="submit"]').click(); })()`);
+  const tableProposal = await waitFor(() => member.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.nextStep === ${JSON.stringify(tableStep)}))`), 'table-origin proposal saved');
+  if (!tableProposal.updatesPlannedDueDate || tableProposal.plannedDueDate !== proposedDate ||
+    tableProposal.status !== 'pending') throw new Error('Table proposal lost its date or pending state.');
+  const beforeTableDecision = await owner.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
+    .then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
+  if (beforeTableDecision.plannedDueDate === proposedDate || beforeTableDecision.nextStep === tableStep)
+    throw new Error('Pending table proposal changed the canonical card.');
+  await owner.page.command('Page.bringToFront');
+  await owner.page.evaluate('window.focus()');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Karten').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(
+    ${JSON.stringify(`#team-planning-request-${tableProposal.id}`)}))`), 'owner exact table request');
+  await owner.page.evaluate(`(() => { const request = document.querySelector(
+    ${JSON.stringify(`#team-planning-request-${tableProposal.id}`)});
+    if (!request.textContent.includes(${JSON.stringify(proposedDate)}))
+      throw new Error('Owner review omitted the proposed date.');
+    const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
+    if (!accept || accept.disabled) throw new Error('Owner cannot review the exact pending request.');
+    accept.click(); })()`);
+  const tableAfter = await waitFor(() => member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
+    .then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)} &&
+      item.nextStep === ${JSON.stringify(tableStep)} && item.plannedDueDate === ${JSON.stringify(proposedDate)}))`),
+    'admin accepted exact table proposal');
+  if (tableAfter.memberRun || tableAfter.runningSince) throw new Error('Table planning acceptance started an agent.');
   process.stdout.write('TEAM_CHAT_SOURCE_SMOKE_OK\n');
 } catch (error) {
   process.stderr.write(`TEAM_CHAT_SOURCE_SMOKE_FAILED: ${error.stack ?? error}\n`);

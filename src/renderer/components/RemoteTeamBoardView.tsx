@@ -3,6 +3,7 @@ import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
+import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { AgentPreset } from '../../shared/types';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
@@ -53,6 +54,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [runEvents, setRunEvents] = useState<TeamMemberRunEvent[]>([]);
   const [runEventsError, setRunEventsError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string } | null>(null);
+  const [pendingPlanning, setPendingPlanning] = useState<TeamCardPlanningDecision[]>([]);
   const [query, setQuery] = useState('');
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('kanban');
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>('area');
@@ -61,7 +65,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
-    setSelectedId(null); setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
+    setSelectedId(null); setProposalFocusCardId(null); setReviewFocus(null); setPendingPlanning([]);
+    setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
   }, [workspaceId, projectId]);
 
   useEffect(() => {
@@ -289,6 +294,23 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
   const offline = Boolean(error && isTransportOutage(error));
+  useEffect(() => {
+    if (!rights?.canAcceptPlan || !canApplyPlanning || offline) { setPendingPlanning([]); return; }
+    let active = true;
+    let loading = false;
+    const load = async () => {
+      if (!active || loading) return;
+      loading = true;
+      try {
+        const result = await window.studio.pendingCardPlanningDecisions({ workspaceId, projectId });
+        if (active) setPendingPlanning(result.items);
+      } catch { if (active) setPendingPlanning([]); }
+      finally { loading = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 8_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [workspaceId, projectId, rights?.canAcceptPlan, canApplyPlanning, offline, reloadToken]);
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
@@ -306,7 +328,12 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       {query ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline ? 'Verbindung unterbrochen. Prüfe, ob Branchloom beim Host geöffnet ist; auf einem zweiten Gerät auch Tailscale und den aktivierten Team-Zugang. Letzter bestätigter Board-Stand; gemeinsame Aktionen warten auf die Wiederverbindung. Der offene Textentwurf bleibt lokal gesichert.' : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
-    {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} language="de" onOpenCard={(cardId) => { setSelectedId(cardId); setNotice(''); }} /> : <div className="board-columns" aria-label="Gemeinsame Projektspalten">{board.columns.map((column) => {
+    {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} language="de"
+      canPropose={Boolean(rights?.canProposePlan && !(rights.canAcceptPlan && canApplyPlanning) && !offline)}
+      pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
+      onOpenProposal={(cardId) => { setProposalFocusCardId(cardId); setReviewFocus(null); setSelectedId(cardId); setNotice(''); }}
+      onReviewRequest={(cardId, requestId) => { setReviewFocus({ cardId, requestId }); setProposalFocusCardId(null); setSelectedId(cardId); setNotice(''); }}
+      onOpenCard={(cardId) => { setProposalFocusCardId(null); setReviewFocus(null); setSelectedId(cardId); setNotice(''); }} /> : <div className="board-columns" aria-label="Gemeinsame Projektspalten">{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
@@ -329,7 +356,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         card={selected} canApply={canApplyPlanning && !offline} onReload={reload} onSaved={() => setNotice('Planung gespeichert.')} />
       <TeamCardPlanningRequests key={`planning-requests:${selected.id}`} workspaceId={workspaceId}
         projectId={projectId} card={selected} canPropose={rights.canProposePlan} canDecide={rights.canAcceptPlan && canApplyPlanning}
-        offline={offline} onReload={reload} />
+        offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
+        focusRequestId={reviewFocus?.cardId === selected.id ? reviewFocus.requestId : null} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}

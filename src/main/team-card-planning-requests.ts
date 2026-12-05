@@ -4,11 +4,13 @@ import type { StudioStore } from './store';
 import { assertNoTeamMemberRun, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { scanModelContext } from './sensitive-content';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
+import { validCalendarDate } from '../shared/card-schedule';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export interface TeamCardPlanningRequest {
   id: string; projectId: string; cardId: string; authorId: string; authorName: string;
-  planningArea: string | null; nextStep: string | null; rationale: string; baseRevision: number;
+  planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
+  updatesPlannedDueDate: boolean; rationale: string; baseRevision: number;
   sourceMessageId: string | null; sourceManagerReplyId: string | null;
   status: 'pending' | 'accepted' | 'rejected'; createdAt: string;
   decidedAt: string | null; decidedBy: string | null; decisionReason: string | null;
@@ -32,7 +34,8 @@ export interface TeamCardPlanningDecisionList {
   items: TeamCardPlanningDecision[]; truncated: boolean;
 }
 type Row = { id: string; project_id: string; card_id: string; author_id: string; author_name: string;
-  planning_area: string | null; next_step: string | null; rationale: string; base_revision: number;
+  planning_area: string | null; next_step: string | null; planned_due_date: string | null;
+  updates_planned_due_date: number; rationale: string; base_revision: number;
   source_message_id: string | null; source_manager_reply_id: string | null;
   status: TeamCardPlanningRequest['status']; created_at: string; decided_at: string | null;
   decided_by: string | null; decision_reason: string | null; committed_revision: number | null;
@@ -41,7 +44,9 @@ const select = `SELECT request.*, member.display_name AS author_name FROM team_c
   JOIN team_members AS member ON member.id = request.author_id`;
 const map = (row: Row): TeamCardPlanningRequest => ({ id: row.id, projectId: row.project_id,
   cardId: row.card_id, authorId: row.author_id, authorName: row.author_name,
-  planningArea: row.planning_area, nextStep: row.next_step, rationale: row.rationale,
+  planningArea: row.planning_area, nextStep: row.next_step,
+  plannedDueDate: row.planned_due_date, updatesPlannedDueDate: Boolean(row.updates_planned_due_date),
+  rationale: row.rationale,
   sourceMessageId: row.source_message_id, sourceManagerReplyId: row.source_manager_reply_id,
   baseRevision: row.base_revision, status: row.status, createdAt: row.created_at,
   decidedAt: row.decided_at, decidedBy: row.decided_by, decisionReason: row.decision_reason,
@@ -128,13 +133,18 @@ export function teamCardPlanningSource(db: Database.Database, input: { credentia
 }
 
 export function proposeTeamCardPlanning(store: StudioStore, input: { credential: string; projectId: string; cardId: string;
-  planningArea: string | null; nextStep: string | null; rationale: string;
+  planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; rationale: string;
   baseRevision: number; mutationId: string; sourceMessageId?: string | null;
   sourceManagerReplyId?: string | null }): { request: TeamCardPlanningRequest; repeated: boolean } {
   if (!input || ![input.projectId, input.cardId, input.mutationId].every((v) => typeof v === 'string' && UUID.test(v)) ||
     !Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0) throw new Error('Invalid planning request.');
   const planningArea = text(input.planningArea, 80);
   const nextStep = text(input.nextStep, 240);
+  const updatesPlannedDueDate = input.plannedDueDate !== undefined;
+  const plannedDueDate = input.plannedDueDate ?? null;
+  if (updatesPlannedDueDate && plannedDueDate !== null &&
+    (typeof plannedDueDate !== 'string' || !validCalendarDate(plannedDueDate)))
+    throw new Error('Invalid planned date in planning request.');
   const rationale = text(input.rationale, 500, true)!;
   const sourceMessageId = input.sourceMessageId ?? null;
   const sourceManagerReplyId = input.sourceManagerReplyId ?? null;
@@ -149,6 +159,8 @@ export function proposeTeamCardPlanning(store: StudioStore, input: { credential:
     if (previous) {
       if (previous.author_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
         previous.planning_area !== planningArea || previous.next_step !== nextStep ||
+        previous.updates_planned_due_date !== Number(updatesPlannedDueDate) ||
+        previous.planned_due_date !== plannedDueDate ||
         previous.rationale !== rationale || previous.base_revision !== input.baseRevision ||
         previous.source_message_id !== sourceMessageId || previous.source_manager_reply_id !== sourceManagerReplyId)
         throw new Error('Mutation ID was already used for a different request.');
@@ -176,10 +188,12 @@ export function proposeTeamCardPlanning(store: StudioStore, input: { credential:
     if (count.count >= 30) throw new Error('Too many pending planning requests for this card.');
     const id = randomUUID(); const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_card_planning_requests (id, workspace_id, project_id, card_id,
-      author_id, planning_area, next_step, rationale, source_message_id, source_manager_reply_id,
+      author_id, planning_area, next_step, planned_due_date, updates_planned_due_date,
+      rationale, source_message_id, source_manager_reply_id,
       base_revision, status, created_at, submit_mutation_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(id, actor.workspaceId, input.projectId,
-      input.cardId, actor.id, planningArea, nextStep, rationale, sourceMessageId, sourceManagerReplyId,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(id, actor.workspaceId, input.projectId,
+      input.cardId, actor.id, planningArea, nextStep, plannedDueDate, Number(updatesPlannedDueDate),
+      rationale, sourceMessageId, sourceManagerReplyId,
       revision, createdAt, input.mutationId);
     const saved = store.db.prepare(`${select} WHERE request.id = ?`).get(id) as Row;
     return { request: map(saved), repeated: false };
@@ -225,7 +239,8 @@ export function decideTeamCardPlanning(store: StudioStore, input: { credential: 
       if (!teamMemberHasProjectCapability(store.db, row.author_id, input.projectId, 'propose_plan'))
         throw new Error('The proposing member no longer has planning rights.');
       assertNoTeamMemberRun(store.db, input.cardId);
-      store.updateCard({ id: input.cardId, planningArea: row.planning_area, nextStep: row.next_step });
+      store.updateCard({ id: input.cardId, planningArea: row.planning_area, nextStep: row.next_step,
+        ...(row.updates_planned_due_date ? { plannedDueDate: row.planned_due_date } : {}) });
       committedRevision = (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
         .get(input.cardId) as { revision: number }).revision;
     }

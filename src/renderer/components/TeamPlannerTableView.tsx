@@ -1,5 +1,6 @@
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { CardPriority } from '../../shared/types';
+import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { LanguagePreference } from '../language';
 import './team-planner-table-view.css';
 
@@ -12,6 +13,10 @@ interface Props {
   groupBy: TeamPlannerGrouping;
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
+  canPropose?: boolean;
+  pendingRequests?: TeamCardPlanningDecision[];
+  onOpenProposal?: (cardId: string) => void;
+  onReviewRequest?: (cardId: string, requestId: string) => void;
 }
 
 interface Group { key: string; label: string; cards: TeamCard[] }
@@ -61,7 +66,8 @@ function plannedDayLabel(value: string | null, language: LanguagePreference): st
   }).format(new Date(`${value}T00:00:00Z`));
 }
 
-export function TeamPlannerTableView({ board, members, groupBy, language, onOpenCard }: Props) {
+export function TeamPlannerTableView({ board, members, groupBy, language, onOpenCard,
+  canPropose = false, pendingRequests = [], onOpenProposal, onReviewRequest }: Props) {
   const en = language === 'en';
   const groups = groupTeamPlannerCards(board, groupBy);
   return <section className="team-planner-table" aria-label={en ? 'Team tasks as a table' : 'Teamaufgaben als Tabelle'}>
@@ -77,15 +83,24 @@ export function TeamPlannerTableView({ board, members, groupBy, language, onOpen
             <th scope="col">{en ? 'Next step' : 'Nächster Schritt'}</th>
             <th scope="col">{en ? 'Planned day' : 'Termin'}</th>
             <th scope="col">{en ? 'Priority' : 'Priorität'}</th>
+            <th scope="col">{en ? 'Planning' : 'Planung'}</th>
           </tr></thead><tbody>
             {group.cards.map((card) => {
               const owner = memberLabel(card, members, en);
+              const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
                 <td className="team-planner-table-task"><button type="button" onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong></button></td>
                 <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={en ? 'Next step' : 'Nächster Schritt'} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (en ? 'Not set' : 'Nicht festgelegt')}</td>
                 <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
                 <td data-label={en ? 'Priority' : 'Priorität'}><span className={`team-planner-table-priority is-${card.priority}`}>{priorityLabels[language][card.priority]}</span></td>
+                <td data-label={en ? 'Planning' : 'Planung'} className="team-planner-table-action">
+                  {pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
+                    {pending.length} {en ? (pending.length === 1 ? 'proposal' : 'proposals') : (pending.length === 1 ? 'Vorschlag' : 'Vorschläge')} {en ? 'review' : 'prüfen'}
+                  </button> : canPropose && onOpenProposal ? <button type="button" onClick={() => onOpenProposal(card.id)}>
+                    {en ? 'Propose change' : 'Änderung vorschlagen'}
+                  </button> : <span className="team-planner-table-muted">—</span>}
+                </td>
               </tr>;
             })}
           </tbody></table>

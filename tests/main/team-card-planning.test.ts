@@ -31,6 +31,9 @@ function fixture() {
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
   return { root, store, project, card, owner, admin, editor };
 }
+const cardRevision = (store: StudioStore, cardId: string): number =>
+  (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(cardId) as { revision: number }).revision;
 
 it('lists bounded pending card decisions only for current project approvers', async () => {
   const f = fixture();
@@ -276,7 +279,7 @@ it('inspects an older exact chat source and blocks acceptance after it disappear
   } finally { f.store.close(); }
 });
 
-it('adds nullable source columns when opening an existing planning-request database', () => {
+it('migrates an old planning table and preserves the date when accepting a stored request without a date flag', () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-planning-migration-'));
   roots.push(root);
   const path = join(root, 'studio.sqlite');
@@ -295,7 +298,85 @@ it('adds nullable source columns when opening an existing planning-request datab
     const names = (store.db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>).map((column) => column.name);
     expect(names).toContain('source_message_id');
     expect(names).toContain('source_manager_reply_id');
+    expect(names).toContain('planned_due_date');
+    expect(names).toContain('updates_planned_due_date');
+    const project = store.createProject({ name: 'Legacy fixture', path: root });
+    const card = store.createCard({ projectId: project.id,
+      columnId: store.snapshot(project.id).columns[0]!.id, title: 'Legacy card' });
+    store.updateCard({ id: card.id, plannedDueDate: '2026-12-09' });
+    const revision = cardRevision(store, card.id);
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Legacy team',
+      projectId: project.id, ownerName: 'Owner' });
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const requestId = randomUUID();
+    store.db.prepare(`INSERT INTO team_card_planning_requests (id, workspace_id, project_id, card_id,
+      author_id, planning_area, next_step, rationale, base_revision, status, created_at, submit_mutation_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(requestId, owner.workspaceId,
+        project.id, card.id, editor.member.id, 'Legacy', 'Review', 'Old request', revision,
+        new Date().toISOString(), randomUUID());
+    expect(listTeamCardPlanningRequests(store.db, { credential: owner.credential,
+      projectId: project.id, cardId: card.id })[0]).toMatchObject({
+      plannedDueDate: null, updatesPlannedDueDate: false });
+    decideTeamCardPlanning(store, { credential: owner.credential, projectId: project.id,
+      cardId: card.id, requestId, decision: 'accept', reason: '', expectedRevision: revision,
+      mutationId: randomUUID() });
+    expect(store.card(card.id)).toMatchObject({ planningArea: 'Legacy',
+      nextStep: 'Review', plannedDueDate: '2026-12-09' });
   } finally { store.close(); }
+});
+
+it('keeps a proposed date and source separate until an admin accepts the exact current revision', () => {
+  const f = fixture();
+  try {
+    f.store.updateCard({ id: f.card.id, plannedDueDate: '2026-12-09' });
+    const startingRevision = cardRevision(f.store, f.card.id);
+    const source = postTeamProjectMessage(f.store, { credential: f.editor.credential,
+      projectId: f.project.id, mutationId: randomUUID(), body: 'Move the review to Thursday.',
+      topicCardId: f.card.id }).message;
+    const proposal = { credential: f.editor.credential, projectId: f.project.id, cardId: f.card.id,
+      planningArea: 'Review', nextStep: 'Confirm the handoff', plannedDueDate: '2026-12-10',
+      rationale: 'The team needs a review day.', sourceMessageId: source.id,
+      baseRevision: startingRevision, mutationId: randomUUID() };
+    expect(() => proposeTeamCardPlanning(f.store, { ...proposal, plannedDueDate: '2026-02-30' }))
+      .toThrow('Invalid planned date');
+    const submitted = proposeTeamCardPlanning(f.store, proposal);
+    expect(submitted.request).toMatchObject({ status: 'pending', plannedDueDate: '2026-12-10',
+      updatesPlannedDueDate: true, sourceMessageId: source.id });
+    expect(proposeTeamCardPlanning(f.store, proposal)).toMatchObject({ repeated: true,
+      request: { id: submitted.request.id } });
+    expect(() => proposeTeamCardPlanning(f.store, { ...proposal, plannedDueDate: null }))
+      .toThrow('Mutation ID');
+    expect(f.store.card(f.card.id)).toMatchObject({ plannedDueDate: '2026-12-09',
+      planningArea: null, nextStep: null });
+    expect(() => setTeamCardPlanning(f.store, { credential: f.editor.credential,
+      projectId: f.project.id, cardId: f.card.id, planningArea: 'Direct', nextStep: null,
+      expectedRevision: startingRevision, mutationId: randomUUID() })).toThrow('not permitted');
+    expect(listPendingTeamCardPlanningDecisions(f.store.db, { credential: f.admin.credential,
+      projectId: f.project.id }).items).toEqual([expect.objectContaining({
+        requestId: submitted.request.id, cardId: f.card.id, hasSource: true })]);
+    expect(teamCardPlanningSource(f.store.db, { credential: f.admin.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: submitted.request.id }))
+      .toMatchObject({ available: true, sourceMessageId: source.id });
+    f.store.updateCard({ id: f.card.id, title: 'A later host change' });
+    expect(() => decideTeamCardPlanning(f.store, { credential: f.admin.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: submitted.request.id,
+      decision: 'accept', reason: '', expectedRevision: startingRevision, mutationId: randomUUID() }))
+      .toThrow('Card changed');
+    expect(f.store.card(f.card.id).plannedDueDate).toBe('2026-12-09');
+    decideTeamCardPlanning(f.store, { credential: f.admin.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: submitted.request.id, decision: 'reject',
+      reason: 'The card changed.', expectedRevision: startingRevision, mutationId: randomUUID() });
+    const newerRevision = cardRevision(f.store, f.card.id);
+    const current = proposeTeamCardPlanning(f.store, { ...proposal, mutationId: randomUUID(),
+      baseRevision: newerRevision, plannedDueDate: null }).request;
+    expect(decideTeamCardPlanning(f.store, { credential: f.admin.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: current.id,
+      decision: 'accept', reason: '', expectedRevision: newerRevision, mutationId: randomUUID() }).request)
+      .toMatchObject({ status: 'accepted', plannedDueDate: null, updatesPlannedDueDate: true });
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: 'Review',
+      nextStep: 'Confirm the handoff', plannedDueDate: null });
+  } finally { f.store.close(); }
 });
 
 it('rejects stale/revoked proposals and keeps rejected decisions after reopening the database', () => {

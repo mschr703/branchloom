@@ -211,7 +211,7 @@ export interface StudioAPI {
   teamCardPlanningSource(input: { workspaceId: string; projectId: string; cardId: string; requestId: string }):
     Promise<import('../main/team-card-planning-requests').TeamCardPlanningSource>;
   proposeTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
-    planningArea: string | null; nextStep: string | null; rationale: string;
+    planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; rationale: string;
     baseRevision: number; mutationId: string; sourceMessageId?: string | null;
     sourceManagerReplyId?: string | null }): Promise<{
       request: import('../main/team-card-planning-requests').TeamCardPlanningRequest; repeated: boolean }>;

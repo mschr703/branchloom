@@ -34,6 +34,30 @@ async function render(groupBy: 'area' | 'stage', source = board, roster: TeamPro
   return { host, onOpenCard, async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('routes a member proposal and an exact admin request from the table to canonical card review', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenProposal = vi.fn();
+  const onReviewRequest = vi.fn();
+  const requestId = '9716e41d-624a-48e0-9da0-50e7c9843bfb';
+  try {
+    await act(async () => { root.render(<TeamPlannerTableView board={board} members={members}
+      groupBy="area" language="de" onOpenCard={vi.fn()} canPropose onOpenProposal={onOpenProposal} />); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[data-card-id="card-a"] button')]
+      .find((button) => button.textContent?.includes('Änderung vorschlagen'))!.click(); });
+    expect(onOpenProposal).toHaveBeenCalledExactlyOnceWith('card-a');
+    await act(async () => { root.render(<TeamPlannerTableView board={board} members={members}
+      groupBy="area" language="de" onOpenCard={vi.fn()} onReviewRequest={onReviewRequest}
+      pendingRequests={[{ requestId, cardId: 'card-a', cardTitle: 'Plan header',
+        authorName: 'Alex Lee', createdAt: '2026-12-05T05:00:00Z', hasSource: true }]} />); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[data-card-id="card-a"] button')]
+      .find((button) => button.textContent?.includes('1 Vorschlag prüfen'))!.click(); });
+    expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith('card-a', requestId);
+    expect(host.querySelectorAll('[data-card-id="card-b"] .team-planner-table-action button')).toHaveLength(0);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('groups the same canonical board cards by area or by workflow stage', () => {
   expect(groupTeamPlannerCards(board, 'area').map((group) => [group.label, group.cards.map((card) => card.id)]))
     .toEqual([['Interface', ['card-a', 'card-b']], ['', ['card-c']]]);

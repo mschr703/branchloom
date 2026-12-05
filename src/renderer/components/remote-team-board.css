@@ -43,6 +43,7 @@
 .team-planning-requests textarea{min-height:64px;resize:vertical}
 .team-planning-requests form>button{justify-self:end}
 .team-planning-request{padding:10px 0;border-top:1px solid var(--border)}
+.team-planning-request[data-focused="true"]{padding-inline:8px;margin-inline:-8px;border-radius:6px;background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
 .team-planning-request>div:first-child{display:flex;justify-content:space-between;gap:10px}
 .team-planning-request time,.team-planning-request small{color:var(--muted)}
 .team-planning-request p{margin:6px 0;line-height:1.45;overflow-wrap:anywhere}
