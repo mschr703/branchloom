@@ -1,6 +1,8 @@
 import type { Card, Column, Session } from '../shared/types';
+import { validCalendarDate } from '../shared/card-schedule';
 
 export type PlannerGrouping = 'area' | 'stage';
+export type PlannerSort = 'board' | 'due';
 
 export interface PlannerGroup {
   key: string;
@@ -14,8 +16,14 @@ export function cardPlanningArea(card: Card): string | null {
   return card.labels.find((label) => label.trim())?.trim() ?? null;
 }
 
-export function groupPlannerCards(cards: Card[], columns: Column[], grouping: PlannerGrouping): PlannerGroup[] {
-  const sorted = [...cards].sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+export function groupPlannerCards(cards: Card[], columns: Column[], grouping: PlannerGrouping, sortBy: PlannerSort = 'board'): PlannerGroup[] {
+  const boardOrder = (a: Card, b: Card) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  const dueOrder = (a: Card, b: Card) => {
+    const first = a.plannedDueDate && validCalendarDate(a.plannedDueDate) ? a.plannedDueDate : null;
+    const second = b.plannedDueDate && validCalendarDate(b.plannedDueDate) ? b.plannedDueDate : null;
+    return first && second ? first.localeCompare(second) || boardOrder(a, b) : first ? -1 : second ? 1 : boardOrder(a, b);
+  };
+  const sorted = [...cards].sort(sortBy === 'due' ? dueOrder : boardOrder);
   if (grouping === 'stage') {
     const groups = [...columns].sort((a, b) => a.position - b.position).map((column) => ({
       key: column.id,

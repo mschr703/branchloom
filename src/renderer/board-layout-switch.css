@@ -30,6 +30,9 @@
   outline-offset: 2px;
 }
 .board-group-switch { flex: none; }
+.board-table-sort { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.board-table-sort select { min-height: 34px; padding: 5px 25px 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.board-table-sort select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .board-table-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .board-table-create { display: flex; align-items: end; gap: 8px; padding: 10px 29px 12px 0; }
 .board-table-create label { display: grid; flex: 1; gap: 4px; max-width: 470px; color: var(--muted); font-size: 11px; }

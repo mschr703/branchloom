@@ -22,7 +22,7 @@ import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { cardWorkflowSignal, type BoardWorkflowSignal } from '../board-workflow-signals';
 import { filterBoardCards, type BoardVisibility } from '../board-filters';
 import type { LanguagePreference } from '../language';
-import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, saveBoardGrouping, saveBoardLayout, type BoardLayout } from '../board-view-preference';
+import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
 import '../board-metadata.css';
 import '../board-bulk.css';
@@ -55,6 +55,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>(() => readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
+  const [tableSort, setTableSort] = useState<BoardTableSort>(() => readBoardTableSort(boardPreferenceStorage(), snapshot.project.id));
   const [focusSession, setFocusSession] = useState(false);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
@@ -130,6 +131,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   useEffect(() => {
     setBoardLayout(readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
     setGroupBy(readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
+    setTableSort(readBoardTableSort(boardPreferenceStorage(), snapshot.project.id));
   }, [snapshot.project.id]);
   useEffect(() => {
     publishBoardCardLocation(snapshot.project.id, selected && !selected.archivedAt ? selected.id : null);
@@ -144,6 +146,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const chooseGrouping = (grouping: 'area' | 'stage') => {
     setGroupBy(grouping);
     saveBoardGrouping(boardPreferenceStorage(), snapshot.project.id, grouping);
+  };
+  const chooseTableSort = (sortBy: BoardTableSort) => {
+    setTableSort(sortBy);
+    saveBoardTableSort(boardPreferenceStorage(), snapshot.project.id, sortBy);
   };
 
   useEffect(() => { if (filterLabel && !labels.some((label) => label.toLocaleLowerCase('de-DE') === filterLabel.toLocaleLowerCase('de-DE'))) setFilterLabel(''); }, [labels, filterLabel]);
@@ -528,6 +534,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     <div className="board-filters" role="search" aria-label="Board-Filter">
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Karten suchen…" aria-label="Karten suchen" aria-describedby="board-filter-help" /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={language === 'en' ? 'Group tasks' : 'Aufgaben gruppieren'}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{language === 'en' ? 'Planning area' : 'Planungsbereich'}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{language === 'en' ? 'Work stage' : 'Bearbeitungsstufe'}</button></div> : null}
+      {boardLayout === 'table' ? <label className="board-table-sort">{language === 'en' ? 'Sort' : 'Sortieren'}<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={language === 'en' ? 'Sort task table' : 'Aufgabentabelle sortieren'} title={language === 'en' ? 'View only; does not change board or agent order' : 'Nur Ansicht; ändert weder Board- noch Agentenreihenfolge'}><option value="board">{language === 'en' ? 'Board order' : 'Board-Reihenfolge'}</option><option value="due">{language === 'en' ? 'Due soon' : 'Nächster Termin'}</option></select></label> : null}
       <details className="board-filter-options"><summary>Filter{filterPriority || filterLabel || filterColumnId || visibility !== 'active' ? ' · aktiv' : ''}</summary><div className="board-filter-fields"><label><span>Priorität</span><select value={filterPriority} onChange={(event) => setFilterPriority(event.target.value as CardPriority | '')} aria-label="Priorität filtern"><option value="">Alle Prioritäten</option>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
       <label><span>Label</span><select value={filterLabel} onChange={(event) => setFilterLabel(event.target.value)} aria-label="Label filtern"><option value="">Alle Labels</option>{labels.map((label) => <option key={label} value={label}>{label}</option>)}</select></label>
       <label><span>Spalte</span><select value={filterColumnId} onChange={(event) => setFilterColumnId(event.target.value)} aria-label="Spalte filtern"><option value="">Alle Spalten</option>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
@@ -583,7 +590,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
         <button className="text-button" type="button" onClick={() => { setCreatingIn(null); setTitle(''); }}>{language === 'en' ? 'Cancel' : 'Abbrechen'}</button>
       </form> : null}
       <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
-        groupBy={groupBy} language={language} onOpenCard={openBoardCard}
+        groupBy={groupBy} sortBy={tableSort} language={language} onOpenCard={openBoardCard}
         onSavePlanning={async (cardId, area, nextStep, plannedDueDate) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep, plannedDueDate })))}
         onSavePriority={async (cardId, priority) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, priority })))} />
     </div>}

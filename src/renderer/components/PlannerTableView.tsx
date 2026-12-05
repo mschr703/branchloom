@@ -5,7 +5,7 @@ import type { Card, CardPriority, Column, Session } from '../../shared/types';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { LanguagePreference } from '../language';
-import { cardPlanningArea, groupPlannerCards, latestCardSession, type PlannerGrouping } from '../planner-table-model';
+import { cardPlanningArea, groupPlannerCards, latestCardSession, type PlannerGrouping, type PlannerSort } from '../planner-table-model';
 import './planner-table-view.css';
 
 interface Props {
@@ -14,6 +14,7 @@ interface Props {
   sessions: Session[];
   projectMembers: TeamProjectMember[] | null;
   groupBy: PlannerGrouping;
+  sortBy?: PlannerSort;
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
   onSavePlanning?: (cardId: string, area: string | null, nextStep: string | null, plannedDueDate: string | null) => Promise<boolean>;
@@ -66,8 +67,8 @@ function observedRunStatus(session: Session | null, language: LanguagePreference
   return null;
 }
 
-export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
-  const groups = groupPlannerCards(cards, columns, groupBy);
+export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, sortBy = 'board', language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
+  const groups = groupPlannerCards(cards, columns, groupBy, sortBy);
   const en = language === 'en';
   const [editing, setEditing] = useState<PlanningDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -125,6 +126,7 @@ export function PlannerTableView({ cards, columns, sessions, projectMembers, gro
     {notice ? <p className="planner-table-feedback" role="status">{notice}</p> : null}
     {priorityError ? <p className="inline-error" role="alert">{priorityError}</p> : null}
     {groupBy === 'area' ? <p className="planner-table-source">{en ? 'Planning areas are saved on each card. Older cards keep their earlier label grouping.' : 'Planungsbereiche stehen an der Karte. Ältere Karten behalten ihre bisherige Label-Gruppierung.'}</p> : null}
+    {sortBy === 'due' ? <p className="planner-table-source">{en ? 'View only: cards without a valid due date appear last in each group. Agent order stays unchanged.' : 'Nur Ansicht: Karten ohne gültigen Termin stehen je Gruppe zuletzt. Die Agentenreihenfolge bleibt unverändert.'}</p> : null}
     {groups.length === 0 ? <p className="planner-table-empty">{en ? 'No matching tasks.' : 'Keine passenden Aufgaben.'}</p> : null}
     {groups.map((group) => <section className="planner-table-group" key={group.key}>
       <h3><span>{group.label || (groupBy === 'stage' ? (en ? 'Other stage' : 'Andere Stufe') : (en ? 'No area' : 'Ohne Bereich'))}</span><small>{group.cards.length} {en ? (group.cards.length === 1 ? 'task' : 'tasks') : (group.cards.length === 1 ? 'Aufgabe' : 'Aufgaben')}</small></h3>

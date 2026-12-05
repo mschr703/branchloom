@@ -7,7 +7,7 @@ import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView, boardEmptyMessage, isMoveShortcut, moveDestinations } from '../../src/renderer/components/BoardView';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
-import { readBoardLayout } from '../../src/renderer/board-view-preference';
+import { readBoardLayout, readBoardTableSort, saveBoardTableSort } from '../../src/renderer/board-view-preference';
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const cards: Card[] = [
@@ -123,6 +123,67 @@ describe('board filters and archive visibility', () => {
       window.localStorage.removeItem(key);
       host.remove();
     }
+  });
+  it('remembers a visual due-date sort per local project without moving cards or starting an agent', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const startCardAgent = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { startCardAgent } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const projectId = 'planner-sort-test';
+    const snapshot = {
+      project: { id: projectId, name: 'Sample', path: 'C:\\sample', createdAt: stamp },
+      columns: [{ id: 'todo', projectId, name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+      cards: [
+        { ...cards[0]!, projectId, id: 'later', position: 0, plannedDueDate: '2026-03-05' },
+        { ...cards[0]!, projectId, id: 'earlier', position: 1, plannedDueDate: '2026-02-11' },
+        { ...cards[0]!, projectId, id: 'none', position: 2, plannedDueDate: null },
+      ], agents: [], sessions: [], workflows: [], notes: [],
+    } as ProjectSnapshot;
+    const mutate = vi.fn(async <T,>(action: () => Promise<T>) => action());
+    const order = () => [...host.querySelectorAll<HTMLTableRowElement>('.planner-table-view tr[data-card-id]')].map((row) => row.dataset.cardId);
+    try {
+      await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} language="en" />); });
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Table')!.click(); });
+      expect(order()).toEqual(['later', 'earlier', 'none']);
+      const select = host.querySelector<HTMLSelectElement>('[aria-label="Sort task table"]')!;
+      expect(select.value).toBe('board');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      await act(async () => { setter.call(select, 'due'); select.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(order()).toEqual(['earlier', 'later', 'none']);
+      expect(readBoardTableSort(window.localStorage, projectId)).toBe('due');
+      expect(readBoardTableSort(window.localStorage, 'other-project')).toBe('board');
+      expect([...host.querySelectorAll('.planner-table-source')].some((item) => item.textContent?.includes('Agent order stays unchanged'))).toBe(true);
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Kanban')!.click(); });
+      expect([...host.querySelectorAll('.board-column .board-card-wrap')].map((card) => card.getAttribute('data-card-id'))).toEqual(['later', 'earlier', 'none']);
+      expect(mutate).not.toHaveBeenCalled();
+      expect(startCardAgent).not.toHaveBeenCalled();
+      await act(async () => { root.unmount(); });
+      const resumed = createRoot(host);
+      try {
+        await act(async () => { resumed.render(<BoardView snapshot={snapshot} mutate={mutate} language="en" />); });
+        await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Table')!.click(); });
+        expect(host.querySelector<HTMLSelectElement>('[aria-label="Sort task table"]')?.value).toBe('due');
+        expect(order()).toEqual(['earlier', 'later', 'none']);
+      } finally { await act(async () => { resumed.unmount(); }); }
+    } finally {
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+      else Reflect.deleteProperty(window, 'studio');
+      window.localStorage.removeItem(`branchloom:board-layout:v1:${projectId}`);
+      window.localStorage.removeItem(`branchloom:board-table-sort:v1:${projectId}`);
+      host.remove();
+    }
+  });
+  it('falls back to board order for a corrupt or unavailable personal sort preference', () => {
+    expect(readBoardTableSort({ getItem: () => 'later' }, 'p')).toBe('board');
+    expect(readBoardTableSort({ getItem: () => { throw new Error('Storage unavailable'); } }, 'p')).toBe('board');
+    const storage = { value: '', setItem(_key: string, value: string) { this.value = value; }, getItem() { return this.value; } };
+    saveBoardTableSort(storage, 'p', 'due');
+    expect(readBoardTableSort(storage, 'p')).toBe('due');
   });
   it('closes the card move form on cancel and returns focus to the card', async () => {
     const host = document.createElement('div');

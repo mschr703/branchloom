@@ -29,6 +29,26 @@ it('groups the same saved cards by label area or actual workflow column', () => 
   expect(cards).toHaveLength(3);
 });
 
+it('sorts dated tasks only within their planning group and puts missing or invalid dates last', () => {
+  const sample = [
+    { ...cards[0]!, id: 'later', planningArea: 'Access', plannedDueDate: '2026-03-05', position: 0 },
+    { ...cards[0]!, id: 'missing', planningArea: 'Access', plannedDueDate: null, position: 1 },
+    { ...cards[0]!, id: 'earlier', planningArea: 'Access', plannedDueDate: '2026-02-11', position: 2 },
+    { ...cards[0]!, id: 'invalid', planningArea: 'Access', plannedDueDate: '2026-02-30', position: 3 },
+    { ...cards[1]!, id: 'other', planningArea: 'Review', plannedDueDate: '2026-01-01', position: 0 },
+  ];
+  expect(groupPlannerCards(sample, columns, 'area', 'board').map((group) => group.cards.map((card) => card.id))).toEqual([
+    ['later', 'missing', 'earlier', 'invalid'], ['other'],
+  ]);
+  expect(groupPlannerCards(sample, columns, 'area', 'due').map((group) => group.cards.map((card) => card.id))).toEqual([
+    ['earlier', 'later', 'missing', 'invalid'], ['other'],
+  ]);
+  expect(groupPlannerCards(sample, columns, 'stage', 'due').map((group) => group.cards.map((card) => card.id))).toEqual([
+    ['earlier', 'later', 'missing', 'invalid'], ['other'],
+  ]);
+  expect(sample.map((card) => card.id)).toEqual(['later', 'missing', 'earlier', 'invalid', 'other']);
+});
+
 it('keeps an active card run visible even if another run ended later', () => {
   expect(latestCardSession([
     sessions[0]!,
