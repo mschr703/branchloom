@@ -180,6 +180,40 @@ it('routes an admin table indicator to the exact pending request in canonical re
   } finally { await view.cleanup(); localStorage.removeItem(layoutKey); }
 });
 
+it.each(['truncated', 'error'] as const)('opens per-card review when the project request index is %s', async (coverage) => {
+  const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(`team:${workspaceId}:${projectId}:${uuid('000000000097')}`)}`;
+  localStorage.removeItem(layoutKey);
+  const otherCardId = uuid('000000000005');
+  const missingRequestId = uuid('000000000076');
+  const view = setup(true, false, false, 'admin', { canProposePlan: true, canAcceptPlan: true });
+  view.teamBoard.mockResolvedValue({ ...board, cards: [board.cards[0], { ...board.cards[0], id: otherCardId,
+    title: 'Review missing request' }] });
+  view.teamCardPlanningRequests.mockResolvedValue([{ id: missingRequestId, projectId, cardId: otherCardId,
+    authorId: uuid('000000000077'), authorName: 'Alex', planningArea: 'Review', nextStep: 'Check the scope',
+    plannedDueDate: null, updatesPlannedDueDate: false, rationale: 'Needs review.', baseRevision: 0,
+    sourceMessageId: null, sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00Z',
+    decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null }]);
+  if (coverage === 'truncated') view.pendingCardPlanningDecisions.mockResolvedValue({
+    items: [{ requestId: uuid('000000000075'), cardId, cardTitle: 'Build sign-in',
+      authorName: 'Alex', createdAt: '2026-12-05T05:00:00Z', hasSource: false }], truncated: true });
+  else view.pendingCardPlanningDecisions.mockRejectedValue(new Error('Request index unavailable.'));
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const row = view.host.querySelector<HTMLElement>(`[data-card-id="${otherCardId}"] .team-planner-table-action`)!;
+    expect(row.textContent).toContain('Anträge in Karte prüfen');
+    expect(row.textContent).not.toContain('—');
+    expect(view.host.querySelector('.team-planner-table-note[role="status"]')?.textContent)
+      .toContain(coverage === 'truncated' ? 'Mehr als 100 Anträge' : 'Antragsübersicht nicht erreichbar');
+    await act(async () => { row.querySelector('button')!.click(); });
+    expect(view.host.querySelector('[aria-label="Karte Review missing request"]')).not.toBeNull();
+    expect(view.teamCardPlanningRequests).toHaveBeenCalledWith({ workspaceId, projectId, cardId: otherCardId });
+    expect(view.host.querySelector(`#team-planning-request-${missingRequestId}`)?.textContent).toContain('Check the scope');
+  } finally { await view.cleanup(); localStorage.removeItem(layoutKey); }
+});
+
 it('reports an opened member card and clears the location on close or unmount', async () => {
   const view = setup(false);
   try {

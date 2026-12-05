@@ -58,6 +58,26 @@ it('routes a member proposal and an exact admin request from the table to canoni
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it.each(['truncated', 'error'] as const)('does not imply zero requests when the admin index is %s', async (coverage) => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamPlannerTableView board={board} members={members}
+      groupBy="area" language="de" onOpenCard={onOpenCard} canReview reviewCoverage={coverage}
+      pendingRequests={coverage === 'truncated' ? [{ requestId: 'known', cardId: 'card-a',
+        cardTitle: 'Plan header', authorName: 'Alex Lee', createdAt: '2026-12-05T05:00:00Z', hasSource: false }] : []} />); });
+    const missing = host.querySelector<HTMLElement>('[data-card-id="card-b"] .team-planner-table-action')!;
+    expect(missing.textContent).not.toContain('—');
+    expect(missing.textContent).toContain('Anträge in Karte prüfen');
+    expect(host.querySelector('.team-planner-table-note[role="status"]')?.textContent)
+      .toContain(coverage === 'truncated' ? 'Mehr als 100 Anträge' : 'Antragsübersicht nicht erreichbar');
+    await act(async () => { missing.querySelector('button')!.click(); });
+    expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('card-b');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('groups the same canonical board cards by area or by workflow stage', () => {
   expect(groupTeamPlannerCards(board, 'area').map((group) => [group.label, group.cards.map((card) => card.id)]))
     .toEqual([['Interface', ['card-a', 'card-b']], ['', ['card-c']]]);
