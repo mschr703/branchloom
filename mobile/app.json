@@ -5,7 +5,9 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "platforms": ["ios"],
+    "platforms": [
+      "ios"
+    ],
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
@@ -23,6 +25,13 @@
         "projectId": "a5487d23-f3f5-4d34-bd02-89873cf4adca"
       }
     },
-    "owner": "qravyy"
+    "owner": "qravyy",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/a5487d23-f3f5-4d34-bd02-89873cf4adca",
+      "checkAutomatically": "ON_LOAD"
+    }
   }
 }
