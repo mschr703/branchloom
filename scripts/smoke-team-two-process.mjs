@@ -586,9 +586,21 @@ try {
     select.value = 'unassigned';
     select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .board-filter-count')
-    ?.textContent.includes('1 Treffer') && Boolean([...document.querySelectorAll('.remote-team-board .team-planner-table tr')]
-      .find((row) => row.textContent.includes(${JSON.stringify(card.title)})))`), 'personal assignee filter on shared table');
+  // The full smoke creates another unassigned, completed card before this
+  // check. Compare the rendered result with the authenticated coordinator
+  // snapshot instead of assuming the planning-only fixture has one card.
+  const expectedUnassigned = await member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
+  }).then((shared) => shared.cards.filter((item) => item.assigneeMemberId === null).map((item) => item.id))`);
+  if (!expectedUnassigned.includes(card.id) || expectedUnassigned.length === 0)
+    throw new Error(`Synthetic shared card is missing from unassigned coordinator results: ${JSON.stringify(expectedUnassigned)}`);
+  await waitFor(() => member.page.evaluate(`(() => {
+    const expected = ${JSON.stringify(expectedUnassigned)};
+    const rows = [...document.querySelectorAll('.remote-team-board .team-planner-table tr[data-card-id]')]
+      .map((row) => row.dataset.cardId);
+    return document.querySelector('.remote-team-board .board-filter-count')?.textContent.includes(expected.length + ' Treffer')
+      && rows.length === expected.length && rows.every((id) => expected.includes(id));
+  })()`), 'personal assignee filter on shared table');
   await member.page.command('Emulation.setDeviceMetricsOverride', {
     width: 430, height: 800, deviceScaleFactor: 1, mobile: false,
   });
@@ -611,7 +623,8 @@ try {
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
     .find((button) => button.textContent.trim() === 'Kanban')).click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]')
-    ?.value === 'unassigned' && Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+    ?.value === 'unassigned' && document.querySelectorAll('.remote-team-board .task-card').length === ${expectedUnassigned.length}
+    && Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
       .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'same assignee filter on shared Kanban');
   await member.page.evaluate(`(() => {
     const select = document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]');
