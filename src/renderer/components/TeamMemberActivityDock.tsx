@@ -43,6 +43,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
       : Boolean(run && run.actorId !== ownMemberId)));
   const filteredEvents = events.filter((event) => scope === 'all' ||
     (scope === 'mine' ? event.actorId === ownMemberId : event.actorId !== ownMemberId));
+  const scopeLabel = scope === 'mine' ? 'Meine: ' : scope === 'team' ? 'Team: ' : '';
   const selectedLog = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.card : null;
   const selectedRun = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.run : null;
   const selectedActivity = selectedLog && ownMemberId && localActivity[selectedLog.id]?.actorId === ownMemberId &&
@@ -57,7 +58,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   return <section className="board-session-dock team-member-activity-dock" aria-label="Team-Agentenläufe">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
       <Terminal size={15} aria-hidden="true" /><span>Agentenläufe im Team</span>
-      <strong>{runs.length} {runs.length === 1 ? 'Lauf' : 'Läufe'} · {events.length} {events.length === 1 ? 'Ereignis' : 'Ereignisse'}</strong>
+      <strong>{scopeLabel}{filtered.length} {filtered.length === 1 ? 'Lauf' : 'Läufe'} · {filteredEvents.length} {filteredEvents.length === 1 ? 'Ereignis' : 'Ereignisse'}</strong>
       <ChevronDown size={15} aria-hidden="true" />
     </button>
     {expanded ? <div className="team-member-activity-content">
@@ -105,7 +106,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
             title={visible ? undefined : 'Karte außerhalb des geladenen Board-Ausschnitts'}>
             <span className="team-member-event-mark" aria-hidden="true" />
             <span><strong>{eventLabels[event.kind]}</strong><small>{event.cardTitle} · {event.actorName}</small></span>
-            <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time>
+            <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
           </button>;
         })}
         {eventsError && !events.length ? <p className="board-session-empty">Ereignisverlauf nicht verfügbar.</p> : null}
