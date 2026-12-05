@@ -210,6 +210,19 @@
 :root[data-theme] .board-session-history small { color: var(--muted); font-size: 10px; }
 :root[data-theme] .board-session-presence li { display: flex; gap: 6px; align-items: center; font-size: 11px; }
 :root[data-theme] .board-session-context-body > button { border: 0; border-bottom: 1px solid var(--accent); padding: 4px 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+:root[data-theme] .board-session-linked-qa { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 9px; }
+:root[data-theme] .board-session-linked-qa > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+:root[data-theme] .board-session-linked-qa h4 { margin: 0; font-size: 11px; font-weight: 650; }
+:root[data-theme] .board-session-linked-qa ul { margin: 6px 0 0; padding: 0; list-style: none; }
+:root[data-theme] .board-session-linked-qa li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); }
+:root[data-theme] .board-session-linked-qa li > span { display: grid; gap: 2px; min-width: 0; font-size: 11px; }
+:root[data-theme] .board-session-linked-qa li strong { display: inline-flex; align-items: center; gap: 4px; }
+:root[data-theme] .board-session-linked-qa li[data-status='failed'] strong,
+:root[data-theme] .board-session-linked-qa li[data-status='error'] strong { color: var(--warning); }
+:root[data-theme] .board-session-linked-qa li small { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+:root[data-theme] .board-session-linked-qa button { align-self: start; border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+:root[data-theme] .board-session-linked-qa button:disabled { color: var(--muted); cursor: default; }
+:root[data-theme] .board-session-linked-qa p { margin: 5px 0 0; }
 :root[data-theme] .board-session-agent:focus-visible, :root[data-theme] .board-session-context button:focus-visible, :root[data-theme] .board-session-follow button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (max-width: 1080px) {
   :root[data-theme] .board-session-layout { grid-template-columns: minmax(170px, 225px) minmax(0, 1fr); }
