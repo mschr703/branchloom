@@ -5,6 +5,7 @@ import './session-evidence.css';
 
 const sourceLabel: Record<RunSource, string> = {
   'card-text': 'Kartentitel und Beschreibung',
+  'saved-card-plan': 'Gespeicherte Kartenplanung',
   'manual-prompt': 'Manuell eingegebener Auftrag',
   'approved-wireframe': 'Freigegebener Kartenentwurf',
   'api-contract': 'Freigegebener API-Vertrag',

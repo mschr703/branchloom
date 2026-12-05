@@ -50,7 +50,7 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
   store.session(input.sessionId);
-  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 3) throw new Error('Ungültiger Laufbeleg.');
+  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 5) throw new Error('Ungültiger Laufbeleg.');
   store.db.prepare(`INSERT INTO session_run_evidence (session_id, agent_name, agent_kind, mode,
     configured_model, configured_effort, profile_argument_count, sources_json, prompt_delivery,
     git_scope, git_head, git_dirty, git_checked_at, version, version_check, version_checked_at, recorded_at)

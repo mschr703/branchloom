@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative as relativePath, resolve } from 'node:path';
 import { spawn as spawnPty } from 'node-pty';
-import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
+import type { AgentCapability, AgentDetection, AgentPreset, Card, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
@@ -28,6 +28,16 @@ import type { AgentBrowserBridge } from './agent-browser-bridge';
 
 const DONE_MARKER = '[JARVIS_STEP_DONE]';
 export { DONE_MARKER };
+
+/** Saved planning fields are card data, not a claim that the work is done. */
+export function savedCardPlanningContext(card: Pick<Card, 'planningArea' | 'nextStep' | 'plannedDueDate'>): string {
+  const lines = [
+    card.planningArea?.trim() ? `Planning area: ${card.planningArea.trim()}` : null,
+    card.nextStep?.trim() ? `Next planned step: ${card.nextStep.trim()}` : null,
+    card.plannedDueDate ? `Planned date: ${card.plannedDueDate}` : null,
+  ].filter((line): line is string => Boolean(line));
+  return lines.length ? `Saved card plan (current card data, not completion evidence):\n${lines.join('\n')}` : '';
+}
 
 /** Search PATH, never the untrusted project working directory. */
 export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = process.env): string | null {
@@ -262,6 +272,7 @@ export class SessionRunner {
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     const taskPrompt = (input.prompt ?? `Work on this card in the selected project.\n\nTitle: ${card.title}\n\n${card.description}`).trim();
+    const planningContext = savedCardPlanningContext(card);
     const wireframeContext = approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
     const whiteboardContext = savedWhiteboardCardContext(this.store, card.id);
     const componentContext = cardComponentChoiceContext(this.store, card.id, project.path);
@@ -269,7 +280,7 @@ export class SessionRunner {
     const taskRevision = currentTaskRevisionContext(this.store, card.id);
     const metadataInstructions = this.metadataBridge?.instructions(card.projectId) ?? '';
     const browserInstructions = this.browserBridge?.instructions(card.projectId) ?? '';
-    const prompt = taskPrompt ? taskPrompt + (taskRevision ? `\n\n${taskRevision.text}` : '')
+    const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (componentContext ? `\n\n${componentContext}` : '') + metadataInstructions + browserInstructions : '';
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
@@ -277,6 +288,7 @@ export class SessionRunner {
       { field: 'Kartentitel', text: card.title },
       { field: 'Kartenbeschreibung', text: card.description },
       ...(input.prompt === undefined ? [] : [{ field: 'Agentenauftrag', text: input.prompt }]),
+      ...(prompt && planningContext ? [{ field: 'saved card planning', text: planningContext }] : []),
       ...(wireframeContext ? [{ field: 'freigegebener Wireframe', text: wireframeContext }] : []),
       ...(whiteboardContext ? [{ field: 'saved Whiteboard context', text: whiteboardContext }] : []),
       ...(apiContractContext ? [{ field: 'API contract', text: apiContractContext }] : []),
@@ -347,6 +359,7 @@ export class SessionRunner {
     this.attachProcess(row, child, agent.kind === 'codex' && input.mode === 'one-shot');
     const mode = input.mode ?? 'interactive';
     const sources: RunSource[] = input.prompt === undefined ? ['card-text'] : input.prompt.trim() ? ['manual-prompt'] : [];
+    if (prompt && planningContext) sources.push('saved-card-plan');
     if (prompt && wireframeContext) sources.push('approved-wireframe');
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
