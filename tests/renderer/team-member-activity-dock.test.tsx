@@ -64,12 +64,35 @@ it('applies the member source filter to coordinator events as well as run rows',
     await act(async () => { root.render(<TeamMemberActivityDock cards={cards} events={events}
       observedAt="2026-11-29T10:31:00.000Z" ownMemberId={own} onOpenCard={() => undefined} />); });
     expect(host.querySelectorAll('.team-member-event')).toHaveLength(2);
+    expect(host.querySelector('.board-session-toggle strong')?.textContent).toBe('2 Läufe · 2 Ereignisse');
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(2)')!.click(); });
     expect(host.querySelectorAll('.team-member-event')).toHaveLength(1);
     expect(host.querySelector('.team-member-event')?.textContent).toContain('Own task');
+    expect(host.querySelector('.board-session-toggle strong')?.textContent).toBe('Meine: 1 Lauf · 1 Ereignis');
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
     expect(host.querySelectorAll('.team-member-event')).toHaveLength(1);
     expect(host.querySelector('.team-member-event')?.textContent).toContain('Team task');
+    expect(host.querySelector('.board-session-toggle strong')?.textContent).toBe('Team: 1 Lauf · 1 Ereignis');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('shows the event date so identical clock times on different days remain distinguishable', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const event = { sequence: 1, projectId: uuid('000000000008'), cardId: cards[0]!.id,
+    cardTitle: 'Own task', runId: cards[0]!.memberRun!.runId, actorId: own,
+    actorName: 'Owner', kind: 'running' as const, occurredAt: '2026-11-29T10:30:00.000Z' };
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} events={[event, {
+      ...event, sequence: 2, occurredAt: '2026-11-30T10:30:00.000Z', kind: 'failed' as const,
+    }]} observedAt="2026-11-30T10:31:00.000Z" ownMemberId={own} onOpenCard={() => undefined} />); });
+    const times = [...host.querySelectorAll<HTMLTimeElement>('.team-member-event time')];
+    expect(times).toHaveLength(2);
+    expect(times.map((item) => item.dateTime)).toEqual([
+      '2026-11-30T10:30:00.000Z', '2026-11-29T10:30:00.000Z',
+    ]);
+    expect(times[0]?.textContent).not.toBe(times[1]?.textContent);
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
