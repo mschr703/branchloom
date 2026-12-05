@@ -48,6 +48,31 @@ it('filters two same-named members by authenticated actor ID and opens the right
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('applies the member source filter to coordinator events as well as run rows', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const events = [
+    { sequence: 1, projectId: uuid('000000000008'), cardId: cards[0]!.id,
+      cardTitle: 'Own task', runId: cards[0]!.memberRun!.runId, actorId: own,
+      actorName: 'Same name', kind: 'running' as const, occurredAt: '2026-11-29T10:30:00.000Z' },
+    { sequence: 2, projectId: uuid('000000000008'), cardId: cards[1]!.id,
+      cardTitle: 'Team task', runId: cards[1]!.memberRun!.runId, actorId: colleague,
+      actorName: 'Same name', kind: 'failed' as const, occurredAt: '2026-11-29T10:31:00.000Z' },
+  ];
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={cards} events={events}
+      observedAt="2026-11-29T10:31:00.000Z" ownMemberId={own} onOpenCard={() => undefined} />); });
+    expect(host.querySelectorAll('.team-member-event')).toHaveLength(2);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(2)')!.click(); });
+    expect(host.querySelectorAll('.team-member-event')).toHaveLength(1);
+    expect(host.querySelector('.team-member-event')?.textContent).toContain('Own task');
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
+    expect(host.querySelectorAll('.team-member-event')).toHaveLength(1);
+    expect(host.querySelector('.team-member-event')?.textContent).toContain('Team task');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('does not enable ownership filters without a reliable local member ID', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
