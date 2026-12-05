@@ -14,6 +14,23 @@
 .notification-preferences p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .notification-agent-settings { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); }
 .notification-agent-settings > strong { display: block; margin-bottom: 3px; font-size: 12px; font-weight: 600; }
+.notification-calendar-settings { display: grid; gap: 5px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--border); }
+.notification-calendar-settings > strong { font-size: 12px; font-weight: 600; }
+.notification-calendar-settings .notification-reminder-field { justify-content: space-between; }
+.notification-calendar-settings select, .notification-calendar-settings input[type='time'] { min-height: 31px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
+.notification-calendar-settings select { padding: 3px 6px; }
+.notification-calendar-settings input[type='time'] { width: 86px; padding: 3px 5px; }
+.notification-reminder-quiet { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; font-size: 12px; }
+.notification-reminder-quiet > span { margin-right: auto; }
+.notification-calendar-settings .notification-reminder-quiet label { gap: 4px; min-height: 31px; color: var(--muted); font-size: 11px; }
+.notification-reminder-open { position: relative; display: grid; gap: 3px; width: 100%; padding: 0 22px 0 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.notification-reminder-open:hover { color: var(--accent); }
+.notification-reminder-open:focus-visible, .notification-reminder-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notification-reminder-open > svg { position: absolute; right: 3px; top: 26px; color: var(--muted); }
+.notification-reminder-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.notification-reminder-actions { display: flex; gap: 12px; margin-top: 6px; }
+.notification-reminder-actions button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+.notification-reminder-actions button:hover { text-decoration: underline; }
 .notification-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; color: var(--muted); font-size: 12px; }
 .notification-list-heading strong { font-weight: 600; color: var(--text); }
 .notification-list-heading button, .notification-all { border: 0; padding: 4px 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }

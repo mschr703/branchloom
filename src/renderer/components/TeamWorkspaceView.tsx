@@ -151,7 +151,7 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   </button>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; token: number } | null; chatOverlayProjectId?: string | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const lastCalendarScrollToken = useRef<number | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -347,6 +347,9 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
       </nav> : null}
       {workArea === 'calendar' && workspace && remoteProjectId ? <TeamCalendarView key={`${workspaceId}:${remoteProjectId}`}
         workspaceId={workspaceId} projectId={remoteProjectId}
+        focusEvent={focusCalendar?.workspaceId === workspaceId && focusCalendar.projectId === remoteProjectId &&
+          focusCalendar.eventId && focusCalendar.startsAt ? { id: focusCalendar.eventId,
+            startsAt: focusCalendar.startsAt, token: focusCalendar.token } : null}
         canManage={['owner', 'admin'].includes(workspace.member.role) &&
           workspace.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
         members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}

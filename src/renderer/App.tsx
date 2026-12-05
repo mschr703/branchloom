@@ -66,7 +66,8 @@ export function App() {
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
   const [teamFocusRequest, setTeamFocusRequest] = useState<{ workspaceId: string; projectId: string; requestId: string } | null>(null);
   const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null>(null);
-  const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string; token: number } | null>(null);
+  const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string;
+    eventId?: string; startsAt?: string; token: number } | null>(null);
   useEffect(() => { if (view !== 'team') setTeamFocusDiscussion(null); }, [view]);
   useEffect(() => { if (view !== 'team') setTeamCalendarFocus(null); }, [view]);
   const activeProjectId = useRef(projectId);
@@ -469,6 +470,9 @@ export function App() {
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
             onOpenInbox={() => setView('decisions')} onOpenTeamDiscussion={(target) => {
               setTeamFocusDiscussion((current) => ({ ...target, token: (current?.token ?? 0) + 1 }));
+              setView('team');
+            }} onOpenTeamCalendar={(target) => {
+              setTeamCalendarFocus((current) => ({ ...target, token: (current?.token ?? 0) + 1 }));
               setView('team');
             }} />
           <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" /></button>
