@@ -25,17 +25,19 @@ it.skipIf(process.env.BRANCHLOOM_RUN_LIVE_SESSION !== '1')('streams and saves a 
   const agent = store.saveAgent({ name: 'Real Codex CLI field check', kind: 'codex',
     command: 'codex', args: [], model: null, enabled: true });
   const events: SessionEvent[] = [];
+  const expectedAnswer = 'BRANCHLOOM_SYNTHETIC_SESSION_OK_1205';
   let resolveFinished!: () => void;
   const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
   const runner = new SessionRunner(store, (event) => events.push(event), () => resolveFinished());
   try {
     const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot',
-      prompt: 'Synthetic Branchloom session check. Do not edit files. Reply with one brief sentence about a disposable task.' });
+      prompt: `Synthetic Branchloom session check. Do not edit files. Reply with only ${expectedAnswer}.` });
     await Promise.race([finished, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Codex CLI timed out')), 140_000))]);
     const saved = store.session(session.id);
     expect(saved.state).toBe('exited');
     expect(saved.exitCode).toBe(0);
     expect(saved.output.trim().length).toBeGreaterThan(0);
+    expect(saved.output).toContain(expectedAnswer);
     expect(saved.lastOutputAt).not.toBeNull();
     expect(events.some((event) => event.type === 'output' && event.data.trim().length > 0)).toBe(true);
     expect(events.some((event) => event.type === 'state' && event.state === 'exited')).toBe(true);
