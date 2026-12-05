@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative as relativePath, resolve } from 'node:path';
 import { spawn as spawnPty } from 'node-pty';
@@ -236,6 +236,8 @@ export class SessionRunner {
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
+  private readonly pendingGitCaptures = new Map<string, number>();
+  private readonly pendingCaptureForSession = new Map<string, string>();
   private disposed = false;
   constructor(
     private readonly store: StudioStore,
@@ -245,6 +247,30 @@ export class SessionRunner {
     private readonly browserBridge?: AgentBrowserBridge | null,
     private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
   ) {}
+
+  private checkoutKey(path: string): string {
+    let canonical: string;
+    try { canonical = realpathSync.native(path); }
+    catch { canonical = resolve(path); }
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  }
+
+  private assertCheckoutCaptureComplete(path: string): void {
+    if (this.pendingGitCaptures.has(this.checkoutKey(path)))
+      throw new Error('Die Git-Ergebnisaufnahme für diesen Checkout läuft noch (höchstens 3 Sekunden). Bitte danach erneut starten.');
+  }
+
+  private beginCheckoutCapture(path: string): string {
+    const key = this.checkoutKey(path);
+    this.pendingGitCaptures.set(key, (this.pendingGitCaptures.get(key) ?? 0) + 1);
+    return key;
+  }
+
+  private endCheckoutCapture(key: string): void {
+    const remaining = (this.pendingGitCaptures.get(key) ?? 1) - 1;
+    if (remaining > 0) this.pendingGitCaptures.set(key, remaining);
+    else this.pendingGitCaptures.delete(key);
+  }
 
   start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
     const card = this.store.card(input.cardId);
@@ -294,6 +320,7 @@ export class SessionRunner {
       throw new Error('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
     }
     const worktree = input.useWorktree === true ? ensureCardWorktree(this.store, card.id) : null;
+    this.assertCheckoutCaptureComplete(worktree?.path ?? project.path);
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path });
@@ -410,6 +437,7 @@ export class SessionRunner {
     const preflight = cardRunGate(this.store, card.id, previous.worktreePath ?? null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
     const worktree = previous.worktreePath ? ensureCardWorktree(this.store, card.id) : null;
+    this.assertCheckoutCaptureComplete(worktree?.path ?? project.path);
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
@@ -508,17 +536,27 @@ export class SessionRunner {
       if (this.disposed) return;
       const current = this.store.session(row.id);
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
-      const finished = current.state === 'running'
-        ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
-      if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
-        data: `Agent exited (${exitCode})`, state: finished.state });
+      const checkoutPath = row.worktreePath ?? this.store.project(row.projectId).path;
+      const captureKey = this.pendingCaptureForSession.get(row.id) ?? this.beginCheckoutCapture(checkoutPath);
+      this.pendingCaptureForSession.delete(row.id);
+      let finished: Session | null;
+      try {
+        finished = current.state === 'running'
+          ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
+        if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
+          data: `Agent exited (${exitCode})`, state: finished.state });
+      } catch (error) {
+        this.endCheckoutCapture(captureKey);
+        throw error;
+      }
       // Emit the terminal state now. Wait only to advance a workflow in this
       // checkout, so its next agent cannot contaminate the exiting run's Git snapshot.
       const finalize = async () => {
         try {
-          const saved = await this.recordGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path);
+          const saved = await this.recordGitResult(this.store, row.id, checkoutPath);
           if (saved && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
         } catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
+        finally { this.endCheckoutCapture(captureKey); }
         if (!this.disposed && finished) this.onFinished(finished, finalMessage);
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
@@ -557,6 +595,10 @@ export class SessionRunner {
     const child = this.processes.get(sessionId);
     if (!child) throw new Error('Session is not running');
     const session = this.store.session(sessionId);
+    // Reserve the checkout before the stop state is visible. The PTY may take
+    // another event-loop turn to exit, so an immediate manual start must wait.
+    if (!this.pendingCaptureForSession.has(sessionId))
+      this.pendingCaptureForSession.set(sessionId, this.beginCheckoutCapture(session.worktreePath ?? this.store.project(session.projectId).path));
     this.store.finishSession(sessionId, 'stopped', null);
     this.metadataBridge?.revoke(sessionId);
     this.browserBridge?.revoke(sessionId);
@@ -571,6 +613,8 @@ export class SessionRunner {
 
   dispose(): void {
     this.disposed = true;
+    this.pendingCaptureForSession.clear();
+    this.pendingGitCaptures.clear();
     for (const [sessionId, child] of [...this.processes]) {
       const pending = this.pendingFirstTurn.get(sessionId);
       if (pending) clearTimeout(pending);
