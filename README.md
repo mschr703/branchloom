@@ -12,7 +12,7 @@ Branchloom is a Windows desktop workspace for projects built with AI coding assi
 
 1. **Shape the task.** Capture a thought in Ideas, discuss it in Project Chat, or add a Board card. Use Kanban for work stages and Table for responsibility, next step, date, and priority. Both show the same saved cards.
 2. **Choose the worker.** Assign an installed CLI assistant to a column or a particular start. Branchloom can run independent cards in separate Git worktrees. Starting an agent is a deliberate action unless you explicitly configure an automatic route.
-3. **Follow the work.** Open a card or the agent dock to see recorded activity and output. A completed process is an observed run, not proof that the task is done.
+3. **Follow the work.** Open a card or the agent dock to see recorded activity, output, and a saved Git snapshot of paths observed when a local run ended. These observations do not prove which changes the agent made or that the task is done.
 4. **Review before integration.** Inspect the diff, recorded tests, browser QA, and review decisions. Integrating a result is a separate step; Branchloom does not push your project to GitHub for you.
 
 ![The same saved cards in the planning table](docs/assets/branchloom-board-table.png)
@@ -23,7 +23,7 @@ Branchloom is a Windows desktop workspace for projects built with AI coding assi
 
 | Area | Current capability |
 | --- | --- |
-| **Planning** | Ideas, Board cards, configurable workflow columns, priorities, labels, search, and a Kanban/Table switch. The Table groups saved cards by planning area or work stage. Trello sign-in in the official Windows installer can import selected cards into Ideas. A project calendar separates planned dates, explicit completions, and observed agent runs. |
+| **Planning** | Ideas, Board cards, configurable workflow columns, priorities, labels, search, and a Kanban/Table switch. The Table groups saved cards by planning area or work stage; a personal due-date sort does not reorder the Board. Trello sign-in in the official Windows installer can import selected cards into Ideas. A project calendar separates planned dates, explicit completions, and observed agent runs. |
 | **Agents** | Installed CLI assistants can work on local cards and workflows. The agent dock opens recorded sessions and recent completed runs. Optional, bounded project queues can continue independent work until a chosen time, subject to the configured checks and pause rules. |
 | **Team preview** | Invite authenticated members to a shared project board, discuss cards, edit shared drafts, and review a member's proposed planning change before it becomes authoritative. A member can bring their own local CLI and checkout when granted the relevant rights. The coordinator normally runs on the owner's laptop; an optional private-network route is available. |
 | **Visual work** | A Whiteboard links diagram elements to real project sources and tasks. A card wireframe editor offers desktop, tablet, and mobile artboards with explicit approval before its saved design reaches an agent. The local app inspector and browser QA capture bounded visual evidence. |
