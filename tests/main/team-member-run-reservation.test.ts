@@ -388,12 +388,16 @@ it('allows only an active owner or project admin with manage_task to request a s
   } finally { f.store.close(); }
 });
 
-it('delivers a stop request through the authenticated coordinator without exposing the card brief', async () => {
+it('delivers a stop request through the authenticated coordinator without exposing the private card prompt', async () => {
   const f = fixture();
   const coordinator = new TeamCoordinatorHttp(f.store);
   try {
     setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
-    const run = reserveTeamMemberRun(f.store, f.request).run;
+    f.store.updateCard({ id: f.card.id, planningArea: 'Onboarding',
+      nextStep: 'Check the setup path in the running app', plannedDueDate: '2026-12-09' });
+    const revision = (f.store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+      .get(f.card.id) as { revision: number }).revision;
+    const run = reserveTeamMemberRun(f.store, { ...f.request, expectedRevision: revision }).run;
     claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       runId: run.id, deviceId: f.request.deviceId });
     const base = await coordinator.start();
@@ -409,9 +413,13 @@ it('delivers a stop request through the authenticated coordinator without exposi
     expect(body.repeated).toBe(false);
     expect(body.run.stopRequestedAt).toBeTruthy();
     expect(JSON.stringify(body)).not.toContain('Use sample data.');
+    expect(body.run).not.toHaveProperty('cardPlanningContext');
+    expect(JSON.stringify(body)).not.toContain('Check the setup path in the running app');
     const repeated = await post(f.owner.credential, mutationId);
     expect(repeated.status).toBe(200);
-    expect((await repeated.json() as { repeated: boolean }).repeated).toBe(true);
+    const repeatedBody = await repeated.json() as { run: unknown; repeated: boolean };
+    expect(repeatedBody.repeated).toBe(true);
+    expect(repeatedBody.run).not.toHaveProperty('cardPlanningContext');
     const board = await fetch(`${base}/v1/projects/${f.project.id}/board`,
       { headers: { Authorization: `Bearer ${f.member.credential}` } });
     expect((await board.json() as { cards: Array<{ memberRun: { stopRequestedAt: string } | null }> })
