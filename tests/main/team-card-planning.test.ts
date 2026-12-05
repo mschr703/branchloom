@@ -9,7 +9,7 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { checkedBoard } from '../../src/main/team-remote-client';
 import { listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
-import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning,
+import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from '../../src/main/team-card-planning-requests';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -31,6 +31,54 @@ function fixture() {
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
   return { root, store, project, card, owner, admin, editor };
 }
+
+it('lists bounded pending card decisions only for current project approvers', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    const saved = proposeTeamCardPlanning(f.store, { credential: f.editor.credential,
+      projectId: f.project.id, cardId: f.card.id, planningArea: 'Review', nextStep: 'Agree on scope',
+      rationale: 'The card needs a next step.', baseRevision: 0, mutationId: randomUUID() }).request;
+    const listing = listPendingTeamCardPlanningDecisions(f.store.db, { credential: f.admin.credential,
+      projectId: f.project.id });
+    expect(listing).toMatchObject({ truncated: false, items: [{ requestId: saved.id,
+      cardId: f.card.id, cardTitle: f.card.title, authorName: 'Editor', hasSource: false }] });
+    expect(() => listPendingTeamCardPlanningDecisions(f.store.db, { credential: f.editor.credential,
+      projectId: f.project.id })).toThrow('not permitted');
+    const base = await coordinator.start();
+    const route = `${base}/v1/projects/${f.project.id}/planning-decisions`;
+    const auth = (credential: string) => ({ Authorization: `Bearer ${credential}` });
+    expect((await fetch(route, { headers: auth(f.editor.credential) })).status).toBe(403);
+    const ownerList = await fetch(route, { headers: auth(f.owner.credential) });
+    expect(ownerList.status).toBe(200);
+    expect(await ownerList.json()).toMatchObject({ items: [{ requestId: saved.id }] });
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.admin.member.id, 'none');
+    expect((await fetch(route, { headers: auth(f.admin.credential) })).status).toBe(403);
+    decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: saved.id, decision: 'reject', reason: 'Different scope',
+      expectedRevision: 0, mutationId: randomUUID() });
+    expect(listPendingTeamCardPlanningDecisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id }).items).toEqual([]);
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('limits the project decision feed to 100 and reports that more pending requests exist', () => {
+  const f = fixture();
+  try {
+    const cards = [f.card, ...Array.from({ length: 3 }, (_, index) => f.store.createCard({
+      projectId: f.project.id, columnId: f.store.snapshot(f.project.id).columns[0]!.id,
+      title: `Synthetic review ${index}` }))];
+    for (let index = 0; index < 101; index += 1) proposeTeamCardPlanning(f.store, {
+      credential: f.editor.credential, projectId: f.project.id, cardId: cards[Math.floor(index / 30)]!.id,
+      planningArea: 'Review', nextStep: `Step ${index}`, rationale: 'Separate proposal',
+      baseRevision: 0, mutationId: randomUUID(),
+    });
+    const listing = listPendingTeamCardPlanningDecisions(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id });
+    expect(listing.items).toHaveLength(100);
+    expect(listing.truncated).toBe(true);
+  } finally { f.store.close(); }
+});
 
 it('keeps canonical planning revisioned; only owners and admins can apply it directly', () => {
   const f = fixture();

@@ -336,7 +336,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       {workspace && remoteProjectId && ['owner', 'admin'].includes(workspace.member.role) &&
         workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true ?
         <TeamManagerDecisionOverview key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
-          projectId={remoteProjectId} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }} /> : null}
+          projectId={remoteProjectId} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }}
+          onOpenCard={(targetCardId) => {
+            if (!board?.cards.some((card) => card.id === targetCardId)) return false;
+            setCardId(targetCardId); setWorkArea('cards'); return true;
+          }} /> : null}
       {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
       {workspace && remoteProjectId ? <TeamManagerActivity key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
         projectId={remoteProjectId} visibleCards={board?.cards.map((card) => card.id) ?? []}

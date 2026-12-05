@@ -20,8 +20,9 @@ it('shows only authenticated pending requests and opens their saved source or re
   const listTeamPlanBundles = vi.fn().mockResolvedValue([]);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
-      projects: [{ id: projectId, canAcceptPlan: true }] }),
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
     listTeamPlanRequests, listTeamPlanBundles,
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
@@ -30,7 +31,7 @@ it('shows only authenticated pending requests and opens their saved source or re
   const root = createRoot(host); const onOpenNode = vi.fn();
   try {
     await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
-      projectId={projectId} onOpenNode={onOpenNode} />); });
+      projectId={projectId} onOpenNode={onOpenNode} onOpenCard={() => true} />); });
     expect(listTeamPlanRequests).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(listTeamPlanBundles).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(host.textContent).toContain('Review onboarding');
@@ -41,20 +42,53 @@ it('shows only authenticated pending requests and opens their saved source or re
   } finally { await act(async () => { root.unmount(); }); host.remove(); row.remove(); }
 });
 
+it('opens a pending card proposal and re-reads its exact saved source without approving it', async () => {
+  const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: true };
+  const teamCardPlanningSource = vi.fn().mockResolvedValue({ requestId: proposal.requestId,
+    available: true, message: { body: 'The current navigation is confusing.' }, managerReply: null });
+  const decideTeamCardPlanning = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [proposal], truncated: false }),
+    teamCardPlanningSource, decideTeamCardPlanning,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host); const onOpenCard = vi.fn().mockReturnValue(true);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={onOpenCard} />); });
+    expect(host.textContent).toContain('Review navigation');
+    const buttons = [...host.querySelectorAll('li button')];
+    await act(async () => { buttons[1]!.click(); });
+    expect(teamCardPlanningSource).toHaveBeenCalledWith({ workspaceId, projectId,
+      cardId: proposal.cardId, requestId: proposal.requestId });
+    expect(host.textContent).toContain('The current navigation is confusing.');
+    await act(async () => { buttons[0]!.click(); });
+    expect(onOpenCard).toHaveBeenCalledWith('card');
+    expect(decideTeamCardPlanning).not.toHaveBeenCalled();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('hides decision facts if the fresh rights check fails', async () => {
   const listTeamPlanRequests = vi.fn();
+  const pendingCardPlanningDecisions = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'developer' },
       projects: [{ id: projectId, canAcceptPlan: true }] }),
-    listTeamPlanRequests, listTeamPlanBundles: vi.fn(),
+    listTeamPlanRequests, listTeamPlanBundles: vi.fn(), pendingCardPlanningDecisions,
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
-      projectId={projectId} onOpenNode={() => undefined} />); });
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
     expect(listTeamPlanRequests).not.toHaveBeenCalled();
+    expect(pendingCardPlanningDecisions).not.toHaveBeenCalled();
     expect(host.querySelector('li')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('approval rights');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
@@ -68,13 +102,14 @@ it('discards fetched requests if admin rights are revoked before the overview re
     teamWorkspace,
     listTeamPlanRequests: vi.fn().mockResolvedValue([task]),
     listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
-      projectId={projectId} onOpenNode={() => undefined} />); });
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
     expect(teamWorkspace).toHaveBeenCalledTimes(2);
     expect(host.querySelector('li')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('approval rights');

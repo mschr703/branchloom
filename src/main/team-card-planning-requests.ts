@@ -24,6 +24,13 @@ export interface TeamCardPlanningSource {
   managerReply: { id: string; agentName: string; question: string; body: string;
     createdAt: string } | null;
 }
+export interface TeamCardPlanningDecision {
+  requestId: string; cardId: string; cardTitle: string; authorName: string;
+  createdAt: string; hasSource: boolean;
+}
+export interface TeamCardPlanningDecisionList {
+  items: TeamCardPlanningDecision[]; truncated: boolean;
+}
 type Row = { id: string; project_id: string; card_id: string; author_id: string; author_name: string;
   planning_area: string | null; next_step: string | null; rationale: string; base_revision: number;
   source_message_id: string | null; source_manager_reply_id: string | null;
@@ -65,6 +72,27 @@ export function listTeamCardPlanningRequests(db: Database.Database, input: { cre
   return (db.prepare(`${select} WHERE request.workspace_id = ? AND request.project_id = ? AND request.card_id = ?
     ORDER BY CASE request.status WHEN 'pending' THEN 0 ELSE 1 END,
       request.created_at DESC, request.id DESC LIMIT 100`).all(actor.workspaceId, input.projectId, input.cardId) as Row[]).map(map);
+}
+
+/** A bounded project-wide index. The card's review UI remains the only decision path. */
+export function listPendingTeamCardPlanningDecisions(db: Database.Database, input: {
+  credential: string; projectId: string }): TeamCardPlanningDecisionList {
+  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'accept_plan');
+  requireTeamProjectCapability(db, input.credential, input.projectId, 'manage_task');
+  if (actor.role !== 'owner' && actor.role !== 'admin')
+    throw new Error('Only an owner or admin may review planning.');
+  const rows = db.prepare(`SELECT request.id AS requestId, request.card_id AS cardId,
+    card.title AS cardTitle, member.display_name AS authorName,
+    request.created_at AS createdAt, request.source_message_id AS sourceMessageId
+    FROM team_card_planning_requests AS request
+    JOIN cards AS card ON card.id = request.card_id AND card.project_id = request.project_id
+      AND card.archived_at IS NULL
+    JOIN team_members AS member ON member.id = request.author_id
+    WHERE request.workspace_id = ? AND request.project_id = ? AND request.status = 'pending'
+    ORDER BY request.created_at ASC, request.id ASC LIMIT 101`)
+    .all(actor.workspaceId, input.projectId) as Array<Omit<TeamCardPlanningDecision, 'hasSource'> & { sourceMessageId: string | null }>;
+  return { items: rows.slice(0, 100).map(({ sourceMessageId, ...row }) => ({ ...row,
+    hasSource: Boolean(sourceMessageId) })), truncated: rows.length > 100 };
 }
 
 /** Read a proposal's exact saved sources, including messages older than the chat window. */
