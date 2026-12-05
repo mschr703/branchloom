@@ -21,9 +21,11 @@ const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title
   participantIds: event.participantIds, cardId: event.cardId });
 const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(event.startsAt));
 
-export function TeamCalendarView({ workspaceId, projectId, canManage, members, cards, onOpenCard }: {
+export function TeamCalendarView({ workspaceId, projectId, canManage, members, cards, focusEvent, onOpenCard }: {
   workspaceId: string; projectId: string; canManage: boolean;
-  members: TeamProjectMember[] | null; cards: CardOption[]; onOpenCard: (cardId: string) => void;
+  members: TeamProjectMember[] | null; cards: CardOption[];
+  focusEvent?: { id: string; startsAt: string; token: number } | null;
+  onOpenCard: (cardId: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -36,6 +38,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const mutationId = useRef<string | null>(null);
+  const lastFocusToken = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -61,6 +64,22 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
     document.addEventListener('visibilitychange', onVisible);
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [workspaceId, projectId]);
+
+  useEffect(() => {
+    if (!focusEvent || !snapshot || lastFocusToken.current === focusEvent.token) return;
+    lastFocusToken.current = focusEvent.token;
+    const target = snapshot.events.find((event) => event.id === focusEvent.id &&
+      event.startsAt === focusEvent.startsAt && !event.cancelledAt);
+    if (!target) {
+      setError('Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.');
+      return;
+    }
+    const start = new Date(target.startsAt);
+    setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+    setSelectedDay(eventDay(target));
+    setEditing(target); setForm(fromEvent(target)); setConfirmCancel(false);
+    mutationId.current = null; setNotice('Termin aus der Erinnerung geöffnet.'); setError('');
+  }, [focusEvent?.token, snapshot]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>

@@ -52,6 +52,18 @@ it('shows a shared event read-only to a member and opens its agenda detail', asy
   expect(mount?.textContent).toContain('Check the navigation');
 });
 
+it('opens a reminder source event in another month instead of only opening the calendar', async () => {
+  const start = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 14, 11);
+  const later = { ...event, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 60 * 60_000).toISOString() };
+  setup(false, { ...snapshot, events: [later] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: later.id, startsAt: later.startsAt, token: 1 }} />); });
+  expect(mount?.textContent).toContain(start.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }));
+  expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).toBe(later.title);
+  expect(mount?.textContent).toContain('Termin aus der Erinnerung geöffnet');
+});
+
 it('lets an admin explicitly save a new event through the team API', async () => {
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
   await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}

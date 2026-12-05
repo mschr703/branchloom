@@ -7,6 +7,10 @@ import type { AgentPreset } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
+import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
+import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
+  readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
+  type TeamReminderPreferences } from '../team-calendar-reminders';
 import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
@@ -122,10 +126,12 @@ const kindLabel: Record<GlobalInboxItem['kind'], string> = {
   diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback',
 };
 
-export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, activeProjectId, language = 'de' }: {
+export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar,
+  activeProjectId, language = 'de' }: {
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
   onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null }) => void;
+  onOpenTeamCalendar?: (target: { workspaceId: string; projectId: string; eventId: string; startsAt: string }) => void;
   activeProjectId?: string | null;
   language?: LanguagePreference;
 }) {
@@ -147,12 +153,52 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   teamBaselinesRef.current = teamBaselines;
   const [teamError, setTeamError] = useState('');
   const [teamOpening, setTeamOpening] = useState('');
+  const [reminderPreferences, setReminderPreferences] = useState(() => readTeamReminderPreferences(availableStorage()));
+  const [calendarNotices, setCalendarNotices] = useState<TeamCalendarNotice[]>([]);
+  const [calendarLimited, setCalendarLimited] = useState(false);
+  const [calendarError, setCalendarError] = useState('');
+  const [calendarOpening, setCalendarOpening] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const teamRefresh = useRef<(() => void) | null>(null);
   const currentTeamProject = useRef(activeProjectId);
   currentTeamProject.current = activeProjectId;
+
+  useEffect(() => {
+    if (!activeProjectId || !onOpenTeamCalendar || typeof window.studio?.teamConnections !== 'function') {
+      setCalendarNotices([]); setCalendarLimited(false); setCalendarError(''); return;
+    }
+    let active = true;
+    let generation = 0;
+    const refresh = () => {
+      if (document.hidden) return;
+      const requestId = ++generation;
+      setCalendarNotices([]); setCalendarLimited(false); setCalendarError('');
+      void loadTeamCalendarNotices(activeProjectId, reminderPreferences, availableStorage()).then((page) => {
+        if (active && requestId === generation) {
+          const currentTime = Date.now();
+          const storage = availableStorage();
+          setCalendarNotices(page.items.filter((item) => {
+            return dueTeamReminders([item.event], item.scope, reminderPreferences,
+              loadTeamReminderState(storage, item.scope), new Date(currentTime)).length > 0;
+          }));
+          setCalendarLimited(page.limited);
+        }
+      }).catch(() => {
+        if (active && requestId === generation) setCalendarError('Teamtermine konnten nicht geprüft werden.');
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    const visible = () => {
+      if (document.hidden) { generation++; setCalendarNotices([]); }
+      else refresh();
+    };
+    document.addEventListener('visibilitychange', visible);
+    return () => { active = false; generation++; clearInterval(timer);
+      document.removeEventListener('visibilitychange', visible); };
+  }, [activeProjectId, Boolean(onOpenTeamCalendar), reminderPreferences]);
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamDiscussion || typeof window.studio?.teamConnections !== 'function') {
@@ -271,7 +317,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
     !teamSeen.includes(teamNoticeFingerprint(item)));
-  const badge = unseen + unreadTeam.length + updateCount;
+  const badge = unseen + unreadTeam.length + calendarNotices.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
   const preferenceOptions: Array<{ key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>; de: string; en: string }> = [
     { key: 'teamMessages', de: 'Teamnachrichten', en: 'Team messages' },
@@ -294,6 +340,20 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       return next;
     });
   }
+  function changeReminderPreferences(patch: Partial<TeamReminderPreferences>) {
+    setReminderPreferences((current) => saveTeamReminderPreferences(availableStorage(),
+      { ...current, ...patch }));
+  }
+  function clearReminder(item: TeamCalendarNotice, action: 'dismiss' | 'snooze') {
+    const storage = availableStorage();
+    const state = loadTeamReminderState(storage, item.scope);
+    const until = Date.now() + 10 * 60_000;
+    if (action === 'dismiss') dismissTeamReminder(storage, item.scope, state, item.key);
+    else snoozeTeamReminder(storage, item.scope, state, item.key, new Date(until));
+    setCalendarNotices((current) => current.filter((entry) =>
+      !(entry.scope.workspaceId === item.scope.workspaceId &&
+        entry.scope.memberId === item.scope.memberId && entry.key === item.key)));
+  }
 
   return <div className="notification-center" ref={root}>
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
@@ -308,8 +368,82 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           {agentsError ? <p role="status">{language === 'en' ? 'Agent list unavailable.' : 'Agentenliste nicht verfügbar.'}</p> : agents.map((agent) =>
             <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><span>{agent.name}</span></label>)}
           <p>{language === 'en' ? 'Only interrupted runs with a recorded agent ID are filtered here. Reviews and QA without one remain visible.' : 'Hier werden nur unterbrochene Läufe mit gespeicherter Agenten-ID gefiltert. Reviews und QA ohne eindeutige Zuordnung bleiben sichtbar.'}</p></div> : null}
+        <div className="notification-calendar-settings"><strong>{language === 'en' ? 'Team calendar reminders' : 'Teamkalender-Erinnerungen'}</strong>
+          <label><input type="checkbox" checked={reminderPreferences.enabled} onChange={(event) =>
+            changeReminderPreferences({ enabled: event.currentTarget.checked })} />
+            <span>{language === 'en' ? 'Remind me about my meetings and reviews' : 'An meine Meetings und Reviews erinnern'}</span></label>
+          <label className="notification-reminder-field"><span>{language === 'en' ? 'Before start' : 'Vorlauf'}</span>
+            <select value={reminderPreferences.leadMinutes} disabled={!reminderPreferences.enabled} onChange={(event) =>
+              changeReminderPreferences({ leadMinutes: Number(event.currentTarget.value) as TeamReminderPreferences['leadMinutes'] })}>
+              <option value={0}>{language === 'en' ? 'At start' : 'Zum Beginn'}</option><option value={5}>5 Min.</option>
+              <option value={15}>15 Min.</option><option value={30}>30 Min.</option><option value={60}>1 Std.</option>
+              <option value={1440}>1 Tag</option></select></label>
+          <div className="notification-reminder-quiet"><span>{language === 'en' ? 'Quiet hours' : 'Ruhezeit'}</span>
+            <label><span>{language === 'en' ? 'From' : 'Von'}</span><input type="time" value={reminderPreferences.quietStart}
+              disabled={!reminderPreferences.enabled} onChange={(event) =>
+                changeReminderPreferences({ quietStart: event.currentTarget.value })} /></label>
+            <label><span>{language === 'en' ? 'Until' : 'Bis'}</span><input type="time" value={reminderPreferences.quietEnd}
+              disabled={!reminderPreferences.enabled} onChange={(event) =>
+                changeReminderPreferences({ quietEnd: event.currentTarget.value })} /></label></div>
+          <p>{language === 'en' ? 'In-app only, on this device. An offline reminder can appear up to 24 hours after the meeting starts.' : 'Nur in Branchloom auf diesem Gerät. Nach Offline-Zeit kann ein Hinweis bis zu 24 Stunden nach Terminbeginn erscheinen.'}</p>
+        </div>
         <p>{language === 'en' ? 'These settings affect this device only. Work remains available in its original view.' : 'Diese Auswahl gilt nur auf diesem Gerät. Die Vorgänge bleiben in ihren Ansichten erhalten.'}</p></fieldset> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
+      {reminderPreferences.enabled && activeProjectId && onOpenTeamCalendar &&
+        (calendarNotices.length > 0 || calendarError || calendarLimited) ? <>
+        <div className="notification-list-heading"><strong>{language === 'en' ? 'Team calendar' : 'Teamkalender'}</strong>
+          {calendarNotices.length ? <span>{calendarNotices.length} {language === 'en' ? 'due' : 'fällig'}</span> : null}</div>
+        {calendarError ? <p className="notification-error" role="status">{calendarError}</p> : null}
+        {calendarNotices.slice(0, 5).map((item) => <div key={`${item.scope.workspaceId}:${item.key}`}
+          className="notification-item notification-reminder">
+          <button type="button" className="notification-reminder-open" disabled={calendarOpening === item.key}
+            onClick={() => {
+              setCalendarOpening(item.key);
+              void Promise.all([
+                window.studio.teamWorkspace(item.scope.workspaceId),
+                window.studio.teamCalendarEvents({ workspaceId: item.scope.workspaceId,
+                  projectId: item.scope.projectId }),
+              ]).then(([workspace, page]) => {
+                const current = page.events.find((event) => event.id === item.event.id &&
+                  event.startsAt === item.event.startsAt && !event.cancelledAt &&
+                  event.participantIds.includes(item.scope.memberId));
+                if (currentTeamProject.current !== item.scope.projectId ||
+                  workspace.member.id !== item.scope.memberId ||
+                  !workspace.projects.some((project) => project.id === item.scope.projectId) || !current) {
+                  if (workspace.member.id !== item.scope.memberId ||
+                    !workspace.projects.some((project) => project.id === item.scope.projectId)) {
+                    clearTeamReminderState(availableStorage(), item.scope);
+                  }
+                  setCalendarNotices((items) => items.filter((entry) =>
+                    !(entry.scope.workspaceId === item.scope.workspaceId &&
+                      entry.scope.memberId === item.scope.memberId && entry.key === item.key)));
+                  setCalendarError(language === 'en' ? 'This event is no longer available.' : 'Dieser Termin ist nicht mehr aktuell.');
+                  return;
+                }
+                setOpen(false);
+                onOpenTeamCalendar({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
+                  eventId: item.event.id, startsAt: item.event.startsAt });
+              }).catch((reason: unknown) => {
+                if (/access was revoked|not permitted/i.test(reason instanceof Error ? reason.message : String(reason))) {
+                  clearTeamReminderState(availableStorage(), item.scope);
+                }
+                setCalendarNotices([]);
+                setCalendarError(language === 'en' ? 'Team access could not be confirmed.' : 'Teamzugriff konnte nicht bestätigt werden.');
+              }).finally(() => setCalendarOpening(''));
+            }}>
+            <span className="notification-item-meta"><span>{item.event.kind === 'review' ? 'Review' : 'Meeting'} · {new Date(item.event.startsAt).toLocaleString(language === 'en' ? 'en-US' : 'de-DE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              <span className="notification-new">{item.late ? (language === 'en' ? 'Missed' : 'Verpasst') : (language === 'en' ? 'Due' : 'Fällig')}</span></span>
+            <strong>{item.event.title}</strong>
+            <span className="notification-item-detail">{language === 'en' ? 'Open the source event' : 'Quelltermin öffnen'}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+          <div className="notification-reminder-actions"><button type="button" onClick={() => clearReminder(item, 'snooze')}>{language === 'en' ? 'Later (10 min)' : 'Später (10 Min.)'}</button>
+            <button type="button" onClick={() => clearReminder(item, 'dismiss')}>{language === 'en' ? 'Dismiss reminder' : 'Hinweis erledigen'}</button></div>
+        </div>)}
+        {calendarNotices.length > 5 || calendarLimited ? <p className="notification-more">{calendarLimited
+          ? (language === 'en' ? 'Some team calendars could not be checked.' : 'Einige Teamkalender konnten nicht geprüft werden.')
+          : (language === 'en' ? 'More due reminders are waiting.' : 'Weitere Erinnerungen sind fällig.')}</p> : null}
+      </> : null}
       {preferences.teamMessages && activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
         <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>
           {unreadTeam.length > 0 ? <span>{unreadTeam.length} {language === 'en' ? 'new' : 'neu'}</span> : null}</div>
