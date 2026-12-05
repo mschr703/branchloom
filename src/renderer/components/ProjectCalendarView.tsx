@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import { calendarMonthDays, cardCalendarEvents, localDateKey, projectAgendaEvents } from '../calendar-model';
@@ -8,12 +8,23 @@ const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const monthLabel = (date: Date) => date.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
 const AGENDA_PAGE_SIZE = 20;
 
-export function ProjectCalendarView({ snapshot, onOpenCard }: { snapshot: ProjectSnapshot; onOpenCard: (cardId: string) => void }) {
+export function ProjectCalendarView({ snapshot, onOpenCard, onOpenTeamCalendar }: { snapshot: ProjectSnapshot;
+  onOpenCard: (cardId: string) => void; onOpenTeamCalendar?: (workspaceId: string) => void }) {
   const today = localDateKey(new Date());
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selected, setSelected] = useState(today);
   const [agendaScope, setAgendaScope] = useState<'month' | 'day'>('month');
   const [agendaPage, setAgendaPage] = useState(1);
+  const [teamWorkspaceId, setTeamWorkspaceId] = useState<string | null>(null);
+  const projectId = snapshot.project?.id;
+  useEffect(() => {
+    let active = true;
+    setTeamWorkspaceId(null);
+    if (onOpenTeamCalendar && projectId) void window.studio.hostedTeamProject(projectId)
+      .then((team) => { if (active) setTeamWorkspaceId(team?.workspaceId ?? null); })
+      .catch(() => { if (active) setTeamWorkspaceId(null); });
+    return () => { active = false; };
+  }, [projectId, onOpenTeamCalendar]);
   const events = useMemo(() => cardCalendarEvents(snapshot.cards), [snapshot.cards]);
   const agendaEvents = useMemo(() => projectAgendaEvents(snapshot.cards, snapshot.sessions ?? [], snapshot.agents ?? []), [snapshot.cards, snapshot.sessions, snapshot.agents]);
   const days = calendarMonthDays(month.getFullYear(), month.getMonth());
@@ -38,7 +49,7 @@ export function ProjectCalendarView({ snapshot, onOpenCard }: { snapshot: Projec
 
   return <section className="project-calendar standard-page" aria-label="Projektkalender">
     <header className="project-calendar-header"><div><h2>Kalender</h2><p>Geplante Termine, markierte Abschlüsse und aufgezeichnete Agentenläufe.</p></div>
-      <div className="project-calendar-month-controls"><button type="button" className="icon-button" aria-label="Vorheriger Monat" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthLabel(month)}</strong><button type="button" className="icon-button" aria-label="Nächster Monat" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>Heute</button></div>
+      <div className="project-calendar-month-controls">{teamWorkspaceId && onOpenTeamCalendar ? <button type="button" className="text-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>Teamtermine öffnen</button> : null}<button type="button" className="icon-button" aria-label="Vorheriger Monat" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthLabel(month)}</strong><button type="button" className="icon-button" aria-label="Nächster Monat" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>Heute</button></div>
     </header>
     <div className="project-calendar-legend"><span><i className="planned" aria-hidden="true" />Geplant</span><span><i className="completed" aria-hidden="true" />Erledigt (manuell markiert)</span><span><i className="run" aria-hidden="true" />Agentenlauf</span><small>{monthEvents.filter((event) => event.kind === 'planned').length} geplant · {monthEvents.filter((event) => event.kind === 'completed').length} erledigt · {agendaEvents.filter((event) => event.kind === 'run-started' && event.date.startsWith(monthPrefix)).length} Läufe in diesem Monat</small></div>
     <div className="project-calendar-grid" role="group" aria-label={monthLabel(month)}>

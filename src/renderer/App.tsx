@@ -66,7 +66,9 @@ export function App() {
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
   const [teamFocusRequest, setTeamFocusRequest] = useState<{ workspaceId: string; projectId: string; requestId: string } | null>(null);
   const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null>(null);
+  const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string; token: number } | null>(null);
   useEffect(() => { if (view !== 'team') setTeamFocusDiscussion(null); }, [view]);
+  useEffect(() => { if (view !== 'team') setTeamCalendarFocus(null); }, [view]);
   const activeProjectId = useRef(projectId);
   activeProjectId.current = projectId;
   const navigationProjectId = projectId ?? remoteBoard?.projectId ?? null;
@@ -144,6 +146,12 @@ export function App() {
     setSettingsSection(section);
     setView('settings');
   }
+
+  const openTeamCalendar = useCallback((workspaceId: string) => {
+    if (!projectId) return;
+    setTeamCalendarFocus((current) => ({ workspaceId, projectId, token: (current?.token ?? 0) + 1 }));
+    setView('team');
+  }, [projectId]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = themeColorScheme(theme);
@@ -484,7 +492,7 @@ export function App() {
         onRefresh={() => void checkProjectRadar()} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Fehler schließen">×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Hinweis schließen">×</button></div> : null}
-      {loading ? <div className="content-message">{ui('loadingProjects')}</div> : view === 'team' ? <div className="view-area" ref={viewAreaRef}><Suspense fallback={<div className="content-message" role="status">{language === 'en' ? 'Team workspace is loading…' : 'Team-Arbeitsbereich wird geladen…'}</div>}><TeamWorkspaceView projectId={projectId ?? undefined} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion} chatOverlayProjectId={chatDockOpen && chatScope === 'team' ? projectId : null} onOpenBoard={(target) => { setProjectId(null); setRemoteBoard(target); setView('board'); }} /></Suspense></div> : remoteBoard && view === 'board' ? <div className="view-area" ref={viewAreaRef}><RemoteTeamBoardView {...remoteBoard} onTeam={() => setView('team')} /></div> : view === 'browser' ? <div className="view-area" ref={viewAreaRef}><Suspense fallback={<div className="content-message" role="status">Browser wird geladen…</div>}><BrowserView active={!creatingProject && !searchOpen} snapshot={snapshot?.project.id === projectId ? snapshot : null} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onOpenSettings={snapshot?.project.id === projectId ? () => openSettings('browser') : undefined} /></Suspense></div> : !projectId && view === 'settings' ? <div className="view-area" ref={viewAreaRef}><div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{ui('backToStart')}</button></div><ProjectSettingsView language={language} onLanguageChange={setLanguage} theme={theme} onThemeChange={setTheme} /></div> : !projectId ? <div className="empty-intro"><h2>{ui('firstRunTitle')}</h2><p>{ui('firstRunText')}</p><button className="primary-button" type="button" onClick={() => setCreatingProject(true)}><Plus size={17} /> {ui('chooseFolder')}</button><p className="first-run-detail">{ui('firstRunDetail')}</p><button className="first-run-import" type="button" onClick={() => void previewProjectPackage()}>{ui('firstRunImport')}</button></div> : !snapshot || snapshot.project.id !== projectId ? <div className="content-message">{ui('loadingWorkspace')}</div> : <div className="view-area" ref={viewAreaRef}>
+      {loading ? <div className="content-message">{ui('loadingProjects')}</div> : view === 'team' ? <div className="view-area" ref={viewAreaRef}><Suspense fallback={<div className="content-message" role="status">{language === 'en' ? 'Team workspace is loading…' : 'Team-Arbeitsbereich wird geladen…'}</div>}><TeamWorkspaceView projectId={projectId ?? undefined} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion} focusCalendar={teamCalendarFocus} chatOverlayProjectId={chatDockOpen && chatScope === 'team' ? projectId : null} onOpenBoard={(target) => { setProjectId(null); setRemoteBoard(target); setView('board'); }} /></Suspense></div> : remoteBoard && view === 'board' ? <div className="view-area" ref={viewAreaRef}><RemoteTeamBoardView {...remoteBoard} onTeam={() => setView('team')} /></div> : view === 'browser' ? <div className="view-area" ref={viewAreaRef}><Suspense fallback={<div className="content-message" role="status">Browser wird geladen…</div>}><BrowserView active={!creatingProject && !searchOpen} snapshot={snapshot?.project.id === projectId ? snapshot : null} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onOpenSettings={snapshot?.project.id === projectId ? () => openSettings('browser') : undefined} /></Suspense></div> : !projectId && view === 'settings' ? <div className="view-area" ref={viewAreaRef}><div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{ui('backToStart')}</button></div><ProjectSettingsView language={language} onLanguageChange={setLanguage} theme={theme} onThemeChange={setTheme} /></div> : !projectId ? <div className="empty-intro"><h2>{ui('firstRunTitle')}</h2><p>{ui('firstRunText')}</p><button className="primary-button" type="button" onClick={() => setCreatingProject(true)}><Plus size={17} /> {ui('chooseFolder')}</button><p className="first-run-detail">{ui('firstRunDetail')}</p><button className="first-run-import" type="button" onClick={() => void previewProjectPackage()}>{ui('firstRunImport')}</button></div> : !snapshot || snapshot.project.id !== projectId ? <div className="content-message">{ui('loadingWorkspace')}</div> : <div className="view-area" ref={viewAreaRef}>
         <Suspense fallback={<div className="content-message" role="status">{viewName(activeView.id, language)} {language === 'en' ? 'is loading…' : 'wird geladen…'}</div>}>
         {view === 'board' ? <BoardView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language}
           teamPresence={navigationPresence?.projectId === projectId ? navigationPresence.members : []}
@@ -495,7 +503,8 @@ export function App() {
               setView('team');
             }).catch(() => setNotice('Teamgespräch konnte nicht geöffnet werden.'));
           } : undefined} /> : null}
-        {view === 'calendar' ? <ProjectCalendarView snapshot={snapshot} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
+        {view === 'calendar' ? <ProjectCalendarView snapshot={snapshot} onOpenCard={(id) => navigateToEntity('card', id)}
+          onOpenTeamCalendar={openTeamCalendar} /> : null}
         {view === 'ideas' ? <IdeasView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onOpenCard={(id) => navigateToEntity('card', id)} onNavigate={setView} language={language} /> : null}
         {view === 'activity' ? <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote} /> : null}
         {view === 'changelog' ? <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id}

@@ -79,3 +79,57 @@ it('opens the selected real card from the table', async () => {
     host.remove();
   }
 });
+
+it('edits saved planning fields directly in a table row without opening or starting a card', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  const onSavePlanning = vi.fn(async () => true);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[{ ...cards[0]!, planningArea: 'Team', nextStep: 'Check roles' }]} columns={columns} sessions={sessions} projectMembers={null} groupBy="area" language="de" onOpenCard={onOpenCard} onSavePlanning={onSavePlanning} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.planner-table-edit-trigger')!.click(); });
+    const form = host.querySelector<HTMLFormElement>('.planner-table-edit-row form')!;
+    const inputs = form.querySelectorAll<HTMLInputElement>('input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(inputs[0], 'Access'); inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+      setter.call(inputs[1], '  Agree on access  '); inputs[1]!.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(onSavePlanning).toHaveBeenCalledWith('first', 'Access', 'Agree on access');
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(host.querySelector('.planner-table-edit-row')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('gespeichert');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('keeps unsaved input on a failed update and cancels it with Escape', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onSavePlanning = vi.fn(async () => false);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[cards[0]!]} columns={columns} sessions={sessions} projectMembers={null} groupBy="area" language="de" onOpenCard={() => undefined} onSavePlanning={onSavePlanning} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.planner-table-edit-trigger')!.click(); });
+    const form = host.querySelector<HTMLFormElement>('.planner-table-edit-row form')!;
+    const input = form.querySelectorAll<HTMLInputElement>('input')[1]!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(input, 'Send review'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('nicht gespeichert');
+    expect(input.value).toBe('Send review');
+    await act(async () => { form.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(host.querySelector('.planner-table-edit-row')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});

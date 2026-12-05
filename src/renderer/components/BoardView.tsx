@@ -572,7 +572,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       </BoardColumn>)}
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> Spalte hinzufügen</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder="Spaltenname" aria-label="Neue Spalte" maxLength={80} required /><button className="secondary-button small" type="submit">Erstellen</button></form> : null}
     </div></div> : <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
-      groupBy={groupBy} language={language} onOpenCard={openBoardCard} />}
+      groupBy={groupBy} language={language} onOpenCard={openBoardCard}
+      onSavePlanning={async (cardId, area, nextStep) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep })))} />}
     <BoardDependencyTrace projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
       memberActivityError={memberActivityError}

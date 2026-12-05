@@ -20,6 +20,7 @@ import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboar
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
+import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -371,6 +372,23 @@ export class TeamCoordinatorHttp {
       const planBundleDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/([0-9a-f-]{36})\/decision$/.exec(path);
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
       const topicMutes = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/mutes$/.exec(path);
+      const calendar = /^\/v1\/projects\/([0-9a-f-]{36})\/calendar\/events$/.exec(path);
+      if (calendar && request.method === 'GET') {
+        return reply(response, 200, listTeamCalendarEvents(this.store,
+          { credential: actorCredential, projectId: calendar[1]! }));
+      }
+      if (calendar && request.method === 'POST') {
+        const value = await body(request, 24 * 1024);
+        return reply(response, 200, saveTeamCalendarEvent(this.store, {
+          credential: actorCredential, projectId: calendar[1]!,
+          eventId: value.eventId as string | null, expectedRevision: value.expectedRevision as number,
+          mutationId: value.mutationId as string, kind: value.kind as 'meeting' | 'review',
+          title: value.title as string, startsAt: value.startsAt as string, endsAt: value.endsAt as string,
+          timeZone: value.timeZone as string, agenda: value.agenda as string,
+          participantIds: value.participantIds as string[], cardId: value.cardId as string | null,
+          cancelled: value.cancelled as boolean,
+        }));
+      }
       if (topicMutes && request.method === 'GET') {
         return reply(response, 200, { mutedTopics: listTeamTopicMutes(this.store.db,
           { credential: actorCredential, projectId: topicMutes[1]! }) });
@@ -749,7 +767,13 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team project message mutation already used for another command.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Team calendar event changed. Reload before saving.' ||
+        message === 'Team calendar mutation already used for another command.' ||
+        message === 'Team calendar event is unavailable.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Team project discussion is full.') {
+        reply(response, 429, { error: message });
+      } else if (message === 'Team calendar is full.') {
         reply(response, 429, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
@@ -798,6 +822,7 @@ export class TeamCoordinatorHttp {
         message.startsWith('Invalid Whiteboard promotion') ||
         message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message') ||
         message.startsWith('Invalid team manager settings') ||
+        message.startsWith('Invalid team calendar') ||
         message.startsWith('Invalid team topic mute')) {
         reply(response, 400, { error: 'Invalid team command' });
       } else if (message.startsWith('Invalid team member run')) {

@@ -1,5 +1,6 @@
 .planner-table-view { flex: 1; min-height: 0; overflow: auto; padding: 8px 29px 20px 0; color: var(--text); scrollbar-width: thin; }
 .planner-table-source { margin: 0 0 12px; color: var(--muted); font-size: 11px; }
+.planner-table-feedback { margin: 0 0 10px; color: var(--text); font-size: 12px; }
 .planner-table-empty { margin: 0; padding: 28px 18px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 13px; }
 .planner-table-group { margin: 0 0 16px; }
 .planner-table-group > h3 { display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 0 2px 8px; color: var(--text); font-size: 13px; font-weight: 680; }
@@ -27,6 +28,18 @@
 .planner-table-description { color: var(--muted); font-size: 11px; }
 .planner-table-owner, .planner-table-date, .planner-table-next { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; white-space: nowrap; }
 .planner-table-owner > span:last-child, .planner-table-next { overflow: hidden; text-overflow: ellipsis; }
+.planner-table-next-cell { display: flex; align-items: center; gap: 5px; max-width: 100%; }
+.planner-table-next-cell .planner-table-next { min-width: 0; }
+.planner-table-edit-trigger { display: inline-grid; place-items: center; flex: none; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.planner-table-edit-trigger:hover, .planner-table-edit-trigger[aria-expanded='true'] { background: var(--surface-2); color: var(--text); }
+.planner-table-edit-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.planner-table-scroll .planner-table-edit-row td { height: auto; padding: 12px 14px; background: var(--surface-2); }
+.planner-table-edit-row form { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(260px, 2fr) auto; align-items: end; gap: 10px; }
+.planner-table-edit-row label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; }
+.planner-table-edit-row input { width: 100%; min-width: 0; height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
+.planner-table-edit-row input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.planner-table-edit-actions { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.planner-table-edit-row .inline-error { grid-column: 1 / -1; margin: 0; }
 .planner-table-owner { color: var(--text); }
 .planner-table-avatar { display: inline-grid; place-items: center; width: 23px; height: 23px; flex: none; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: 50%; background: color-mix(in srgb, var(--accent) 11%, var(--surface)); color: var(--text); font-size: 9px; font-weight: 670; }
 .planner-table-next.is-running { color: #35598b; }
@@ -66,6 +79,10 @@
   .planner-table-task button { min-height: 0; padding: 4px 8px 9px; }
   .planner-table-task strong, .planner-table-description { white-space: normal; }
   .planner-table-next { display: block; white-space: normal; overflow-wrap: anywhere; }
+  .planner-table-edit-row { display: block !important; }
+  .planner-table-scroll .planner-table-edit-row td { display: block; padding: 11px 15px; }
+  .planner-table-edit-row td::before { display: none; }
+  .planner-table-edit-row form { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
   .planner-table-task button { grid-template-columns: 41px minmax(0, 1fr); gap: 2px 6px; padding: 7px 10px; }

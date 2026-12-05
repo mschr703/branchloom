@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/components/BoardSessionDock';
-import { observedSessionActivity, readableSessionOutput } from '../../src/renderer/activity-transcript';
+import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { sessionAttention } from '../../src/renderer/session-dock-model';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
@@ -123,6 +123,39 @@ it('limits the dock preview to the latest three readable lines', () => {
   expect(sessionOutputPreview('old\nsecond\nthird\nfourth\n')).toBe('second\nthird\nfourth');
   expect(sessionOutputPreview('x'.repeat(600))).toHaveLength(480);
   expect(sessionOutputPreview('read file.ts\n{"type":"item.updated","private":"data"}\nedit file.ts')).toBe('read file.ts\nedit file.ts');
+});
+
+it('keeps recent CLI output in order without assigning invented line times', () => {
+  expect(observedSessionSteps('old\n\u001b[32mread file.ts\u001b[0m\n{"type":"item.updated","private":"data"}\nedit file.ts\ncheck preview\n'))
+    .toEqual(['read file.ts', 'edit file.ts', 'check preview']);
+  expect(observedSessionSteps('repeat\nrepeat')).toEqual(['repeat', 'repeat']);
+  expect(observedSessionSteps('abc', 0)).toEqual([]);
+  expect(observedSessionSteps('x'.repeat(250))).toEqual([`${'x'.repeat(177)}…`]);
+});
+
+it('shows lifecycle times, observed lines and failed state without treating output as completion', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'failed', endedAt: '2026-01-01T12:34:00.000Z', output: 'read route\ncheck layout\n' }] }} onOpenSession={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    const timeline = host.querySelector('.board-session-timeline')!;
+    expect(timeline.textContent).toContain('Letzte Laufmeldungen');
+    expect(timeline.textContent).toContain('read route');
+    expect(timeline.textContent).toContain('check layout');
+    expect(timeline.textContent).toContain('Lauf fehlgeschlagen');
+    expect([...timeline.querySelectorAll('time')].map((node) => node.dateTime)).toEqual([startedAt, '2026-01-01T12:34:00.000Z']);
+    expect(timeline.querySelectorAll('[aria-label="Zeitpunkt nicht gespeichert"]')).toHaveLength(2);
+    expect(timeline.textContent).toContain('keinen gespeicherten Einzelzeitpunkt');
+    expect(timeline.textContent).not.toContain('fertig umgesetzt');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
 });
 
 it('keeps local output separate from owner-visible coordinator member reports', async () => {

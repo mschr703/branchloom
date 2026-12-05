@@ -1,4 +1,6 @@
-import { CalendarDays, CircleAlert, LoaderCircle } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
+import { CalendarDays, CircleAlert, LoaderCircle, Pencil } from 'lucide-react';
 import type { Card, Column, Session } from '../../shared/types';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { LanguagePreference } from '../language';
@@ -13,7 +15,10 @@ interface Props {
   groupBy: PlannerGrouping;
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
+  onSavePlanning?: (cardId: string, area: string | null, nextStep: string | null) => Promise<boolean>;
 }
+
+interface PlanningDraft { cardId: string; area: string; nextStep: string }
 
 const priorityLabels = {
   de: { none: 'Keine', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', urgent: 'Dringend' },
@@ -49,10 +54,35 @@ function observedRunStatus(session: Session | null, language: LanguagePreference
   return null;
 }
 
-export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, language, onOpenCard }: Props) {
+export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, language, onOpenCard, onSavePlanning }: Props) {
   const groups = groupPlannerCards(cards, columns, groupBy);
   const en = language === 'en';
+  const [editing, setEditing] = useState<PlanningDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function savePlanning(event: FormEvent<HTMLFormElement>, card: Card) {
+    event.preventDefault();
+    if (!editing || saving || editing.cardId !== card.id || !onSavePlanning || card.archivedAt) return;
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const saved = await onSavePlanning(card.id, editing.area.trim() || null, editing.nextStep.trim() || null);
+      if (!saved) { setError(en ? 'The plan was not saved. Try again.' : 'Die Planung wurde nicht gespeichert. Versuche es erneut.'); return; }
+      setEditing(null);
+      setNotice(en ? `Planning saved for ${card.title}.` : `Planung für „${card.title}“ gespeichert.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setSaving(false); }
+  }
+
+  function cancelOnEscape(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key !== 'Escape' || saving) return;
+    event.preventDefault(); event.stopPropagation();
+    setEditing(null); setError('');
+  }
+
   return <section className="planner-table-view" aria-label={en ? 'Tasks as a table' : 'Aufgaben als Tabelle'}>
+    {notice ? <p className="planner-table-feedback" role="status">{notice}</p> : null}
     {groupBy === 'area' ? <p className="planner-table-source">{en ? 'Planning areas are saved on each card. Older cards keep their earlier label grouping.' : 'Planungsbereiche stehen an der Karte. Ältere Karten behalten ihre bisherige Label-Gruppierung.'}</p> : null}
     {groups.length === 0 ? <p className="planner-table-empty">{en ? 'No matching tasks.' : 'Keine passenden Aufgaben.'}</p> : null}
     {groups.map((group) => <section className="planner-table-group" key={group.key}>
@@ -66,13 +96,20 @@ export function PlannerTableView({ cards, columns, sessions, projectMembers, gro
             const next = nextStep(card, session, language);
             const runStatus = card.nextStep?.trim() && !card.archivedAt && !card.completedAt ? observedRunStatus(session, language) : null;
             const date = dueDate(card.plannedDueDate, language);
-            return <tr key={card.id} data-card-id={card.id} data-area={cardPlanningArea(card) ?? ''}>
+            const isEditing = editing?.cardId === card.id;
+            const changed = isEditing && (editing.area.trim() !== (card.planningArea ?? '') || editing.nextStep.trim() !== (card.nextStep ?? ''));
+            return <Fragment key={card.id}><tr data-card-id={card.id} data-area={cardPlanningArea(card) ?? ''}>
               <td className="planner-table-task"><button type="button" onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong><span className="planner-table-description">{card.description || (en ? 'No description' : 'Keine Beschreibung')}</span></button></td>
               <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="planner-table-owner">{person.initials ? <span className="planner-table-avatar" aria-hidden="true">{person.initials}</span> : null}<span>{person.name}</span></span></td>
-              <td data-label={en ? 'Next step' : 'Nächster Schritt'}><span className={`planner-table-next is-${next.tone}`} title={next.tone === 'planned' ? `${next.label} · ${en ? 'Manually saved plan' : 'Manuell gespeicherter Plan'}` : next.label}>{next.tone === 'running' ? <LoaderCircle size={13} aria-hidden="true" /> : next.tone === 'failed' ? <CircleAlert size={13} aria-hidden="true" /> : null}{next.label}</span>{runStatus ? <span className={`planner-table-run-status is-${runStatus.tone}`}>{runStatus.tone === 'running' ? <LoaderCircle size={12} aria-hidden="true" /> : <CircleAlert size={12} aria-hidden="true" />}{runStatus.label}</span> : null}</td>
+              <td data-label={en ? 'Next step' : 'Nächster Schritt'}><div className="planner-table-next-cell"><span className={`planner-table-next is-${next.tone}`} title={next.tone === 'planned' ? `${next.label} · ${en ? 'Manually saved plan' : 'Manuell gespeicherter Plan'}` : next.label}>{next.tone === 'running' ? <LoaderCircle size={13} aria-hidden="true" /> : next.tone === 'failed' ? <CircleAlert size={13} aria-hidden="true" /> : null}{next.label}</span>{onSavePlanning && !card.archivedAt ? <button className="planner-table-edit-trigger" type="button" disabled={saving} aria-label={en ? `Edit planning for ${card.title}` : `Planung für „${card.title}“ bearbeiten`} aria-expanded={isEditing} onClick={() => { setEditing(isEditing ? null : { cardId: card.id, area: card.planningArea ?? '', nextStep: card.nextStep ?? '' }); setError(''); setNotice(''); }}><Pencil size={14} aria-hidden="true" /></button> : null}</div>{runStatus ? <span className={`planner-table-run-status is-${runStatus.tone}`}>{runStatus.tone === 'running' ? <LoaderCircle size={12} aria-hidden="true" /> : <CircleAlert size={12} aria-hidden="true" />}{runStatus.label}</span> : null}</td>
               <td data-label={en ? 'Due date' : 'Termin'}>{date ? <time className="planner-table-date" dateTime={card.plannedDueDate!}><CalendarDays size={13} aria-hidden="true" />{date}</time> : <span className="planner-table-blank">—</span>}</td>
               <td data-label={en ? 'Priority' : 'Priorität'}><span className={`planner-table-priority is-${card.priority}`}>{priorityLabels[en ? 'en' : 'de'][card.priority]}</span></td>
-            </tr>;
+            </tr>{isEditing ? <tr className="planner-table-edit-row"><td colSpan={5}><form aria-label={en ? `Planning for ${card.title}` : `Planung für „${card.title}“`} onSubmit={(event) => void savePlanning(event, card)} onKeyDown={cancelOnEscape}>
+              <label>{en ? 'Planning area' : 'Planungsbereich'}<input autoFocus value={editing.area} maxLength={80} disabled={saving} onChange={(event) => setEditing({ ...editing, area: event.target.value })} /></label>
+              <label>{en ? 'Next step' : 'Nächster Schritt'}<input value={editing.nextStep} maxLength={240} disabled={saving} onChange={(event) => setEditing({ ...editing, nextStep: event.target.value })} /></label>
+              <div className="planner-table-edit-actions"><button className="secondary-button small" type="submit" disabled={!changed || saving || Boolean(card.archivedAt)}>{saving ? (en ? 'Saving…' : 'Speichert…') : (en ? 'Save plan' : 'Planung speichern')}</button><button className="text-button" type="button" disabled={saving} onClick={() => { setEditing(null); setError(''); }}>{en ? 'Cancel' : 'Abbrechen'}</button></div>
+              {error ? <p className="inline-error" role="alert">{error}</p> : null}
+            </form></td></tr> : null}</Fragment>;
           })}</tbody>
         </table>
       </div>
