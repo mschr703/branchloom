@@ -4,7 +4,7 @@ import type { UsageOrigin, UsageSession, UsageSessionPage } from '../shared/usag
 export type UsagePeriod = 7 | 30;
 
 export interface UsageDay { key: string; label: string; runs: number }
-export interface AgentUsage { id: string; name: string; runs: number; durationMs: number; active: number; failed: number }
+export interface AgentUsage { id: string; name: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; completed: number; stopped: number; unknownOutcome: number }
 export interface WorkflowUsage { id: string; name: string; origin: 'workflow' | 'queue'; runs: number; durationMs: number; failed: number }
 export interface CardUsage { id: string; title: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; agents: number }
 export interface ProjectUsage {
@@ -64,10 +64,6 @@ export function usageStart(now: number, period: UsagePeriod): Date {
   return first;
 }
 
-function failed(session: UsageSession): boolean {
-  return session.state === 'failed' || (session.state === 'exited' && session.exitCode !== null && session.exitCode !== 0);
-}
-
 /** Only locally stored session facts are aggregated. Terminal text is never treated as provider telemetry. */
 export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now: number, period: UsagePeriod): ProjectUsage {
   const first = usageStart(now, period);
@@ -100,25 +96,31 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     runs += 1;
     const origin = usageOrigin(session);
     origins[origin] += 1;
-    const isFailed = failed(session);
-    const isActive = session.state === 'running';
+    const outcome = usageOutcome(session);
+    const isFailed = outcome === 'failed';
+    const isActive = outcome === 'running';
     if (isFailed) failures += 1;
     if (isActive) active += 1;
-    if (session.state === 'stopped') stopped += 1;
-    if (usageOutcome(session) === 'completed') completed += 1;
-    if (usageOutcome(session) === 'unknown') unknownOutcome += 1;
+    if (outcome === 'stopped') stopped += 1;
+    if (outcome === 'completed') completed += 1;
+    if (outcome === 'unknown') unknownOutcome += 1;
     const duration = usageRunDurationMs(session, now);
     if (duration === null) unknownDurationCount += 1;
     else knownDurationMs += duration;
     let agent = byAgent.get(session.agentId);
     if (!agent) {
-      agent = { id: session.agentId, name: agentNames.get(session.agentId) ?? 'Entfernter Agent', runs: 0, durationMs: 0, active: 0, failed: 0 };
+      agent = { id: session.agentId, name: agentNames.get(session.agentId) ?? 'Entfernter Agent', runs: 0, durationMs: 0,
+        unknownDurationCount: 0, active: 0, failed: 0, completed: 0, stopped: 0, unknownOutcome: 0 };
       byAgent.set(session.agentId, agent);
     }
     agent.runs += 1;
     if (duration !== null) agent.durationMs += duration;
+    else agent.unknownDurationCount += 1;
     if (isActive) agent.active += 1;
     if (isFailed) agent.failed += 1;
+    if (outcome === 'completed') agent.completed += 1;
+    if (outcome === 'stopped') agent.stopped += 1;
+    if (outcome === 'unknown') agent.unknownOutcome += 1;
     let card = byCard.get(session.cardId);
     if (!card) {
       card = { id: session.cardId, title: session.cardTitle, runs: 0, durationMs: 0,
