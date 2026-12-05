@@ -11,6 +11,8 @@ export interface TeamPresenceMember {
   memberId: string;
   displayName: string;
   view: TeamPresenceView;
+  /** An open board card, reported by the member's visible client. This is viewing, not editing. */
+  cardId?: string;
   observedAt: string;
 }
 

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Bell, X } from 'lucide-react';
+import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
+import { readNotificationPreferences, saveNotificationPreferences, showInboxNotification,
+  type NotificationPreferences } from '../notification-preferences';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
 import './notification-center.css';
 
@@ -127,6 +129,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   language?: LanguagePreference;
 }) {
   const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [preferences, setPreferences] = useState(() => readNotificationPreferences(availableStorage()));
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
   const [error, setError] = useState('');
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
@@ -248,13 +252,29 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     setSeen((current) => recordSeenNotifications(availableStorage(), current, items));
   }
 
-  const unseen = unreadRecentCount(page, seen);
-  const updateCount = hasActionableUpdate(update) ? 1 : 0;
+  const shownPage = page ? { ...page, items: page.items.filter((item) => showInboxNotification(item, preferences)) } : null;
+  const unseen = unreadRecentCount(shownPage, seen);
+  const updateCount = preferences.updates && hasActionableUpdate(update) ? 1 : 0;
   const unreadTeam = teamNotices.filter((item) => item.projectId === activeProjectId &&
+    preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
     !teamSeen.includes(teamNoticeFingerprint(item)));
   const badge = unseen + unreadTeam.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
+  const preferenceOptions: Array<{ key: keyof NotificationPreferences; de: string; en: string }> = [
+    { key: 'teamMessages', de: 'Teamnachrichten', en: 'Team messages' },
+    { key: 'agentRuns', de: 'Unterbrochene Agentenläufe', en: 'Interrupted agent runs' },
+    { key: 'workflows', de: 'Pausierte Abläufe', en: 'Paused workflows' },
+    { key: 'reviews', de: 'Reviews und QA', en: 'Reviews and QA' },
+    { key: 'updates', de: 'Verfügbare App-Updates', en: 'Available app updates' },
+  ];
+  function changePreference(key: keyof NotificationPreferences, value: boolean) {
+    setPreferences((current) => {
+      const next = { ...current, [key]: value };
+      saveNotificationPreferences(availableStorage(), next);
+      return next;
+    });
+  }
 
   return <div className="notification-center" ref={root}>
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
@@ -263,9 +283,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
-      <header className="notification-heading"><h2>{label}</h2><button type="button" className="icon-button" aria-label={language === 'en' ? 'Close notifications' : 'Mitteilungen schließen'} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></header>
-      {update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
-      {activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
+      <header className="notification-heading"><h2>{label}</h2><div className="notification-heading-actions"><button type="button" className="icon-button" aria-label={language === 'en' ? 'Notification settings' : 'Mitteilungen anpassen'} aria-expanded={settingsOpen} onClick={() => setSettingsOpen((value) => !value)}><SlidersHorizontal size={16} /></button><button type="button" className="icon-button" aria-label={language === 'en' ? 'Close notifications' : 'Mitteilungen schließen'} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></div></header>
+      {settingsOpen ? <fieldset className="notification-preferences"><legend>{language === 'en' ? 'Show notifications for' : 'Hinweise anzeigen für'}</legend>{preferenceOptions.map((option) => <label key={option.key}><input type="checkbox" checked={preferences[option.key]} onChange={(event) => changePreference(option.key, event.target.checked)} /><span>{language === 'en' ? option.en : option.de}</span></label>)}<p>{language === 'en' ? 'These settings affect this device only. Work remains available in its original view.' : 'Diese Auswahl gilt nur auf diesem Gerät. Die Vorgänge bleiben in ihren Ansichten erhalten.'}</p></fieldset> : null}
+      {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
+      {preferences.teamMessages && activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
         <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>
           {unreadTeam.length > 0 ? <span>{unreadTeam.length} {language === 'en' ? 'new' : 'neu'}</span> : null}</div>
         {teamError ? <p className="notification-error" role="status">{teamError}</p> : null}
@@ -304,11 +325,11 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           ? (language === 'en' ? 'Some team connections could not be checked.' : 'Einige Teamverbindungen konnten nicht geprüft werden.')
           : (language === 'en' ? 'More team messages are waiting in this project.' : 'Weitere Teamnachrichten warten in diesem Projekt.')}</p> : null}
       </> : null}
-      <div className="notification-list-heading"><strong>{language === 'en' ? 'Open work' : 'Offene Arbeit'}</strong>{unseen > 0 && page ? <button type="button" onClick={() => markSeen(page.items)}>{language === 'en' ? 'Mark recent as read' : 'Letzte als gelesen markieren'}</button> : null}</div>
+      <div className="notification-list-heading"><strong>{language === 'en' ? 'Open work' : 'Offene Arbeit'}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{language === 'en' ? 'Mark recent as read' : 'Letzte als gelesen markieren'}</button> : null}</div>
       {error ? <p className="notification-error" role="alert">{error}</p> : null}
       {!page && !error ? <p className="notification-empty">{language === 'en' ? 'Loading…' : 'Lade Hinweise…'}</p> : null}
-      {page && page.items.length === 0 ? <p className="notification-empty">{language === 'en' ? 'No open work.' : 'Keine offenen Vorgänge.'}</p> : null}
-      {page?.items.slice(0, 5).map((item) => {
+      {shownPage && shownPage.items.length === 0 ? <p className="notification-empty">{language === 'en' ? 'No visible open work.' : 'Keine angezeigten offenen Vorgänge.'}</p> : null}
+      {shownPage?.items.slice(0, 5).map((item) => {
         const fresh = !seen.includes(notificationFingerprint(item));
         return <button key={item.id} type="button" className="notification-item" onClick={() => { markSeen([item]); setOpen(false); onOpenItem(item); }}>
           <span className="notification-item-meta"><span>{kindLabel[item.kind]} · {item.projectName}</span>{fresh ? <span className="notification-new">Neu</span> : null}</span>
@@ -316,9 +337,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           <ArrowRight size={14} aria-hidden="true" />
         </button>;
       })}
-      {page?.hasMore ? <p className="notification-more">{language === 'en' ? 'The badge covers the latest 100 open items; more are in Decisions.' : 'Die Zahl bezieht sich auf die letzten 100 offenen Einträge. Weitere stehen unter Entscheidungen.'}</p> : null}
+      {shownPage?.hasMore && (preferences.agentRuns || preferences.workflows || preferences.reviews) ? <p className="notification-more">{language === 'en' ? 'The badge covers the latest 100 open items; more are in Decisions.' : 'Die Zahl bezieht sich auf die letzten 100 offenen Einträge. Weitere stehen unter Entscheidungen.'}</p> : null}
       {page?.items.length ? <button type="button" className="notification-all" onClick={() => { setOpen(false); onOpenInbox(); }}>{language === 'en' ? 'All decisions' : 'Alle Entscheidungen'} <ArrowRight size={14} aria-hidden="true" /></button> : null}
     </section> : null}
-    {showUpdateDock && update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice state={update} onState={setUpdate} floating /> : null}
+    {preferences.updates && showUpdateDock && update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice state={update} onState={setUpdate} floating /> : null}
   </div>;
 }

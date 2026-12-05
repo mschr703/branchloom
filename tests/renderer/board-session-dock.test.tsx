@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/components/BoardSessionDock';
 import { observedSessionActivity, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { sessionAttention } from '../../src/renderer/session-dock-model';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
 import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
 
@@ -20,6 +21,42 @@ const base = {
   workflows: [],
   notes: [],
 } as ProjectSnapshot;
+
+it('shows review or failure only when a saved state supports it', () => {
+  expect(sessionAttention(session, null)).toBeNull();
+  expect(sessionAttention({ ...session, state: 'exited' }, null)).toBeNull();
+  expect(sessionAttention({ ...session, state: 'exited' }, {
+    workflowId: 'w', workflowName: 'Check', states: ['needs_review'], summary: 'Review recorded',
+  })?.kind).toBeUndefined();
+  expect(sessionAttention({ ...session, state: 'exited' }, {
+    workflowId: 'w', workflowName: 'Check', states: ['needs_review'], summary: 'Review recorded',
+  }, true)?.kind).toBe('review');
+  expect(sessionAttention({ ...session, state: 'failed', exitCode: 2 }, null)?.detail).toContain('Exit-Code 2');
+});
+
+it('follows a new saved card run of the selected agent without inventing progress', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onShowCard = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const nextCard = { ...base.cards[0]!, id: 'next-card', title: 'Verify the next flow' };
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session], cards: [...base.cards, nextCard] }} onOpenSession={() => undefined} onShowCard={onShowCard} />); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-session-follow button')].find((button) => button.textContent === 'Agent folgen')!.click(); });
+    expect(onShowCard).toHaveBeenLastCalledWith('card');
+    const later = { ...session, id: 'later-run', cardId: 'next-card', startedAt: '2026-01-01T12:40:00.000Z' };
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'exited' }, later], cards: [...base.cards, nextCard] }} onOpenSession={() => undefined} onShowCard={onShowCard} />); });
+    expect(onShowCard).toHaveBeenLastCalledWith('next-card');
+    expect(host.querySelector('.board-session-detail')?.textContent).toContain('Verify the next flow');
+    expect(host.querySelector('.board-session-detail')?.textContent).not.toContain('70%');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
 
 it('opens a newly active run and keeps the finished session visible', async () => {
   const host = document.createElement('div');

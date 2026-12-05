@@ -359,11 +359,14 @@ function checkedPresence(value: unknown): TeamPresenceMember[] {
     const item = record(raw);
     if (!item || typeof item.memberId !== 'string' || !UUID.test(item.memberId) || ids.has(item.memberId) ||
       typeof item.displayName !== 'string' || !item.displayName.trim() || item.displayName.length > 80 ||
-      !isTeamPresenceView(item.view) || typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt))) {
+      !isTeamPresenceView(item.view) || (item.cardId !== undefined &&
+        (item.view !== 'board' || typeof item.cardId !== 'string' || !UUID.test(item.cardId))) ||
+      typeof item.observedAt !== 'string' || Number.isNaN(Date.parse(item.observedAt))) {
       throw new Error('Coordinator returned invalid team presence.');
     }
     ids.add(item.memberId);
-    return { memberId: item.memberId, displayName: item.displayName, view: item.view, observedAt: item.observedAt };
+    return { memberId: item.memberId, displayName: item.displayName, view: item.view,
+      ...(item.cardId ? { cardId: item.cardId } : {}), observedAt: item.observedAt };
   });
 }
 
@@ -1028,10 +1031,11 @@ export class TeamRemoteClient {
     return checkedPresence(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/presence`));
   }
 
-  async setProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: TeamPresenceView | null }): Promise<TeamPresenceMember[]> {
-    if (!UUID.test(input.projectId) || !UUID.test(input.clientId) || input.view !== null && !isTeamPresenceView(input.view)) throw new Error('Invalid team presence.');
+  async setProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: TeamPresenceView | null; cardId?: string | null }): Promise<TeamPresenceMember[]> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.clientId) || input.view !== null && !isTeamPresenceView(input.view) ||
+      (input.cardId != null && (input.view !== 'board' || !UUID.test(input.cardId)))) throw new Error('Invalid team presence.');
     return checkedPresence(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/presence`,
-      { clientId: input.clientId, view: input.view }));
+      { clientId: input.clientId, view: input.view, ...(input.cardId ? { cardId: input.cardId } : {}) }));
   }
 
   async projectMembers(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMember[]> {

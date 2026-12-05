@@ -15,6 +15,7 @@
     "smoke:source": "npm run build && node scripts/smoke-electron.mjs",
     "smoke:design-preview": "npm run build && node scripts/smoke-electron.mjs --design-preview --timeout-ms 180000",
     "smoke:board-preview": "npm run build && node scripts/smoke-board-design-preview.mjs",
+    "smoke:board-actual": "npm run build && node scripts/smoke-board-actual.mjs",
     "preview:board": "npm run build && electron . --studio-board-design-preview",
     "smoke:f01": "npm run build && node scripts/smoke-electron.mjs --f01 --timeout-ms 180000",
     "smoke:f03": "npm run build && node scripts/smoke-electron.mjs --f03 --timeout-ms 180000",

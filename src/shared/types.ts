@@ -160,7 +160,7 @@ export interface StudioAPI {
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
-  setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
+  setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
   changeTeamMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;

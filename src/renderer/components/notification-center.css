@@ -5,6 +5,13 @@
 .notification-panel { position: absolute; z-index: 100; top: calc(100% + 12px); right: -38px; display: flex; flex-direction: column; width: min(380px, calc(100vw - 24px)); max-height: min(600px, calc(100vh - 95px)); overflow-y: auto; padding: 0 14px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); box-shadow: 0 12px 34px #0002; }
 .notification-heading { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; min-height: 48px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .notification-heading h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.notification-heading-actions { display: flex; align-items: center; gap: 2px; }
+.notification-preferences { display: grid; gap: 0; margin: 8px 0 12px; padding: 8px 0 10px; border: 0; border-bottom: 1px solid var(--border); }
+.notification-preferences legend { padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.notification-preferences label { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 13px; cursor: pointer; }
+.notification-preferences input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.notification-preferences input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notification-preferences p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .notification-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; color: var(--muted); font-size: 12px; }
 .notification-list-heading strong { font-weight: 600; color: var(--text); }
 .notification-list-heading button, .notification-all { border: 0; padding: 4px 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }

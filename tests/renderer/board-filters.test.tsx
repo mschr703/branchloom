@@ -7,6 +7,7 @@ import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView, boardEmptyMessage, isMoveShortcut, moveDestinations } from '../../src/renderer/components/BoardView';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { readBoardLayout } from '../../src/renderer/board-view-preference';
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const cards: Card[] = [
@@ -15,6 +16,37 @@ const cards: Card[] = [
 ];
 
 describe('board filters and archive visibility', () => {
+  it('switches real cards between Kanban and the saved table view without changing the board', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const snapshot = {
+      project: { id: 'planner-test', name: 'Sample', path: 'C:\\sample', createdAt: stamp },
+      columns: [{ id: 'todo', projectId: 'planner-test', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+      cards: [{ ...cards[0]!, projectId: 'planner-test' }], agents: [], sessions: [], workflows: [], notes: [],
+    } as ProjectSnapshot;
+    const key = 'branchloom:board-layout:v1:planner-test';
+    try {
+      await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />); });
+      expect(host.querySelector('.board-column')).not.toBeNull();
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Tabelle')!.click(); });
+      expect(host.querySelector('.planner-table-view tr[data-card-id="active"]')?.textContent).toContain('Aktive Suche');
+      expect(host.querySelector('.board-column')).toBeNull();
+      expect(readBoardLayout(window.localStorage, 'planner-test')).toBe('table');
+      await act(async () => { root.unmount(); });
+      const resumed = createRoot(host);
+      try {
+        await act(async () => { resumed.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />); });
+        expect(host.querySelector('.planner-table-view')).not.toBeNull();
+      } finally { await act(async () => { resumed.unmount(); }); }
+    } finally {
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      window.localStorage.removeItem(key);
+      host.remove();
+    }
+  });
   it('closes the card move form on cancel and returns focus to the card', async () => {
     const host = document.createElement('div');
     document.body.append(host);

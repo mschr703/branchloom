@@ -139,3 +139,71 @@
 @media (max-width: 520px) {
   :root[data-theme] .board-session-member-state small { display: none; }
 }
+
+/* Session workspace: observed activity first, raw CLI available on demand. */
+:root[data-theme] .board-session-list.board-session-workspace { max-height: min(460px, 58vh); padding: 0 0 8px; }
+:root[data-theme] .board-session-list.has-member-reports { max-height: min(580px, 68vh); }
+:root[data-theme] .board-session-list.has-member-reports .board-session-layout { max-height: 360px; }
+:root[data-theme] .board-session-filters { padding-inline: 12px; }
+:root[data-theme] .board-session-layout { grid-template-columns: minmax(185px, 245px) minmax(300px, 1fr) minmax(220px, 260px); gap: 0; padding-top: 0; min-height: 170px; }
+:root[data-theme] .board-session-agent-list { border: 0; border-right: 1px solid var(--border); border-radius: 0; }
+:root[data-theme] .board-session-agent { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; padding: 11px 9px; }
+:root[data-theme] .board-session-agent[aria-pressed='true'] { background: color-mix(in srgb, var(--focus) 8%, var(--surface)); }
+:root[data-theme] .board-session-agent[data-attention='review'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 14%, var(--surface)), var(--surface)); box-shadow: inset 2px 0 0 var(--warning); }
+:root[data-theme] .board-session-agent[data-attention='review'][aria-pressed='true'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 20%, var(--surface)), color-mix(in srgb, var(--warning) 4%, var(--surface))); }
+:root[data-theme] .board-session-agent-icon { display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--accent); }
+:root[data-theme] .board-session-agent-copy strong { font-size: 13px; }
+:root[data-theme] .board-session-agent-copy small, :root[data-theme] .board-session-agent-copy > span { font-size: 11px; }
+:root[data-theme] .board-session-agent-copy .board-session-agent-card { color: var(--text); font-weight: 550; }
+:root[data-theme] .board-session-agent-state { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
+:root[data-theme] .board-session-agent[data-attention='review'] .board-session-agent-state { color: var(--warning); }
+:root[data-theme] .board-session-detail { display: flex; flex-direction: column; gap: 0; padding: 0; border-radius: 0; background: var(--surface); color: var(--text); overflow: auto; }
+:root[data-theme] .board-session-detail header { align-items: center; padding: 12px 15px; border-bottom: 1px solid var(--border); }
+:root[data-theme] .board-session-detail header > div { gap: 3px; }
+:root[data-theme] .board-session-detail header strong { font-size: 14px; }
+:root[data-theme] .board-session-detail header span { color: var(--muted); font-size: 11px; }
+:root[data-theme] .board-session-detail header .board-session-source { color: var(--accent); font-size: 11px; }
+:root[data-theme] .board-session-detail header button { padding: 5px 8px; border-color: var(--border); color: var(--text); font-size: 11px; }
+:root[data-theme] .board-session-follow { display: flex; gap: 8px; align-items: center; padding: 8px 15px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+:root[data-theme] .board-session-follow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme] .board-session-follow strong { color: var(--text); }
+:root[data-theme] .board-session-follow button { flex: none; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+:root[data-theme] .board-session-follow button:first-of-type { margin-left: auto; background: var(--surface-2); }
+:root[data-theme] .board-session-follow button:disabled { opacity: .5; cursor: default; }
+:root[data-theme] .board-session-now { display: flex; gap: 10px; align-items: baseline; padding: 13px 15px; background: color-mix(in srgb, var(--focus) 5%, var(--surface)); }
+:root[data-theme] .board-session-now .board-session-running { flex: none; margin-top: 2px; }
+:root[data-theme] .board-session-now > div { display: grid; gap: 5px; min-width: 0; }
+:root[data-theme] .board-session-now small { color: var(--muted); font-size: 11px; }
+:root[data-theme] .board-session-now strong { color: var(--text); font-size: 13px; font-weight: 630; overflow-wrap: anywhere; }
+:root[data-theme] .board-session-attention { display: grid; gap: 5px; padding: 12px 15px; background: color-mix(in srgb, var(--warning) 10%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--warning) 25%, var(--border)); }
+:root[data-theme] .board-session-attention[data-kind='failed'] { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
+:root[data-theme] .board-session-attention strong { font-size: 13px; }
+:root[data-theme] .board-session-attention span, :root[data-theme] .board-session-attention small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+:root[data-theme] .board-session-raw { margin: auto 15px 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+:root[data-theme] .board-session-raw summary { color: var(--muted); font-size: 11px; cursor: pointer; }
+:root[data-theme] .board-session-raw pre { max-height: 160px; margin-top: 8px; color: var(--text); font-size: 11px; }
+:root[data-theme] .board-session-context { min-width: 0; overflow: auto; border-left: 1px solid var(--border); background: var(--surface); }
+:root[data-theme] .board-session-context nav { position: sticky; top: 0; display: flex; gap: 9px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+:root[data-theme] .board-session-context nav button { padding: 12px 0 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
+:root[data-theme] .board-session-context nav button[aria-current='page'] { color: var(--text); border-color: var(--accent); font-weight: 650; }
+:root[data-theme] .board-session-context-body { padding: 12px; }
+:root[data-theme] .board-session-context-body h3 { margin: 0 0 6px; font-size: 13px; }
+:root[data-theme] .board-session-context-body p { color: var(--muted); font-size: 11px; line-height: 1.45; }
+:root[data-theme] .board-session-notice { display: flex; align-items: center; gap: 6px; color: var(--warning); font-size: 11px; }
+:root[data-theme] .board-session-evidence-note { padding-top: 8px; border-top: 1px solid var(--border); }
+:root[data-theme] .board-session-history, :root[data-theme] .board-session-presence { list-style: none; padding: 0; margin: 8px 0; }
+:root[data-theme] .board-session-history li, :root[data-theme] .board-session-presence li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+:root[data-theme] .board-session-history button { display: grid; gap: 4px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+:root[data-theme] .board-session-history strong { font-size: 11px; }
+:root[data-theme] .board-session-history small { color: var(--muted); font-size: 10px; }
+:root[data-theme] .board-session-presence li { display: flex; gap: 6px; align-items: center; font-size: 11px; }
+:root[data-theme] .board-session-context-body > button { border: 0; border-bottom: 1px solid var(--accent); padding: 4px 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+:root[data-theme] .board-session-agent:focus-visible, :root[data-theme] .board-session-context button:focus-visible, :root[data-theme] .board-session-follow button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (max-width: 1080px) {
+  :root[data-theme] .board-session-layout { grid-template-columns: minmax(170px, 225px) minmax(0, 1fr); }
+  :root[data-theme] .board-session-context { grid-column: 1 / -1; max-height: 155px; border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (max-width: 720px) {
+  :root[data-theme] .board-session-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(80px, 125px) minmax(150px, 1fr) minmax(100px, 150px); }
+  :root[data-theme] .board-session-agent-list { border-right: 0; border-bottom: 1px solid var(--border); }
+}

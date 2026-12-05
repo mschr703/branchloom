@@ -15,6 +15,8 @@ it('shows only fresh authenticated viewing locations from the same authorized pr
   const coordinator = new TeamCoordinatorHttp(store, undefined, () => now);
   try {
     const project = store.createProject({ name: 'Shared', path: root });
+    const card = store.createCard({ projectId: project.id,
+      columnId: store.snapshot(project.id).columns[0]!.id, title: 'Visible task' });
     const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id, ownerName: 'Owner' });
     const guest = acceptTeamMemberInvite(store.db,
       createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Colleague');
@@ -23,9 +25,10 @@ it('shows only fresh authenticated viewing locations from the same authorized pr
     const ownerClient = randomUUID();
     const guestClient = randomUUID();
     const publish = (credential: string, view: string | null, id = project.id,
-      clientId = credential === owner.credential ? ownerClient : guestClient) => fetch(endpoint(id), {
+      clientId = credential === owner.credential ? ownerClient : guestClient,
+      cardId?: string) => fetch(endpoint(id), {
       method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ view, clientId }),
+      body: JSON.stringify({ view, clientId, ...(cardId ? { cardId } : {}) }),
     });
     const read = (credential: string, id = project.id) => fetch(endpoint(id),
       { headers: { Authorization: `Bearer ${credential}` } });
@@ -38,6 +41,11 @@ it('shows only fresh authenticated viewing locations from the same authorized pr
       expect.objectContaining({ memberId: guest.member.id, view: 'workflows' }),
     ]));
     expect(visible).toHaveLength(2);
+    expect((await publish(owner.credential, 'board', project.id, ownerClient, card.id)).status).toBe(200);
+    expect((await (await read(guest.credential)).json() as { members: Array<{ memberId: string; cardId?: string }> })
+      .members.find((member) => member.memberId === owner.owner.id)?.cardId).toBe(card.id);
+    expect((await publish(owner.credential, 'workflows', project.id, ownerClient, card.id)).status).toBe(400);
+    expect((await publish(owner.credential, 'board', project.id, ownerClient, randomUUID())).status).toBe(400);
     expect((await publish(guest.credential, 'editing')).status).toBe(400);
     expect((await read('invalid')).status).toBe(401);
 
@@ -55,10 +63,15 @@ it('shows only fresh authenticated viewing locations from the same authorized pr
     addTeamProject(store.db, owner.credential, other.id);
     setTeamProjectAccess(store.db, owner.credential, other.id, guest.member.id, 'none');
     expect((await publish(guest.credential, 'board', other.id)).status).toBe(403);
+    expect((await publish(owner.credential, 'board', other.id, ownerClient, card.id)).status).toBe(400);
     expect((await read(guest.credential, other.id)).status).toBe(403);
     expect((await publish(owner.credential, 'memory', other.id)).status).toBe(200);
     expect((await (await read(owner.credential, other.id)).json() as { members: unknown[] }).members).toHaveLength(1);
     expect((await (await read(owner.credential)).json() as { members: unknown[] }).members).toHaveLength(2);
+
+    store.setCardArchived({ id: card.id, archived: true });
+    expect((await (await read(guest.credential)).json() as { members: Array<{ memberId: string; cardId?: string }> })
+      .members.find((member) => member.memberId === owner.owner.id)?.cardId).toBeUndefined();
 
     now += 16_000;
     expect((await (await read(owner.credential)).json() as { members: unknown[] }).members).toEqual([]);

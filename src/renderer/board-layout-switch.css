@@ -1,0 +1,38 @@
+.board-layout-switch, .board-group-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.board-layout-switch { margin-left: auto; }
+.board-layout-switch button, .board-group-switch button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.board-layout-switch button[aria-pressed='true'], .board-group-switch button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px #0001;
+  font-weight: 650;
+}
+.board-layout-switch button:focus-visible, .board-group-switch button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.board-group-switch { flex: none; }
+@media (max-width: 860px) {
+  .board-toolbar.board-header-actions { flex-wrap: wrap; }
+  .board-layout-switch { margin-left: 0; }
+  .board-group-switch { max-width: 100%; }
+  .board-group-switch button { padding-inline: 7px; }
+}
