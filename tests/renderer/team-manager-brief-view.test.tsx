@@ -61,6 +61,35 @@ it('does not offer the model action to a regular project member', async () => {
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('shows bounded per-member run outcomes to a reader and clears them after access loss', async () => {
+  const teamMemberRunEvents = vi.fn().mockResolvedValueOnce({ events: [
+    { ...event, sequence: 1, runId: 'running', kind: 'running' },
+    { ...event, sequence: 2, runId: 'success', kind: 'succeeded' },
+    { ...event, sequence: 3, runId: 'failure', kind: 'failed' },
+    { ...event, sequence: 4, runId: 'unknown', kind: 'owner_resolved', actorId: 'owner', actorName: 'Owner' },
+  ], hasMore: true }).mockRejectedValueOnce(new Error('Team access was revoked'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
+    const summary = host.querySelector('.team-member-run-counts')!;
+    expect(summary.textContent).toContain('1 laufend gemeldet');
+    expect(summary.textContent).toContain('1 erfolgreich');
+    expect(summary.textContent).toContain('1 fehlgeschlagen');
+    expect(summary.textContent).toContain('Ausschnitt unvollständig');
+    expect(summary.textContent).toContain('ohne belegbaren Ausführenden nicht gezählt');
+    expect([...summary.querySelectorAll('li')].map((row) => row.querySelector('strong')?.textContent)).toEqual(['Colleague']);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(host.querySelector('.team-member-run-counts')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('reads the authenticated team calendar on explicit request and links to the full calendar', async () => {
   const startsAt = new Date(Date.now() + 60 * 60_000).toISOString();
   const teamCalendarEvents = vi.fn().mockResolvedValue({ projectId: 'project', observedAt: new Date().toISOString(),
