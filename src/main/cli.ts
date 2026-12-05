@@ -243,6 +243,7 @@ export class SessionRunner {
     private readonly onFinished: (session: Session, finalMessage: string | null) => void,
     private readonly metadataBridge?: AgentCardMetadataBridge | null,
     private readonly browserBridge?: AgentBrowserBridge | null,
+    private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
   ) {}
 
   start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
@@ -506,17 +507,21 @@ export class SessionRunner {
       const finalMessage = this.readAndClearFinalMessage(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);
-      try {
-        if (recordSessionGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path))
-          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
-      }
-      catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
-      if (current.state !== 'running') return;
-      const state = exitCode === 0 ? 'exited' : 'failed';
-      const finished = this.store.finishSession(row.id, state, exitCode);
-      this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: `Agent exited (${exitCode})`, state });
-      this.onFinished(finished, finalMessage);
+      const finished = current.state === 'running'
+        ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
+      if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
+        data: `Agent exited (${exitCode})`, state: finished.state });
+      // Emit the terminal state now. Wait only to advance a workflow in this
+      // checkout, so its next agent cannot contaminate the exiting run's Git snapshot.
+      const finalize = async () => {
+        try {
+          const saved = await this.recordGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path);
+          if (saved && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
+        } catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
+        if (!this.disposed && finished) this.onFinished(finished, finalMessage);
+      };
+      void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
     });
   }
 

@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
 import type { RunGitPoint, RunGitResult, RunLaunchEvidence, RunLinkedQa, SessionRunEvidence, VersionCheck } from '../shared/session-evidence';
 import type { StudioStore } from './store';
@@ -56,19 +57,23 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
   return { scope, head, dirty: head && status !== null ? Boolean(status) : null, checkedAt };
 }
 
-function gitPaths(cwd: string, args: string[]): string[] | null {
+const execFileAsync = promisify(execFile);
+export type GitResultCommand = (cwd: string, args: string[], signal: AbortSignal) => Promise<string | null>;
+
+/** Async Git calls share one deadline, including checks before path collection. */
+async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal): Promise<string | null> {
   try {
-    const output = execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-      cwd, encoding: 'utf8', timeout: 2000, maxBuffer: 256 * 1024, windowsHide: true,
+    const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
+      cwd, encoding: 'utf8', signal, maxBuffer: 256 * 1024, windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
-      stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return output.split('\0').filter(Boolean);
+    return stdout;
   } catch { return null; }
 }
 
 /** Record files present in the checkout when this local process exits; never claim who edited them. */
-export function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string): boolean {
+export async function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string,
+  options: { deadlineMs?: number; command?: GitResultCommand } = {}): Promise<boolean> {
   const session = store.session(sessionId);
   const launch = store.db.prepare('SELECT git_scope, git_head, git_dirty FROM session_run_evidence WHERE session_id = ?')
     .get(sessionId) as Pick<LaunchRow, 'git_scope' | 'git_head' | 'git_dirty'> | undefined;
@@ -76,13 +81,36 @@ export function recordSessionGitResult(store: StudioStore, sessionId: string, cw
   const expected = session.worktreePath ?? store.project(session.projectId).path;
   const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
   if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return false;
-  const point = captureRunGit(cwd, launch.git_scope);
+  const signal = AbortSignal.timeout(Math.max(1, Math.min(3000, options.deadlineMs ?? 3000)));
+  const command = options.command ?? gitResultCommand;
+  const run = async (args: string[]): Promise<string | null> => {
+    if (signal.aborted) return null;
+    return new Promise((resolveCommand) => {
+      let done = false;
+      const finish = (value: string | null) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener('abort', onAbort);
+        resolveCommand(value);
+      };
+      const onAbort = () => finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      void Promise.resolve().then(() => command(cwd, args, signal)).then(finish, () => finish(null));
+    });
+  };
+  const checkedAt = new Date().toISOString();
+  const first = (await run(['rev-parse', '--verify', 'HEAD']))?.trim() ?? null;
+  const status = (await run(['status', '--porcelain=v1', '--untracked-files=normal']))?.trim() ?? null;
+  const second = (await run(['rev-parse', '--verify', 'HEAD']))?.trim() ?? null;
+  const head = first && first === second && /^[0-9a-f]{40,64}$/i.test(first) ? first : null;
+  const point: RunGitPoint = { scope: launch.git_scope, head, dirty: head && status !== null ? Boolean(status) : null, checkedAt };
   if (!point.head || point.dirty === null) return false;
-  if (git(cwd, ['cat-file', '-t', launch.git_head]) !== 'commit'
-    || git(cwd, ['merge-base', '--is-ancestor', launch.git_head, point.head]) !== '') return false;
-  const tracked = gitPaths(cwd, ['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']);
-  const untracked = gitPaths(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--']);
+  if ((await run(['cat-file', '-t', launch.git_head]))?.trim() !== 'commit'
+    || (await run(['merge-base', '--is-ancestor', launch.git_head, point.head])) === null) return false;
+  const tracked = (await run(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']))?.split('\0').filter(Boolean) ?? null;
+  const untracked = (await run(['ls-files', '--others', '--exclude-standard', '-z', '--']))?.split('\0').filter(Boolean) ?? null;
   if (!tracked || !untracked) return false;
+  if (signal.aborted) return false;
   const paths = [...new Set([...tracked, ...untracked])].sort();
   const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
