@@ -71,7 +71,8 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     try {
       await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
         planningArea: area.trim() || null, nextStep: step.trim() || null,
-        plannedDueDate: date || null, rationale: rationale.trim(),
+        ...(date === (card.plannedDueDate ?? '') ? {} : { plannedDueDate: date || null }),
+        rationale: rationale.trim(),
         baseRevision, mutationId: proposalMutation.current ??= crypto.randomUUID() });
       proposalMutation.current = null;
       setRationale(''); setNotice('Vorschlag eingereicht. Die bestätigte Karte bleibt unverändert.');
