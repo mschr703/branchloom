@@ -1,5 +1,7 @@
 # Windows-Paket und Start
 
+Der fokussierte synthetische Teamplanungs-Smoke läuft lokal mit `node scripts/smoke-team-two-process.mjs --planning-only`. Für ein bereits entpacktes Windows-Paket akzeptiert er zusätzlich `--executable <absoluter Pfad zu Branchloom.exe>`. Er öffnet zwei isolierte Testprofile und prüft Tabelle, Mitgliedsvorschlag und Admin-Übernahme, ohne ein vorhandenes Branchloom-Profil zu verwenden. Die Windows-Installer- und Release-CI führen diesen Paketpfad aus; ein grüner Quell-Smoke allein ersetzt keinen grünen Paketlauf.
+
 Der Update-Dock im installierten Abnahmelauf mit einem synthetischen Testprojekt:
 
 ![Branchloom zeigt den vollständig geladenen Update-Dock, während ein laufendes Terminal die Installation zurückhält](assets/branchloom-update-dock.png)

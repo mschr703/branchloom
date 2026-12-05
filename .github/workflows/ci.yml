@@ -112,6 +112,9 @@ jobs:
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
+      - name: Verify packaged shared planning and member approval
+        shell: pwsh
+        run: node scripts/smoke-team-two-process.mjs --planning-only --executable (Resolve-Path 'out/installer/win-unpacked/Branchloom.exe').Path
       - run: node scripts/check-package.mjs out/installer/win-unpacked/resources/app
       - run: node scripts/check-installer.mjs
       - name: Capture visible setup on a clean Windows runner
