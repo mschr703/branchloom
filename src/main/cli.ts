@@ -506,7 +506,10 @@ export class SessionRunner {
       const finalMessage = this.readAndClearFinalMessage(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);
-      try { recordSessionGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path); }
+      try {
+        if (recordSessionGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path))
+          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
+      }
       catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
       if (current.state !== 'running') return;

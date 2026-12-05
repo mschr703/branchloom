@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
 import { recordSessionGitResult, sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
+import type { SessionEvent } from '../../src/shared/types';
 
 it('records only bounded Git paths from the exact checkout after a real local CLI exits', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-'));
@@ -25,7 +26,8 @@ it('records only bounded Git paths from the exact checkout after a real local CL
     const agent = store.saveAgent({ name: 'Synthetic writer', kind: 'custom', command: process.execPath,
       args: ['-e', "require('fs').writeFileSync('result.txt', 'PRIVATE_FILE_CONTENT'); console.log('saved synthetic result')"],
       model: null, enabled: true });
-    runner = new SessionRunner(store, () => undefined, () => undefined);
+    const events: SessionEvent[] = [];
+    runner = new SessionRunner(store, (event) => events.push(event), () => undefined);
     const run = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false });
     let evidence = sessionRunEvidence(store, { projectId: project.id, sessionId: run.id });
     for (let attempt = 0; attempt < 100 && !evidence.gitResult; attempt += 1) {
@@ -64,6 +66,7 @@ it('records only bounded Git paths from the exact checkout after a real local CL
     }
     expect(store.session(stopped.id).state).toBe('stopped');
     expect(stoppedEvidence.gitResult?.files).toContain('stopped.txt');
+    expect(events.some((event) => event.type === 'evidence' && event.sessionId === stopped.id)).toBe(true);
     runner.dispose(); runner = null;
     store.close(); store = null;
     const reopened = new StudioStore(join(root, 'studio.sqlite'));

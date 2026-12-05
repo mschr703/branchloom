@@ -118,6 +118,13 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
       .catch(() => { if (active) setRunEvidence({ sessionId: selected.id, value: null, error: true }); });
     return () => { active = false; };
   }, [snapshot.project.id, selected?.id, selected?.state, selected?.endedAt, detailTab, evidenceRefresh, expanded]);
+  useEffect(() => {
+    if (!expanded || !selected || typeof window.studio?.onSessionEvent !== 'function') return;
+    return window.studio.onSessionEvent((event) => {
+      if (event.type === 'evidence' && event.sessionId === selected.id && event.cardId === selected.cardId)
+        setEvidenceRefresh((value) => value + 1);
+    });
+  }, [expanded, selected?.id, selected?.cardId]);
 
   return <section className="board-session-dock" aria-label="Agentensitzungen">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined} onClick={() => setExpanded((value) => !value)}>

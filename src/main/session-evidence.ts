@@ -68,26 +68,27 @@ function gitPaths(cwd: string, args: string[]): string[] | null {
 }
 
 /** Record files present in the checkout when this local process exits; never claim who edited them. */
-export function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string): void {
+export function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string): boolean {
   const session = store.session(sessionId);
   const launch = store.db.prepare('SELECT git_scope, git_head, git_dirty FROM session_run_evidence WHERE session_id = ?')
     .get(sessionId) as Pick<LaunchRow, 'git_scope' | 'git_head' | 'git_dirty'> | undefined;
-  if (!launch?.git_head) return;
+  if (!launch?.git_head) return false;
   const expected = session.worktreePath ?? store.project(session.projectId).path;
   const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
-  if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return;
+  if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return false;
   const point = captureRunGit(cwd, launch.git_scope);
-  if (!point.head || point.dirty === null) return;
+  if (!point.head || point.dirty === null) return false;
   if (git(cwd, ['cat-file', '-t', launch.git_head]) !== 'commit'
-    || git(cwd, ['merge-base', '--is-ancestor', launch.git_head, point.head]) !== '') return;
+    || git(cwd, ['merge-base', '--is-ancestor', launch.git_head, point.head]) !== '') return false;
   const tracked = gitPaths(cwd, ['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']);
   const untracked = gitPaths(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--']);
-  if (!tracked || !untracked) return;
+  if (!tracked || !untracked) return false;
   const paths = [...new Set([...tracked, ...untracked])].sort();
-  store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
+  const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
     point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty === 1));
+  return saved.changes === 1;
 }
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
