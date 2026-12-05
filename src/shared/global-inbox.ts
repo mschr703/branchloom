@@ -8,6 +8,8 @@ export interface GlobalInboxItem {
   projectId: string;
   projectName: string;
   sourceId: string;
+  /** Present only when the persisted source identifies exactly one CLI agent. */
+  agentId?: string;
   title: string;
   detail: string;
   recordedAt: string;

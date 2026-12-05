@@ -53,7 +53,7 @@ export interface WhiteboardFreeLine { id: string; projectId: string; x1: number;
 export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[] }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
-export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null }
+export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null; planningArea?: string | null; nextStep?: string | null }
 export type BulkCardAction = { projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority };
 export interface CardAttachment { id: string; cardId: string; name: string; size: number; addedAt: string; available: boolean; canOpen: boolean }
 export type CardContextKind = 'file' | 'folder' | 'url' | 'design';
@@ -373,7 +373,7 @@ export interface StudioAPI {
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Promise<Card>;
   designTaskCandidate(input: { projectId: string; selectionId: string }): Promise<CardDesignContextCandidate>;
   createCardFromDesignRequest(input: { projectId: string; selectionId: string; expectedFingerprint: string; columnId: string; title: string; description: string }): Promise<Card>;
-  updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null }): Promise<Card>;
+  updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null; planningArea?: string | null; nextStep?: string | null }): Promise<Card>;
   setCardCompleted(input: { id: string; completed: boolean }): Promise<Card>;
   cardScheduleEvents(cardId: string): Promise<import('./card-schedule').CardScheduleEvent[]>;
   taskRevisionHistory(input: { projectId: string; cardId: string }): Promise<TaskRevisionHistory>;

@@ -204,6 +204,13 @@
   :root[data-theme] .board-session-context { grid-column: 1 / -1; max-height: 155px; border-left: 0; border-top: 1px solid var(--border); }
 }
 @media (max-width: 720px) {
-  :root[data-theme] .board-session-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(80px, 125px) minmax(150px, 1fr) minmax(100px, 150px); }
+  :root[data-theme] .board-session-list.board-session-workspace,
+  :root[data-theme] .board-session-list.has-member-reports { display: block; max-height: none; overflow: visible; }
+  :root[data-theme] .board-session-layout,
+  :root[data-theme] .board-session-list.has-member-reports .board-session-layout { display: flex; flex-direction: column; max-height: none; }
+  :root[data-theme] .board-session-agent-list,
+  :root[data-theme] .board-session-detail,
+  :root[data-theme] .board-session-context { overflow: visible; max-height: none; }
   :root[data-theme] .board-session-agent-list { border-right: 0; border-bottom: 1px solid var(--border); }
+  :root[data-theme] .board-session-context nav { position: static; }
 }

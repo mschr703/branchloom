@@ -30,10 +30,15 @@ export function cardCalendarEvents(cards: Card[]): CalendarCardEvent[] {
 
 /** Keep planned dates, explicit completions, and observed agent work distinct. */
 export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: AgentPreset[]): CalendarAgendaEvent[] {
-  const entries: CalendarAgendaEvent[] = cardCalendarEvents(cards).map((event) => ({
-    ...event, time: null, detail: event.kind === 'planned' ? 'Geplanter Kartentermin' : 'Abschluss ausdrücklich markiert',
-  }));
   const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const entries: CalendarAgendaEvent[] = cardCalendarEvents(cards).map((event) => {
+    const completedAt = event.kind === 'completed' ? cardsById.get(event.cardId)?.completedAt : null;
+    return {
+      ...event,
+      time: completedAt ? new Date(completedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : null,
+      detail: event.kind === 'planned' ? 'Geplanter Kartentermin' : 'Abschluss ausdrücklich markiert',
+    };
+  });
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   for (const session of sessions) {
     const started = new Date(session.startedAt);

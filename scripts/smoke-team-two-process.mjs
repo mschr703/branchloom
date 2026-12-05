@@ -307,6 +307,17 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-card-detail .team-card-draft textarea:not(:disabled)"))'),
     'shared card editor on member main board');
+  const memberCardPresence = `window.studio.teamProjectPresence({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+    projectId: ${JSON.stringify(project.id)} }).then((members) => members.some((item) =>
+      item.displayName === 'Member' && item.view === 'board' && item.cardId === ${JSON.stringify(card.id)}))`;
+  await waitFor(() => owner.page.evaluate(memberCardPresence), 'member opened card presence on host', 15_000);
+  await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
+  await waitFor(() => owner.page.evaluate(`window.studio.teamProjectPresence({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+    projectId: ${JSON.stringify(project.id)} }).then((members) => members.some((item) =>
+      item.displayName === 'Member' && item.view === 'board' && !item.cardId))`),
+  'member card presence cleared while board remains open', 15_000);
+  await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('Member') &&
     document.querySelector('.team-card-presence')?.textContent.includes('Owner')`), 'two-client live presence', 15_000);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Owner') &&
@@ -508,6 +519,9 @@ try {
   'coordinator confirmed running worker before outage', 20_000);
   await stop(owner, true);
   owner = null;
+  // Electron may leave the member test window hidden, which intentionally
+  // suspends background polling. Exercise the visible manual refresh path.
+  await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board-error')
     ?.textContent.includes('Verbindung unterbrochen')`), 'offline Board while worker continues', 20_000);
   const offlineView = await member.page.evaluate(`({ draft: Boolean(document.querySelector('.remote-team-card-detail .team-card-draft')),

@@ -17,6 +17,7 @@ import { SessionRecoveryPanel } from './SessionRecoveryPanel';
 import { AgentHandoffPanel } from './AgentHandoffPanel';
 import { TaskRevisionPanel } from './TaskRevisionPanel';
 import { CardSchedulePanel } from './CardSchedulePanel';
+import { CardPlanningEditor } from './CardPlanningEditor';
 import { ParallelRunPanel } from './ParallelRunPanel';
 import type { CardRunGate } from '../../shared/parallel-runs';
 import type { CardCriterionEvidenceKind } from '../../shared/card-acceptance';
@@ -297,6 +298,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId} />} />
+        <CardPlanningEditor card={card} mutate={mutate} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title} />
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />

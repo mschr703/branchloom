@@ -1,0 +1,13 @@
+.card-drawer .card-planning-editor { padding: 14px 0 16px; border-bottom: 1px solid var(--border); }
+.card-planning-editor-heading { display: flex; align-items: baseline; gap: 9px; margin-bottom: 10px; }
+.card-planning-editor-heading strong { color: var(--text); font-size: 13px; }
+.card-planning-editor-heading span { color: var(--muted); font-size: 12px; }
+.card-planning-editor-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 10px; }
+.card-planning-editor-fields label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.card-planning-editor-fields input { min-width: 0; width: 100%; height: 34px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.card-planning-editor-fields input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card-planning-editor-fields input:disabled { opacity: .65; }
+.card-planning-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 9px; }
+.card-planning-editor-actions small { flex: 1; color: var(--muted); font-size: 11px; }
+.card-planning-editor-notice { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) { .card-planning-editor-fields { grid-template-columns: 1fr; } .card-planning-editor-actions { flex-wrap: wrap; } .card-planning-editor-actions small { flex-basis: 100%; } }

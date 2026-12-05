@@ -12,6 +12,8 @@
 .notification-preferences input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .notification-preferences input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .notification-preferences p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.notification-agent-settings { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); }
+.notification-agent-settings > strong { display: block; margin-bottom: 3px; font-size: 12px; font-weight: 600; }
 .notification-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; color: var(--muted); font-size: 12px; }
 .notification-list-heading strong { font-weight: 600; color: var(--text); }
 .notification-list-heading button, .notification-all { border: 0; padding: 4px 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }

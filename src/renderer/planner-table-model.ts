@@ -8,8 +8,9 @@ export interface PlannerGroup {
   cards: Card[];
 }
 
-/** The current card schema has no dedicated planning-area field. Its first saved label is the visible area. */
+/** Older snapshots can still use their first label; new cards use the dedicated area. */
 export function cardPlanningArea(card: Card): string | null {
+  if (card.planningArea !== undefined) return card.planningArea?.trim() || null;
   return card.labels.find((label) => label.trim())?.trim() ?? null;
 }
 
