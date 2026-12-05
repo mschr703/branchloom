@@ -31,6 +31,8 @@ export function sessionOutputPreview(output: string, maxLines = 3, maxChars = 48
 }
 
 const stateLabel = (session: Session) => session.state === 'running' ? 'Läuft' : session.state === 'failed' ? 'Fehler' : session.state === 'stopped' ? 'Gestoppt' : 'Beendet';
+const outputTime = (session: Session) => session.lastOutputAt && Number.isFinite(Date.parse(session.lastOutputAt))
+  ? new Date(session.lastOutputAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : null;
 
 export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = null,
   memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard,
@@ -63,6 +65,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const selectedAgent = selected ? snapshot.agents.find((agent) => agent.id === selected.agentId) : null;
   const selectedInputMode = useSessionInputMode(snapshot.project.id, selected, selectedAgent?.kind);
   const excerpt = selected ? sessionOutputPreview(selected.output, 9, 1500) : '';
+  const selectedOutputTime = selected ? outputTime(selected) : null;
   const recentSteps = selected ? observedSessionSteps(selected.output) : [];
   const selectedColumn = selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId) : null;
   const selectedSignal = selectedCard ? cardWorkflowSignal(selectedCard.id, snapshot.workflows, workflowEvidence) : null;
@@ -129,10 +132,11 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             const runRows = signal ? workflowEvidence[signal.workflowId]?.rows.filter((row) => row.cardId === session.cardId && row.session?.id === session.id) ?? [] : [];
             const runSignal = signal && runRows.length ? { ...signal, states: runRows.map((row) => row.state) } : null;
             const rowAttention = sessionAttention(session, runSignal, Boolean(runSignal));
+            const lastOutputTime = outputTime(session);
             return <button type="button" key={session.id} className="board-session-agent" data-attention={rowAttention?.kind ?? undefined}
               aria-pressed={selected?.id === session.id} onClick={() => { setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(session.id); setDetailTab('result'); }}>
               <span className="board-session-agent-icon" aria-hidden="true">{agent?.kind === 'codex' ? <Code2 size={16} /> : agent?.kind === 'claude' ? <Sparkles size={16} /> : <Terminal size={16} />}</span>
-              <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span></span>
+              <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span>{session.output ? <small className="board-session-output-time">{lastOutputTime ? <>Ausgabe <time dateTime={session.lastOutputAt!}>{lastOutputTime}</time></> : 'Ausgabezeit nicht erfasst'}</small> : null}</span>
               <span className="board-session-agent-state">{rowAttention?.kind === 'review' ? <><AlertTriangle size={13} aria-hidden="true" /> Review nötig</> : stateLabel(session)}</span>
             </button>;
           })}
@@ -147,14 +151,14 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             <button type="button" disabled={!onShowCard} onClick={() => onShowCard?.(selectedCard.id)}>Karte zeigen</button></div> : null}
           {attention ? <div className="board-session-attention" data-kind={attention.kind}><strong>{attention.title}</strong><span>{attention.detail}</span><small>{attention.next}</small></div> : null}
           <section className="board-session-timeline" aria-label="Letzte beobachtete Laufmeldungen">
-            <div className="board-session-timeline-heading"><span className={'board-session-running state-' + selected.state} aria-hidden="true" /><strong>Letzte Laufmeldungen</strong><small>{stateLabel(selected)}</small></div>
+            <div className="board-session-timeline-heading"><span className={'board-session-running state-' + selected.state} aria-hidden="true" /><strong>Letzte Laufmeldungen</strong><small>{selected.output ? selectedOutputTime ? <>Letzte Ausgabe <time dateTime={selected.lastOutputAt!}>{selectedOutputTime}</time></> : 'Ausgabezeit nicht erfasst' : stateLabel(selected)}</small></div>
             <ol>
               <li><time dateTime={selected.startedAt}>{Number.isNaN(Date.parse(selected.startedAt)) ? '—' : new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><span>Prozess gestartet</span></li>
               {recentSteps.length ? recentSteps.map((step, index) => <li key={`${index}-${step}`} className={index === recentSteps.length - 1 ? 'is-latest' : undefined}><span aria-label="Zeitpunkt nicht gespeichert">—</span><span>{step}</span></li>)
                 : <li><span aria-label="Zeitpunkt nicht gespeichert">—</span><span>{selected.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert'}</span></li>}
               {selected.endedAt && selected.state !== 'running' ? <li><time dateTime={selected.endedAt}>{Number.isNaN(Date.parse(selected.endedAt)) ? '—' : new Date(selected.endedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><span>{selected.state === 'exited' ? 'Prozess beendet; Ergebnis prüfen' : selected.state === 'failed' ? 'Lauf fehlgeschlagen' : 'Lauf gestoppt'}</span></li> : null}
             </ol>
-            <p>Es erscheinen höchstens drei Ausgabezeilen. Sie haben keinen gespeicherten Einzelzeitpunkt und belegen weder Modellgedanken noch fertige Features.</p>
+            <p>Es erscheinen höchstens drei Ausgabezeilen. Sie haben keinen gespeicherten Einzelzeitpunkt; die angezeigte Ausgabezeit gilt nur für den letzten gespeicherten Block. Die Meldungen belegen weder Modellgedanken noch fertige Features.</p>
           </section>
           <details className="board-session-raw"><summary>Lesbare Ausgabe anzeigen</summary><pre role="log" aria-live="off" aria-label="Zuletzt aufgezeichnete Agentenausgabe">{excerpt || (selected.state === 'running' ? 'Noch keine Ausgabe des laufenden Agenten.' : 'Keine Ausgabe gespeichert.')}</pre></details>
         </section>

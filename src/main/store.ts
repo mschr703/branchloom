@@ -97,7 +97,7 @@ interface ProjectRow { id: string; name: string; path: string; created_at: strin
 interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint }
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
 interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number }
-interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; worktree_path: string | null; codex_thread_id: string | null }
+interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null }
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
 interface WorktreeRow { card_id: string; project_id: string; source_root: string; path: string; branch: string; created_at: string }
@@ -115,7 +115,7 @@ const columnTint = (value: unknown): ColumnTint => {
 };
 const card = (row: CardRow): Card => ({ id: row.id, projectId: row.project_id, columnId: row.column_id, title: row.title, description: row.description, priority: row.priority, labels: parseArray<string>(row.labels_json), wireframeRequired: asBool(row.wireframe_required), position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, archivedAt: row.archived_at, assigneeMemberId: row.assignee_member_id, plannedDueDate: row.planned_due_date, completedAt: row.completed_at, planningArea: row.planning_area, nextStep: row.next_step });
 const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled) });
-const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id });
+const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id });
 const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
 const note = (row: NoteRow): MemoryNote => ({ id: row.id, projectId: row.project_id, title: row.title, body: row.body, tags: parseArray<string>(row.tags_json), links: parseArray<string>(row.links_json), createdAt: row.created_at, updatedAt: row.updated_at });
@@ -144,7 +144,7 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS card_schedule_events (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('planned-date','completion')), before_value TEXT, after_value TEXT, recorded_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_card_schedule_events_card ON card_schedule_events(card_id, recorded_at DESC);
       CREATE TABLE IF NOT EXISTS card_attachments (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, added_at TEXT NOT NULL, UNIQUE(card_id, path));
-      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, agent_id TEXT NOT NULL REFERENCES agents(id), state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, agent_id TEXT NOT NULL REFERENCES agents(id), state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', last_output_at TEXT);
       CREATE TABLE IF NOT EXISTS session_raw_logs (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, format TEXT NOT NULL CHECK (format = 'codex-jsonl'), raw_text TEXT NOT NULL DEFAULT '', truncated_characters INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS command_terminals (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, shell TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, card_ids_json TEXT NOT NULL, steps_json TEXT NOT NULL, state TEXT NOT NULL, current_step INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -189,6 +189,7 @@ export class StudioStore {
     if (!sessionColumns.some((item) => item.name === 'codex_thread_id')) this.db.exec('ALTER TABLE sessions ADD COLUMN codex_thread_id TEXT');
     if (!sessionColumns.some((item) => item.name === 'interrupted_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN interrupted_at TEXT');
     if (!sessionColumns.some((item) => item.name === 'interruption_reviewed_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN interruption_reviewed_at TEXT');
+    if (!sessionColumns.some((item) => item.name === 'last_output_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN last_output_at TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_interruption ON sessions(project_id, interrupted_at DESC) WHERE interrupted_at IS NOT NULL AND interruption_reviewed_at IS NULL');
     const cardColumns = this.db.pragma('table_info(cards)') as Array<{ name: string }>;
     const approvalColumns = this.db.pragma('table_info(workflow_step_approvals)') as Array<{ name: string }>;
@@ -321,8 +322,8 @@ export class StudioStore {
         ${noActiveIntegration} AND NOT (${externalWork}) THEN ?
       ELSE 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.'
       END, updated_at = ? WHERE state = 'running'`).run(interruptedAt, IDLE_QUEUE_RESTART_PAUSE_REASON, interruptedAt);
-    this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000) WHERE state = 'running'")
-      .run(interruptedAt, interruptedAt, '\n[Branchloom restarted; this session was not replayed.]\n');
+    this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000), last_output_at = ? WHERE state = 'running'")
+      .run(interruptedAt, interruptedAt, '\n[Branchloom restarted; this session was not replayed.]\n', interruptedAt);
     this.db.prepare("UPDATE command_terminals SET state = 'failed', ended_at = ?, output = substr(output || ?, -100000) WHERE state = 'running'")
       .run(now(), '\n[Branchloom restarted; this terminal was not replayed.]\n');
     this.db.prepare("UPDATE workflows SET state = 'paused', updated_at = ? WHERE state = 'running'").run(now());
@@ -630,7 +631,7 @@ export class StudioStore {
     this.project(projectId);
     // The radar needs identity and worktree binding, never the potentially
     // 200 KiB transcript attached to each session.
-    return (this.db.prepare("SELECT id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, '' AS output, worktree_path, codex_thread_id FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC, id").all(projectId) as SessionRow[]).map(session);
+    return (this.db.prepare("SELECT id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, '' AS output, last_output_at, worktree_path, codex_thread_id FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC, id").all(projectId) as SessionRow[]).map(session);
   }
   queueCandidates(projectId: string, limit = 10): Card[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Ungültige Vorschaugröße für die Warteschlange.');
@@ -1173,7 +1174,7 @@ export class StudioStore {
     if (source.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     this.agent(input.agentId);
     if (input.codexThreadId && (this.agent(input.agentId).kind !== 'codex' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.codexThreadId))) throw new Error('Ungültige Codex-Gesprächs-ID.');
-    const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null };
+    const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null };
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId);
       this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, workflow_id, workflow_name) VALUES (?, 'direct', NULL, NULL)").run(value.id);
@@ -1205,7 +1206,7 @@ export class StudioStore {
   }
   appendOutput(id: string, text: string): void {
     if (!text) return;
-    this.db.prepare('UPDATE sessions SET output = substr(output || ?, -200000) WHERE id = ?').run(text.slice(-200000), id);
+    this.db.prepare('UPDATE sessions SET output = substr(output || ?, -200000), last_output_at = ? WHERE id = ?').run(text.slice(-200000), now(), id);
   }
   finishSession(id: string, state: Exclude<SessionState, 'running'>, exitCode: number | null): Session {
     this.db.prepare("UPDATE sessions SET state = ?, ended_at = ?, exit_code = ? WHERE id = ? AND state = 'running'").run(state, now(), exitCode, id);
@@ -1216,9 +1217,9 @@ export class StudioStore {
     const interruptedAt = now();
     this.db.prepare(`UPDATE sessions
       SET state = 'failed', ended_at = ?, interrupted_at = ?, exit_code = NULL,
-        output = substr(output || ?, -200000)
+        output = substr(output || ?, -200000), last_output_at = ?
       WHERE id = ? AND state = 'running'`)
-      .run(interruptedAt, interruptedAt, '\n[Branchloom closed while this session was running; this session was not replayed.]\n', id);
+      .run(interruptedAt, interruptedAt, '\n[Branchloom closed while this session was running; this session was not replayed.]\n', interruptedAt, id);
   }
 
   workflow(id: string): Workflow { return this.hydrateWorkflow(required(this.db.prepare('SELECT * FROM workflows WHERE id = ?').get(id) as WorkflowRow | undefined, 'Workflow not found')); }
