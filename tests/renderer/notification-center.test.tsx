@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../src/shared/global-inbox';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 import { NotificationCenter, hasActionableUpdate, loadTeamDiscussionNotices, notificationFingerprint, readSeenNotifications, readSeenTeamMessages, readTeamBaselines, recordSeenNotifications, teamNoticeFingerprint, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
+import { DEFAULT_NOTIFICATION_PREFERENCES, readNotificationPreferences, saveNotificationPreferences, showInboxNotification } from '../../src/renderer/notification-preferences';
 
 const item: GlobalInboxItem = {
   id: 'guest:sample', kind: 'guest', category: 'review', projectId: 'p', projectName: 'Synthetic',
@@ -23,6 +24,76 @@ const message = (id: string, authorId = peerId) => ({ id, projectId,
 afterEach(() => { document.body.replaceChildren(); window.localStorage.clear(); });
 
 describe('notification center', () => {
+  it('keeps muted source types out of the badge and restores the local preference', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    let root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const interrupted: GlobalInboxItem = { ...item, id: 'session:synthetic', kind: 'session',
+      title: 'Interrupted agent run', recordedAt: '2026-11-27T13:00:00.000Z' };
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [item, interrupted] }),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('2');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click(); });
+      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-preferences label')]
+        .find((label) => label.textContent?.includes('Unterbrochene Agentenläufe'))!;
+      await act(async () => { option.querySelector<HTMLInputElement>('input')!.click(); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      expect(host.textContent).not.toContain('Interrupted agent run');
+      expect(readNotificationPreferences(window.localStorage).agentRuns).toBe(false);
+      expect(showInboxNotification(interrupted, readNotificationPreferences(window.localStorage))).toBe(false);
+      expect(showInboxNotification(item, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(true);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('shows no badge when all source types are muted and rejects unknown inbox kinds', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const allOff = { teamMessages: false, agentRuns: false, workflows: false, reviews: false, updates: false };
+    saveNotificationPreferences(window.localStorage, allOff);
+    const unknown = { ...item, id: 'unknown:sample', kind: 'unexpected' } as unknown as GlobalInboxItem;
+    expect(showInboxNotification(unknown, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(false);
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [item, unknown] }),
+      releaseUpdateState: vi.fn().mockResolvedValue({ ...current, phase: 'available', availableVersion: '0.1.20' }),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(readNotificationPreferences(window.localStorage)).toEqual(allOff);
+      expect(host.querySelector('.notification-count')).toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.textContent).toContain('Keine angezeigten offenen Vorgänge');
+      expect(host.querySelector('.notification-item')).toBeNull();
+      expect(host.querySelector('.release-update-notice')).toBeNull();
+      expect(host.querySelector('.notification-all')).not.toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('keeps real download progress visible after the notification panel closes', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

@@ -187,8 +187,9 @@ const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
 const boardDesignPreviewSmoke = process.argv.includes('--studio-smoke-board-design-preview');
+const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview || boardDesignPreviewSmoke;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
 const smokeDataDirectory = smoke || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeDataDirectory) {
@@ -1506,6 +1507,105 @@ async function runDesignPreviewSmoke(smokeWindow: BrowserWindow, smokeStore: Stu
   }
 }
 
+async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: StudioStore, projectPath: string): Promise<void> {
+  const outputDirectory = process.env.BRANCHLOOM_BOARD_ACTUAL_OUTPUT;
+  if (!outputDirectory || !isAbsolute(outputDirectory)) throw new Error('Actual Board smoke needs an absolute screenshot directory.');
+  mkdirSync(outputDirectory, { recursive: true });
+  const project = smokeStore.createProject({ name: 'Board sample', path: projectPath });
+  const columns = smokeStore.snapshot(project.id).columns;
+  const first = columns[0]; const second = columns[1];
+  if (!first || !second) throw new Error('Actual Board smoke needs two columns.');
+  const examples = [
+    { columnId: first.id, title: 'Review the account flow', description: 'Check the first setup path with a new profile.', priority: 'high' as const, labels: ['Onboarding'] },
+    { columnId: first.id, title: 'Write the setup guide', description: 'Explain local CLI sign-in and the review step.', priority: 'medium' as const, labels: ['Docs'] },
+    { columnId: second.id, title: 'Inspect the board layout', description: 'Verify the narrow table and card details.', priority: 'low' as const, labels: ['Interface'] },
+  ];
+  const created = examples.map((item) => smokeStore.createCard({ projectId: project.id, ...item }));
+  smokeStore.updateCard({ id: created[0]!.id, plannedDueDate: '2026-12-09' });
+  await new Promise<void>((resolve, reject) => {
+    smokeWindow.webContents.once('did-finish-load', () => resolve());
+    smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    smokeWindow.webContents.reload();
+  });
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual Board timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => document.querySelectorAll('.board-card-wrap .task-card').length === 3, 'real Kanban cards');
+    return true;
+  })()`);
+  const variants = [
+    { file: 'kanban-light.png', width: 1440, height: 900, layout: 'kanban', theme: 'light' },
+    { file: 'table-light.png', width: 1440, height: 900, layout: 'table', theme: 'light' },
+    { file: 'table-dark.png', width: 1440, height: 900, layout: 'table', theme: 'dark' },
+    { file: 'table-narrow.png', width: 430, height: 760, layout: 'table', theme: 'light' },
+  ] as const;
+  for (const variant of variants) {
+    smokeWindow.setSize(variant.width, variant.height);
+    const result = await smokeWindow.webContents.executeJavaScript(`(async () => {
+      document.documentElement.dataset.theme = ${JSON.stringify(variant.theme)};
+      const desired = ${JSON.stringify(variant.layout)};
+      const button = [...document.querySelectorAll('.board-layout-switch button')]
+        .find((item) => item.textContent?.trim() === (desired === 'table' ? 'Tabelle' : 'Kanban'));
+      if (!(button instanceof HTMLButtonElement)) throw new Error('Board layout control missing.');
+      button.click();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const table = document.querySelector('.planner-table-view');
+      const rows = table?.querySelectorAll('tbody tr').length ?? 0;
+      const cards = document.querySelectorAll('.board-card-wrap .task-card').length;
+      const overflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth;
+      return { rows, cards, overflow, layout: desired, theme: document.documentElement.dataset.theme };
+    })()`);
+    if (result.overflow > 1 || result.theme !== variant.theme ||
+      (variant.layout === 'table' ? result.rows !== 3 || result.cards !== 0 : result.cards !== 3)) {
+      throw new Error(`Actual Board ${variant.file} failed: ${JSON.stringify(result)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    writeFileSync(join(outputDirectory, variant.file), (await smokeWindow.capturePage()).toPNG());
+  }
+  const agent = smokeStore.agents().find((item) => item.kind === 'codex');
+  if (!agent) throw new Error('Actual Board smoke needs the default Codex agent.');
+  const session = smokeStore.createSession({ cardId: created[0]!.id, agentId: agent.id });
+  smokeStore.appendOutput(session.id, 'Read the setup route and checked the visible form.\n');
+  smokeStore.finishSession(session.id, 'exited', 0);
+  await new Promise<void>((resolve, reject) => {
+    smokeWindow.webContents.once('did-finish-load', () => resolve());
+    smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    smokeWindow.webContents.reload();
+  });
+  smokeWindow.setSize(1440, 900);
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual Board timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector after reload');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const toggle = await wait(() => document.querySelector('.board-session-toggle'), 'session dock');
+    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+    const detail = await wait(() => document.querySelector('.board-session-detail'), 'saved session detail');
+    if (!detail.textContent?.includes('Review the account flow') ||
+      !detail.textContent?.includes('Read the setup route')) throw new Error('Session dock did not show the saved card and observed output.');
+    return true;
+  })()`);
+  writeFileSync(join(outputDirectory, 'sessions-light.png'), (await smokeWindow.capturePage()).toPNG());
+}
+
 async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise<void> {
   const outputDirectory = process.env.BRANCHLOOM_BOARD_PREVIEW_OUTPUT;
   if (!outputDirectory || !isAbsolute(outputDirectory)) throw new Error('Board preview needs an absolute screenshot directory.');
@@ -1610,7 +1710,14 @@ function createWindow(): void {
   if (boardDesignPreview) void window.loadFile(join(__dirname, '../../dist/renderer/index.html'), { query: { preview: 'board-design' } });
   else if (!app.isPackaged && process.env.JARVIS_STUDIO_DEV_SERVER === '1') void window.loadURL('http://127.0.0.1:5181');
   else void window.loadFile(join(__dirname, '../../dist/renderer/index.html'));
-  if (boardDesignPreviewSmoke) {
+  if (boardActualSmoke) {
+    window.webContents.once('did-finish-load', () => {
+      void runBoardActualSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write(`STUDIO_SMOKE_BOARD_ACTUAL_OK ${process.env.BRANCHLOOM_BOARD_ACTUAL_OUTPUT}\n`);
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_BOARD_ACTUAL_FAILED', error); app.exit(1); });
+    });
+  } else if (boardDesignPreviewSmoke) {
     window.webContents.once('did-finish-load', () => {
       void runBoardDesignPreviewSmoke(window!).then(() => {
         process.stdout.write(`STUDIO_SMOKE_BOARD_DESIGN_PREVIEW_OK ${process.env.BRANCHLOOM_BOARD_PREVIEW_OUTPUT}\n`);

@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import type { Card, Column, Session } from '../../src/shared/types';
+import { groupPlannerCards, latestCardSession } from '../../src/renderer/planner-table-model';
+import { PlannerTableView } from '../../src/renderer/components/PlannerTableView';
+
+const stamp = '2026-01-01T10:00:00.000Z';
+const columns: Column[] = [
+  { id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null },
+  { id: 'review', projectId: 'p', name: 'Review', position: 1, autoStart: false, agentId: null, model: null, effort: null },
+];
+const cards: Card[] = [
+  { id: 'first', projectId: 'p', columnId: 'todo', title: 'Plan invitation', description: 'Agree on membership flow', priority: 'high', labels: ['Team'], wireframeRequired: false, position: 0, createdAt: stamp, updatedAt: stamp, archivedAt: null, assigneeMemberId: 'member', plannedDueDate: '2026-02-11' },
+  { id: 'second', projectId: 'p', columnId: 'review', title: 'Review access', description: '', priority: 'medium', labels: ['Team', 'Security'], wireframeRequired: false, position: 1, createdAt: stamp, updatedAt: stamp, archivedAt: null, assigneeMemberId: null },
+  { id: 'third', projectId: 'p', columnId: 'todo', title: 'Check task view', description: '', priority: 'none', labels: [], wireframeRequired: false, position: 2, createdAt: stamp, updatedAt: stamp, archivedAt: null, assigneeMemberId: null },
+];
+const sessions: Session[] = [{ id: 'running', projectId: 'p', cardId: 'first', agentId: 'agent', state: 'running', startedAt: stamp, endedAt: null, exitCode: null, output: '' }];
+
+it('groups the same saved cards by label area or actual workflow column', () => {
+  expect(groupPlannerCards(cards, columns, 'area').map((group) => [group.label, group.cards.map((card) => card.id)])).toEqual([
+    ['Team', ['first', 'second']], ['', ['third']],
+  ]);
+  expect(groupPlannerCards(cards, columns, 'stage').map((group) => [group.label, group.cards.map((card) => card.id)])).toEqual([
+    ['To Do', ['first', 'third']], ['Review', ['second']],
+  ]);
+  expect(cards).toHaveLength(3);
+});
+
+it('keeps an active card run visible even if another run ended later', () => {
+  expect(latestCardSession([
+    sessions[0]!,
+    { ...sessions[0]!, id: 'later-finished', state: 'exited', startedAt: '2026-01-01T10:30:00.000Z' },
+  ], 'first')?.id).toBe('running');
+});
+
+it('shows only saved responsibility, date and observed session state', () => {
+  const html = renderToStaticMarkup(<PlannerTableView cards={cards} columns={columns} sessions={sessions} projectMembers={[{ id: 'member', displayName: 'Alex Lee', role: 'member', roleRevision: 1, projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }]} groupBy="area" language="de" onOpenCard={() => undefined} />);
+  expect(html).toContain('Alex Lee');
+  expect(html).toContain('11. Feb. 2026');
+  expect(html).toContain('Agent arbeitet');
+  expect(html).toContain('Nicht festgelegt');
+  expect(html).toContain('Planungsbereiche verwenden das erste gespeicherte Kartenlabel');
+  expect(html).not.toContain('70%');
+});
+
+it('opens the selected real card from the table', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={cards} columns={columns} sessions={sessions} projectMembers={null} groupBy="stage" language="de" onOpenCard={onOpenCard} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.planner-table-task button')!.click(); });
+    expect(onOpenCard).toHaveBeenCalledWith('first');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});

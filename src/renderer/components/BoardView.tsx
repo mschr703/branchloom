@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, Copy, FileJson2, FolderOpen, GripVertical, Layers2, MessageCircle, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Terminal, X } from 'lucide-react';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
+import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
@@ -15,11 +16,14 @@ import { QaCoveragePanel } from './QaCoveragePanel';
 import { ColumnSettingsSheet } from './ColumnSettingsSheet';
 import { BoardDependencyTrace } from './BoardDependencyTrace';
 import { BoardSessionDock } from './BoardSessionDock';
+import { PlannerTableView } from './PlannerTableView';
 import { BoardWorkflowMarkers } from './BoardWorkflowMarkers';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { cardWorkflowSignal, type BoardWorkflowSignal } from '../board-workflow-signals';
 import { filterBoardCards, type BoardVisibility } from '../board-filters';
 import type { LanguagePreference } from '../language';
+import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, saveBoardGrouping, saveBoardLayout, type BoardLayout } from '../board-view-preference';
+import { publishBoardCardLocation } from '../team-presence-location';
 import '../board-metadata.css';
 import '../board-bulk.css';
 import '../column-order.css';
@@ -27,8 +31,9 @@ import '../column-settings.css';
 import '../board-refine.css';
 import '../board-card-actions.css';
 import '../board-drag.css';
+import '../board-layout-switch.css';
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void }
+interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void }
 
 interface TouchCardDrag { pointerId: number; cardId: string; sourceColumnId: string; startX: number; startY: number; x: number; y: number; active: boolean }
 
@@ -46,8 +51,10 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
   return index === 0 ? 'Erstelle unten deine erste Aufgabe. Verschiebe sie später zwischen den Spalten.' : null;
 }
 
-export function BoardView({ snapshot, mutate, language = 'de', openCard, decisionCount, decisionHasMore, onNavigate, onOpenDesign, onOpenBrowser, onOpenQaReport }: Props) {
+export function BoardView({ snapshot, mutate, language = 'de', openCard, decisionCount, decisionHasMore, onNavigate, onOpenDesign, onOpenBrowser, onOpenQaReport, teamPresence, onOpenTeamCard }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
+  const [groupBy, setGroupBy] = useState<'area' | 'stage'>(() => readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
   const [focusSession, setFocusSession] = useState(false);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
@@ -120,6 +127,24 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const bulkMoveCount = selectedBulkCards.filter((card) => card.columnId !== bulkDestinationId).length;
   const bulkPriorityCount = bulkPriority ? selectedBulkCards.filter((card) => card.priority !== bulkPriority).length : 0;
 
+  useEffect(() => {
+    setBoardLayout(readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
+    setGroupBy(readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
+  }, [snapshot.project.id]);
+  useEffect(() => {
+    publishBoardCardLocation(snapshot.project.id, selected && !selected.archivedAt ? selected.id : null);
+    return () => publishBoardCardLocation(snapshot.project.id, null);
+  }, [snapshot.project.id, selected?.id, selected?.archivedAt]);
+  const chooseBoardLayout = (layout: BoardLayout) => {
+    setBoardLayout(layout);
+    saveBoardLayout(boardPreferenceStorage(), snapshot.project.id, layout);
+    if (layout === 'table') { setBulkMode(false); setBulkIds(new Set()); }
+  };
+  const chooseGrouping = (grouping: 'area' | 'stage') => {
+    setGroupBy(grouping);
+    saveBoardGrouping(boardPreferenceStorage(), snapshot.project.id, grouping);
+  };
+
   useEffect(() => { if (filterLabel && !labels.some((label) => label.toLocaleLowerCase('de-DE') === filterLabel.toLocaleLowerCase('de-DE'))) setFilterLabel(''); }, [labels, filterLabel]);
   useEffect(() => {
     let active = true;
@@ -183,7 +208,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   useEffect(() => {
     if (!focusMoved || snapshot.cards.find((card) => card.id === focusMoved.cardId)?.columnId !== focusMoved.columnId) return;
     const button = document.getElementById(`board-card-${focusMoved.cardId}`);
-    if (button) { button.focus(); setFocusMoved(null); }
+    const tableRow = [...document.querySelectorAll<HTMLElement>('.planner-table-view tr[data-card-id]')]
+      .find((row) => row.dataset.cardId === focusMoved.cardId);
+    const target = button ?? tableRow?.querySelector<HTMLElement>('button');
+    if (target) { target.focus(); setFocusMoved(null); }
   }, [focusMoved, snapshot.cards, visibleCards, filterColumnId]);
   useEffect(() => {
     const landing = landingFrom.current;
@@ -239,6 +267,14 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     setFocusSession(showSession);
     setFocusSessionId(sessionId);
     setSelectedId(cardId);
+  }
+
+  function showBoardCard(cardId: string) {
+    const card = snapshot.cards.find((item) => item.id === cardId);
+    if (!card) return;
+    setQuery(''); setFilterColumnId(''); setFilterPriority(''); setFilterLabel('');
+    setVisibility(card.archivedAt ? 'archived' : 'active');
+    setFocusMoved({ cardId, columnId: card.columnId });
   }
 
   function closeBoardCard() {
@@ -482,19 +518,22 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{runningSessions.length} {runningSessions.length === 1 ? 'Agent aktiv' : 'Agenten aktiv'}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={`${agent?.name ?? 'Agent'}: ${card?.title ?? 'Aufgabe'} öffnen`}>{agent?.name ?? 'Agent'} <span aria-hidden="true">→</span> {card?.title ?? 'Aufgabe'}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} weitere</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} offen</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className="board-toolbar board-header-actions">
       <nav className="board-view-tabs" data-planning-view="board" aria-label={language === 'en' ? 'Project views' : 'Projektansichten'}><span className="is-active" aria-current="page">Board</span><button type="button" onClick={() => onNavigate?.('ideas')}>{language === 'en' ? 'Ideas' : 'Ideenraum'}</button><button type="button" onClick={() => onNavigate?.('workflows')}>Workflows</button></nav>
-      <div className="board-header-tools"><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> Weitere Aktionen</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title="Mit einem Agenten aus einer Idee eine überprüfbare Aufgabe formulieren"><MessageCircle size={16} /> Aufgabe vorbereiten</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> Trello-Ideen sammeln</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />Neue Aufgabe</button> : null}</div>
+      <div className="board-header-tools"><div className="board-layout-switch" role="group" aria-label={language === 'en' ? 'Board layout' : 'Boarddarstellung'}><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>{language === 'en' ? 'Kanban' : 'Kanban'}</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>{language === 'en' ? 'Table' : 'Tabelle'}</button></div><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> Weitere Aktionen</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title="Mit einem Agenten aus einer Idee eine überprüfbare Aufgabe formulieren"><MessageCircle size={16} /> Aufgabe vorbereiten</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> Trello-Ideen sammeln</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { chooseBoardLayout('kanban'); setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />Neue Aufgabe</button> : null}</div>
     </div>
     <div className="board-filters" role="search" aria-label="Board-Filter">
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Karten suchen…" aria-label="Karten suchen" aria-describedby="board-filter-help" /></label>
+      {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={language === 'en' ? 'Group tasks' : 'Aufgaben gruppieren'}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{language === 'en' ? 'Planning area' : 'Planungsbereich'}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{language === 'en' ? 'Work stage' : 'Bearbeitungsstufe'}</button></div> : null}
       <details className="board-filter-options"><summary>Filter{filterPriority || filterLabel || filterColumnId || visibility !== 'active' ? ' · aktiv' : ''}</summary><div className="board-filter-fields"><label><span>Priorität</span><select value={filterPriority} onChange={(event) => setFilterPriority(event.target.value as CardPriority | '')} aria-label="Priorität filtern"><option value="">Alle Prioritäten</option>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
       <label><span>Label</span><select value={filterLabel} onChange={(event) => setFilterLabel(event.target.value)} aria-label="Label filtern"><option value="">Alle Labels</option>{labels.map((label) => <option key={label} value={label}>{label}</option>)}</select></label>
       <label><span>Spalte</span><select value={filterColumnId} onChange={(event) => setFilterColumnId(event.target.value)} aria-label="Spalte filtern"><option value="">Alle Spalten</option>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
       <label><span>Status</span><select value={visibility} onChange={(event) => setVisibility(event.target.value as BoardVisibility)} aria-label="Archivstatus filtern"><option value="active">Aktive Karten</option><option value="archived">Archiv ({archivedCount})</option><option value="all">Alle Karten</option></select></label>
       </div></details>
       {filtersActive ? <span className="board-filter-count" role="status" aria-live="polite">{visibleCards.length} Treffer</span> : null}
-      {selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? 'Auswahl beenden' : 'Karten auswählen'}</button> : null}
+      {boardLayout === 'kanban' && selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? 'Auswahl beenden' : 'Karten auswählen'}</button> : null}
       {workflowEvidenceError ? <span className="board-workflow-error" role="status">Workflow-Verlauf nicht vollständig geladen. <button type="button" onClick={() => setWorkflowEvidenceRetry((value) => value + 1)}>Erneut laden</button></span> : null}
-      <span id="board-filter-help" className="sr-only">Karten mit Tab erreichen. Enter öffnet Details, M öffnet die Verschiebeauswahl. Pfeiltasten-Schaltflächen ändern die Reihenfolge innerhalb der vollständigen Spalte, auch wenn Karten ausgefiltert sind. Archivierte Karten bleiben an ihrem Platz.</span>
+      <span id="board-filter-help" className="sr-only">{boardLayout === 'kanban'
+        ? 'Karten mit Tab erreichen. Enter öffnet Details, M öffnet die Verschiebeauswahl. Pfeiltasten-Schaltflächen ändern die Reihenfolge innerhalb der vollständigen Spalte, auch wenn Karten ausgefiltert sind. Archivierte Karten bleiben an ihrem Platz.'
+        : 'Aufgaben mit Tab erreichen. Enter öffnet die Kartendetails. Auf schmalen Fenstern stehen die Planungsfelder unter der Aufgabe.'}</span>
     </div>
     {bulkMode && (selectableCards.length > 0 || selectedBulkCards.length > 0) ? <div className="board-bulk-actions" aria-label="Sammelaktionen">
       <label className="board-bulk-all"><input type="checkbox" checked={selectableCards.length > 0 && selectedBulkCards.length === selectableCards.length} disabled={selectableCards.length === 0 || selectableCards.length > 100 || bulkBusy} onChange={(event) => { setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); setBulkIds(event.target.checked ? new Set(selectableCards.map((card) => card.id)) : new Set()); }} /> Sichtbare aktive Karten auswählen</label>
@@ -527,17 +566,19 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     {confirmBulkPriority ? <BulkPriorityConfirmation selectedCount={confirmBulkPriority.cardIds.length} changeCount={confirmBulkPriority.changeCount} priorityLabel={CARD_PRIORITIES.find((item) => item.value === confirmBulkPriority.priority)?.label ?? confirmBulkPriority.priority} busy={bulkBusy} onConfirm={() => void applyBulkPriority()} onCancel={() => setConfirmBulkPriority(null)} /> : null}
     {bulkNotice ? <p className="board-bulk-result" role="status">{bulkNotice}</p> : null}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
-    <div className="board-scroll" ref={boardScroll}><div className="board-columns">
+    {boardLayout === 'kanban' ? <div className="board-scroll" ref={boardScroll}><div className="board-columns">
       {visibleColumns.map((column, index) => <BoardColumn key={column.id} column={column} columns={columns} cards={visibleCards.filter((card) => card.columnId === column.id).sort(compareCardOrder)} snapshot={snapshot} projectMembers={projectMembers} workflowEvidence={workflowEvidence} emptyMessage={boardEmptyMessage(index, hasActiveCards, filtersActive)} onSelect={openBoardCard} onOpenSession={(id) => openBoardCard(id, true)} onAnnounce={setAnnouncement} onMove={moveCard} onReorder={reorderCard} onReorderColumn={reorderColumn} onDrop={onDrop} onCardDragStart={beginCardDrag} onCardDragEnd={finishCardDrag} onCardPointerDown={beginTouchCardDrag} onCardPointerMove={moveTouchCardDrag} onCardPointerUp={endTouchCardDrag} onCardPointerCancel={cancelTouchCardDrag} cardClickAllowed={cardClickAllowed} draggingCardId={draggingCardId} isDropTarget={dropTargetColumnId === column.id} onCreate={() => { setCreatingIn(column.id); setTitle(''); }} canCreate={visibility !== 'archived'} mutate={mutate} bulkMode={bulkMode} bulkIds={bulkIds} onToggleBulk={toggleBulk}>
         {creatingIn === column.id && visibility !== 'archived' ? <form className="new-card-form" onSubmit={(event) => void addCard(event, column.id)}><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Aufgabe benennen…" aria-label="Neue Karte" /><div className="inline-actions"><button className="primary-button small" type="submit">Hinzufügen</button><button className="icon-button" type="button" onClick={() => setCreatingIn(null)} aria-label="Abbrechen"><X size={15} /></button></div></form> : null}
       </BoardColumn>)}
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> Spalte hinzufügen</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder="Spaltenname" aria-label="Neue Spalte" maxLength={80} required /><button className="secondary-button small" type="submit">Erstellen</button></form> : null}
-    </div></div>
+    </div></div> : <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
+      groupBy={groupBy} language={language} onOpenCard={openBoardCard} />}
     <BoardDependencyTrace projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
       memberActivityError={memberActivityError}
+      teamPresence={teamPresence} workflowEvidence={workflowEvidence}
       onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)}
-      onOpenMemberCard={(cardId) => openBoardCard(cardId)} />
+      onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard} />
     {selected ? <CardPanel card={selected} snapshot={snapshot} mutate={mutate} onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenDesign={onOpenDesign} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
     {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
     {showImport ? <TrelloImportPanel key={snapshot.project.id} projectId={snapshot.project.id} columns={columns} mutate={mutate} destination="ideas" onIdeasImported={async () => { importedIdeas.current = true; }} onBoardImported={() => { importedIdeas.current = false; setShowImport(false); }} onClose={() => { setShowImport(false); const goToIdeas = importedIdeas.current; importedIdeas.current = false; if (goToIdeas) onNavigate?.('ideas'); }} /> : null}

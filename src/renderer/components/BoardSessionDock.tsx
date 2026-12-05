@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Terminal } from 'lucide-react';
+import { AlertTriangle, Bell, ChevronDown, Code2, Eye, Sparkles, Terminal } from 'lucide-react';
 import type { ProjectSnapshot, Session } from '../../shared/types';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
+import type { TeamPresenceMember } from '../../shared/team-presence';
+import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
 import { observedSessionActivity, readableSessionOutput } from '../activity-transcript';
+import { cardWorkflowSignal } from '../board-workflow-signals';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
+import { agentCardHistory, sessionAttention } from '../session-dock-model';
 import './board-session-dock.css';
 
 interface Props {
@@ -12,6 +16,10 @@ interface Props {
   memberActivity?: HostedTeamMemberActivity | null;
   memberActivityError?: boolean;
   onOpenMemberCard?: (cardId: string) => void;
+  onShowCard?: (cardId: string) => void;
+  onOpenTeamCard?: (cardId: string) => void;
+  teamPresence?: TeamPresenceMember[];
+  workflowEvidence?: Record<string, WorkflowRunEvidence>;
 }
 
 /** Quote recorded output only. Structured protocol frames belong in the full session. */
@@ -24,24 +32,43 @@ export function sessionOutputPreview(output: string, maxLines = 3, maxChars = 48
 const stateLabel = (session: Session) => session.state === 'running' ? 'Läuft' : session.state === 'failed' ? 'Fehler' : session.state === 'stopped' ? 'Gestoppt' : 'Beendet';
 
 export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = null,
-  memberActivityError = false, onOpenMemberCard }: Props) {
+  memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard,
+  teamPresence = [], workflowEvidence = {} }: Props) {
   const running = snapshot.sessions.filter((session) => session.state === 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const recent = [...snapshot.sessions].filter((session) => session.state !== 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
-  const visible = running.length ? running : recent;
+  const [followAgentId, setFollowAgentId] = useState<string | null>(null);
+  const followedLatest = followAgentId ? [...snapshot.sessions].filter((session) => session.agentId === followAgentId)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] : null;
+  const baseVisible = running.length ? running : recent;
+  const visible = followedLatest && !baseVisible.some((session) => session.id === followedLatest.id)
+    ? [...baseVisible, followedLatest] : baseVisible;
   const [expanded, setExpanded] = useState(running.length > 0);
   const [agentFilter, setAgentFilter] = useState('all');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'team'>('all');
+  const [detailTab, setDetailTab] = useState<'result' | 'cards' | 'team' | 'notices'>('result');
   const previousCount = useRef(running.length);
+  const followedCardId = useRef<string | null>(null);
   const agentOptions = [...new Set(visible.map((session) => session.agentId))].map((id) => ({
     id, name: snapshot.agents.find((agent) => agent.id === id)?.name ?? 'Agent unbekannt',
   }));
   const agentOptionKey = agentOptions.map((agent) => agent.id).join('|');
   const filtered = agentFilter === 'all' ? visible : visible.filter((session) => session.agentId === agentFilter);
-  const selected = filtered.find((session) => session.id === selectedSessionId) ?? filtered[0] ?? null;
+  const selected = (followAgentId ? filtered.find((session) => session.id === followedLatest?.id) : null)
+    ?? filtered.find((session) => session.id === selectedSessionId) ?? filtered[0] ?? null;
   const selectedCard = selected ? snapshot.cards.find((card) => card.id === selected.cardId) : null;
   const selectedAgent = selected ? snapshot.agents.find((agent) => agent.id === selected.agentId) : null;
   const excerpt = selected ? sessionOutputPreview(selected.output, 9, 1500) : '';
+  const observed = selected ? observedSessionActivity(selected.output) : null;
+  const selectedColumn = selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId) : null;
+  const selectedSignal = selectedCard ? cardWorkflowSignal(selectedCard.id, snapshot.workflows, workflowEvidence) : null;
+  const selectedEvidence = selectedSignal ? workflowEvidence[selectedSignal.workflowId] : null;
+  const selectedRunRows = selectedEvidence?.rows.filter((row) => row.cardId === selected?.cardId && row.session?.id === selected?.id) ?? [];
+  const selectedRunSignal = selectedSignal && selectedRunRows.length ? { ...selectedSignal, states: selectedRunRows.map((row) => row.state) } : null;
+  const attention = selected ? sessionAttention(selected, selectedRunSignal, Boolean(selectedRunSignal)) : null;
+  const history = selected ? agentCardHistory(snapshot.sessions, snapshot.cards, selected.agentId) : [];
+  const boardViewers = teamPresence.filter((member) => member.view === 'board');
+  const cardViewers = selectedCard ? boardViewers.filter((member) => member.cardId === selectedCard.id) : [];
   const memberRuns = [...(memberActivity?.runs ?? []), ...(memberActivity?.recent ?? [])];
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
@@ -55,6 +82,12 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   useEffect(() => {
     if (agentFilter !== 'all' && !agentOptions.some((agent) => agent.id === agentFilter)) setAgentFilter('all');
   }, [agentFilter, agentOptionKey]);
+  useEffect(() => {
+    if (!followAgentId || !followedLatest || !onShowCard) return;
+    if (followedCardId.current === followedLatest.cardId) return;
+    followedCardId.current = followedLatest.cardId;
+    onShowCard(followedLatest.cardId);
+  }, [followAgentId, followedLatest?.cardId, onShowCard]);
 
   return <section className="board-session-dock" aria-label="Agentensitzungen">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined} onClick={() => setExpanded((value) => !value)}>
@@ -88,20 +121,36 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             const card = snapshot.cards.find((item) => item.id === session.cardId);
             const agent = snapshot.agents.find((item) => item.id === session.agentId);
             const activity = observedSessionActivity(session.output);
-            return <button type="button" key={session.id} className="board-session-agent" aria-pressed={selected?.id === session.id} onClick={() => setSelectedSessionId(session.id)}>
-              <span className={'board-session-running state-' + session.state} aria-hidden="true" />
-              <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>{card?.title ?? 'Karte nicht mehr verfügbar'}</small><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span></span>
-              <span className="board-session-agent-state">{stateLabel(session)}</span>
+            const signal = card ? cardWorkflowSignal(card.id, snapshot.workflows, workflowEvidence) : null;
+            const runRows = signal ? workflowEvidence[signal.workflowId]?.rows.filter((row) => row.cardId === session.cardId && row.session?.id === session.id) ?? [] : [];
+            const runSignal = signal && runRows.length ? { ...signal, states: runRows.map((row) => row.state) } : null;
+            const rowAttention = sessionAttention(session, runSignal, Boolean(runSignal));
+            return <button type="button" key={session.id} className="board-session-agent" data-attention={rowAttention?.kind ?? undefined}
+              aria-pressed={selected?.id === session.id} onClick={() => { setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(session.id); setDetailTab('result'); }}>
+              <span className="board-session-agent-icon" aria-hidden="true">{agent?.kind === 'codex' ? <Code2 size={16} /> : agent?.kind === 'claude' ? <Sparkles size={16} /> : <Terminal size={16} />}</span>
+              <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span></span>
+              <span className="board-session-agent-state">{rowAttention?.kind === 'review' ? <><AlertTriangle size={13} aria-hidden="true" /> Review nötig</> : stateLabel(session)}</span>
             </button>;
           })}
           {!filtered.length ? <p className="board-session-empty">Für diesen Agenten ist gerade kein Lauf sichtbar.</p> : null}
         </div>
-        {selected ? <section className="board-session-detail" aria-label="Ausgewählter Agentenlauf">
-          <header><div><strong>{selectedAgent?.name ?? 'Agent unbekannt'}</strong><span>{stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
+        {selected ? <><section className="board-session-detail" aria-label="Ausgewählter Agentenlauf">
+          <header><div><span className="board-session-source">{selectedAgent?.name ?? 'Agent unbekannt'} · {selectedAgent?.kind ?? 'CLI'} · #{selectedCard?.id.slice(0, 6) ?? '—'}</span><strong>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</strong><span>{selectedColumn?.name ?? 'Karte nicht verfügbar'} · {stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
             {selectedCard ? <button type="button" onClick={() => onOpenSession(selectedCard.id, selected.id)}>Sitzung öffnen</button> : null}</header>
-          <p>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</p>
-          <pre role="log" aria-live="off" aria-label="Zuletzt aufgezeichnete Agentenausgabe">{excerpt || (selected.state === 'running' ? 'Noch keine Ausgabe des laufenden Agenten.' : 'Keine Ausgabe gespeichert.')}</pre>
-        </section> : null}
+          {selectedCard ? <div className="board-session-follow"><span>Aktuelle Karte: <strong>#{selectedCard.id.slice(0, 6)} · {selectedCard.title}</strong></span>
+            <button type="button" aria-pressed={followAgentId === selected.agentId} onClick={() => { const enable = followAgentId !== selected.agentId; followedCardId.current = enable ? selectedCard.id : null; setFollowAgentId(enable ? selected.agentId : null); setSelectedSessionId(null); if (enable) onShowCard?.(selectedCard.id); }}>{followAgentId === selected.agentId ? 'Folge Agent' : 'Agent folgen'}</button>
+            <button type="button" disabled={!onShowCard} onClick={() => onShowCard?.(selectedCard.id)}>Karte zeigen</button></div> : null}
+          {attention ? <div className="board-session-attention" data-kind={attention.kind}><strong>{attention.title}</strong><span>{attention.detail}</span><small>{attention.next}</small></div>
+            : <div className="board-session-now"><span className={'board-session-running state-' + selected.state} aria-hidden="true" /><div><small>{selected.state === 'running' ? 'Zuletzt beobachtet' : 'Letzte gespeicherte Ausgabe'}</small><strong>{observed ?? (selected.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</strong></div></div>}
+          <details className="board-session-raw"><summary>Lesbare Ausgabe anzeigen</summary><pre role="log" aria-live="off" aria-label="Zuletzt aufgezeichnete Agentenausgabe">{excerpt || (selected.state === 'running' ? 'Noch keine Ausgabe des laufenden Agenten.' : 'Keine Ausgabe gespeichert.')}</pre></details>
+        </section>
+        <aside className="board-session-context" aria-label="Kontext zur Sitzung">
+          <nav aria-label="Sitzungsdetails">{([['result', 'Ergebnis'], ['cards', 'Karten'], ['team', 'Team'], ['notices', 'Hinweise']] as const).map(([id, label]) => <button key={id} type="button" aria-current={detailTab === id ? 'page' : undefined} onClick={() => setDetailTab(id)}>{label}</button>)}</nav>
+          {detailTab === 'result' ? <div className="board-session-context-body"><h3>Ergebnis und Kontext</h3><p>{selected.state === 'running' ? 'Der Agent arbeitet noch. Ein Funktionsresultat ist nicht bestätigt.' : selected.state === 'exited' ? 'Der Prozess ist beendet. Prüfe Diff und Tests auf der Karte.' : 'Ein fertiges Ergebnis ist nicht belegt.'}</p>{selectedSignal ? <><h4>Kartenworkflow über alle Läufe</h4><p>{selectedSignal.summary}</p></> : null}<p className="board-session-evidence-note">Nur gespeicherte Zustände und beobachtete CLI-Ausgabe. Interne Modellgedanken sind nicht zugänglich.</p></div> : null}
+          {detailTab === 'cards' ? <div className="board-session-context-body"><h3>Karten dieses Agenten</h3><ol className="board-session-history">{history.map(({ card, session }) => <li key={session.cardId}><button type="button" disabled={!card || !onShowCard} onClick={() => card && onShowCard?.(card.id)}><strong>{card?.title ?? 'Karte nicht mehr verfügbar'}</strong><small>#{session.cardId.slice(0, 6)} · {new Date(session.startedAt).toLocaleString('de-DE')} · {stateLabel(session)}</small></button></li>)}</ol><p>Die Auswahl folgt neuen Sitzungen desselben Agenten, wenn „Agent folgen“ aktiv ist.</p></div> : null}
+          {detailTab === 'team' ? <div className="board-session-context-body"><h3>Team am Board</h3>{cardViewers.length ? <><strong>{cardViewers.length} {cardViewers.length === 1 ? 'Mitglied sieht' : 'Mitglieder sehen'} diese Karte</strong><ul className="board-session-presence">{cardViewers.map((member) => <li key={member.memberId}><Eye size={14} aria-hidden="true" />{member.displayName} · Karte geöffnet</li>)}</ul></> : null}{boardViewers.filter((member) => member.cardId !== selectedCard?.id).length ? <ul className="board-session-presence">{boardViewers.filter((member) => member.cardId !== selectedCard?.id).map((member) => <li key={member.memberId}><Eye size={14} aria-hidden="true" />{member.displayName} · sieht das Board</li>)}</ul> : !cardViewers.length ? <p>{onOpenTeamCard ? 'Gerade schaut kein anderes Mitglied auf das Board.' : 'Für dieses Projekt ist keine Live-Anwesenheit verfügbar.'}</p> : null}<p className="board-session-evidence-note">Anwesenheit zeigt eine geöffnete Ansicht, keine Bearbeitung oder Sitzungsausgabe.</p>{selectedCard && onOpenTeamCard ? <button type="button" onClick={() => onOpenTeamCard(selectedCard.id)}>Karte im Team besprechen</button> : null}</div> : null}
+          {detailTab === 'notices' ? <div className="board-session-context-body"><h3>Hinweise zu diesem Lauf</h3>{attention ? <><div className="board-session-notice"><Bell size={14} aria-hidden="true" /><strong>{attention.title}</strong></div><p>{attention.detail}</p><p>{attention.next}</p></> : <p>Für diesen Lauf ist kein Fehler oder manueller Review-Zustand gespeichert.</p>}<p className="board-session-evidence-note">Weitere offene Aufgaben und die Mitteilungseinstellungen findest du über die Glocke oben rechts. Hier erscheinen nur belegte Zustände des ausgewählten Laufs.</p></div> : null}
+        </aside></> : null}
       </div> : showLocal ? <p className="board-session-empty">{memberActivity ? 'Noch keine lokale Agentensitzung in diesem Projekt.' : 'Noch keine Agentensitzung in diesem Projekt. Starte eine Karte, um ihren Verlauf hier zu sehen.'}</p> : null}
       {showTeam ? <div className="board-session-member-reports" aria-label="Gemeldete Mitgliederläufe">
         <div className="board-session-member-heading"><strong>Von Teammitgliedern gemeldet</strong><span>Stand {new Date(memberActivity!.observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>

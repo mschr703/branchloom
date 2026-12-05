@@ -1,0 +1,43 @@
+import type { Card, Column, Session } from '../shared/types';
+
+export type PlannerGrouping = 'area' | 'stage';
+
+export interface PlannerGroup {
+  key: string;
+  label: string;
+  cards: Card[];
+}
+
+/** The current card schema has no dedicated planning-area field. Its first saved label is the visible area. */
+export function cardPlanningArea(card: Card): string | null {
+  return card.labels.find((label) => label.trim())?.trim() ?? null;
+}
+
+export function groupPlannerCards(cards: Card[], columns: Column[], grouping: PlannerGrouping): PlannerGroup[] {
+  const sorted = [...cards].sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  if (grouping === 'stage') {
+    const groups = [...columns].sort((a, b) => a.position - b.position).map((column) => ({
+      key: column.id,
+      label: column.name,
+      cards: sorted.filter((card) => card.columnId === column.id),
+    })).filter((group) => group.cards.length > 0);
+    const known = new Set(columns.map((column) => column.id));
+    const unplaced = sorted.filter((card) => !known.has(card.columnId));
+    return unplaced.length ? [...groups, { key: 'missing-stage', label: '', cards: unplaced }] : groups;
+  }
+
+  const groups = new Map<string, PlannerGroup>();
+  for (const card of sorted) {
+    const area = cardPlanningArea(card);
+    const key = area?.toLocaleLowerCase() ?? '';
+    const group = groups.get(key) ?? { key, label: area ?? '', cards: [] };
+    group.cards.push(card);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => !a.key ? 1 : !b.key ? -1 : a.label.localeCompare(b.label));
+}
+
+export function latestCardSession(sessions: Session[], cardId: string): Session | null {
+  return sessions.filter((session) => session.cardId === cardId)
+    .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0] ?? null;
+}

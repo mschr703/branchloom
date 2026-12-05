@@ -338,16 +338,22 @@ export class TeamCoordinatorHttp {
         if (request.method === 'POST') {
           const value = await body(request);
           if (typeof value.clientId !== 'string' || !UUID.test(value.clientId) ||
-            !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view)) {
+            !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view) ||
+            (value.cardId !== undefined && value.cardId !== null &&
+              (value.view !== 'board' || typeof value.cardId !== 'string' || !UUID.test(value.cardId)))) {
             return reply(response, 400, { error: 'Invalid team presence view' });
           }
+          const cardId = typeof value.cardId === 'string' ? value.cardId : null;
+          if (cardId && !this.store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL')
+            .get(cardId, projectId)) return reply(response, 400, { error: 'Invalid team presence card' });
           const key = `${this.instance}:${projectId}:${actor.id}:${value.clientId}`;
           if (value.view === null) this.liveState.presence.delete(key);
           else {
             this.expirePresence();
             if (!this.liveState.presence.has(key) && this.liveState.presence.size >= 100) return reply(response, 429, { error: 'Too many live team viewers' });
             this.liveState.presence.set(key, { projectId, listenerId: this.instance, memberId: actor.id, displayName: actor.displayName,
-              view: value.view as TeamPresenceView, observedAt: new Date(this.now()).toISOString(), lastSeen: this.now() });
+              view: value.view as TeamPresenceView, ...(cardId ? { cardId } : {}),
+              observedAt: new Date(this.now()).toISOString(), lastSeen: this.now() });
           }
         }
         return reply(response, 200, { members: this.projectPresence(projectId, actorCredential) });
@@ -914,7 +920,9 @@ export class TeamCoordinatorHttp {
       if (!latest.has(item.memberId) || latest.get(item.memberId)!.lastSeen <= item.lastSeen) latest.set(item.memberId, item);
     }
     return [...latest.values()]
-      .map(({ memberId, displayName, view, observedAt }) => ({ memberId, displayName, view, observedAt }))
+      .map(({ memberId, displayName, view, cardId, observedAt }) => ({ memberId, displayName, view,
+        ...(cardId && this.store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL')
+          .get(cardId, projectId) ? { cardId } : {}), observedAt }))
       .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.memberId.localeCompare(b.memberId));
   }
 

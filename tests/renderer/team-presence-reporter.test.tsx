@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamPresenceReporter } from '../../src/renderer/components/TeamPresenceReporter';
+import { publishBoardCardLocation } from '../../src/renderer/team-presence-location';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -23,8 +24,23 @@ it('reports only a visible project view and clears presence when hidden or switc
     await act(async () => { root.render(<TeamPresenceReporter projectId="project-a" workspaceId={null} view="board" />); });
     expect(setTeamProjectPresence).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'project-a-workspace', projectId: 'project-a', view: 'board' }));
 
+    await act(async () => { publishBoardCardLocation('project-a', 'card-one'); });
+    expect(setTeamProjectPresence).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectId: 'project-a', view: 'board', cardId: 'card-one',
+    }));
+
+    await act(async () => { publishBoardCardLocation('project-b', 'card-from-another-project'); });
+    expect(setTeamProjectPresence).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectId: 'project-a', view: 'board', cardId: 'card-one',
+    }));
+
+    await act(async () => { publishBoardCardLocation('project-a', null); });
+    expect(setTeamProjectPresence.mock.lastCall?.[0]).toMatchObject({ projectId: 'project-a', view: 'board' });
+    expect(setTeamProjectPresence.mock.lastCall?.[0]).not.toHaveProperty('cardId');
+
     await act(async () => { root.render(<TeamPresenceReporter projectId="project-a" workspaceId={null} view="workflows" />); });
     expect(setTeamProjectPresence).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'project-a-workspace', projectId: 'project-a', view: 'workflows' }));
+    expect(setTeamProjectPresence.mock.lastCall?.[0]).not.toHaveProperty('cardId');
 
     hidden = true;
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -38,6 +54,7 @@ it('reports only a visible project view and clears presence when hidden or switc
     expect(setTeamProjectPresence).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'member-workspace', projectId: 'project-b', view: 'team' }));
   } finally {
     await act(async () => { root.unmount(); });
+    publishBoardCardLocation('project-a', null);
     if (originalStudio) Object.defineProperty(window, 'studio', originalStudio); else Reflect.deleteProperty(window, 'studio');
     if (originalHidden) Object.defineProperty(document, 'hidden', originalHidden); else Reflect.deleteProperty(document, 'hidden');
     if (originalAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', originalAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
