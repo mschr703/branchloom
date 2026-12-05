@@ -102,7 +102,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
-    plannedDueDate: string | null;
+    plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
   recentMemberRuns: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
@@ -362,6 +362,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       (card.planningArea != null && (typeof card.planningArea !== 'string' || card.planningArea.length > 80 || /[\x00-\x1f\x7f]/.test(card.planningArea))) ||
       (card.nextStep != null && (typeof card.nextStep !== 'string' || card.nextStep.length > 240 || /[\x00-\x1f\x7f]/.test(card.nextStep))) ||
       (card.plannedDueDate != null && (typeof card.plannedDueDate !== 'string' || !validCalendarDate(card.plannedDueDate))) ||
+      (card.completedAt != null && (typeof card.completedAt !== 'string' || !Number.isFinite(Date.parse(card.completedAt)) ||
+        new Date(card.completedAt).toISOString() !== card.completedAt)) ||
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
       (card.assigneeMemberId !== null &&
@@ -382,6 +384,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
       planningArea: card.planningArea as string | null ?? null, nextStep: card.nextStep as string | null ?? null,
       plannedDueDate: card.plannedDueDate as string | null ?? null,
+      completedAt: card.completedAt as string | null ?? null,
       runningSince: card.runningSince as string | null, revision: card.revision,
       assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,

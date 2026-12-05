@@ -471,6 +471,15 @@ try {
   await member.page.evaluate(`document.querySelector('.team-calendar-header button').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-agenda')
     ?.textContent.includes(${JSON.stringify(meetingTitle)})`), 'member sees owner meeting');
+  const completedCard = await owner.page.evaluate(`window.studio.createCard({
+    projectId: ${JSON.stringify(project.id)}, columnId: ${JSON.stringify(board.columns[0].id)},
+    title: 'Synthetic completed team card', description: 'Explicit completion evidence.' })`);
+  const completed = await owner.page.evaluate(`window.studio.setCardCompleted({
+    id: ${JSON.stringify(completedCard.id)}, completed: true })`);
+  if (!completed.completedAt) throw new Error('Host did not persist explicit card completion.');
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-completions li')]
+    .find((item) => item.textContent.includes('Synthetic completed team card') &&
+      item.textContent.includes('Erledigt')))`), 'member sees explicit card completion in team agenda', 20_000);
   const deniedCalendarWrite = await member.page.evaluate(`window.studio.saveTeamCalendarEvent({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     eventId: null, expectedRevision: 0, mutationId: crypto.randomUUID(), kind: 'meeting',
