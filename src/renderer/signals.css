@@ -571,6 +571,11 @@
   :root[data-theme] .board-view-tabs { gap: 10px; overflow: auto; scrollbar-width: none; }
   :root[data-theme] .board-view-tabs > * { font-size: 11px; }
   :root[data-theme] .board-filters { padding: 12px 16px 16px 0; }
+  :root[data-theme] .board-filters.is-table { grid-template-columns: minmax(0, 1fr) auto; }
+  :root[data-theme] .board-filters.is-table .board-group-switch { grid-column: 1 / -1; width: max-content; }
+  :root[data-theme] .board-filters.is-table .board-table-sort { grid-column: 1; min-width: 0; }
+  :root[data-theme] .board-filters.is-table .board-table-sort select { min-width: 0; max-width: 100%; }
+  :root[data-theme] .board-filters.is-table .board-filter-options { grid-column: 2; }
 }
 @media (forced-colors: active) {
   :root[data-theme] .column-indicator { color: ButtonText; }

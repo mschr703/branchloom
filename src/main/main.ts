@@ -1592,9 +1592,18 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
       const rows = table?.querySelectorAll('tbody tr').length ?? 0;
       const cards = document.querySelectorAll('.board-card-wrap .task-card').length;
       const overflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth;
-      return { rows, cards, overflow, layout: desired, theme: document.documentElement.dataset.theme };
+       const controls = desired === 'table' ? [...document.querySelectorAll('.board-group-switch button, .board-table-sort select, .board-filter-options > summary')] : [];
+       const controlOverlap = controls.some((control, index) => {
+         const a = control.getBoundingClientRect();
+         return controls.slice(index + 1).some((other) => {
+           const b = other.getBoundingClientRect();
+           return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
+             && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+         });
+       });
+       return { rows, cards, overflow, controlOverlap, layout: desired, theme: document.documentElement.dataset.theme };
     })()`);
-    if (result.overflow > 1 || result.theme !== variant.theme ||
+     if (result.overflow > 1 || result.controlOverlap || result.theme !== variant.theme ||
       (variant.layout === 'table' ? result.rows !== 3 || result.cards !== 0 : result.cards !== 3)) {
       throw new Error(`Actual Board ${variant.file} failed: ${JSON.stringify(result)}`);
     }
