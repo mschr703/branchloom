@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { AgentPreset } from '../../src/shared/types';
 import type { UsageSession, UsageSessionPage } from '../../src/shared/usage';
 import { formatUsageDuration, projectUsage, recentUsageSessions, usageOutcome, usageStart } from '../../src/renderer/usage-data';
-import { UsageSourceBreakdown } from '../../src/renderer/components/UsagePanel';
+import { UsageAgentList, UsageSourceBreakdown } from '../../src/renderer/components/UsagePanel';
 
 const now = Date.parse('2026-11-24T12:00:00.000Z');
 const agent = { id: 'a', name: 'Codex' } as AgentPreset;
@@ -25,8 +25,8 @@ describe('local usage aggregation', () => {
     const usage = projectUsage(page, [agent], now, 7);
     expect(usage).toMatchObject({ runs: 3, active: 1, failed: 1, stopped: 0, completed: 0, unknownOutcome: 1, knownDurationMs: 95 * 60_000, unknownDurationCount: 0 });
     expect(usage.agents).toEqual([
-      { id: 'a', name: 'Codex', runs: 2, durationMs: 90 * 60_000, active: 1, failed: 0 },
-      { id: 'b', name: 'Entfernter Agent', runs: 1, durationMs: 5 * 60_000, active: 0, failed: 1 },
+      { id: 'a', name: 'Codex', runs: 2, durationMs: 90 * 60_000, unknownDurationCount: 0, active: 1, failed: 0, completed: 0, stopped: 0, unknownOutcome: 1 },
+      { id: 'b', name: 'Entfernter Agent', runs: 1, durationMs: 5 * 60_000, unknownDurationCount: 0, active: 0, failed: 1, completed: 0, stopped: 0, unknownOutcome: 0 },
     ]);
     expect(usage.days.slice(-2).map((day) => day.runs)).toEqual([1, 2]);
     expect(usage.origins).toEqual({ direct: 3, workflow: 0, queue: 0, unknown: 0 });
@@ -67,6 +67,25 @@ describe('local usage aggregation', () => {
     expect('cost' in usage).toBe(false);
     expect(formatUsageDuration(30_000)).toBe('30 s');
     expect(formatUsageDuration(61 * 60_000)).toBe('1 h 1 min');
+  });
+
+  it('shows each agent’s recorded outcomes and duration coverage without assuming a clean exit', () => {
+    const usage = projectUsage({ truncated: false, sessions: [
+      session('done', 'exited', '2026-11-24T08:00:00.000Z', '2026-11-24T08:03:00.000Z', 'a', 0),
+      session('failed', 'exited', '2026-11-24T09:00:00.000Z', '2026-11-24T09:01:00.000Z', 'a', 2),
+      session('stopped', 'stopped', '2026-11-24T10:00:00.000Z', null),
+      session('unknown', 'exited', '2026-11-24T10:30:00.000Z', '2026-11-24T10:31:00.000Z'),
+      session('active', 'running', '2026-11-24T11:00:00.000Z', null),
+    ] }, [agent], now, 7);
+    expect(usage.agents[0]).toMatchObject({ runs: 5, completed: 1, failed: 1, stopped: 1, unknownOutcome: 1,
+      active: 1, unknownDurationCount: 1, durationMs: 65 * 60_000 });
+    const markup = renderToStaticMarkup(createElement(UsageAgentList, {
+      agents: usage.agents, onShowAgent: () => undefined,
+    }));
+    expect(markup).toContain('1 erfolgreich · 1 fehlgeschlagen · 1 gestoppt · 1 ungeklärt · 1 aktiv');
+    expect(markup).toContain('1 h 5 min bekannte Laufzeit · 1 ohne Zeitbeleg');
+    expect(markup).toContain('In Aktivität anzeigen');
+    expect(markup).toContain('aria-hidden="true"');
   });
 
   it('starts the selected number of complete local calendar days', () => {
