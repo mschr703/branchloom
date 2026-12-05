@@ -9,6 +9,13 @@ const require = createRequire(import.meta.url);
 const electron = require('electron');
 const Database = require('better-sqlite3');
 const Y = require('yjs');
+const executableFlag = process.argv.indexOf('--executable');
+const packagedExecutable = executableFlag < 0 ? null : process.argv[executableFlag + 1];
+if (executableFlag >= 0 && (!packagedExecutable || !isAbsolute(packagedExecutable) || !existsSync(packagedExecutable)))
+  throw new Error('--executable requires an existing absolute packaged app path.');
+const planningOnly = process.argv.includes('--planning-only');
+if (packagedExecutable && !planningOnly)
+  throw new Error('--executable is currently supported only with --planning-only.');
 const outageFlag = process.argv.indexOf('--outage-ms');
 const outageMs = outageFlag < 0 ? 0 : Number(process.argv[outageFlag + 1]);
 if (!Number.isSafeInteger(outageMs) || outageMs < 0 || outageMs > 120_000)
@@ -39,6 +46,8 @@ const children = new Set();
 const deadline = Date.now() + 240_000 + outageMs;
 const crashOwner = process.argv.includes('--crash-owner');
 const restartMemberBeforeReconnect = process.argv.includes('--restart-member-before-reconnect');
+if (planningOnly && (crashOwner || restartMemberBeforeReconnect || outageMs > 0 || process.argv.includes('--dst-ui-smoke')))
+  throw new Error('--planning-only cannot be combined with outage or calendar modes.');
 const CDP_TIMEOUT_MS = 15_000;
 const calendarScreenshotPath = process.env.BRANCHLOOM_TEAM_CALENDAR_SCREENSHOT;
 if (calendarScreenshotPath && !isAbsolute(calendarScreenshotPath))
@@ -168,7 +177,9 @@ if (process.argv.includes('--self-test-cdp-timeout')) {
 async function launch(profileName) {
   const port = await freePort();
   const profile = join(root, profileName);
-  const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'], {
+  const child = spawn(packagedExecutable ?? electron,
+    [...(packagedExecutable ? [] : ['.']), '--studio-smoke-team-external',
+      `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'], {
     cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_DEV_USER_DATA: profile },
   });
@@ -306,15 +317,36 @@ try {
   await navigateTeam(member.page);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
     'member shared board entry');
+  if (!planningOnly) {
   // The host creates a real shared meeting through its UI. The second
   // authenticated Electron process must read the same coordinator record.
   const meetingTitle = 'Synthetic two-client review';
+  // The member window hides the owner in some CI sessions, suspending its
+  // periodic roster poll. Use the visible Refresh control after joining.
+  await owner.page.evaluate(`document.querySelector('.team-members-controls button').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
+    .find((item) => item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Kalender'))`), 'owner calendar tab after roster refresh');
   await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
     .find((button) => button.textContent.trim() === 'Kalender')).click()`);
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="datetime-local"]'))`),
     'owner team calendar form');
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-participants label')]
-    .find((label) => label.textContent.includes('Member')))`), 'member in owner calendar roster', 15_000);
+  try {
+    await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-participants label')]
+      .find((label) => label.textContent.includes('Member')))`), 'member in owner calendar roster', 15_000);
+  } catch (reason) {
+    const observed = await owner.page.evaluate(`({ hidden: document.hidden,
+      roster: [...document.querySelectorAll('.team-calendar-participants label')].map((label) => label.textContent.trim()),
+      errors: [...document.querySelectorAll('.team-members-overview [role="alert"], .team-workspace-page > [role="alert"]')]
+        .map((item) => item.textContent.trim()) })`);
+    let remoteRoster;
+    try { remoteRoster = (await owner.page.evaluate(`window.studio.teamProjectMembers({
+      workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })`))
+      .map((item) => item.displayName); }
+    catch (error) { remoteRoster = String(error); }
+    throw new Error(`${reason.message} ${JSON.stringify({ observed, remoteRoster })}`);
+  }
   await owner.page.evaluate(`(async () => {
     const root = document.querySelector('.team-calendar-detail');
     const inputs = root.querySelectorAll('input');
@@ -474,6 +506,7 @@ try {
     .find((button) => button.textContent.trim() === 'Karten')).click()`);
   await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
     .find((button) => button.textContent.trim() === 'Karten')).click()`);
+  }
   // The host commits planning from its real Board card editor. The invited
   // editor must see the same canonical fields but cannot bypass approval rights.
   const sharedPlanningArea = 'Synthetic product area';
@@ -606,6 +639,9 @@ try {
     cardId: ${JSON.stringify(card.id)} })`);
   if (!memberProposalHistory.some((item) => item.id === planningProposal.id && item.status === 'accepted'))
     throw new Error('Member did not receive the accepted planning decision.');
+  if (planningOnly) {
+    process.stdout.write('TEAM_PLANNING_TWO_PROCESS_SMOKE_OK\n');
+  } else {
   const memberCardPresence = `window.studio.teamProjectPresence({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)} }).then((members) => members.some((item) =>
       item.displayName === 'Member' && item.view === 'board' && item.cardId === ${JSON.stringify(card.id)}))`;
@@ -872,6 +908,7 @@ try {
     throw new Error(`Offline member worker was duplicated or its result was lost: ${JSON.stringify(recoveredRun)}`);
   }
   process.stdout.write('TEAM_TWO_PROCESS_SMOKE_OK\n');
+  }
 } catch (error) {
   process.stderr.write(`TEAM_TWO_PROCESS_SMOKE_FAILED: ${error.stack ?? error}\n`);
   process.exitCode = 1;

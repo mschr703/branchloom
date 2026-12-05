@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { StudioBrowser } from './browser';
@@ -185,13 +185,17 @@ const smokeCardLifecycle = process.argv.includes('--studio-smoke-card-lifecycle'
 const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
+const smokeTeamExternal = process.argv.includes('--studio-smoke-team-external');
 const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview');
 const boardDesignPreviewSmoke = process.argv.includes('--studio-smoke-board-design-preview');
 const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
-const smokeDataDirectory = smoke || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
-const devDataDirectory = !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
+const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
+const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
+if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
+  !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
+  throw new Error('The external team smoke requires a profile under the temporary directory.');
 if (smokeDataDirectory) {
   app.setPath('userData', smokeDataDirectory);
   const haltpointCounter = join(smokeDataDirectory, 'f07-launches.txt');
@@ -1803,7 +1807,7 @@ function createWindow(): void {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      backgroundThrottling: !(smokeWhiteboard || smokeTeamWorkspace),
+      backgroundThrottling: !(smokeWhiteboard || smokeTeamWorkspace || smokeTeamExternal),
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1958,6 +1962,9 @@ function createWindow(): void {
         app.exit(1);
       });
     });
+  } else if (smokeTeamExternal) {
+    // The two-process harness drives this isolated renderer through CDP.
+    // Keep it open until the harness finishes; never load the user's profile.
   } else if (smoke) {
     writeFileSync(join(smokeDataDirectory!, 'context.md'), '# BRANCHLOOM_CONTEXT_SMOKE\n');
     writeFileSync(join(smokeDataDirectory!, 'drop.md'), '# BRANCHLOOM_DROP_SMOKE\n');
