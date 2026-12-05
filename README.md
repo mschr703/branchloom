@@ -61,7 +61,7 @@ The team image uses two separately authenticated test profiles. Presence and mem
 
 1. Choose an existing local code folder as your project. Use a Git repository if you want isolated worktrees and parallel agent runs.
 2. Add a task in the Board, or connect Trello and collect selected cards in Ideas.
-3. Install and sign in to a CLI assistant separately. `npm run doctor` checks whether known commands are present; it cannot confirm your provider account or credits. [Agent diagnostics](docs/AGENT_DIAGNOSTICS.md).
+3. Install and sign in to a CLI assistant separately. Use the app's [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) to check availability. In a source checkout, `npm run doctor` checks known commands; neither check confirms your provider account or credits.
 4. Configure an agent for a column or task, then start a card. Inspect its session and changes before accepting an integration.
 
 **Run from source:** Use Windows 11, Node.js 24, and Git. Some native dependencies may require Visual Studio C++ Build Tools if a matching prebuilt binary is unavailable.
