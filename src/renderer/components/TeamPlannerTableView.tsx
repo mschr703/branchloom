@@ -14,7 +14,9 @@ interface Props {
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
   canPropose?: boolean;
+  canReview?: boolean;
   pendingRequests?: TeamCardPlanningDecision[];
+  reviewCoverage?: 'loading' | 'complete' | 'truncated' | 'error';
   onOpenProposal?: (cardId: string) => void;
   onReviewRequest?: (cardId: string, requestId: string) => void;
 }
@@ -67,7 +69,8 @@ function plannedDayLabel(value: string | null, language: LanguagePreference): st
 }
 
 export function TeamPlannerTableView({ board, members, groupBy, language, onOpenCard,
-  canPropose = false, pendingRequests = [], onOpenProposal, onReviewRequest }: Props) {
+  canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
+  onOpenProposal, onReviewRequest }: Props) {
   const en = language === 'en';
   const groups = groupTeamPlannerCards(board, groupBy);
   return <section className="team-planner-table" aria-label={en ? 'Team tasks as a table' : 'Teamaufgaben als Tabelle'}>
@@ -95,7 +98,9 @@ export function TeamPlannerTableView({ board, members, groupBy, language, onOpen
                 <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
                 <td data-label={en ? 'Priority' : 'Priorität'}><span className={`team-planner-table-priority is-${card.priority}`}>{priorityLabels[language][card.priority]}</span></td>
                 <td data-label={en ? 'Planning' : 'Planung'} className="team-planner-table-action">
-                  {pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
+                  {canReview && reviewCoverage !== 'complete' ? <button type="button" onClick={() => onOpenCard(card.id)}>
+                    {en ? 'Check proposals in task' : 'Anträge in Karte prüfen'}
+                  </button> : pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
                     {pending.length} {en ? (pending.length === 1 ? 'proposal' : 'proposals') : (pending.length === 1 ? 'Vorschlag' : 'Vorschläge')} {en ? 'review' : 'prüfen'}
                   </button> : canPropose && onOpenProposal ? <button type="button" onClick={() => onOpenProposal(card.id)}>
                     {en ? 'Propose change' : 'Änderung vorschlagen'}
@@ -107,6 +112,11 @@ export function TeamPlannerTableView({ board, members, groupBy, language, onOpen
         </div>
       </section>;
     })}
+    {canReview && reviewCoverage !== 'complete' ? <p className="team-planner-table-note" role="status">{reviewCoverage === 'loading'
+      ? en ? 'Loading the proposal overview. Check a task for its current requests.' : 'Antragsübersicht wird geladen. Die Karte zeigt ihre aktuellen Anträge.'
+      : reviewCoverage === 'truncated'
+        ? en ? 'More than 100 requests are pending. Open a task to review its complete request list.' : 'Mehr als 100 Anträge sind offen. Öffne eine Karte für ihre vollständige Antragsliste.'
+        : en ? 'The proposal overview is unavailable. Try opening a task to check its requests.' : 'Antragsübersicht nicht erreichbar. Versuche die Anträge über die Karte zu prüfen.'}</p> : null}
     {board.truncated ? <p className="team-planner-table-note">{en ? 'This board is truncated. Some tasks may not be shown.' : 'Dieses Board ist gekürzt. Einige Aufgaben werden möglicherweise nicht angezeigt.'}</p> : null}
   </section>;
 }

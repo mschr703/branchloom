@@ -57,6 +57,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string } | null>(null);
   const [pendingPlanning, setPendingPlanning] = useState<TeamCardPlanningDecision[]>([]);
+  const [pendingPlanningCoverage, setPendingPlanningCoverage] = useState<'loading' | 'complete' | 'truncated' | 'error'>('loading');
   const [query, setQuery] = useState('');
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('kanban');
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>('area');
@@ -66,6 +67,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
 
   useEffect(() => {
     setSelectedId(null); setProposalFocusCardId(null); setReviewFocus(null); setPendingPlanning([]);
+    setPendingPlanningCoverage('loading');
     setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
   }, [workspaceId, projectId]);
 
@@ -295,16 +297,19 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
   const offline = Boolean(error && isTransportOutage(error));
   useEffect(() => {
-    if (!rights?.canAcceptPlan || !canApplyPlanning || offline) { setPendingPlanning([]); return; }
+    if (!rights?.canAcceptPlan || !canApplyPlanning || offline) {
+      setPendingPlanning([]); setPendingPlanningCoverage('loading'); return;
+    }
     let active = true;
     let loading = false;
+    setPendingPlanningCoverage('loading');
     const load = async () => {
       if (!active || loading) return;
       loading = true;
       try {
         const result = await window.studio.pendingCardPlanningDecisions({ workspaceId, projectId });
-        if (active) setPendingPlanning(result.items);
-      } catch { if (active) setPendingPlanning([]); }
+        if (active) { setPendingPlanning(result.items); setPendingPlanningCoverage(result.truncated ? 'truncated' : 'complete'); }
+      } catch { if (active) { setPendingPlanning([]); setPendingPlanningCoverage('error'); } }
       finally { loading = false; }
     };
     void load();
@@ -330,7 +335,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} language="de"
       canPropose={Boolean(rights?.canProposePlan && !(rights.canAcceptPlan && canApplyPlanning) && !offline)}
+      canReview={Boolean(rights?.canAcceptPlan && canApplyPlanning && !offline)}
       pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
+      reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { setProposalFocusCardId(cardId); setReviewFocus(null); setSelectedId(cardId); setNotice(''); }}
       onReviewRequest={(cardId, requestId) => { setReviewFocus({ cardId, requestId }); setProposalFocusCardId(null); setSelectedId(cardId); setNotice(''); }}
       onOpenCard={(cardId) => { setProposalFocusCardId(null); setReviewFocus(null); setSelectedId(cardId); setNotice(''); }} /> : <div className="board-columns" aria-label="Gemeinsame Projektspalten">{board.columns.map((column) => {
