@@ -35,6 +35,21 @@ describe('Codex JSONL output', () => {
     expect(output.feed('{"type":"turn.completed","usage":{"input_tokens":20}}\n').display).toBe('Codex-Durchlauf beendet.\r\n');
   });
 
+  it('ends a recorded command with its exit code and command, without exposing reasoning events', () => {
+    const output = new CodexJsonlOutput();
+    expect(output.feed('{"type":"item.started","item":{"type":"command_execution","command":"npm test"}}\n').display)
+      .toBe('> npm test\r\n');
+    expect(output.feed('{"type":"item.updated","item":{"type":"reasoning","text":"private scratch"}}\n').display).toBe('');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution',
+      command: 'npm test', aggregated_output: '2 tests passed\n', exit_code: 0 } }) + '\n').display)
+      .toBe('2 tests passed\nBefehl beendet (Exit 0): npm test\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution',
+      command: 'npm run build', aggregated_output: 'compile error', exit_code: 1 } }) + '\n').display)
+      .toBe('compile error\r\nBefehl beendet (Exit 1): npm run build\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution' } }) + '\n').display)
+      .toBe('Befehl beendet (Exit-Code unbekannt)\r\n');
+  });
+
   it('reports tool activity and its actual result without displaying arguments or result payloads', () => {
     const output = new CodexJsonlOutput();
     const mcp = { type: 'mcp_tool_call', server: 'trello', tool: 'get_card', arguments: { token: 'PRIVATE' }, result: { content: ['SECRET'] }, status: 'completed' };

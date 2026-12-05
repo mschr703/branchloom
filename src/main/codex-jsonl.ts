@@ -99,7 +99,10 @@ export class CodexJsonlOutput {
       if (item.type === 'agent_message' && typeof item.text === 'string') return { display: `${item.text}\r\n`, threadId: null };
       if (item.type === 'command_execution') {
         const output = typeof item.aggregated_output === 'string' ? item.aggregated_output.slice(0, 20_000) : '';
-        return { display: `${output}${output.endsWith('\n') ? '' : '\r\n'}${typeof item.exit_code === 'number' ? `Exit ${item.exit_code}\r\n` : ''}`, threadId: null };
+        const command = typeof item.command === 'string' ? `: ${shortLabel(item.command, 'Befehl')}` : '';
+        const result = typeof item.exit_code === 'number' ? `Exit ${item.exit_code}` : 'Exit-Code unbekannt';
+        const excerpt = output ? `${output}${output.endsWith('\n') ? '' : '\r\n'}` : '';
+        return { display: `${excerpt}Befehl beendet (${result})${command}\r\n`, threadId: null };
       }
       if (item.type === 'file_change') {
         const changes = Array.isArray(item.changes) ? item.changes : [];
