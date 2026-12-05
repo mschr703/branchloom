@@ -1,0 +1,300 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { resolve, join, sep } from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const electron = require('electron');
+const root = mkdtempSync(join(tmpdir(), 'branchloom-chat-source-'));
+if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
+const projectPath = join(root, 'project');
+mkdirSync(projectPath);
+const children = new Set();
+const deadline = Date.now() + 180_000;
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+
+function git(args) {
+  const result = spawnSync('git', args, { cwd: projectPath, encoding: 'utf8', windowsHide: true,
+    timeout: 15_000 });
+  if (result.status !== 0 || result.error) throw new Error(`Synthetic Git setup failed: ${result.stderr || result.error}`);
+}
+git(['init', '-q']);
+writeFileSync(join(projectPath, 'README.md'), 'Synthetic chat planning project.\n');
+git(['add', '-A']);
+git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+  'commit', '-qm', 'synthetic base']);
+
+async function waitFor(check, label, timeout = 20_000) {
+  const limit = Math.min(Date.now() + timeout, deadline);
+  while (Date.now() < limit) {
+    const result = await check();
+    if (result) return result;
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for ${label}.`);
+}
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const port = server.address().port;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+class Page {
+  constructor(socket) {
+    this.socket = socket;
+    this.nextId = 1;
+    this.pending = new Map();
+    socket.addEventListener('message', (event) => {
+      const message = JSON.parse(String(event.data));
+      const pending = this.pending.get(message.id);
+      if (!pending) return;
+      this.pending.delete(message.id);
+      clearTimeout(pending.timer);
+      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
+    });
+    socket.addEventListener('close', () => {
+      for (const pending of this.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('Electron debugging connection closed.'));
+      }
+      this.pending.clear();
+    });
+  }
+  command(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolveCommand, rejectCommand) => {
+      const remaining = Math.min(15_000, deadline - Date.now());
+      if (remaining <= 0) return rejectCommand(new Error('Smoke deadline reached.'));
+      const timer = setTimeout(() => { this.pending.delete(id); rejectCommand(new Error(`${method} timed out.`)); }, remaining);
+      this.pending.set(id, { resolve: resolveCommand, reject: rejectCommand, timer });
+      try { this.socket.send(JSON.stringify({ id, method, params })); }
+      catch (error) { clearTimeout(timer); this.pending.delete(id); rejectCommand(error); }
+    });
+  }
+  async evaluate(expression) {
+    const result = await this.command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result?.value;
+  }
+  reload() { return this.command('Page.reload', { ignoreCache: true }); }
+  close() { this.socket.close(); }
+}
+
+async function launch(name) {
+  const port = await freePort();
+  const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'], {
+    cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_DEV_USER_DATA: join(root, name) },
+  });
+  children.add(child);
+  let diagnostic = '';
+  child.stdout.on('data', (chunk) => { diagnostic = (diagnostic + chunk).slice(-2000); });
+  child.stderr.on('data', (chunk) => { diagnostic = (diagnostic + chunk).slice(-2000); });
+  child.once('exit', () => children.delete(child));
+  const url = await waitFor(async () => {
+    if (child.exitCode !== null) throw new Error(`${name} exited: ${diagnostic}`);
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) });
+      return (await response.json()).find((page) => page.type === 'page' &&
+        page.url?.includes('renderer/index.html'))?.webSocketDebuggerUrl;
+    } catch { return null; }
+  }, `${name} renderer`);
+  const socket = new WebSocket(url);
+  await new Promise((done, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${name} CDP socket timed out.`)), 15_000);
+    socket.addEventListener('open', () => { clearTimeout(timer); done(); }, { once: true });
+    socket.addEventListener('error', (error) => { clearTimeout(timer); reject(error); }, { once: true });
+  });
+  const page = new Page(socket);
+  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
+    `${name} preload`);
+  return { child, page };
+}
+
+async function stop(instance) {
+  if (!instance) return;
+  try {
+    if (instance.child.exitCode === null) {
+      const closed = new Promise((done) => instance.child.once('exit', done));
+      try { await instance.page.evaluate('window.close()'); } catch { /* The renderer may close before replying. */ }
+      await Promise.race([closed, delay(2_000)]);
+      if (instance.child.exitCode === null) instance.child.kill();
+      await Promise.race([closed, delay(1_000)]);
+    }
+  } finally { instance.page.close(); }
+}
+
+async function navigateTeam(page) {
+  await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('button')].find((button) =>
+    button.getAttribute('aria-label') === 'Team' || button.getAttribute('aria-label')?.startsWith('Team ·') ||
+    button.textContent.trim() === 'Team öffnen'))`), 'Team navigation');
+  await page.evaluate(`[...document.querySelectorAll('button')].find((button) =>
+    button.getAttribute('aria-label') === 'Team' || button.getAttribute('aria-label')?.startsWith('Team ·') ||
+    button.textContent.trim() === 'Team öffnen').click()`);
+  await waitFor(() => page.evaluate('Boolean(document.querySelector(".team-workspace-page"))'), 'Team page');
+}
+
+const watchdog = setTimeout(() => {
+  process.stderr.write('TEAM_CHAT_SOURCE_SMOKE_FAILED: overall deadline exceeded.\n');
+  for (const child of children) {
+    if (child.exitCode !== null) continue;
+    if (process.platform === 'win32' && child.pid) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, timeout: 5_000 });
+    else child.kill('SIGKILL');
+  }
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still release files. */ }
+  process.exit(1);
+}, 190_000);
+
+let owner;
+let member;
+try {
+  owner = await launch('owner');
+  const project = await owner.page.evaluate(`window.studio.createProject({ name: 'Chat source acceptance',
+    path: ${JSON.stringify(projectPath)} })`);
+  const board = await owner.page.evaluate(`window.studio.snapshot(${JSON.stringify(project.id)})`);
+  const card = await owner.page.evaluate(`window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
+    columnId: ${JSON.stringify(board.columns[0].id)}, title: 'Review chat plan' })`);
+  const hosted = await owner.page.evaluate(`window.studio.createLocalTeamWorkspace({ projectId: ${JSON.stringify(project.id)},
+    workspaceName: 'Synthetic planning team', ownerName: 'Owner' })`);
+  const invite = await owner.page.evaluate(`window.studio.inviteTeamMember({ projectId: ${JSON.stringify(project.id)},
+    role: 'editor' })`);
+  await owner.page.reload();
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('#project-select option[value=${JSON.stringify(project.id)}]'))`),
+    'owner project picker');
+  await owner.page.evaluate(`(() => { const picker = document.querySelector('#project-select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(picker, ${JSON.stringify(project.id)});
+    picker.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await navigateTeam(owner.page);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'owner canonical card');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-workspace-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
+  await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-workspace-detail .team-planning-requests"))'),
+    'owner card review panel');
+
+  member = await launch('member');
+  const joined = await member.page.evaluate(`window.studio.joinTeam({ coordinatorUrl: ${JSON.stringify(invite.coordinatorUrl)},
+    inviteSecret: ${JSON.stringify(invite.inviteSecret)}, displayName: 'Member' })`);
+  if (joined.workspaceId !== hosted.workspaceId || joined.memberId === hosted.members[0]?.id)
+    throw new Error('The second Electron process did not join with an independent identity.');
+  await member.page.reload();
+  await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
+    'member reload');
+  await navigateTeam(member.page);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch'))`), 'member work area loaded');
+  await member.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
+    'member team conversation');
+  await member.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
+    Boolean(document.querySelector('#team-discussion-body:not(:disabled)'))`), 'card-scoped conversation');
+  const sourceBody = 'Synthetic teammate asks to make the review step explicit.';
+  await member.page.evaluate(`(() => { const field = document.querySelector('#team-discussion-body');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(sourceBody)});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.team-discussion-compose-actions button[type="submit"]').click(); })()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
+      [...item.querySelectorAll('button')].some((button) => button.textContent === 'Planung aus Nachricht vorschlagen')))`),
+    'saved human source with proposal action');
+  const source = await member.page.evaluate(`window.studio.listTeamProjectMessages({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+    projectId: ${JSON.stringify(project.id)}, topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
+      items.find((item) => item.body === ${JSON.stringify(sourceBody)}))`);
+  if (!source || source.authorId !== joined.memberId) throw new Error('Member source was not saved under its identity.');
+  await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
+    .querySelector('button').click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-chat-planning-draft input"))'),
+    'editable sourced proposal');
+  const proposedStep = 'Confirm the review owner before implementation';
+  await member.page.evaluate(`(() => { const root = document.querySelector('.team-chat-planning-draft');
+    const set = (field, value) => { const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
+      HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true })); };
+    set(root.querySelector('input[aria-label="Planungsbereich aus Gespräch"]'), 'Review');
+    set(root.querySelector('input[aria-label="Nächster Schritt aus Gespräch"]'), ${JSON.stringify(proposedStep)});
+    set(root.querySelector('textarea[aria-label="Begründung aus Gespräch"]'), 'The team message identifies a missing owner.');
+    root.querySelector('button[type="submit"]').click(); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-chat-planning-draft [role="status"]')
+    ?.textContent.includes('Vorschlag eingereicht')`), 'member submitted proposal through chat');
+  const proposal = await waitFor(() => owner.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.nextStep === ${JSON.stringify(proposedStep)}))`), 'proposal on owner coordinator');
+  if (proposal.status !== 'pending' || proposal.sourceMessageId !== source.id || proposal.sourceManagerReplyId !== null)
+    throw new Error(`Proposal lost its human source: ${JSON.stringify(proposal)}`);
+  const before = await owner.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+    projectId: ${JSON.stringify(project.id)} }).then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
+  if (before.nextStep === proposedStep) throw new Error('Pending proposal changed the canonical card before review.');
+  // The host window can be backgrounded while the member types. Reopen the
+  // card view so the component performs a fresh authorized read on mount.
+  await owner.page.command('Page.bringToFront');
+  await owner.page.evaluate('window.focus()');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-work-area-switch button[aria-current="page"]')
+    ?.textContent.trim() === 'Teamgespräch'`), 'owner conversation selected');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Karten').click()`);
+  try {
+    await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+      .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)})))`), 'owner proposal review card');
+  } catch (error) {
+    const state = await owner.page.evaluate(`({ hidden: document.hidden, visibility: document.visibilityState,
+      workArea: document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent,
+      selected: [...document.querySelectorAll('.team-workspace-card')].filter((item) => item.classList.contains('selected')).map((item) => item.textContent),
+      detail: document.querySelector('.team-workspace-detail')?.textContent.slice(0, 1000),
+      body: document.body.textContent.slice(0, 800) })`);
+    throw new Error(`${error.message}: ${JSON.stringify(state)}`);
+  }
+  const disabledBeforeInspection = await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
+    return [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen')?.disabled; })()`);
+  if (disabledBeforeInspection !== true) throw new Error('Sourced proposal could be accepted without inspecting its source.');
+  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
+    [...request.querySelectorAll('button')].find((button) => button.textContent === 'Quelle prüfen').click(); })()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}) &&
+      item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)})))`),
+    'owner exact human source inspection');
+  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
+    const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
+    if (!accept || accept.disabled) throw new Error('Inspected proposal is not available for owner acceptance.');
+    accept.click(); })()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests [role="status"]')
+    ?.textContent.includes('Vorschlag übernommen')`), 'owner accepted inspected proposal');
+  const after = await waitFor(() => member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
+    .then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)} &&
+      item.nextStep === ${JSON.stringify(proposedStep)}))`), 'member sees accepted canonical card');
+  if (after.memberRun || after.runningSince) throw new Error('Planning acceptance unexpectedly started an agent.');
+  const accepted = await member.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) => item.id === ${JSON.stringify(proposal.id)}))`);
+  if (accepted?.status !== 'accepted') throw new Error('Member did not receive the accepted planning decision.');
+  process.stdout.write('TEAM_CHAT_SOURCE_SMOKE_OK\n');
+} catch (error) {
+  process.stderr.write(`TEAM_CHAT_SOURCE_SMOKE_FAILED: ${error.stack ?? error}\n`);
+  process.exitCode = 1;
+} finally {
+  try { await stop(member); } catch (error) { process.stderr.write(`Member cleanup failed: ${error}\n`); process.exitCode = 1; }
+  try { await stop(owner); } catch (error) { process.stderr.write(`Owner cleanup failed: ${error}\n`); process.exitCode = 1; }
+  for (const child of children) child.kill();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try { rmSync(root, { recursive: true, force: true }); break; }
+    catch (error) { if (attempt === 19) process.stderr.write(`Smoke cleanup delayed: ${error.message}\n`); else await delay(250); }
+  }
+  clearTimeout(watchdog);
+}

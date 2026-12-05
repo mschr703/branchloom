@@ -30,8 +30,8 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   useEffect(() => {
     let active = true;
     let pending = false;
-    const load = async () => {
-      if (pending || !active || document.hidden || offline) return;
+    const load = async (initial = false) => {
+      if (pending || !active || (!initial && document.hidden) || offline) return;
       pending = true;
       try {
         const next = await window.studio.teamCardPlanningRequests({ workspaceId, projectId, cardId: card.id });
@@ -41,7 +41,9 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         if (active) { setRequests([]); setSourceReview(null); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
       } finally { pending = false; }
     };
-    void load();
+    // A card opened from a backgrounded window still needs its first review
+    // read; only periodic refreshes should pause while the window is hidden.
+    void load(true);
     const timer = setInterval(() => { void load(); }, 5_000);
     return () => { active = false; clearInterval(timer); };
   }, [workspaceId, projectId, card.id, refresh, offline]);
