@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -40,6 +40,9 @@ const deadline = Date.now() + 240_000 + outageMs;
 const crashOwner = process.argv.includes('--crash-owner');
 const restartMemberBeforeReconnect = process.argv.includes('--restart-member-before-reconnect');
 const CDP_TIMEOUT_MS = 15_000;
+const calendarScreenshotPath = process.env.BRANCHLOOM_TEAM_CALENDAR_SCREENSHOT;
+if (calendarScreenshotPath && !isAbsolute(calendarScreenshotPath))
+  throw new Error('BRANCHLOOM_TEAM_CALENDAR_SCREENSHOT must be absolute.');
 
 // A CDP command can otherwise wait forever for a renderer reply. Keep this
 // outer watchdog independent of the per-step deadline and kill only children
@@ -297,6 +300,82 @@ try {
   await navigateTeam(member.page);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
     'member shared board entry');
+  // The host creates a real shared meeting through its UI. The second
+  // authenticated Electron process must read the same coordinator record.
+  const meetingTitle = 'Synthetic two-client review';
+  await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Kalender')).click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="datetime-local"]'))`),
+    'owner team calendar form');
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-participants label')]
+    .find((label) => label.textContent.includes('Member')))`), 'member in owner calendar roster', 15_000);
+  await owner.page.evaluate(`(async () => {
+    const root = document.querySelector('.team-calendar-detail');
+    const inputs = root.querySelectorAll('input');
+    const title = [...inputs].find((item) => item.maxLength === 160);
+    const dates = root.querySelectorAll('input[type="datetime-local"]');
+    const agenda = root.querySelector('textarea');
+    const card = root.querySelectorAll('select')[1];
+    const participant = [...root.querySelectorAll('.team-calendar-participants label')]
+      .find((label) => label.textContent.includes('Member'))?.querySelector('input');
+    if (!title || dates.length !== 2 || !agenda || !card || !participant)
+      throw new Error('Team calendar fields or member roster are missing.');
+    const now = new Date(); now.setHours(12, 0, 0, 0);
+    const pad = (value) => String(value).padStart(2, '0');
+    const day = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const set = (field, value) => {
+      const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
+        field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, value);
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    set(title, ${JSON.stringify(meetingTitle)});
+    set(dates[0], day + 'T12:00'); set(dates[1], day + 'T12:30');
+    set(agenda, 'Review the shared card and agree on the next step.');
+    set(card, ${JSON.stringify(card.id)});
+    participant.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    root.querySelector('.team-calendar-actions .primary-button').click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-calendar [role="status"]')
+    ?.textContent.includes('Termin gespeichert') &&
+    document.querySelector('.team-calendar-agenda')?.textContent.includes(${JSON.stringify(meetingTitle)})`),
+  'owner meeting saved and shown in agenda');
+  const sharedMeeting = await owner.page.evaluate(`window.studio.teamCalendarEvents({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
+  }).then((calendar) => calendar.events.find((event) => event.title === ${JSON.stringify(meetingTitle)}))`);
+  if (!sharedMeeting || sharedMeeting.cardId !== card.id || !sharedMeeting.participantIds.includes(joined.memberId))
+    throw new Error('Owner calendar did not persist the card-linked member meeting.');
+  if (calendarScreenshotPath) {
+    await owner.page.evaluate(`(async () => {
+      document.querySelector('.team-calendar')?.scrollIntoView({ block: 'start' });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return true;
+    })()`);
+    const screenshot = await owner.page.command('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(calendarScreenshotPath, Buffer.from(screenshot.data, 'base64'));
+    process.stdout.write(`TEAM_CALENDAR_SCREENSHOT ${calendarScreenshotPath}\n`);
+  }
+  await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Kalender')).click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-calendar-header button'))`),
+    'member team calendar');
+  await member.page.evaluate(`document.querySelector('.team-calendar-header button').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-agenda')
+    ?.textContent.includes(${JSON.stringify(meetingTitle)})`), 'member sees owner meeting');
+  const deniedCalendarWrite = await member.page.evaluate(`window.studio.saveTeamCalendarEvent({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    eventId: null, expectedRevision: 0, mutationId: crypto.randomUUID(), kind: 'meeting',
+    title: 'Denied member meeting', startsAt: ${JSON.stringify(sharedMeeting.startsAt)},
+    endsAt: ${JSON.stringify(sharedMeeting.endsAt)}, timeZone: ${JSON.stringify(sharedMeeting.timeZone)},
+    agenda: '', participantIds: [], cardId: null, cancelled: false,
+  }).then(() => null, (reason) => String(reason?.message ?? reason))`);
+  if (!deniedCalendarWrite?.includes('not permitted'))
+    throw new Error(`Member unexpectedly wrote the shared calendar: ${deniedCalendarWrite}`);
+  await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Karten')).click()`);
+  await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Karten')).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Member') &&
     document.querySelector('.team-live-location')?.textContent.includes('Team')`), 'guest team-page location', 15_000);
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);

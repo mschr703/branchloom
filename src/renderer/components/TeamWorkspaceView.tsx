@@ -20,6 +20,7 @@ import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
+import { TeamCalendarView } from './TeamCalendarView';
 import './team-workspace-view.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -150,8 +151,9 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   </button>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; chatOverlayProjectId?: string | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
+  const lastCalendarScrollToken = useRef<number | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [connections, setConnections] = useState<SavedTeamConnection[]>([]);
   const [workspaceId, setWorkspaceId] = useState('');
@@ -166,7 +168,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
   const [actionNotice, setActionNotice] = useState('');
   const [presence, setPresence] = useState<TeamPresenceMember[]>([]);
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
-  const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion'>('cards');
+  const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion' | 'calendar'>('cards');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -175,6 +177,22 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
     setRemoteProjectId(focusDiscussion.projectId);
     setWorkArea('discussion');
   }, [focusDiscussion?.token]);
+  useEffect(() => {
+    if (!focusCalendar) return;
+    setWorkspaceId(focusCalendar.workspaceId);
+    setRemoteProjectId(focusCalendar.projectId);
+    setWorkArea('calendar');
+  }, [focusCalendar?.token]);
+  useEffect(() => {
+    if (!focusCalendar || workArea !== 'calendar' ||
+      workspaceId !== focusCalendar.workspaceId || remoteProjectId !== focusCalendar.projectId ||
+      !workspace?.projects.some((item) => item.id === focusCalendar.projectId) ||
+      lastCalendarScrollToken.current === focusCalendar.token) return;
+    const section = document.querySelector<HTMLElement>('[aria-label="Teamkalender"]');
+    if (!section) return;
+    lastCalendarScrollToken.current = focusCalendar.token;
+    section.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [focusCalendar?.token, workArea, workspaceId, remoteProjectId, workspace]);
 
   useEffect(() => {
     let active = true;
@@ -325,7 +343,14 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
         <button type="button" aria-current={workArea === 'cards' ? 'page' : undefined} onClick={() => setWorkArea('cards')}>Karten</button>
         <button type="button" aria-current={workArea === 'whiteboard' ? 'page' : undefined} onClick={() => setWorkArea('whiteboard')}>Whiteboard</button>
         <button type="button" aria-current={workArea === 'discussion' ? 'page' : undefined} onClick={() => setWorkArea('discussion')}>Teamgespräch</button>
+        <button type="button" aria-current={workArea === 'calendar' ? 'page' : undefined} onClick={() => setWorkArea('calendar')}>Kalender</button>
       </nav> : null}
+      {workArea === 'calendar' && workspace && remoteProjectId ? <TeamCalendarView key={`${workspaceId}:${remoteProjectId}`}
+        workspaceId={workspaceId} projectId={remoteProjectId}
+        canManage={['owner', 'admin'].includes(workspace.member.role) &&
+          workspace.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
+        members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
+        onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }} /> : null}
       {workspace && remoteProjectId ? <div hidden={workArea !== 'discussion'}>
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
           memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}

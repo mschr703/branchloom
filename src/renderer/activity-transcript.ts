@@ -28,6 +28,16 @@ export function observedSessionActivity(output: string): string | null {
   return null;
 }
 
+/** Recent output in display order. CLI output has no per-line timestamp or completion proof. */
+export function observedSessionSteps(output: string, limit = 3): string[] {
+  if (!Number.isInteger(limit) || limit < 1) return [];
+  return readableSessionOutput(output).split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line) => line.length > 0 && !/^\{\s*"type"\s*:/.test(line))
+    .slice(-Math.min(limit, 5))
+    .map((line) => line.length > 180 ? `${line.slice(0, 177)}…` : line);
+}
+
 export function serializeSessionTranscript(session: Session, cardTitle: string, agentName: string): string {
   const lines = [
     'Branchloom · Agentenlauf',

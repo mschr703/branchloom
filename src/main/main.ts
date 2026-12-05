@@ -383,6 +383,10 @@ function installIpc(): void {
     void replayPendingMemberReports();
     return board;
   });
+  bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
+    teamRemoteClient.calendarEvents(input));
+  bind('saveTeamCalendarEvent', (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) =>
+    teamRemoteClient.saveCalendarEvent(input));
   bind('teamManagerSettings', (workspaceId: string) => teamRemoteClient.teamManagerSettings(workspaceId));
   bind('saveTeamManagerSettings', (input: Parameters<StudioAPI['saveTeamManagerSettings']>[0]) =>
     teamRemoteClient.saveTeamManagerSettings(input));
@@ -1575,6 +1579,88 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     await new Promise((resolve) => setTimeout(resolve, 120));
     writeFileSync(join(outputDirectory, variant.file), (await smokeWindow.capturePage()).toPNG());
   }
+  smokeWindow.setSize(1440, 900);
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual Board timed out: ' + label);
+    };
+    const cardId = ${JSON.stringify(created[0]!.id)};
+    const row = await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]'), 'planned card row');
+    const edit = row.querySelector('.planner-table-edit-trigger');
+    if (!(edit instanceof HTMLButtonElement)) throw new Error('Inline planner edit control is missing.');
+    edit.click();
+    const form = await wait(() => document.querySelector('.planner-table-edit-row form'), 'inline planner form');
+    const inputs = form.querySelectorAll('input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (inputs.length !== 2 || !setter) throw new Error('Inline planner inputs are missing.');
+    setter.call(inputs[0], 'Review'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    setter.call(inputs[1], 'Confirm the setup path'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+    const save = await wait(() => form.querySelector('button[type="submit"]:not(:disabled)'), 'inline planner save');
+    save.click();
+    await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved planning area');
+    if (!document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]')?.textContent?.includes('Confirm the setup path'))
+      throw new Error('Saved next step is not visible in the table.');
+    return true;
+  })()`);
+  const savedPlan = smokeStore.card(created[0]!.id);
+  if (savedPlan.planningArea !== 'Review' || savedPlan.nextStep !== 'Confirm the setup path') {
+    throw new Error('Inline table edit did not persist the card plan.');
+  }
+  await new Promise<void>((resolve, reject) => {
+    smokeWindow.webContents.once('did-finish-load', () => resolve());
+    smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    smokeWindow.webContents.reload();
+  });
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const cardId = ${JSON.stringify(created[0]!.id)};
+    const projectId = ${JSON.stringify(project.id)};
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual Board timed out after reload: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable after reload.');
+    setter.call(select, projectId); select.dispatchEvent(new Event('change', { bubbles: true }));
+    const table = await wait(() => document.querySelector('.planner-table-view'), 'table after reload');
+    const row = await wait(() => table.querySelector('tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved area after reload');
+    if (!row.textContent?.includes('Confirm the setup path')) throw new Error('Saved next step missing after reload.');
+    return true;
+  })()`);
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const row = document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(created[0]!.id)}]');
+    const edit = row?.querySelector('.planner-table-edit-trigger');
+    if (!(edit instanceof HTMLButtonElement)) throw new Error('Planner edit missing after reload.');
+    edit.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!document.querySelector('.planner-table-edit-row form')) throw new Error('Planner form missing after reload.');
+    return true;
+  })()`);
+  writeFileSync(join(outputDirectory, 'table-editing.png'), (await smokeWindow.capturePage()).toPNG());
+  smokeWindow.setSize(430, 760);
+  const narrowEdit = await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const form = document.querySelector('.planner-table-edit-row form');
+    if (!form) throw new Error('Narrow planner form is missing.');
+    form.scrollIntoView({ block: 'center' });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth;
+  })()`);
+  if (narrowEdit > 1) throw new Error(`Narrow planner form overflows by ${narrowEdit}px.`);
+  writeFileSync(join(outputDirectory, 'table-editing-narrow.png'), (await smokeWindow.capturePage()).toPNG());
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const form = document.querySelector('.planner-table-edit-row form');
+    form?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (document.querySelector('.planner-table-edit-row form')) throw new Error('Escape did not close the planner form.');
+    return true;
+  })()`);
   const agent = smokeStore.agents().find((item) => item.kind === 'codex');
   if (!agent) throw new Error('Actual Board smoke needs the default Codex agent.');
   const session = smokeStore.createSession({ cardId: created[0]!.id, agentId: agent.id });
@@ -1604,6 +1690,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const detail = await wait(() => document.querySelector('.board-session-detail'), 'saved session detail');
     if (!detail.textContent?.includes('Review the account flow') ||
       !detail.textContent?.includes('Read the setup route')) throw new Error('Session dock did not show the saved card and observed output.');
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return true;
   })()`);
   writeFileSync(join(outputDirectory, 'sessions-light.png'), (await smokeWindow.capturePage()).toPNG());

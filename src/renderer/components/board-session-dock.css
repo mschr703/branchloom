@@ -175,6 +175,16 @@
 :root[data-theme] .board-session-now > div { display: grid; gap: 5px; min-width: 0; }
 :root[data-theme] .board-session-now small { color: var(--muted); font-size: 11px; }
 :root[data-theme] .board-session-now strong { color: var(--text); font-size: 13px; font-weight: 630; overflow-wrap: anywhere; }
+:root[data-theme] .board-session-timeline { padding: 11px 15px; background: color-mix(in srgb, var(--focus) 3%, var(--surface)); }
+:root[data-theme] .board-session-timeline-heading { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12px; }
+:root[data-theme] .board-session-timeline-heading strong { font-weight: 650; }
+:root[data-theme] .board-session-timeline-heading small { margin-left: auto; color: var(--muted); font-size: 11px; }
+:root[data-theme] .board-session-timeline ol { list-style: none; display: grid; gap: 0; margin: 8px 0 0 3px; padding: 0; border-left: 1px solid var(--border); }
+:root[data-theme] .board-session-timeline li { display: grid; grid-template-columns: 39px minmax(0, 1fr); gap: 9px; margin-left: -3px; padding: 3px 0 3px 10px; border-left: 2px solid transparent; color: var(--muted); font-size: 11px; line-height: 1.4; }
+:root[data-theme] .board-session-timeline li.is-latest { border-left-color: var(--focus); color: var(--text); font-weight: 580; }
+:root[data-theme] .board-session-timeline li > :first-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root[data-theme] .board-session-timeline li > :last-child { min-width: 0; overflow-wrap: anywhere; }
+:root[data-theme] .board-session-timeline p { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.35; }
 :root[data-theme] .board-session-attention { display: grid; gap: 5px; padding: 12px 15px; background: color-mix(in srgb, var(--warning) 10%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--warning) 25%, var(--border)); }
 :root[data-theme] .board-session-attention[data-kind='failed'] { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 :root[data-theme] .board-session-attention strong { font-size: 13px; }

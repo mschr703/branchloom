@@ -21,6 +21,8 @@ import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from '.
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
+import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult,
+  TeamCalendarSnapshot } from '../shared/team-calendar';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
@@ -68,6 +70,25 @@ export type TeamDraftStreamEvent =
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function checkedCalendarEvent(value: unknown, projectId: string): TeamCalendarEvent {
+  const item = record(value);
+  if (!item || !UUID.test(String(item.id)) || item.projectId !== projectId ||
+    !['meeting', 'review'].includes(String(item.kind)) ||
+    typeof item.title !== 'string' || !item.title || item.title.length > 160 ||
+    typeof item.agenda !== 'string' || item.agenda.length > 4_000 ||
+    typeof item.timeZone !== 'string' || item.timeZone.length > 80 ||
+    ![item.startsAt, item.endsAt, item.createdAt, item.updatedAt].every((date) =>
+      typeof date === 'string' && Number.isFinite(Date.parse(date))) ||
+    !Array.isArray(item.participantIds) || item.participantIds.length > 20 ||
+    item.participantIds.some((id: unknown) => typeof id !== 'string' || !UUID.test(id)) ||
+    (item.cardId !== null && !UUID.test(String(item.cardId))) ||
+    !Number.isSafeInteger(item.revision) || Number(item.revision) < 1 ||
+    (item.cancelledAt !== null && (typeof item.cancelledAt !== 'string' ||
+      !Number.isFinite(Date.parse(item.cancelledAt)))) ||
+    !UUID.test(String(item.createdBy))) throw new Error('Coordinator returned an invalid team calendar event.');
+  return item as unknown as TeamCalendarEvent;
 }
 
 function checkedTeamPlanRequest(value: unknown, projectId: string): TeamPlanRequest {
@@ -855,6 +876,34 @@ export class TeamRemoteClient {
     return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
   }
 
+  async calendarEvents(input: { workspaceId: string; projectId: string }): Promise<TeamCalendarSnapshot> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team calendar project.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/calendar/events`));
+    if (!value || value.projectId !== input.projectId || !Array.isArray(value.events) ||
+      value.events.length > 500 || typeof value.truncated !== 'boolean' ||
+      typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt)))
+      throw new Error('Coordinator returned an invalid team calendar.');
+    return { projectId: input.projectId, observedAt: value.observedAt,
+      truncated: value.truncated, events: value.events.map((item) => checkedCalendarEvent(item, input.projectId)) };
+  }
+
+  async saveCalendarEvent(input: { workspaceId: string; projectId: string } &
+    TeamCalendarMutationInput): Promise<TeamCalendarMutationResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId))
+      throw new Error('Invalid team calendar event.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/calendar/events`, {
+        eventId: input.eventId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+        kind: input.kind, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt,
+        timeZone: input.timeZone, agenda: input.agenda, participantIds: input.participantIds,
+        cardId: input.cardId, cancelled: input.cancelled,
+      }));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team calendar result.');
+    return { event: checkedCalendarEvent(value.event, input.projectId), repeated: value.repeated };
+  }
+
   async memberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
     Promise<{ events: TeamMemberRunEvent[]; hasMore: boolean }> {
     const after = input.afterSequence ?? 0;
@@ -1354,6 +1403,10 @@ export class TeamRemoteClient {
     if (response.status === 503) throw new Error('Team agent worker is unavailable.');
     if (response.status === 429 && path.endsWith('/manager/brief'))
       throw new Error('Team manager is already preparing a brief.');
+    if (response.status === 429 && path.endsWith('/calendar/events'))
+      throw new Error('This project calendar has reached its current 500-event limit.');
+    if (response.status === 400 && path.endsWith('/calendar/events'))
+      throw new Error('Calendar details or participants are invalid. Refresh the team roster and try again.');
     if (response.status === 502 && path.endsWith('/manager/brief'))
       throw new Error('Team manager returned an invalid answer. Try again.');
     if (response.status === 400 && path.endsWith('/manager/brief'))

@@ -8,6 +8,7 @@ vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWork
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
+vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: () => <section aria-label="Teamkalender" /> }));
 vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId }: {
   workspaceId: string; projectId: string; focusRequestId: string | null;
 }) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId} /> }));
@@ -39,6 +40,36 @@ it('opens a plan request in its linked workspace when another saved workspace is
     expect(selectors[0]?.value).toBe('second');
     expect(selectors[1]?.value).toBe('project-2');
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it('scrolls a linked project calendar request to the actual team calendar', async () => {
+  const scroll = vi.fn();
+  const previousScroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scroll;
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'target', displayName: 'Team',
+      role: 'owner', memberId: 'owner' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
+      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
+        canProposePlan: true, canAcceptPlan: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
+      columns: [], cards: [], observedAt: '2026-11-29T00:00:00.000Z', truncated: false }),
+    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TeamWorkspaceView projectId="project"
+      focusCalendar={{ workspaceId: 'target', projectId: 'project', token: 1 }} />));
+    expect(host.querySelector('[aria-label="Teamkalender"]')).toBeTruthy();
+    expect(scroll).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+    if (previousScroll) Element.prototype.scrollIntoView = previousScroll;
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  }
 });
 
 it('removes previously visible shared cards after a later authorized board read fails', async () => {

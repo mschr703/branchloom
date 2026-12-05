@@ -4,7 +4,7 @@ import type { ProjectSnapshot, Session } from '../../shared/types';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
-import { observedSessionActivity, readableSessionOutput } from '../activity-transcript';
+import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../activity-transcript';
 import { cardWorkflowSignal } from '../board-workflow-signals';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { agentCardHistory, sessionAttention } from '../session-dock-model';
@@ -61,7 +61,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const selectedCard = selected ? snapshot.cards.find((card) => card.id === selected.cardId) : null;
   const selectedAgent = selected ? snapshot.agents.find((agent) => agent.id === selected.agentId) : null;
   const excerpt = selected ? sessionOutputPreview(selected.output, 9, 1500) : '';
-  const observed = selected ? observedSessionActivity(selected.output) : null;
+  const recentSteps = selected ? observedSessionSteps(selected.output) : [];
   const selectedColumn = selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId) : null;
   const selectedSignal = selectedCard ? cardWorkflowSignal(selectedCard.id, snapshot.workflows, workflowEvidence) : null;
   const selectedEvidence = selectedSignal ? workflowEvidence[selectedSignal.workflowId] : null;
@@ -143,8 +143,17 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
           {selectedCard ? <div className="board-session-follow"><span>Aktuelle Karte: <strong>#{selectedCard.id.slice(0, 6)} · {selectedCard.title}</strong></span>
             <button type="button" aria-pressed={followAgentId === selected.agentId} onClick={() => { const enable = followAgentId !== selected.agentId; followedCardId.current = enable ? selectedCard.id : null; setFollowAgentId(enable ? selected.agentId : null); setSelectedSessionId(null); if (enable) onShowCard?.(selectedCard.id); }}>{followAgentId === selected.agentId ? 'Folge Agent' : 'Agent folgen'}</button>
             <button type="button" disabled={!onShowCard} onClick={() => onShowCard?.(selectedCard.id)}>Karte zeigen</button></div> : null}
-          {attention ? <div className="board-session-attention" data-kind={attention.kind}><strong>{attention.title}</strong><span>{attention.detail}</span><small>{attention.next}</small></div>
-            : <div className="board-session-now"><span className={'board-session-running state-' + selected.state} aria-hidden="true" /><div><small>{selected.state === 'running' ? 'Zuletzt beobachtet' : 'Letzte gespeicherte Ausgabe'}</small><strong>{observed ?? (selected.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</strong></div></div>}
+          {attention ? <div className="board-session-attention" data-kind={attention.kind}><strong>{attention.title}</strong><span>{attention.detail}</span><small>{attention.next}</small></div> : null}
+          <section className="board-session-timeline" aria-label="Letzte beobachtete Laufmeldungen">
+            <div className="board-session-timeline-heading"><span className={'board-session-running state-' + selected.state} aria-hidden="true" /><strong>Letzte Laufmeldungen</strong><small>{stateLabel(selected)}</small></div>
+            <ol>
+              <li><time dateTime={selected.startedAt}>{Number.isNaN(Date.parse(selected.startedAt)) ? '—' : new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><span>Prozess gestartet</span></li>
+              {recentSteps.length ? recentSteps.map((step, index) => <li key={`${index}-${step}`} className={index === recentSteps.length - 1 ? 'is-latest' : undefined}><span aria-label="Zeitpunkt nicht gespeichert">—</span><span>{step}</span></li>)
+                : <li><span aria-label="Zeitpunkt nicht gespeichert">—</span><span>{selected.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert'}</span></li>}
+              {selected.endedAt && selected.state !== 'running' ? <li><time dateTime={selected.endedAt}>{Number.isNaN(Date.parse(selected.endedAt)) ? '—' : new Date(selected.endedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time><span>{selected.state === 'exited' ? 'Prozess beendet; Ergebnis prüfen' : selected.state === 'failed' ? 'Lauf fehlgeschlagen' : 'Lauf gestoppt'}</span></li> : null}
+            </ol>
+            <p>Es erscheinen höchstens drei Ausgabezeilen. Sie haben keinen gespeicherten Einzelzeitpunkt und belegen weder Modellgedanken noch fertige Features.</p>
+          </section>
           <details className="board-session-raw"><summary>Lesbare Ausgabe anzeigen</summary><pre role="log" aria-live="off" aria-label="Zuletzt aufgezeichnete Agentenausgabe">{excerpt || (selected.state === 'running' ? 'Noch keine Ausgabe des laufenden Agenten.' : 'Keine Ausgabe gespeichert.')}</pre></details>
         </section>
         <aside className="board-session-context" aria-label="Kontext zur Sitzung">

@@ -180,6 +180,33 @@ export function installTeamWorkspaces(db: Database.Database): void {
     committed_revision INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, mutation_id)
+  );
+  CREATE TABLE IF NOT EXISTS team_calendar_events (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('meeting','review')),
+    title TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    time_zone TEXT NOT NULL,
+    agenda TEXT NOT NULL,
+    participant_ids_json TEXT NOT NULL,
+    card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+    revision INTEGER NOT NULL,
+    cancelled_at TEXT,
+    created_by TEXT NOT NULL REFERENCES team_members(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_calendar_project ON team_calendar_events(project_id, starts_at, id);
+  CREATE TABLE IF NOT EXISTS team_calendar_commands (
+    workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    mutation_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL REFERENCES team_members(id),
+    payload_hash TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, mutation_id)
   );`);
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
   if (!memberColumns.some((column) => column.name === 'role_revision')) {

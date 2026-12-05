@@ -20,7 +20,7 @@ child.stderr.on('data', (chunk) => { errors += chunk.toString(); });
 child.on('error', (error) => { clearTimeout(timeout); console.error(error); process.exitCode = 1; });
 child.on('exit', (code) => {
   clearTimeout(timeout);
-  const files = ['kanban-light.png', 'table-light.png', 'table-dark.png', 'table-narrow.png', 'sessions-light.png', 'sessions-narrow.png'];
+  const files = ['kanban-light.png', 'table-light.png', 'table-dark.png', 'table-narrow.png', 'table-editing.png', 'table-editing-narrow.png', 'sessions-light.png', 'sessions-narrow.png'];
   if (code !== 0 || !output.includes('STUDIO_SMOKE_BOARD_ACTUAL_OK') || files.some((file) => !existsSync(join(outputDirectory, file)))) {
     console.error(errors || output || `Electron exited with ${code}`);
     process.exitCode = 1;
