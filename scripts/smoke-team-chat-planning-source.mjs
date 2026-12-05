@@ -11,6 +11,25 @@ const root = mkdtempSync(join(tmpdir(), 'branchloom-chat-source-'));
 if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
 const projectPath = join(root, 'project');
 mkdirSync(projectPath);
+// This synthetic CLI exercises the desktop -> coordinator -> subprocess ->
+// persisted reply path without contacting a model provider or using a real login.
+const fakeCodexScript = join(root, 'synthetic-codex.cjs');
+const fakeCodexCommand = join(root, 'synthetic-codex.cmd');
+writeFileSync(fakeCodexScript, `const fs = require('node:fs');
+let prompt = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => { prompt += chunk; });
+process.stdin.on('end', () => {
+  const source = prompt.match(/Selected message ID:\\s*([0-9a-f-]{36})/i)?.[1];
+  const index = process.argv.indexOf('--output-last-message');
+  if (!source || index < 0 || !process.argv[index + 1]) process.exit(2);
+  fs.writeFileSync(process.argv[index + 1], JSON.stringify({
+    answer: 'First agree on the review owner and navigation scope.',
+    citedMessageIds: [source],
+  }));
+});
+`);
+writeFileSync(fakeCodexCommand, '@echo off\r\n"%_prog%" "%~dp0\\synthetic-codex.cjs" %*\r\n');
 const children = new Set();
 const deadline = Date.now() + 180_000;
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
@@ -162,6 +181,12 @@ try {
     columnId: ${JSON.stringify(board.columns[0].id)}, title: 'Review chat plan' })`);
   const hosted = await owner.page.evaluate(`window.studio.createLocalTeamWorkspace({ projectId: ${JSON.stringify(project.id)},
     workspaceName: 'Synthetic planning team', ownerName: 'Owner' })`);
+  const managerAgent = await owner.page.evaluate(`window.studio.saveAgent({
+    name: 'Synthetic manager CLI', kind: 'codex', command: ${JSON.stringify(fakeCodexCommand)},
+    args: [], model: null, enabled: true })`);
+  await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 0,
+    agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null, initiative: 'balanced' })`);
   const invite = await owner.page.evaluate(`window.studio.inviteTeamMember({ projectId: ${JSON.stringify(project.id)},
     role: 'editor' })`);
   await owner.page.reload();
@@ -211,6 +236,47 @@ try {
     projectId: ${JSON.stringify(project.id)}, topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
       items.find((item) => item.body === ${JSON.stringify(sourceBody)}))`);
   if (!source || source.authorId !== joined.memberId) throw new Error('Member source was not saved under its identity.');
+  // The owner must explicitly select the saved human message in the UI.
+  await owner.page.command('Page.bringToFront');
+  await owner.page.evaluate('window.focus()');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
+    'owner discussion');
+  await owner.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
+      [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
+    'owner sees manager action on saved source');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
+    .querySelector('.team-manager-ask-link').click()`);
+  await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-manager-ask #team-manager-question"))'),
+    'manager confirmation with source and provider notice');
+  const providerNotice = await owner.page.evaluate(`document.querySelector('.team-manager-ask')?.textContent`);
+  if (!providerNotice.includes(sourceBody) || !providerNotice.includes('für alle Projektmitglieder sichtbar'))
+    throw new Error('Manager confirmation omitted its source or team visibility notice.');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-manager-ask button')]
+    .find((button) => button.textContent === 'Antwort anfordern').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.') &&
+      item.textContent.includes('AI-Vorschlag · keine Planänderung') &&
+      item.querySelector('[aria-label^="Quellnachricht"]')))`), 'source-cited manager reply in owner UI', 30_000);
+  const managerReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.sourceMessageId === ${JSON.stringify(source.id)}))`);
+  if (!managerReply || !managerReply.citedMessageIds.includes(source.id))
+    throw new Error('Synthetic manager CLI response did not persist with the selected source.');
+  await member.page.evaluate(`document.querySelector('[aria-label="Teamgespräch aktualisieren"]').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.')))`),
+    'member sees the same manager suggestion');
+  if (await member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages button')]
+    .find((button) => button.textContent === 'Manager zu dieser Nachricht fragen'))`))
+    throw new Error('Member unexpectedly acquired the owner-only manager action.');
   await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
     .querySelector('button').click()`);
