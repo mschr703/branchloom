@@ -19,7 +19,7 @@ import { savedWhiteboardCardContext } from './whiteboard-card-context';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
-import { captureRunGit, recordSessionLaunch, recordSessionPromptWrite, recordSessionVersion } from './session-evidence';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch, recordSessionPromptWrite, recordSessionVersion } from './session-evidence';
 import { currentTaskRevisionContext, recordTaskRevisionInLaunch } from './task-revisions';
 import type { PromptDelivery, RunSource } from '../shared/session-evidence';
 import { assertSafeModelContext } from './sensitive-content';
@@ -506,6 +506,8 @@ export class SessionRunner {
       const finalMessage = this.readAndClearFinalMessage(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);
+      try { recordSessionGitResult(this.store, row.id, row.worktreePath ?? this.store.project(row.projectId).path); }
+      catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
       if (current.state !== 'running') return;
       const state = exitCode === 0 ? 'exited' : 'failed';

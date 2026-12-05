@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { RunGitPoint, RunLaunchEvidence, RunLinkedQa, SessionRunEvidence, VersionCheck } from '../shared/session-evidence';
+import type { RunGitPoint, RunGitResult, RunLaunchEvidence, RunLinkedQa, SessionRunEvidence, VersionCheck } from '../shared/session-evidence';
 import type { StudioStore } from './store';
 
 type LaunchRow = {
@@ -11,6 +12,8 @@ type LaunchRow = {
   version_check: VersionCheck; version_checked_at: string | null; recorded_at: string;
 };
 type QaRow = RunLinkedQa & { report_id: string; linked_at: string; started_at: string; ended_at: string; requested_url: string; viewport_width: number; viewport_height: number };
+type GitResultRow = { git_scope: RunGitPoint['scope']; git_head: string; git_dirty: number; git_checked_at: string;
+  files_json: string; file_count: number; truncated: number; preexisting_changes: number };
 
 export function installSessionEvidence(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS session_run_evidence (
@@ -25,6 +28,11 @@ export function installSessionEvidence(db: Database.Database): void {
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     report_id TEXT NOT NULL REFERENCES card_qa_reports(id) ON DELETE CASCADE,
     linked_at TEXT NOT NULL, PRIMARY KEY(session_id, report_id)
+  );
+  CREATE TABLE IF NOT EXISTS session_run_git_result (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    git_scope TEXT NOT NULL, git_head TEXT NOT NULL, git_dirty INTEGER NOT NULL, git_checked_at TEXT NOT NULL,
+    files_json TEXT NOT NULL, file_count INTEGER NOT NULL, truncated INTEGER NOT NULL, preexisting_changes INTEGER NOT NULL
   );`);
 }
 
@@ -46,6 +54,40 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
   const second = git(cwd, ['rev-parse', '--verify', 'HEAD']);
   const head = first && first === second && /^[0-9a-f]{40,64}$/i.test(first) ? first : null;
   return { scope, head, dirty: head && status !== null ? Boolean(status) : null, checkedAt };
+}
+
+function gitPaths(cwd: string, args: string[]): string[] | null {
+  try {
+    const output = execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+      cwd, encoding: 'utf8', timeout: 2000, maxBuffer: 256 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return output.split('\0').filter(Boolean);
+  } catch { return null; }
+}
+
+/** Record files present in the checkout when this local process exits; never claim who edited them. */
+export function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string): void {
+  const session = store.session(sessionId);
+  const launch = store.db.prepare('SELECT git_scope, git_head, git_dirty FROM session_run_evidence WHERE session_id = ?')
+    .get(sessionId) as Pick<LaunchRow, 'git_scope' | 'git_head' | 'git_dirty'> | undefined;
+  if (!launch?.git_head) return;
+  const expected = session.worktreePath ?? store.project(session.projectId).path;
+  const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
+  if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return;
+  const point = captureRunGit(cwd, launch.git_scope);
+  if (!point.head || point.dirty === null) return;
+  if (git(cwd, ['cat-file', '-t', launch.git_head]) !== 'commit'
+    || git(cwd, ['merge-base', '--is-ancestor', launch.git_head, point.head]) !== '') return;
+  const tracked = gitPaths(cwd, ['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']);
+  const untracked = gitPaths(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--']);
+  if (!tracked || !untracked) return;
+  const paths = [...new Set([...tracked, ...untracked])].sort();
+  store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
+    (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
+    point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty === 1));
 }
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
@@ -80,6 +122,7 @@ function checkedSession(store: StudioStore, input: { projectId: string; sessionI
 export function sessionRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string }): SessionRunEvidence {
   const session = checkedSession(store, input);
   const row = store.db.prepare('SELECT * FROM session_run_evidence WHERE session_id = ?').get(session.id) as LaunchRow | undefined;
+  const gitResultRow = store.db.prepare('SELECT * FROM session_run_git_result WHERE session_id = ?').get(session.id) as GitResultRow | undefined;
   const qa = store.db.prepare(`SELECT link.report_id, link.linked_at, report.status, report.started_at, report.ended_at,
     report.requested_url, report.viewport_width, report.viewport_height FROM session_run_qa link
     JOIN card_qa_reports report ON report.id = link.report_id AND report.card_id = ? AND report.project_id = ?
@@ -93,6 +136,12 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
       promptDelivery: row.prompt_delivery, git: { scope: row.git_scope, head: row.git_head, dirty: row.git_dirty === null ? null : row.git_dirty === 1, checkedAt: row.git_checked_at },
       version: row.version, versionCheck: row.version_check, versionCheckedAt: row.version_checked_at, recordedAt: row.recorded_at,
     } : null,
+    gitResult: gitResultRow ? {
+      git: { scope: gitResultRow.git_scope, head: gitResultRow.git_head,
+        dirty: gitResultRow.git_dirty === 1, checkedAt: gitResultRow.git_checked_at },
+      files: JSON.parse(gitResultRow.files_json) as string[], fileCount: gitResultRow.file_count,
+      truncated: gitResultRow.truncated === 1, preexistingChanges: gitResultRow.preexisting_changes === 1,
+    } satisfies RunGitResult : null,
     linkedQa: qa.map((item) => ({ reportId: item.report_id, linkedAt: item.linked_at, status: item.status,
       startedAt: item.started_at, endedAt: item.ended_at, requestedUrl: item.requested_url,
       viewportWidth: item.viewport_width, viewportHeight: item.viewport_height })),
