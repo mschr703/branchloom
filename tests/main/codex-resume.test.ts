@@ -6,14 +6,16 @@ import { SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
 
 const mock = vi.hoisted(() => ({
-  launches: [] as Array<{ executable: string; args: string[]; cwd: string; writes: string[]; data: (value: string) => void }>,
+  launches: [] as Array<{ executable: string; args: string[]; cwd: string; writes: string[];
+    data: (value: string) => void; exit: (event: { exitCode: number }) => void }>,
   launch(executable: string, args: string[], options: { cwd: string }) {
-      const launch = { executable, args, cwd: options.cwd, writes: [] as string[], data: (_value: string) => undefined };
+      const launch = { executable, args, cwd: options.cwd, writes: [] as string[],
+        data: (_value: string) => undefined, exit: (_event: { exitCode: number }) => undefined };
       this.launches.push(launch);
       return {
         cols: 100, rows: 30,
         onData(callback: (value: string) => void) { launch.data = callback; return { dispose() {} }; },
-        onExit() { return { dispose() {} }; },
+        onExit(callback: (event: { exitCode: number }) => void) { launch.exit = callback; return { dispose() {} }; },
         write(value: string) { launch.writes.push(value); },
         resize() {}, kill() {},
       };
@@ -43,14 +45,19 @@ function fixture() {
 }
 
 describe('explicit Codex conversation picker', () => {
-  it('persists a structured thread ID, resumes exactly that ID and allows an explicit picker fallback', () => {
+  it('persists a structured thread ID, resumes exactly that ID and allows an explicit picker fallback', async () => {
     const { root, store, card, agent } = fixture();
     const first = store.createSession({ cardId: card.id, agentId: agent.id });
     const threadId = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
     store.linkCodexThread(first.id, threadId);
     store.finishSession(first.id, 'failed', 1);
     const reopened = new StudioStore(join(root, 'store.sqlite'));
-    const runner = new SessionRunner(reopened, () => undefined, () => undefined);
+    let releaseCapture!: (saved: boolean) => void;
+    const capture = new Promise<boolean>((resolveCapture) => { releaseCapture = resolveCapture; });
+    let captureFinished!: () => void;
+    const finished = new Promise<void>((resolveFinished) => { captureFinished = resolveFinished; });
+    const recorder = vi.fn(() => capture);
+    const runner = new SessionRunner(reopened, () => undefined, () => captureFinished(), null, null, recorder);
     try {
       expect(reopened.session(first.id).codexThreadId).toBe(threadId);
       const resumed = runner.resumeCodex({ sessionId: first.id });
@@ -61,7 +68,13 @@ describe('explicit Codex conversation picker', () => {
       ]));
       expect(mock.launches[0]?.args).toEqual(['resume', threadId]);
       expect(mock.launches[0]?.args).not.toContain('--last');
-      runner.stop(resumed.id);
+      mock.launches[0]!.exit({ exitCode: 0 });
+      expect(reopened.session(resumed.id).state).toBe('exited');
+      expect(() => runner.resumeCodex({ sessionId: first.id, picker: true })).toThrow('Git-Ergebnisaufnahme');
+      expect(mock.launches).toHaveLength(1);
+      releaseCapture(false);
+      await finished;
+      expect(recorder).toHaveBeenCalledTimes(1);
       const picker = runner.resumeCodex({ sessionId: first.id, picker: true });
       expect(picker.codexThreadId).toBeNull();
       expect(mock.launches[1]?.args).toEqual(['resume', '--include-non-interactive']);
