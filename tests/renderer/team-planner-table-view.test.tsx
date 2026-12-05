@@ -85,6 +85,29 @@ it('groups the same canonical board cards by area or by workflow stage', () => {
     .toEqual([['To Do', ['card-a', 'card-c']], ['In progress', ['card-b']]]);
 });
 
+it('sorts a copy by valid due date within each group and preserves canonical order for ties and missing dates', () => {
+  const source = { ...board, cards: [
+    { ...board.cards[0]!, plannedDueDate: null },
+    { ...board.cards[1]!, plannedDueDate: '2026-12-10' },
+    { ...board.cards[2]!, plannedDueDate: '2026-12-09', planningArea: 'Interface' },
+    { ...board.cards[0]!, id: 'card-d', plannedDueDate: '2026-12-09' },
+    { ...board.cards[0]!, id: 'card-e', plannedDueDate: '2026-02-31' },
+  ] };
+  expect(groupTeamPlannerCards(source, 'area', 'due')[0]?.cards.map((card) => card.id))
+    .toEqual(['card-c', 'card-d', 'card-b', 'card-a', 'card-e']);
+  expect(groupTeamPlannerCards(source, 'stage', 'due').find((group) => group.key === 'todo')?.cards.map((card) => card.id))
+    .toEqual(['card-c', 'card-d', 'card-a', 'card-e']);
+  expect(source.cards.map((card) => card.id)).toEqual(['card-a', 'card-b', 'card-c', 'card-d', 'card-e']);
+  expect(groupTeamPlannerCards(source, 'area').find((group) => group.key === 'interface')?.cards.map((card) => card.id))
+    .toEqual(['card-a', 'card-b', 'card-c', 'card-d', 'card-e']);
+});
+
+it('shows invalid dates as not planned without crashing a stale table', async () => {
+  const view = await render('area', { ...board, cards: [{ ...board.cards[0]!, plannedDueDate: '2026-02-31' }] });
+  try { expect(view.host.textContent).toContain('Not planned'); }
+  finally { await view.cleanup(); }
+});
+
 it('shows real responsibility, next step and priority, and opens the canonical card', async () => {
   const view = await render('area');
   try {
