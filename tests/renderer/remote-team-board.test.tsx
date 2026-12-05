@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
+import { boardCardLocation } from '../../src/renderer/team-presence-location';
 
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({
   TeamCardDraftEditor: ({ canEdit }: { canEdit: boolean }) => <p>{canEdit ? 'Editable shared draft' : 'Read-only shared draft'}</p>,
@@ -85,6 +86,24 @@ it('opens the canonical remote board but does not expose task controls to a read
     expect(view.host.querySelector('select[aria-label="Teamkarten-Priorität"]')).toBeNull();
     expect(view.host.querySelector('select[aria-label="Teamkarten-Spalte"]')).toBeNull();
   } finally { await view.cleanup(); }
+});
+
+it('reports an opened member card and clears the location on close or unmount', async () => {
+  const view = setup(false);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(boardCardLocation(projectId)).toBeNull();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(boardCardLocation(projectId)).toBe(cardId);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Karte schließen"]')!.click(); });
+    expect(boardCardLocation(projectId)).toBeNull();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(boardCardLocation(projectId)).toBe(cardId);
+  } finally {
+    await view.cleanup();
+    expect(boardCardLocation(projectId)).toBeNull();
+  }
 });
 
 it('shows authenticated member transitions with their card source in the shared activity dock', async () => {

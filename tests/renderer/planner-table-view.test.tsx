@@ -42,8 +42,24 @@ it('shows only saved responsibility, date and observed session state', () => {
   expect(html).toContain('11. Feb. 2026');
   expect(html).toContain('Agent arbeitet');
   expect(html).toContain('Nicht festgelegt');
-  expect(html).toContain('Planungsbereiche verwenden das erste gespeicherte Kartenlabel');
+  expect(html).toContain('Ältere Karten behalten ihre bisherige Label-Gruppierung');
   expect(html).not.toContain('70%');
+});
+
+it('uses the dedicated area and manual next step while retaining actual run status', () => {
+  const planned = { ...cards[0]!, planningArea: 'Access', nextStep: 'Agree on roles', labels: ['Team'] };
+  const ungrouped = { ...cards[1]!, planningArea: null, nextStep: null };
+  expect(groupPlannerCards([planned, ungrouped], columns, 'area').map((group) => group.label)).toEqual(['Access', '']);
+  const html = renderToStaticMarkup(<PlannerTableView cards={[planned]} columns={columns} sessions={sessions}
+    projectMembers={null} groupBy="area" language="de" onOpenCard={() => undefined} />);
+  expect(html).toContain('Agree on roles');
+  expect(html).toContain('Manuell gespeicherter Plan');
+  expect(html).toContain('Agent arbeitet');
+  const failed = renderToStaticMarkup(<PlannerTableView cards={[planned]} columns={columns}
+    sessions={[{ ...sessions[0]!, state: 'failed', endedAt: stamp, exitCode: 1 }]}
+    projectMembers={null} groupBy="area" language="de" onOpenCard={() => undefined} />);
+  expect(failed).toContain('Agree on roles');
+  expect(failed).toContain('Lauf fehlgeschlagen');
 });
 
 it('opens the selected real card from the table', async () => {

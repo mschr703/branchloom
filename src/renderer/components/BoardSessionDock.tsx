@@ -36,20 +36,22 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   teamPresence = [], workflowEvidence = {} }: Props) {
   const running = snapshot.sessions.filter((session) => session.state === 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const recent = [...snapshot.sessions].filter((session) => session.state !== 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
+  const [agentFilter, setAgentFilter] = useState('all');
   const [followAgentId, setFollowAgentId] = useState<string | null>(null);
   const followedLatest = followAgentId ? [...snapshot.sessions].filter((session) => session.agentId === followAgentId)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] : null;
-  const baseVisible = running.length ? running : recent;
+  const baseVisible = agentFilter === 'all' ? (running.length ? running : recent)
+    : [...snapshot.sessions].filter((session) => session.agentId === agentFilter)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
   const visible = followedLatest && !baseVisible.some((session) => session.id === followedLatest.id)
     ? [...baseVisible, followedLatest] : baseVisible;
   const [expanded, setExpanded] = useState(running.length > 0);
-  const [agentFilter, setAgentFilter] = useState('all');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'team'>('all');
   const [detailTab, setDetailTab] = useState<'result' | 'cards' | 'team' | 'notices'>('result');
   const previousCount = useRef(running.length);
   const followedCardId = useRef<string | null>(null);
-  const agentOptions = [...new Set(visible.map((session) => session.agentId))].map((id) => ({
+  const agentOptions = [...new Set(snapshot.sessions.map((session) => session.agentId))].map((id) => ({
     id, name: snapshot.agents.find((agent) => agent.id === id)?.name ?? 'Agent unbekannt',
   }));
   const agentOptionKey = agentOptions.map((agent) => agent.id).join('|');
@@ -110,7 +112,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             <button type="button" disabled title="Team-Agenten benötigen zugeordnete Worker-Läufe.">Team</button>
           </>}
         </div>
-        {showLocal ? <label>Agent <select aria-label="Agent filtern" value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); setSelectedSessionId(null); }}>
+        {showLocal ? <label>Agent <select aria-label="Agent filtern" value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(null); }}>
           <option value="all">Alle Agenten</option>{agentOptions.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </select></label> : null}
         {!memberActivity ? <span className="board-session-scope-note">Meine/Team: Mitgliedszuordnung fehlt noch</span> : null}
@@ -136,7 +138,8 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         </div>
         {selected ? <><section className="board-session-detail" aria-label="Ausgewählter Agentenlauf">
           <header><div><span className="board-session-source">{selectedAgent?.name ?? 'Agent unbekannt'} · {selectedAgent?.kind ?? 'CLI'} · #{selectedCard?.id.slice(0, 6) ?? '—'}</span><strong>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</strong><span>{selectedColumn?.name ?? 'Karte nicht verfügbar'} · {stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
-            {selectedCard ? <button type="button" onClick={() => onOpenSession(selectedCard.id, selected.id)}>Sitzung öffnen</button> : null}</header>
+            {selectedCard ? <button type="button" title={selected.state === 'running' ? 'Öffnet die Karte mit der laufenden Sitzung und dem Nachrichtenfeld' : undefined}
+              onClick={() => onOpenSession(selectedCard.id, selected.id)}>{selected.state === 'running' ? 'Agent lenken' : 'Sitzung öffnen'}</button> : null}</header>
           {selectedCard ? <div className="board-session-follow"><span>Aktuelle Karte: <strong>#{selectedCard.id.slice(0, 6)} · {selectedCard.title}</strong></span>
             <button type="button" aria-pressed={followAgentId === selected.agentId} onClick={() => { const enable = followAgentId !== selected.agentId; followedCardId.current = enable ? selectedCard.id : null; setFollowAgentId(enable ? selected.agentId : null); setSelectedSessionId(null); if (enable) onShowCard?.(selectedCard.id); }}>{followAgentId === selected.agentId ? 'Folge Agent' : 'Agent folgen'}</button>
             <button type="button" disabled={!onShowCard} onClick={() => onShowCard?.(selectedCard.id)}>Karte zeigen</button></div> : null}

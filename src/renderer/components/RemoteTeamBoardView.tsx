@@ -7,6 +7,7 @@ import type { AgentPreset } from '../../shared/types';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
+import { publishBoardCardLocation } from '../team-presence-location';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
@@ -242,6 +243,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
   };
   const selected = board?.cards.find((card) => card.id === selectedId);
+  useEffect(() => {
+    publishBoardCardLocation(projectId, selected?.id ?? null);
+    return () => publishBoardCardLocation(projectId, null);
+  }, [projectId, selected?.id]);
   const workerBusy = Boolean(selected && busyWorkerCards.includes(selected.id));
   const workerError = selected ? workerErrors[selected.id] ?? '' : '';
   const pendingReport = selected ? pendingReports[selected.id] ?? null : null;

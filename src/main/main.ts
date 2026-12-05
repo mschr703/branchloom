@@ -1521,7 +1521,10 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     { columnId: second.id, title: 'Inspect the board layout', description: 'Verify the narrow table and card details.', priority: 'low' as const, labels: ['Interface'] },
   ];
   const created = examples.map((item) => smokeStore.createCard({ projectId: project.id, ...item }));
-  smokeStore.updateCard({ id: created[0]!.id, plannedDueDate: '2026-12-09' });
+  smokeStore.updateCard({ id: created[0]!.id, plannedDueDate: '2026-12-09', planningArea: 'Onboarding',
+    nextStep: 'Check the setup path in the running app' });
+  smokeStore.updateCard({ id: created[1]!.id, planningArea: 'Docs', nextStep: 'Review the setup instructions' });
+  smokeStore.updateCard({ id: created[2]!.id, planningArea: 'Interface' });
   await new Promise<void>((resolve, reject) => {
     smokeWindow.webContents.once('did-finish-load', () => resolve());
     smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
@@ -1604,6 +1607,20 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     return true;
   })()`);
   writeFileSync(join(outputDirectory, 'sessions-light.png'), (await smokeWindow.capturePage()).toPNG());
+  smokeWindow.setSize(430, 760);
+  const narrowDock = await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const toggle = document.querySelector('.board-session-toggle');
+    const detail = document.querySelector('.board-session-detail');
+    if (!toggle || !detail) throw new Error('Narrow session dock is missing.');
+    toggle.scrollIntoView({ block: 'start' });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { overflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth,
+      detailWidth: detail.getBoundingClientRect().width, viewportWidth: document.documentElement.clientWidth };
+  })()`);
+  if (narrowDock.overflow > 1 || narrowDock.detailWidth > narrowDock.viewportWidth) {
+    throw new Error(`Narrow session dock overflow: ${JSON.stringify(narrowDock)}`);
+  }
+  writeFileSync(join(outputDirectory, 'sessions-narrow.png'), (await smokeWindow.capturePage()).toPNG());
 }
 
 async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise<void> {

@@ -8,6 +8,7 @@ export interface NotificationPreferences {
   workflows: boolean;
   reviews: boolean;
   updates: boolean;
+  mutedAgentIds: string[];
 }
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
@@ -16,20 +17,26 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   workflows: true,
   reviews: true,
   updates: true,
+  mutedAgentIds: [],
 };
 
-const preferenceKeys = Object.keys(DEFAULT_NOTIFICATION_PREFERENCES) as (keyof NotificationPreferences)[];
+const booleanKeys = ['teamMessages', 'agentRuns', 'workflows', 'reviews', 'updates'] as const;
+const AGENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Local display preference only. The underlying work remains in its source view. */
 export function readNotificationPreferences(storage: Pick<Storage, 'getItem'> | null): NotificationPreferences {
   try {
     const saved: unknown = JSON.parse(storage?.getItem(STORAGE_KEY) ?? 'null');
     if (!saved || typeof saved !== 'object') return { ...DEFAULT_NOTIFICATION_PREFERENCES };
-    return Object.fromEntries(preferenceKeys.map((key) => [key,
+    const booleans = Object.fromEntries(booleanKeys.map((key) => [key,
       typeof (saved as Record<string, unknown>)[key] === 'boolean'
         ? (saved as Record<string, boolean>)[key]
         : DEFAULT_NOTIFICATION_PREFERENCES[key],
-    ])) as unknown as NotificationPreferences;
+    ])) as Pick<NotificationPreferences, typeof booleanKeys[number]>;
+    const rawAgents = (saved as Record<string, unknown>).mutedAgentIds;
+    const mutedAgentIds = Array.isArray(rawAgents) ? [...new Set(rawAgents.filter((id): id is string =>
+      typeof id === 'string' && AGENT_ID.test(id)))].slice(0, 100) : [];
+    return { ...booleans, mutedAgentIds };
   } catch { return { ...DEFAULT_NOTIFICATION_PREFERENCES }; }
 }
 
@@ -39,8 +46,16 @@ export function saveNotificationPreferences(storage: Pick<Storage, 'setItem'> | 
 }
 
 export function showInboxNotification(item: GlobalInboxItem, preferences: NotificationPreferences): boolean {
+  if (item.agentId && preferences.mutedAgentIds.includes(item.agentId)) return false;
   if (item.kind === 'session') return preferences.agentRuns;
   if (item.kind === 'workflow' || item.kind === 'queue') return preferences.workflows;
   if (item.kind === 'plan' || item.kind === 'diff' || item.kind === 'qa' || item.kind === 'guest') return preferences.reviews;
   return false;
+}
+
+export function setAgentMuted(preferences: NotificationPreferences, agentId: string, muted: boolean): NotificationPreferences {
+  if (!AGENT_ID.test(agentId)) return preferences;
+  const mutedAgentIds = preferences.mutedAgentIds.filter((id) => id !== agentId);
+  if (muted) mutedAgentIds.push(agentId);
+  return { ...preferences, mutedAgentIds: mutedAgentIds.slice(-100) };
 }

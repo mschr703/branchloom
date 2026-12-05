@@ -35,9 +35,10 @@ describe('project-spanning decision inbox', () => {
         JSON.stringify([{ message: 'Synthetic console failure' }]), null);
     const page = globalInboxItems(store);
     expect(page.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'session:interrupted', projectId: projects[0]!.id, projectName: 'Alpha', sourceId: 'interrupted' }),
+      expect.objectContaining({ id: 'session:interrupted', projectId: projects[0]!.id, projectName: 'Alpha', sourceId: 'interrupted', agentId: agent.id }),
       expect.objectContaining({ id: 'qa:failed-qa', projectId: projects[1]!.id, projectName: 'Beta', sourceId: cards[1]!.id, detail: expect.stringContaining('Synthetic console failure') }),
     ]));
+    expect(page.items.find((entry) => entry.id === 'qa:failed-qa')).not.toHaveProperty('agentId');
     expect(() => acknowledgeQaInboxReport(store, { projectId: projects[0]!.id, reportId: 'failed-qa' })).toThrow('aktiven Projekt');
     acknowledgeQaInboxReport(store, { projectId: projects[1]!.id, reportId: 'failed-qa' });
     store.db.prepare('UPDATE sessions SET interruption_reviewed_at = ? WHERE id = ?').run(stamp, 'interrupted');

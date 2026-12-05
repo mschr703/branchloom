@@ -29,6 +29,7 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
       <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: {columnAgent.name}</small> : null}</dd></div>
+      {card.nextStep ? <div><dt>Geplanter Schritt</dt><dd>{card.nextStep}</dd></div> : null}
       <div><dt>Nächster Hinweis</dt><dd>{nextStep}</dd></div>
     </dl>
   </section>;

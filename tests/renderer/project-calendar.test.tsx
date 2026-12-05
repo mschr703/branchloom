@@ -43,6 +43,21 @@ describe('project calendar', () => {
     expect(projectAgendaEvents([card], [{ ...session, exitCode: 0 }], []).find((entry) => entry.kind === 'run-ended')?.detail).toBe('Agent · Lauf beendet');
   });
 
+  it('shows the saved completion time separately from a date-only plan', () => {
+    const entries = projectAgendaEvents([card], [], []);
+    expect(entries.find((entry) => entry.kind === 'planned')?.time).toBeNull();
+    expect(entries.find((entry) => entry.kind === 'completed')?.time).toBe(
+      new Date(card.completedAt!).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }),
+    );
+
+    const completedToday = { ...card, plannedDueDate: null, completedAt: new Date().toISOString() };
+    const snapshot = { cards: [completedToday] } as ProjectSnapshot;
+    const html = renderToStaticMarkup(createElement(ProjectCalendarView, { snapshot, onOpenCard: () => undefined }));
+    const localTime = new Date(completedToday.completedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    expect(html).toContain(`dateTime="${localDateKey(new Date(completedToday.completedAt))}T${localTime}"`);
+    expect(html).toContain('Abschluss ausdrücklich markiert');
+  });
+
   it('renders an accessible calendar without pretending a Done column is a completion', () => {
     const snapshot = { cards: [{ ...card, completedAt: null }] } as ProjectSnapshot;
     const html = renderToStaticMarkup(createElement(ProjectCalendarView, { snapshot, onOpenCard: () => undefined }));

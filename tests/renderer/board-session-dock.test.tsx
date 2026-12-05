@@ -58,6 +58,30 @@ it('follows a new saved card run of the selected agent without inventing progres
   }
 });
 
+it('can filter to an older agent even while newer sessions exist', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const older = { ...session, id: 'older', agentId: 'old', state: 'exited' as const, startedAt: '2026-01-01T10:00:00.000Z' };
+  const newer = [1, 2, 3].map((index) => ({ ...session, id: `new-${index}`, agentId: `new-agent-${index}`,
+    state: 'exited' as const, startedAt: `2026-01-01T12:0${index}:00.000Z` }));
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [older, ...newer],
+      agents: [...base.agents, { ...base.agents[0]!, id: 'old', name: 'Older Agent' }] }} onOpenSession={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(host.querySelector('.board-session-agent-list')?.textContent).not.toContain('Older Agent');
+    const filter = host.querySelector<HTMLSelectElement>('select[aria-label="Agent filtern"]')!;
+    await act(async () => { filter.value = 'old'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('.board-session-agent-list')?.textContent).toContain('Older Agent');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
 it('opens a newly active run and keeps the finished session visible', async () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -77,6 +101,7 @@ it('opens a newly active run and keeps the finished session visible', async () =
     expect(host.textContent).toContain('Review invitation flow');
     expect(host.textContent).toContain('Codex');
     expect(host.querySelector('.board-session-detail pre')?.textContent).toContain('Noch keine Ausgabe');
+    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Agent lenken');
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: '\u001b[32mread\u001b[0m file.ts\nedit filter\ncheck preview\n' }] }} onOpenSession={onOpenSession} />); });
     expect(host.querySelector('.board-session-detail pre')?.textContent).toBe('read file.ts\nedit filter\ncheck preview');
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-detail button')!.click(); });
@@ -84,6 +109,7 @@ it('opens a newly active run and keeps the finished session visible', async () =
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'exited' }] }} onOpenSession={onOpenSession} />); });
     expect(host.textContent).toContain('0 aktiv');
     expect(host.querySelector('.board-session-agent')?.textContent).toContain('Beendet');
+    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Sitzung öffnen');
     expect(host.querySelector('.board-session-agent')?.textContent).toContain('Review invitation flow');
   } finally {
     await act(async () => { root.unmount(); });

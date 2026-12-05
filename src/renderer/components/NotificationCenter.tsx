@@ -3,10 +3,11 @@ import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
+import type { AgentPreset } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
-import { readNotificationPreferences, saveNotificationPreferences, showInboxNotification,
+import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
 import './notification-center.css';
@@ -131,6 +132,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preferences, setPreferences] = useState(() => readNotificationPreferences(availableStorage()));
+  const [agents, setAgents] = useState<AgentPreset[]>([]);
+  const [agentsError, setAgentsError] = useState(false);
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
   const [error, setError] = useState('');
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
@@ -222,6 +225,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   }, []);
 
   useEffect(() => {
+    if (!settingsOpen || typeof window.studio?.agents !== 'function') return;
+    let active = true;
+    void window.studio.agents().then((items) => {
+      if (active) { setAgents(items); setAgentsError(false); }
+    }).catch(() => { if (active) { setAgents([]); setAgentsError(true); } });
+    return () => { active = false; };
+  }, [settingsOpen]);
+
+  useEffect(() => {
     if (typeof window.studio?.onReleaseUpdateState !== 'function' || typeof window.studio?.releaseUpdateState !== 'function') return;
     let alive = true;
     const unsubscribe = window.studio.onReleaseUpdateState((next) => { if (alive) setUpdate(next); });
@@ -261,16 +273,23 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     !teamSeen.includes(teamNoticeFingerprint(item)));
   const badge = unseen + unreadTeam.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
-  const preferenceOptions: Array<{ key: keyof NotificationPreferences; de: string; en: string }> = [
+  const preferenceOptions: Array<{ key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>; de: string; en: string }> = [
     { key: 'teamMessages', de: 'Teamnachrichten', en: 'Team messages' },
     { key: 'agentRuns', de: 'Unterbrochene Agentenläufe', en: 'Interrupted agent runs' },
     { key: 'workflows', de: 'Pausierte Abläufe', en: 'Paused workflows' },
     { key: 'reviews', de: 'Reviews und QA', en: 'Reviews and QA' },
     { key: 'updates', de: 'Verfügbare App-Updates', en: 'Available app updates' },
   ];
-  function changePreference(key: keyof NotificationPreferences, value: boolean) {
+  function changePreference(key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>, value: boolean) {
     setPreferences((current) => {
       const next = { ...current, [key]: value };
+      saveNotificationPreferences(availableStorage(), next);
+      return next;
+    });
+  }
+  function changeAgentPreference(agentId: string, enabled: boolean) {
+    setPreferences((current) => {
+      const next = setAgentMuted(current, agentId, !enabled);
       saveNotificationPreferences(availableStorage(), next);
       return next;
     });
@@ -284,7 +303,12 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
       <header className="notification-heading"><h2>{label}</h2><div className="notification-heading-actions"><button type="button" className="icon-button" aria-label={language === 'en' ? 'Notification settings' : 'Mitteilungen anpassen'} aria-expanded={settingsOpen} onClick={() => setSettingsOpen((value) => !value)}><SlidersHorizontal size={16} /></button><button type="button" className="icon-button" aria-label={language === 'en' ? 'Close notifications' : 'Mitteilungen schließen'} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></div></header>
-      {settingsOpen ? <fieldset className="notification-preferences"><legend>{language === 'en' ? 'Show notifications for' : 'Hinweise anzeigen für'}</legend>{preferenceOptions.map((option) => <label key={option.key}><input type="checkbox" checked={preferences[option.key]} onChange={(event) => changePreference(option.key, event.target.checked)} /><span>{language === 'en' ? option.en : option.de}</span></label>)}<p>{language === 'en' ? 'These settings affect this device only. Work remains available in its original view.' : 'Diese Auswahl gilt nur auf diesem Gerät. Die Vorgänge bleiben in ihren Ansichten erhalten.'}</p></fieldset> : null}
+      {settingsOpen ? <fieldset className="notification-preferences"><legend>{language === 'en' ? 'Show notifications for' : 'Hinweise anzeigen für'}</legend>{preferenceOptions.map((option) => <label key={option.key}><input type="checkbox" checked={preferences[option.key]} onChange={(event) => changePreference(option.key, event.target.checked)} /><span>{language === 'en' ? option.en : option.de}</span></label>)}
+        {agents.length || agentsError ? <div className="notification-agent-settings"><strong>{language === 'en' ? 'Agent run notices' : 'Hinweise nach Agent'}</strong>
+          {agentsError ? <p role="status">{language === 'en' ? 'Agent list unavailable.' : 'Agentenliste nicht verfügbar.'}</p> : agents.map((agent) =>
+            <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><span>{agent.name}</span></label>)}
+          <p>{language === 'en' ? 'Only interrupted runs with a recorded agent ID are filtered here. Reviews and QA without one remain visible.' : 'Hier werden nur unterbrochene Läufe mit gespeicherter Agenten-ID gefiltert. Reviews und QA ohne eindeutige Zuordnung bleiben sichtbar.'}</p></div> : null}
+        <p>{language === 'en' ? 'These settings affect this device only. Work remains available in its original view.' : 'Diese Auswahl gilt nur auf diesem Gerät. Die Vorgänge bleiben in ihren Ansichten erhalten.'}</p></fieldset> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} /> : null}
       {preferences.teamMessages && activeProjectId && onOpenTeamDiscussion && (unreadTeam.length > 0 || teamError || teamLimited) ? <>
         <div className="notification-list-heading"><strong>{language === 'en' ? 'Team discussion' : 'Teamgespräch'}</strong>

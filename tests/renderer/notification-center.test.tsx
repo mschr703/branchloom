@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../src/shared/global-inbox';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 import { NotificationCenter, hasActionableUpdate, loadTeamDiscussionNotices, notificationFingerprint, readSeenNotifications, readSeenTeamMessages, readTeamBaselines, recordSeenNotifications, teamNoticeFingerprint, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
-import { DEFAULT_NOTIFICATION_PREFERENCES, readNotificationPreferences, saveNotificationPreferences, showInboxNotification } from '../../src/renderer/notification-preferences';
+import { DEFAULT_NOTIFICATION_PREFERENCES, readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification } from '../../src/renderer/notification-preferences';
 
 const item: GlobalInboxItem = {
   id: 'guest:sample', kind: 'guest', category: 'review', projectId: 'p', projectName: 'Synthetic',
@@ -20,10 +20,24 @@ const peerId = '44444444-4444-4444-8444-444444444444';
 const message = (id: string, authorId = peerId) => ({ id, projectId,
   mutationId: '55555555-5555-4555-8555-555555555555', authorId, authorName: authorId === memberId ? 'Me' : 'Peer',
   body: 'Review the plan', createdAt: '2026-11-29T05:00:00.000Z' });
+const agentId = '66666666-6666-4666-8666-666666666666';
 
 afterEach(() => { document.body.replaceChildren(); window.localStorage.clear(); });
 
 describe('notification center', () => {
+  it('migrates older local preferences and discards malformed or duplicate agent IDs', () => {
+    window.localStorage.setItem('branchloom:notification-preferences:v1', JSON.stringify({
+      agentRuns: false, mutedAgentIds: ['invalid', agentId, agentId, 42],
+    }));
+    expect(readNotificationPreferences(window.localStorage)).toEqual({
+      ...DEFAULT_NOTIFICATION_PREFERENCES, agentRuns: false, mutedAgentIds: [agentId],
+    });
+    window.localStorage.setItem('branchloom:notification-preferences:v1', JSON.stringify({ reviews: false }));
+    expect(readNotificationPreferences(window.localStorage)).toEqual({
+      ...DEFAULT_NOTIFICATION_PREFERENCES, reviews: false,
+    });
+  });
+
   it('keeps muted source types out of the badge and restores the local preference', async () => {
     const host = document.createElement('div'); document.body.append(host);
     let root = createRoot(host);
@@ -62,12 +76,56 @@ describe('notification center', () => {
     }
   });
 
+  it('mutes only notices with the exact persisted agent ID and keeps unattributed reviews visible', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    let root = createRoot(host);
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const interrupted: GlobalInboxItem = { ...item, id: 'session:one', kind: 'session', agentId,
+      title: 'Run from Codex', recordedAt: '2026-11-27T13:00:00.000Z' };
+    const other: GlobalInboxItem = { ...interrupted, id: 'session:other', agentId: '77777777-7777-4777-8777-777777777777',
+      title: 'Run from another agent' };
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      globalInboxItems: vi.fn().mockResolvedValue({ ...page, items: [item, interrupted, other] }),
+      agents: vi.fn().mockResolvedValue([{ id: agentId, name: 'Codex CLI', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]),
+      releaseUpdateState: vi.fn().mockResolvedValue(current),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('3');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click(); });
+      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-agent-settings label')]
+        .find((label) => label.textContent?.includes('Codex CLI'))!;
+      await act(async () => { option.querySelector<HTMLInputElement>('input')!.click(); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('2');
+      expect(host.textContent).not.toContain('Run from Codex');
+      expect(host.textContent).toContain('Run from another agent');
+      expect(host.textContent).toContain('Review card');
+      const saved = readNotificationPreferences(window.localStorage);
+      expect(saved.mutedAgentIds).toEqual([agentId]);
+      expect(showInboxNotification({ ...item, agentId: undefined }, saved)).toBe(true);
+      expect(setAgentMuted(saved, 'invalid', true)).toBe(saved);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('2');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('shows no badge when all source types are muted and rejects unknown inbox kinds', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    const allOff = { teamMessages: false, agentRuns: false, workflows: false, reviews: false, updates: false };
+    const allOff = { teamMessages: false, agentRuns: false, workflows: false, reviews: false, updates: false, mutedAgentIds: [] };
     saveNotificationPreferences(window.localStorage, allOff);
     const unknown = { ...item, id: 'unknown:sample', kind: 'unexpected' } as unknown as GlobalInboxItem;
     expect(showInboxNotification(unknown, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(false);
