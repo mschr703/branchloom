@@ -8,7 +8,7 @@ import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
 import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../activity-transcript';
 import { cardWorkflowSignal } from '../board-workflow-signals';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
-import { agentCardHistory, sessionAttention } from '../session-dock-model';
+import { agentCardHistory, sessionAttention, workflowAttentionForSession } from '../session-dock-model';
 import { useSessionInputMode } from '../session-input-mode';
 import './board-session-dock.css';
 
@@ -74,10 +74,8 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const recentSteps = selected ? observedSessionSteps(selected.output) : [];
   const selectedColumn = selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId) : null;
   const selectedSignal = selectedCard ? cardWorkflowSignal(selectedCard.id, snapshot.workflows, workflowEvidence) : null;
-  const selectedEvidence = selectedSignal ? workflowEvidence[selectedSignal.workflowId] : null;
-  const selectedRunRows = selectedEvidence?.rows.filter((row) => row.cardId === selected?.cardId && row.session?.id === selected?.id) ?? [];
-  const selectedRunSignal = selectedSignal && selectedRunRows.length ? { ...selectedSignal, states: selectedRunRows.map((row) => row.state) } : null;
-  const attention = selected ? sessionAttention(selected, selectedRunSignal, Boolean(selectedRunSignal)) : null;
+  const attention = selected ? sessionAttention(selected, null)
+    ?? workflowAttentionForSession(selected, snapshot.workflows, workflowEvidence) : null;
   const history = selected ? agentCardHistory(snapshot.sessions, snapshot.cards, selected.agentId) : [];
   const boardViewers = teamPresence.filter((member) => member.view === 'board');
   const cardViewers = selectedCard ? boardViewers.filter((member) => member.cardId === selectedCard.id) : [];
@@ -151,16 +149,16 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             const card = snapshot.cards.find((item) => item.id === session.cardId);
             const agent = snapshot.agents.find((item) => item.id === session.agentId);
             const activity = observedSessionActivity(session.output);
-            const signal = card ? cardWorkflowSignal(card.id, snapshot.workflows, workflowEvidence) : null;
-            const runRows = signal ? workflowEvidence[signal.workflowId]?.rows.filter((row) => row.cardId === session.cardId && row.session?.id === session.id) ?? [] : [];
-            const runSignal = signal && runRows.length ? { ...signal, states: runRows.map((row) => row.state) } : null;
-            const rowAttention = sessionAttention(session, runSignal, Boolean(runSignal));
+            const rowAttention = sessionAttention(session, null)
+              ?? workflowAttentionForSession(session, snapshot.workflows, workflowEvidence);
             const lastOutputTime = outputTime(session);
             return <button type="button" key={session.id} className="board-session-agent" data-attention={rowAttention?.kind ?? undefined}
               aria-pressed={selected?.id === session.id} onClick={() => { setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(session.id); setDetailTab('result'); }}>
               <span className="board-session-agent-icon" aria-hidden="true">{agent?.kind === 'codex' ? <Code2 size={16} /> : agent?.kind === 'claude' ? <Sparkles size={16} /> : <Terminal size={16} />}</span>
               <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span>{session.output ? <small className="board-session-output-time">{lastOutputTime ? <>Ausgabe <time dateTime={session.lastOutputAt!}>{lastOutputTime}</time></> : 'Ausgabezeit nicht erfasst'}</small> : null}</span>
-              <span className="board-session-agent-state">{rowAttention?.kind === 'review' ? <><AlertTriangle size={13} aria-hidden="true" /> Review nötig</> : stateLabel(session)}</span>
+              <span className="board-session-agent-state">{rowAttention?.kind === 'review' || rowAttention?.kind === 'manual'
+                ? <><AlertTriangle size={13} aria-hidden="true" /> {rowAttention.kind === 'review' ? 'Review nötig' : 'Manuell offen'}</>
+                : stateLabel(session)}</span>
             </button>;
           })}
           {!filtered.length ? <p className="board-session-empty">Für diesen Agenten ist gerade kein Lauf sichtbar.</p> : null}

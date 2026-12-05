@@ -149,8 +149,10 @@
 :root[data-theme] .board-session-agent-list { border: 0; border-right: 1px solid var(--border); border-radius: 0; }
 :root[data-theme] .board-session-agent { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; padding: 11px 9px; }
 :root[data-theme] .board-session-agent[aria-pressed='true'] { background: color-mix(in srgb, var(--focus) 8%, var(--surface)); }
-:root[data-theme] .board-session-agent[data-attention='review'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 14%, var(--surface)), var(--surface)); box-shadow: inset 2px 0 0 var(--warning); }
-:root[data-theme] .board-session-agent[data-attention='review'][aria-pressed='true'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 20%, var(--surface)), color-mix(in srgb, var(--warning) 4%, var(--surface))); }
+:root[data-theme] .board-session-agent[data-attention='review'],
+:root[data-theme] .board-session-agent[data-attention='manual'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 14%, var(--surface)), var(--surface)); box-shadow: inset 2px 0 0 var(--warning); }
+:root[data-theme] .board-session-agent[data-attention='review'][aria-pressed='true'],
+:root[data-theme] .board-session-agent[data-attention='manual'][aria-pressed='true'] { background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 20%, var(--surface)), color-mix(in srgb, var(--warning) 4%, var(--surface))); }
 :root[data-theme] .board-session-agent-icon { display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--accent); }
 :root[data-theme] .board-session-agent-copy strong { font-size: 13px; }
 :root[data-theme] .board-session-agent-copy small, :root[data-theme] .board-session-agent-copy > span { font-size: 11px; }
@@ -158,7 +160,8 @@
 :root[data-theme] .board-session-agent-copy .board-session-output-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 :root[data-theme] .board-session-output-time time, :root[data-theme] .board-session-timeline-heading time { font: inherit; }
 :root[data-theme] .board-session-agent-state { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
-:root[data-theme] .board-session-agent[data-attention='review'] .board-session-agent-state { color: var(--warning); }
+:root[data-theme] .board-session-agent[data-attention='review'] .board-session-agent-state,
+:root[data-theme] .board-session-agent[data-attention='manual'] .board-session-agent-state { color: var(--warning); }
 :root[data-theme] .board-session-detail { display: flex; flex-direction: column; gap: 0; padding: 0; border-radius: 0; background: var(--surface); color: var(--text); overflow: auto; }
 :root[data-theme] .board-session-detail header { align-items: center; padding: 12px 15px; border-bottom: 1px solid var(--border); }
 :root[data-theme] .board-session-detail header > div { gap: 3px; }
