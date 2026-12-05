@@ -77,6 +77,7 @@ describe('team calendar in-app reminders', () => {
         projects: [{ id: projectId, name: 'Synthetic project' }] }),
       teamCalendarEvents: vi.fn()
         .mockResolvedValueOnce({ projectId, events: [appointment], truncated: false })
+        .mockResolvedValueOnce({ projectId, events: [appointment], truncated: false })
         .mockResolvedValue({ projectId, events: [{ ...appointment, cancelledAt: new Date().toISOString() }], truncated: false }),
       globalInboxItems: vi.fn().mockResolvedValue({ items: [], hasMore: false, limitReached: false }),
       releaseUpdateState: vi.fn().mockResolvedValue({ phase: 'current', currentVersion: '0.1.19',
@@ -129,7 +130,8 @@ describe('team calendar in-app reminders', () => {
         onOpenTeamCalendar={onOpenTeamCalendar} />); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); });
-      expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
+      // Initial load, bell refresh, and the click-time source recheck.
+      expect(teamCalendarEvents).toHaveBeenCalledTimes(3);
       expect(onOpenTeamCalendar).toHaveBeenCalledWith({ workspaceId, projectId,
         eventId: appointment.id, startsAt: appointment.startsAt });
     } finally {
