@@ -7,7 +7,7 @@ import { AgentSpawnError } from './cli';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
-import { IDLE_QUEUE_RESTART_PAUSE_REASON } from './queue-activations';
+import { IDLE_QUEUE_RESTART_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
 import { queueCanWaitForAutomaticIntegration, queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 
@@ -250,17 +250,20 @@ export class ProjectQueueEngine {
   private deadlineReached(projectId: string): boolean {
     const current = this.store.projectQueue(projectId);
     if (current.state !== 'running') return false;
-    const until = current.runUntil;
+    const until = current.runUntil ?? null;
     const deadline = until ? Date.parse(until) : null;
-    if (deadline === null || deadline > Date.now()) return false;
+    const unattended = current.autoResumeAfterRestart || current.autoApproveRouteSteps || current.autoIntegrateUnreviewed;
+    const unbound = unattended && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
+    if (!unbound && (deadline === null || deadline > Date.now())) return false;
     const activeId = current.activeWorkflowId;
     if (activeId && this.store.workflow(activeId).state === 'running') {
       // Keep the PTY alive, but prevent WorkflowEngine.onSessionFinished from launching its next step.
       this.store.setWorkflowState(activeId, 'paused');
     }
-    const reason = Number.isFinite(deadline)
-      ? `Queue-Endzeit ${new Date(deadline).toLocaleString('de-DE')} erreicht.`
-      : 'Gespeicherte Queue-Endzeit ist ungültig.';
+    const reason = deadline === null ? 'Freigegebene Queue-Endzeit fehlt.'
+      : !Number.isFinite(deadline) ? 'Gespeicherte Queue-Endzeit ist ungültig.'
+        : unbound ? 'Queue-Endzeit stimmt nicht mit dem freigegebenen Start überein.'
+          : `Queue-Endzeit ${new Date(deadline).toLocaleString('de-DE')} erreicht.`;
     this.pause(projectId, `${reason} Ein bereits laufender Agent darf seinen Schritt beenden; es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
     return true;
   }
