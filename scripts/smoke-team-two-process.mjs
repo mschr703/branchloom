@@ -572,6 +572,14 @@ try {
     .find((button) => button.textContent.trim() === 'Bearbeitungsstufe')).click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .team-planner-table-group h3')
     ?.textContent.includes('To Do')`), 'member table grouped by work stage');
+  await member.page.evaluate(`(() => {
+    const select = document.querySelector('.remote-team-board select[aria-label="Teamaufgaben sortieren"]');
+    if (!select) throw new Error('Team table sort control is missing.');
+    select.value = 'due';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .team-planner-table-note')
+    ?.textContent.includes('Board- und Agentenreihenfolge bleiben unverändert')`), 'member due sort is view only');
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
     .find((button) => button.textContent.trim() === 'Kanban')).click()`);
   const deniedPlanningWrite = await member.page.evaluate(`window.studio.setTeamCardPlanning({

@@ -2,6 +2,8 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-
 import type { CardPriority } from '../../shared/types';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { LanguagePreference } from '../language';
+import { validCalendarDate } from '../../shared/card-schedule';
+import type { BoardTableSort } from '../board-view-preference';
 import './team-planner-table-view.css';
 
 type TeamCard = CollaborativeTeamBoard['cards'][number];
@@ -11,6 +13,7 @@ interface Props {
   board: CollaborativeTeamBoard;
   members: TeamProjectMember[] | null;
   groupBy: TeamPlannerGrouping;
+  sortBy?: BoardTableSort;
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
   canPropose?: boolean;
@@ -29,20 +32,30 @@ const priorityLabels: Record<LanguagePreference, Record<CardPriority, string>> =
 };
 
 /** A remote table is a read-only projection of the board, never an independent plan. */
-export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: TeamPlannerGrouping): Group[] {
+export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: TeamPlannerGrouping, sortBy: BoardTableSort = 'board'): Group[] {
+  // The coordinator's card array is the canonical board order. Sorting a copy
+  // keeps equal and missing dates stable without changing Kanban or agent order.
+  const cards = board.cards.map((card, index) => ({ card, index }))
+    .sort((a, b) => {
+      if (sortBy !== 'due') return a.index - b.index;
+      const first = a.card.plannedDueDate && validCalendarDate(a.card.plannedDueDate) ? a.card.plannedDueDate : null;
+      const second = b.card.plannedDueDate && validCalendarDate(b.card.plannedDueDate) ? b.card.plannedDueDate : null;
+      return first && second ? first.localeCompare(second) || a.index - b.index
+        : first ? -1 : second ? 1 : a.index - b.index;
+    }).map(({ card }) => card);
   if (groupBy === 'stage') {
     const known = new Set(board.columns.map((column) => column.id));
     const groups = board.columns.map((column) => ({
       key: column.id,
       label: column.name,
-      cards: board.cards.filter((card) => card.columnId === column.id),
+      cards: cards.filter((card) => card.columnId === column.id),
     })).filter((group) => group.cards.length > 0);
-    const unplaced = board.cards.filter((card) => !known.has(card.columnId));
+    const unplaced = cards.filter((card) => !known.has(card.columnId));
     return unplaced.length ? [...groups, { key: 'unplaced', label: '', cards: unplaced }] : groups;
   }
 
   const groups = new Map<string, Group>();
-  for (const card of board.cards) {
+  for (const card of cards) {
     const label = card.planningArea?.trim() || '';
     const key = label.toLocaleLowerCase();
     const group = groups.get(key) ?? { key, label, cards: [] };
@@ -62,17 +75,17 @@ function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, en: bo
 }
 
 function plannedDayLabel(value: string | null, language: LanguagePreference): string {
-  if (!value) return language === 'en' ? 'Not planned' : 'Nicht geplant';
+  if (!value || !validCalendarDate(value)) return language === 'en' ? 'Not planned' : 'Nicht geplant';
   return new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'de-DE', {
     day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
   }).format(new Date(`${value}T00:00:00Z`));
 }
 
-export function TeamPlannerTableView({ board, members, groupBy, language, onOpenCard,
+export function TeamPlannerTableView({ board, members, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest }: Props) {
   const en = language === 'en';
-  const groups = groupTeamPlannerCards(board, groupBy);
+  const groups = groupTeamPlannerCards(board, groupBy, sortBy);
   return <section className="team-planner-table" aria-label={en ? 'Team tasks as a table' : 'Teamaufgaben als Tabelle'}>
     {groups.length === 0 ? <p className="team-planner-table-empty">{en ? 'No tasks on this board.' : 'Keine Aufgaben auf diesem Board.'}</p> : null}
     {groups.map((group) => {
@@ -118,5 +131,6 @@ export function TeamPlannerTableView({ board, members, groupBy, language, onOpen
         ? en ? 'More than 100 requests are pending. Open a task to review its complete request list.' : 'Mehr als 100 Anträge sind offen. Öffne eine Karte für ihre vollständige Antragsliste.'
         : en ? 'The proposal overview is unavailable. Try opening a task to check its requests.' : 'Antragsübersicht nicht erreichbar. Versuche die Anträge über die Karte zu prüfen.'}</p> : null}
     {board.truncated ? <p className="team-planner-table-note">{en ? 'This board is truncated. Some tasks may not be shown.' : 'Dieses Board ist gekürzt. Einige Aufgaben werden möglicherweise nicht angezeigt.'}</p> : null}
+    {sortBy === 'due' ? <p className="team-planner-table-note">{en ? 'View only: tasks without a valid date appear last in each group. Board and agent order stay unchanged.' : 'Nur Ansicht: Karten ohne gültigen Termin stehen je Gruppe zuletzt. Board- und Agentenreihenfolge bleiben unverändert.'}</p> : null}
   </section>;
 }

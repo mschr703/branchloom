@@ -9,7 +9,7 @@ import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
-import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, saveBoardGrouping, saveBoardLayout, type BoardLayout } from '../board-view-preference';
+import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
@@ -61,6 +61,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [query, setQuery] = useState('');
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('kanban');
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>('area');
+  const [tableSort, setTableSort] = useState<BoardTableSort>('board');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
@@ -82,6 +83,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   useEffect(() => {
     setBoardLayout(viewPreferenceId ? readBoardLayout(boardPreferenceStorage(), viewPreferenceId) : 'kanban');
     setGroupBy(viewPreferenceId ? readBoardGrouping(boardPreferenceStorage(), viewPreferenceId) : 'area');
+    setTableSort(viewPreferenceId ? readBoardTableSort(boardPreferenceStorage(), viewPreferenceId) : 'board');
   }, [viewPreferenceId]);
   const chooseBoardLayout = (next: BoardLayout) => {
     setBoardLayout(next);
@@ -90,6 +92,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const chooseGrouping = (next: 'area' | 'stage') => {
     setGroupBy(next);
     if (viewPreferenceId) saveBoardGrouping(boardPreferenceStorage(), viewPreferenceId, next);
+  };
+  const chooseTableSort = (next: BoardTableSort) => {
+    setTableSort(next);
+    if (viewPreferenceId) saveBoardTableSort(boardPreferenceStorage(), viewPreferenceId, next);
   };
 
   useEffect(() => {
@@ -330,10 +336,11 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       <div className="board-layout-switch" role="group" aria-label="Boarddarstellung"><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>Kanban</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>Tabelle</button></div></div>
     <div className="board-filters" role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label="Aufgaben gruppieren"><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>Planungsbereich</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>Bearbeitungsstufe</button></div> : null}
+      {boardLayout === 'table' ? <label className="board-table-sort">Sortieren<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label="Teamaufgaben sortieren" title="Nur Ansicht; ändert weder Board- noch Agentenreihenfolge"><option value="board">Board-Reihenfolge</option><option value="due">Nächster Termin</option></select></label> : null}
       {query ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline ? 'Verbindung unterbrochen. Prüfe, ob Branchloom beim Host geöffnet ist; auf einem zweiten Gerät auch Tailscale und den aktivierten Team-Zugang. Letzter bestätigter Board-Stand; gemeinsame Aktionen warten auf die Wiederverbindung. Der offene Textentwurf bleibt lokal gesichert.' : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
-    {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} language="de"
+    {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} sortBy={tableSort} language="de"
       canPropose={Boolean(rights?.canProposePlan && !(rights.canAcceptPlan && canApplyPlanning) && !offline)}
       canReview={Boolean(rights?.canAcceptPlan && canApplyPlanning && !offline)}
       pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
