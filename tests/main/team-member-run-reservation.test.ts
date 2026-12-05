@@ -84,6 +84,27 @@ it('blocks sensitive title, brief and saved planning before a member reservation
   } finally { f.store.close(); }
 });
 
+it('rejects a claim when the frozen planned date changed without a card revision change', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    f.store.updateCard({ id: f.card.id, plannedDueDate: '2026-12-09' });
+    const revision = (f.store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+      .get(f.card.id) as { revision: number }).revision;
+    const run = reserveTeamMemberRun(f.store, { ...f.request, expectedRevision: revision }).run;
+    expect(run.cardPlanningContext).toContain('2026-12-09');
+    expect(() => f.store.updateCard({ id: f.card.id, plannedDueDate: '2026-12-10' })).toThrow('reserved');
+    // Simulate an out-of-band database edit; the ordinary app path above is locked.
+    f.store.db.prepare('UPDATE cards SET planned_due_date = ? WHERE id = ?').run('2026-12-10', f.card.id);
+    expect((f.store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+      .get(f.card.id) as { revision: number }).revision).toBe(revision);
+    expect(() => claimTeamMemberRun(f.store, { credential: f.member.credential,
+      projectId: f.project.id, runId: run.id, deviceId: f.request.deviceId })).toThrow('Card changed');
+    expect((f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?')
+      .get(run.id) as { state: string }).state).toBe('reserved');
+  } finally { f.store.close(); }
+});
+
 it('keeps two members on separate cards when both bring their own agent', () => {
   const f = fixture();
   try {

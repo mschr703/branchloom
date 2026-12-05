@@ -385,6 +385,12 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     const current = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
       .get(row.card_id) as { revision: number } | undefined;
     if (!current || current.revision !== row.card_revision) throw new Error('Card changed. Reload before applying this team action.');
+    // The planned date is part of the frozen agent prompt, but does not advance
+    // content_revision. Compare the full saved context before dispatching.
+    const card = store.card(row.card_id);
+    if (card.projectId !== input.projectId || card.archivedAt ||
+      savedCardPlanningContext(card) !== row.card_plan_context)
+      throw new Error('Card changed. Reload before applying this team action.');
     const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
       encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     if (git.status !== 0 || git.stdout.trim() !== row.base_commit) throw new Error('Host Git base changed. Reserve again after review.');
