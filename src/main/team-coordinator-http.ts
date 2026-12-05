@@ -589,11 +589,12 @@ export class TeamCoordinatorHttp {
         const view = this.store.db.transaction(() => {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!);
-          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date FROM cards WHERE project_id = ? AND archived_at IS NULL
-            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null }>;
+          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at FROM cards WHERE project_id = ? AND archived_at IS NULL
+            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }>;
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
           const plannedDueDates = new Map(rows.map((row) => [row.id, row.planned_due_date]));
+          const completedAt = new Map(rows.map((row) => [row.id, row.completed_at]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
               run.stop_requested_at AS stopRequestedAt
@@ -620,6 +621,7 @@ export class TeamCoordinatorHttp {
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
+            completedAt: completedAt.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null })), recentMemberRuns };
         })();
         return reply(response, 200, view);

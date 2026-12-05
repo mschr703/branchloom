@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
+import { teamCardCompletions, type TeamCalendarCard } from '../team-calendar-progress';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import './team-calendar-view.css';
 
-type CardOption = { id: string; title: string };
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
   { startLocal: string; endLocal: string; startInstant: string | null; endInstant: string | null };
 const emptyForm = (): Form => ({ kind: 'meeting', title: '', startLocal: '', endLocal: '',
@@ -51,9 +51,10 @@ const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title
   participantIds: event.participantIds, cardId: event.cardId });
 const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(event.startsAt));
 
-export function TeamCalendarView({ workspaceId, projectId, canManage, members, cards, focusEvent, onOpenCard }: {
+export function TeamCalendarView({ workspaceId, projectId, canManage, members, cards, boardObservedAt, boardTruncated, focusEvent, onOpenCard }: {
   workspaceId: string; projectId: string; canManage: boolean;
-  members: TeamProjectMember[] | null; cards: CardOption[];
+  members: TeamProjectMember[] | null; cards: TeamCalendarCard[];
+  boardObservedAt?: string | null; boardTruncated?: boolean;
   focusEvent?: { id: string; startsAt: string; token: number } | null;
   onOpenCard: (cardId: string) => void;
 }) {
@@ -127,6 +128,11 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>
     eventDay(event).startsWith(monthPrefix) && (selectedDay === null || eventDay(event) === selectedDay)),
   [snapshot, monthPrefix, selectedDay]);
+  const completions = useMemo(() => teamCardCompletions(cards), [cards]);
+  const visibleCompletions = completions.filter((item) => item.date.startsWith(monthPrefix) &&
+    (selectedDay === null || item.date === selectedDay));
+  const completionCounts = new Map<string, number>();
+  for (const item of completions) completionCounts.set(item.date, (completionCounts.get(item.date) ?? 0) + 1);
   const counts = useMemo(() => {
     const value = new Map<string, number>();
     for (const event of snapshot?.events ?? []) if (!event.cancelledAt) {
@@ -225,19 +231,24 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
           {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((day) => <span key={day}>{day}</span>)}
           {calendarMonthDays(month.getFullYear(), month.getMonth()).map((day) =>
             <button type="button" key={day.date} className={`${day.inMonth ? '' : 'outside'}${selectedDay === day.date ? ' selected' : ''}`}
-              aria-pressed={selectedDay === day.date} aria-label={`${day.date}, ${counts.get(day.date) ?? 0} Termine`}
+              aria-pressed={selectedDay === day.date} aria-label={`${day.date}, ${counts.get(day.date) ?? 0} Termine, ${completionCounts.get(day.date) ?? 0} Kartenabschlüsse`}
               onClick={() => { setSelectedDay(day.date); if (!day.inMonth) setMonth(new Date(`${day.date}T12:00:00`)); }}>
-              <span>{day.day}</span>{counts.get(day.date) ? <i aria-hidden="true" /> : null}</button>)}
+              <span>{day.day}</span><span className="team-calendar-day-signals">{counts.get(day.date) ? <i aria-hidden="true" /> : null}{completionCounts.get(day.date) ? <small aria-hidden="true"><Check size={10} />{completionCounts.get(day.date)}</small> : null}</span></button>)}
         </div>
-        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>Agenda</h4><small>{selectedDay ?? month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })} · {visible.length} Termine</small></div>
+        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>Agenda</h4><small>{selectedDay ?? month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })} · {visible.length} Termine · {visibleCompletions.length} Abschlüsse</small></div>
           {snapshot ? visible.length ? <ol>{visible.map((event) => <li key={event.id} className={event.cancelledAt ? 'cancelled' : ''}>
             <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time>
             <div><small>{event.kind === 'review' ? 'Review' : 'Meeting'}{event.cancelledAt ? ' · abgesagt' : ''}</small>
               <button type="button" onClick={() => selectEvent(event)}>{event.title}</button>
               {event.cardId ? cardNames.has(event.cardId) ? <button type="button" className="team-calendar-card-link" onClick={() => onOpenCard(event.cardId!)}>{cardNames.get(event.cardId)}</button> : <span>Karte nicht im aktuellen Board</span> : null}
               {event.participantIds.length ? <span>{event.participantIds.map((id) => memberNames.get(id)).filter(Boolean).join(', ')}</span> : null}</div>
-          </li>)}</ol> : <p>Für diesen Zeitraum sind keine Teamtermine gespeichert.</p>
+          </li>)}</ol> : !visibleCompletions.length ? <p>Für diesen Zeitraum sind keine Teamtermine oder markierten Kartenabschlüsse gespeichert.</p> : null
             : <p>{error ? 'Kalender derzeit nicht zugänglich.' : 'Kalender wird geladen…'}</p>}
+          {snapshot && visibleCompletions.length ? <section className="team-calendar-completions" aria-label="Kartenabschlüsse"><h5>Kartenabschlüsse <small>aus dem Teamboard · ausdrücklich markiert{boardObservedAt && Number.isFinite(Date.parse(boardObservedAt)) ? ` · Stand ${new Date(boardObservedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}{boardTruncated ? ' · nur erste 200 Karten' : ''}</small></h5>
+            <ol>{visibleCompletions.map((item) => <li key={item.cardId}>
+              <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })}<br />{new Date(item.completedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time>
+              <div><small>Erledigt</small><button type="button" onClick={() => onOpenCard(item.cardId)}>{item.title}</button></div>
+            </li>)}</ol></section> : null}
         </div>
       </div>
       <aside className="team-calendar-detail" aria-label="Termindetails">

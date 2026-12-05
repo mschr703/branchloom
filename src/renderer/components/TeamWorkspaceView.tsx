@@ -368,7 +368,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             startsAt: focusCalendar.startsAt, token: focusCalendar.token } : null}
         canManage={['owner', 'admin'].includes(workspace.member.role) &&
           workspace.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
-        members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
+        members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title, completedAt: card.completedAt })) ?? []}
+        boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }} /> : null}
       {workspace && remoteProjectId ? <div hidden={workArea !== 'discussion'}>
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}

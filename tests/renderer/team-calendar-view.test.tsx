@@ -120,6 +120,37 @@ it('shows a shared event read-only to a member and opens its agenda detail', asy
   expect(mount?.textContent).toContain('Check the navigation');
 });
 
+it('shows only explicit team-card completions for the selected period and opens their board source', async () => {
+  setup(false, { ...snapshot, events: [] });
+  const completed = new Date(new Date().getFullYear(), new Date().getMonth(), 12, 15, 20).toISOString();
+  const outside = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 12, 9).toISOString();
+  const onOpenCard = vi.fn();
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[
+      { id: 'done', title: 'Reviewed navigation', completedAt: completed },
+      { id: 'old', title: 'Old completion', completedAt: outside },
+      { id: 'open', title: 'Not completed', completedAt: null },
+      { id: 'bad', title: 'Invalid timestamp', completedAt: 'tomorrow' },
+    ]} boardObservedAt={snapshot.observedAt} boardTruncated onOpenCard={onOpenCard} />); });
+  expect(mount?.textContent).toContain('1 Abschlüsse');
+  expect(mount?.textContent).toContain('Reviewed navigation');
+  expect(mount?.textContent).not.toContain('Old completion');
+  expect(mount?.textContent).not.toContain('Not completed');
+  expect(mount?.textContent).toContain('aus dem Teamboard · ausdrücklich markiert');
+  expect(mount?.textContent).toContain('nur erste 200 Karten');
+  const completedDay = new Date(completed);
+  const completedDate = `${completedDay.getFullYear()}-${String(completedDay.getMonth() + 1).padStart(2, '0')}-12`;
+  expect(mount!.querySelector(`button[aria-label^="${completedDate}"]`)?.getAttribute('aria-label'))
+    .toContain('1 Kartenabschlüsse');
+  await act(async () => { [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Reviewed navigation')!.click(); });
+  expect(onOpenCard).toHaveBeenCalledWith('done');
+  const otherDay = new Date(new Date().getFullYear(), new Date().getMonth(), 13);
+  const otherDate = `${otherDay.getFullYear()}-${String(otherDay.getMonth() + 1).padStart(2, '0')}-13`;
+  await act(async () => { mount!.querySelector<HTMLButtonElement>(`button[aria-label^="${otherDate}"]`)!.click(); });
+  expect(mount?.textContent).toContain('0 Abschlüsse');
+  expect(mount?.textContent).not.toContain('Reviewed navigation');
+});
+
 it('opens a reminder source event in another month instead of only opening the calendar', async () => {
   const start = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 14, 11);
   const later = { ...event, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 60 * 60_000).toISOString() };

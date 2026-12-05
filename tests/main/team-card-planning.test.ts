@@ -131,6 +131,8 @@ it('shares bounded planning fields without exposing sensitive text and enforces 
       planningArea: 'Access', nextStep: 'Check the review', revision: 1 });
     f.store.updateCard({ id: f.card.id, plannedDueDate: '2026-12-09' });
     expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0]?.plannedDueDate).toBe('2026-12-09');
+    const completed = f.store.setCardCompleted({ id: f.card.id, completed: true });
+    expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0]?.completedAt).toBe(completed.completedAt);
     f.store.updateCard({ id: f.card.id, nextStep: `Token sk-${'a'.repeat(24)}` });
     const response = await (await board(f.editor.credential)).json();
     expect(JSON.stringify(response)).not.toContain('sk-');
@@ -138,10 +140,10 @@ it('shares bounded planning fields without exposing sensitive text and enforces 
     expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], nextStep: 'x'.repeat(241) }] }))
       .toThrow('invalid team board');
     expect(checkedBoard({ ...response, cards: [{ ...response.cards[0], planningArea: undefined,
-      nextStep: undefined, plannedDueDate: undefined }] }).cards[0]).toMatchObject({
-      planningArea: null, nextStep: null, plannedDueDate: null,
+      nextStep: undefined, plannedDueDate: undefined, completedAt: undefined }] }).cards[0]).toMatchObject({
+      planningArea: null, nextStep: null, plannedDueDate: null, completedAt: null,
     });
-    for (const invalid of [{ planningArea: 42 }, { nextStep: ['bad'] }, { plannedDueDate: false }]) {
+    for (const invalid of [{ planningArea: 42 }, { nextStep: ['bad'] }, { plannedDueDate: false }, { completedAt: 'tomorrow' }, { completedAt: 12 }]) {
       expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], ...invalid }] }))
         .toThrow('invalid team board');
     }
