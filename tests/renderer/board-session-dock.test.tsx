@@ -167,6 +167,44 @@ it('keeps recently completed runs inspectable while another agent is active', as
   }
 });
 
+it('shows only the selected finished run Git snapshot and opens its card for current diff review', async () => {
+  const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+  const result = { sessionId: 'run', projectId: 'p', cardId: 'card', launch: null, linkedQa: [],
+    gitResult: { git: { scope: 'card-worktree', head: 'a'.repeat(40), dirty: true, checkedAt: startedAt },
+      files: ['src/result.ts'], fileCount: 1, truncated: false, preexistingChanges: false } };
+  const sessionRunEvidence = vi.fn().mockResolvedValue(result);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { sessionRunEvidence } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenSession = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={onOpenSession} />); });
+    expect(host.querySelector('.board-session-git-result')).toBeNull();
+    const finished = { ...session, state: 'exited' as const, endedAt: '2026-01-01T12:40:00.000Z' };
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [finished] }} onOpenSession={onOpenSession} />); });
+    if (host.querySelector<HTMLButtonElement>('.board-session-toggle')?.getAttribute('aria-expanded') !== 'true')
+      await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    const gitResult = host.querySelector('.board-session-git-result');
+    expect(gitResult?.textContent).toContain('src/result.ts');
+    expect(gitResult?.textContent).toContain('belegt nicht, wer die Dateien geändert hat');
+    await act(async () => { gitResult?.querySelector<HTMLButtonElement>('button')?.click(); });
+    expect(onOpenSession).toHaveBeenLastCalledWith('card', 'run');
+
+    sessionRunEvidence.mockResolvedValue({ ...result, cardId: 'another-card' });
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...finished, id: 'later-run' }] }} onOpenSession={onOpenSession} />); });
+    expect(host.querySelector('.board-session-git-result')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
 it('shows only QA reports linked to the selected run and opens their saved source', async () => {
   const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
   const sessionRunEvidence = vi.fn().mockResolvedValue({ sessionId: 'run', projectId: 'p', cardId: 'card', launch: null,

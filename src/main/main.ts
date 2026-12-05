@@ -108,7 +108,7 @@ import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectR
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
 import { workflowRunEvidence } from './workflow-evidence';
-import { linkSessionQa, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
+import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { agentCardMetadataAudit, agentCardMetadataEnabled, setAgentCardMetadataEnabled } from './agent-card-metadata';
 import { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
@@ -1530,7 +1530,14 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
   const outputDirectory = process.env.BRANCHLOOM_BOARD_ACTUAL_OUTPUT;
   if (!outputDirectory || !isAbsolute(outputDirectory)) throw new Error('Actual Board smoke needs an absolute screenshot directory.');
   mkdirSync(outputDirectory, { recursive: true });
-  const project = smokeStore.createProject({ name: 'Board sample', path: projectPath });
+  const projectRoot = join(projectPath, 'board-project');
+  mkdirSync(projectRoot, { recursive: true });
+  writeFileSync(join(projectRoot, 'README.md'), '# Synthetic Board project\n');
+  execFileSync('git', ['init', '-q', projectRoot], { windowsHide: true });
+  execFileSync('git', ['-C', projectRoot, 'add', 'README.md'], { windowsHide: true });
+  execFileSync('git', ['-C', projectRoot, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '-qm', 'Initial synthetic Board project'], { windowsHide: true });
+  const project = smokeStore.createProject({ name: 'Board sample', path: projectRoot });
   const columns = smokeStore.snapshot(project.id).columns;
   const first = columns[0]; const second = columns[1];
   if (!first || !second) throw new Error('Actual Board smoke needs two columns.');
@@ -1691,8 +1698,13 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
   const agent = smokeStore.agents().find((item) => item.kind === 'codex');
   if (!agent) throw new Error('Actual Board smoke needs the default Codex agent.');
   const session = smokeStore.createSession({ cardId: created[0]!.id, agentId: agent.id });
+  recordSessionLaunch(smokeStore, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+    mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+    sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(projectRoot, 'project') });
   smokeStore.appendOutput(session.id, 'Read the setup route and checked the visible form.\n');
   smokeStore.finishSession(session.id, 'exited', 0);
+  writeFileSync(join(projectRoot, 'synthetic-result.txt'), 'Synthetic Board result\n');
+  recordSessionGitResult(smokeStore, session.id, projectRoot);
   await new Promise<void>((resolve, reject) => {
     smokeWindow.webContents.once('did-finish-load', () => resolve());
     smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
@@ -1722,6 +1734,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const summary = timeline?.querySelector('summary');
     if (!now?.textContent?.includes('Read the setup route') || !(timeline instanceof HTMLDetailsElement)
       || !(summary instanceof HTMLElement) || timeline.open) throw new Error('Compact session activity is missing.');
+    await wait(() => document.querySelector('.board-session-git-result')?.textContent?.includes('synthetic-result.txt'), 'saved Git result');
     summary.click();
     if (!timeline.open || !timeline.textContent?.includes('Prozess gestartet')) throw new Error('Session activity details did not open.');
     summary.click();

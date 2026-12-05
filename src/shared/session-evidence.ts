@@ -40,10 +40,20 @@ export interface RunLinkedQa {
   viewportHeight: number;
 }
 
+/** Git state observed at process exit, without attributing edits to the model. */
+export interface RunGitResult {
+  git: RunGitPoint;
+  files: string[];
+  fileCount: number;
+  truncated: boolean;
+  preexistingChanges: boolean;
+}
+
 export interface SessionRunEvidence {
   sessionId: string;
   projectId: string;
   cardId: string;
   launch: RunLaunchEvidence | null;
+  gitResult?: RunGitResult | null;
   linkedQa: RunLinkedQa[];
 }

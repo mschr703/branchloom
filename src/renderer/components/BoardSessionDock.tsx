@@ -84,6 +84,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
   const fetchedRunEvidence = runEvidence?.sessionId === selected?.id ? runEvidence : null;
+  const gitResult = selected?.state !== 'running' ? fetchedRunEvidence?.value?.gitResult : null;
 
   useEffect(() => {
     if (running.length > previousCount.current) setExpanded(true);
@@ -116,7 +117,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
       })
       .catch(() => { if (active) setRunEvidence({ sessionId: selected.id, value: null, error: true }); });
     return () => { active = false; };
-  }, [snapshot.project.id, selected?.id, detailTab, evidenceRefresh, expanded]);
+  }, [snapshot.project.id, selected?.id, selected?.state, selected?.endedAt, detailTab, evidenceRefresh, expanded]);
 
   return <section className="board-session-dock" aria-label="Agentensitzungen">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined} onClick={() => setExpanded((value) => !value)}>
@@ -191,6 +192,15 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         <aside className="board-session-context" aria-label="Kontext zur Sitzung">
           <nav aria-label="Sitzungsdetails">{([['result', 'Ergebnis'], ['cards', 'Karten'], ['team', 'Team'], ['notices', 'Hinweise']] as const).map(([id, label]) => <button key={id} type="button" aria-current={detailTab === id ? 'page' : undefined} onClick={() => setDetailTab(id)}>{label}</button>)}</nav>
           {detailTab === 'result' ? <div className="board-session-context-body"><h3>Ergebnis und Kontext</h3><p>{selected.state === 'running' ? 'Der Agent arbeitet noch. Ein Funktionsresultat ist nicht bestätigt.' : selected.state === 'exited' ? 'Der Prozess ist beendet. Prüfe Diff und Tests auf der Karte.' : 'Ein fertiges Ergebnis ist nicht belegt.'}</p>{selectedSignal ? <><h4>Kartenworkflow über alle Läufe</h4><p>{selectedSignal.summary}</p></> : null}
+            {gitResult ? <div className="board-session-git-result">
+              <h4>Git-Stand nach Lauf</h4>
+              <p>{gitResult.fileCount === 0 ? 'Keine geänderten Dateien im Checkout erfasst.'
+                : `${gitResult.fileCount} ${gitResult.fileCount === 1 ? 'Dateipfad' : 'Dateipfade'} im ${gitResult.git.scope === 'card-worktree' ? 'Karten-Worktree' : 'Projekt-Checkout'} beobachtet.`}</p>
+              {gitResult.files.length ? <ul>{gitResult.files.map((file) => <li key={file}><code title={file}>{file}</code></li>)}</ul> : null}
+              {gitResult.truncated ? <small>Weitere Dateipfade sind im gespeicherten Schnappschuss nicht einzeln aufgeführt.</small> : null}
+              <small>Stand <time dateTime={gitResult.git.checkedAt}>{new Date(gitResult.git.checkedAt).toLocaleString('de-DE')}</time>. {gitResult.preexistingChanges ? 'Der Checkout hatte bereits beim Start Änderungen. ' : ''}Der Schnappschuss belegt nicht, wer die Dateien geändert hat; der aktuelle Diff kann inzwischen anders sein.</small>
+              {selectedCard ? <button type="button" onClick={() => onOpenSession(selectedCard.id, selected.id)}>Karte zur Diff-Prüfung öffnen</button> : null}
+            </div> : null}
             {fetchedRunEvidence?.value?.linkedQa.length ? <div className="board-session-linked-qa">
               <div><h4>Diesem Lauf zugeordnete Browser-QA</h4>
                 <button type="button" onClick={() => setEvidenceRefresh((value) => value + 1)}>Aktualisieren</button></div>
