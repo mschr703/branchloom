@@ -5,6 +5,7 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { cardRunGate } from './parallel-runs';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
+import { queueDeadlineMatchesActiveStart } from './queue-activations';
 
 /** Last-line gate: the marker in the initial instruction or an earlier echo is not completion. */
 export function hasCompletionMarker(output: string): boolean {
@@ -23,6 +24,7 @@ function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepI
   const queue = store.projectQueue(workflow.projectId);
   if (queue.state !== 'running' || !queue.autoApproveRouteSteps || queue.activeWorkflowId !== workflow.id
     || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil)) || Date.parse(queue.runUntil) <= Date.now()
+    || !queueDeadlineMatchesActiveStart(store.db, workflow.projectId, queue.runUntil)
     || !workflow.steps[stepIndex]?.agentId) return null;
   const claimed = store.db.prepare(`SELECT q.activation_id AS activationId FROM queue_runs q
     WHERE q.project_id = ? AND q.workflow_id = ?`).get(workflow.projectId, workflow.id) as { activationId: string | null } | undefined;

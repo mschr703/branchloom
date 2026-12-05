@@ -182,6 +182,14 @@ describe('queued Git dependencies', () => {
         .get(f.project.id) as { hash: string };
       expect((await runIntegrationTest(f.store, f.parent.id, 30_000, policy.hash, activation.id)).state).toBe('passed');
       expect(() => approveIntegration(f.store, { cardId: f.parent.id, confirm: true })).toThrow('Review this exact prepared Git diff');
+      const originalDeadline = f.store.projectQueue(f.project.id).runUntil!;
+      const originalHead = git(f.repo, ['rev-parse', 'HEAD']);
+      f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+        .run(new Date(Date.parse(originalDeadline) + 3_600_000).toISOString(), f.project.id);
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
+      f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+        .run(originalDeadline, f.project.id);
       f.queue.onBoardChanged(f.project.id);
       expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Wartet auf automatische Git-Integration');
       expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ approvalMode: 'automatic', reviewMode: 'queue-unattended' }]);

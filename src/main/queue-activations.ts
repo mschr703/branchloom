@@ -2,6 +2,16 @@ import type Database from 'better-sqlite3';
 
 export const IDLE_QUEUE_RESTART_PAUSE_REASON = 'App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.';
 
+/** Unattended rights must use the deadline saved by the reviewed queue start. */
+export function queueDeadlineMatchesActiveStart(db: Database.Database, projectId: string,
+  runUntil: string | null): boolean {
+  if (!runUntil || !Number.isFinite(Date.parse(runUntil))) return false;
+  const active = db.prepare(`SELECT run_until AS runUntil FROM queue_activations
+    WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+    .get(projectId) as { runUntil: string | null } | undefined;
+  return active?.runUntil === runUntil;
+}
+
 /** Track explicit queue activations across internal updates, safe pause, and app restart. */
 export function installQueueActivations(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS queue_activations (

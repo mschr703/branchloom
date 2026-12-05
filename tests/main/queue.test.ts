@@ -288,6 +288,25 @@ describe('explicit durable project queue', () => {
     queue.dispose(); store.close();
   });
 
+  it('pauses an unattended start when its current deadline no longer matches the reviewed activation', () => {
+    for (const changedDeadline of [null, new Date(Date.now() + 2 * 3_600_000).toISOString()]) {
+      const { store, project, template, started, queue } = fixture();
+      try {
+        store.setQueueAutoApproveRouteSteps({ projectId: project.id, enabled: true, confirm: true });
+        const approvedDeadline = new Date(Date.now() + 3_600_000).toISOString();
+        queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+          runUntil: approvedDeadline });
+        expect(started).toHaveLength(1);
+        store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+          .run(changedDeadline, project.id);
+        queue.onBoardChanged(project.id);
+        expect(store.projectQueue(project.id).state).toBe('paused');
+        expect(store.projectQueue(project.id).pauseReason).toMatch(/freigegeben/i);
+        expect(started).toHaveLength(1);
+      } finally { queue.dispose(); store.close(); }
+    }
+  });
+
   it('does not start a later step of the same workflow after the deadline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T02:00:00.000Z'));
@@ -625,7 +644,8 @@ describe('explicit durable project queue', () => {
     queue.dispose(); store.close();
   });
 
-  it('does not preapprove the next route gate after the queue deadline', () => {
+  it.each([{ label: 'expired', offsetMs: -1_000 }, { label: 'extended without a new start', offsetMs: 2 * 3_600_000 }])(
+    'does not preapprove the next route gate when the deadline is $label', ({ offsetMs }) => {
     const { store, project, template, started, workflows, queue } = fixture();
     const route = store.createWorkflow({ projectId: project.id, name: 'Two approvals', cardIds: template.cardIds,
       steps: [
@@ -638,7 +658,7 @@ describe('explicit durable project queue', () => {
     const claimedId = store.projectQueue(project.id).activeWorkflowId!;
     expect(started).toHaveLength(1);
     store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
-      .run(new Date(Date.now() - 1_000).toISOString(), project.id);
+      .run(new Date(Date.now() + offsetMs).toISOString(), project.id);
     const completed = store.finishSession(started[0]!.id, 'exited', 0);
     workflows.onSessionFinished(completed, `Done\n${DONE_MARKER}`);
     expect(store.workflow(claimedId).pauseReason).toBe('approval');

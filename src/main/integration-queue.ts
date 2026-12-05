@@ -8,6 +8,7 @@ import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
+import { queueDeadlineMatchesActiveStart } from './queue-activations';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -372,7 +373,8 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   const queue = store.projectQueue(row.project_id);
   if (queue.state !== 'running' || !queue.autoTest || !queue.autoIntegrateUnreviewed
     || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil))
-    || Date.parse(queue.runUntil) <= Date.now()) return false;
+    || Date.parse(queue.runUntil) <= Date.now()
+    || !queueDeadlineMatchesActiveStart(store.db, row.project_id, queue.runUntil)) return false;
   const activation = store.db.prepare(`SELECT id FROM queue_activations
     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(row.project_id) as { id: string } | undefined;
   const claimed = store.db.prepare(`SELECT q.workflow_id AS workflowId, q.activation_id AS activationId,
