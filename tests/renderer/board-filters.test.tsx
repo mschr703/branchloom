@@ -16,6 +16,49 @@ const cards: Card[] = [
 ];
 
 describe('board filters and archive visibility', () => {
+  it('creates a task from the table without switching layout or starting an agent', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const createCard = vi.fn().mockResolvedValue({ ...cards[0], id: 'new-card', title: 'Review sign-in' });
+    const startCardAgent = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { createCard, startCardAgent } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const snapshot = {
+      project: { id: 'planner-create-test', name: 'Sample', path: 'C:\\sample', createdAt: stamp },
+      columns: [{ id: 'todo', projectId: 'planner-create-test', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+      cards: [{ ...cards[0]!, projectId: 'planner-create-test' }], agents: [], sessions: [], workflows: [], notes: [],
+    } as ProjectSnapshot;
+    try {
+      await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} language="en" />); });
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Table')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
+      expect(host.querySelector('.planner-table-view')).not.toBeNull();
+      expect(host.querySelector('.board-column')).toBeNull();
+      const form = host.querySelector<HTMLFormElement>('.board-table-create')!;
+      expect(form.getAttribute('aria-label')).toBe('Create task');
+      const input = form.querySelector('input')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => { setter.call(input, 'Review sign-in'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      expect(createCard).toHaveBeenCalledWith({ projectId: 'planner-create-test', columnId: 'todo', title: 'Review sign-in' });
+      expect(startCardAgent).not.toHaveBeenCalled();
+      expect(host.querySelector('.planner-table-view')).not.toBeNull();
+      expect(host.querySelector('.board-table-create')).toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
+      await act(async () => { host.querySelector<HTMLInputElement>('.board-table-create input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(host.querySelector('.board-table-create')).toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+      else Reflect.deleteProperty(window, 'studio');
+      window.localStorage.removeItem('branchloom:board-layout:v1:planner-create-test');
+      host.remove();
+    }
+  });
   it('switches real cards between Kanban and the saved table view without changing the board', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

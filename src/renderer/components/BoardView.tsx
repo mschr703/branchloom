@@ -136,6 +136,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     return () => publishBoardCardLocation(snapshot.project.id, null);
   }, [snapshot.project.id, selected?.id, selected?.archivedAt]);
   const chooseBoardLayout = (layout: BoardLayout) => {
+    if (layout !== boardLayout) { setCreatingIn(null); setTitle(''); }
     setBoardLayout(layout);
     saveBoardLayout(boardPreferenceStorage(), snapshot.project.id, layout);
     if (layout === 'table') { setBulkMode(false); setBulkIds(new Set()); }
@@ -259,7 +260,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   async function addCard(event: React.FormEvent<HTMLFormElement>, columnId: string) {
     event.preventDefault();
     const created = await mutate(() => window.studio.createCard({ projectId: snapshot.project.id, columnId, title: title.trim() }));
-    if (created) { setCreatingIn(null); setTitle(''); openBoardCard(created.id); }
+    if (created) {
+      setCreatingIn(null); setTitle('');
+      if (boardLayout === 'table') { setQuery(''); setFilterColumnId(''); setFilterPriority(''); setFilterLabel(''); setVisibility('active'); }
+      openBoardCard(created.id);
+    }
   }
 
   function openBoardCard(cardId: string, showSession = false, sessionId: string | null = null) {
@@ -518,7 +523,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{runningSessions.length} {runningSessions.length === 1 ? 'Agent aktiv' : 'Agenten aktiv'}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={`${agent?.name ?? 'Agent'}: ${card?.title ?? 'Aufgabe'} öffnen`}>{agent?.name ?? 'Agent'} <span aria-hidden="true">→</span> {card?.title ?? 'Aufgabe'}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} weitere</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} offen</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className="board-toolbar board-header-actions">
       <nav className="board-view-tabs" data-planning-view="board" aria-label={language === 'en' ? 'Project views' : 'Projektansichten'}><span className="is-active" aria-current="page">Board</span><button type="button" onClick={() => onNavigate?.('ideas')}>{language === 'en' ? 'Ideas' : 'Ideenraum'}</button><button type="button" onClick={() => onNavigate?.('workflows')}>Workflows</button></nav>
-      <div className="board-header-tools"><div className="board-layout-switch" role="group" aria-label={language === 'en' ? 'Board layout' : 'Boarddarstellung'}><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>{language === 'en' ? 'Kanban' : 'Kanban'}</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>{language === 'en' ? 'Table' : 'Tabelle'}</button></div><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> Weitere Aktionen</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title="Mit einem Agenten aus einer Idee eine überprüfbare Aufgabe formulieren"><MessageCircle size={16} /> Aufgabe vorbereiten</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> Trello-Ideen sammeln</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { chooseBoardLayout('kanban'); setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />Neue Aufgabe</button> : null}</div>
+      <div className="board-header-tools"><div className="board-layout-switch" role="group" aria-label={language === 'en' ? 'Board layout' : 'Boarddarstellung'}><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>Kanban</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>{language === 'en' ? 'Table' : 'Tabelle'}</button></div><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> Weitere Aktionen</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title="Mit einem Agenten aus einer Idee eine überprüfbare Aufgabe formulieren"><MessageCircle size={16} /> Aufgabe vorbereiten</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> Trello-Ideen sammeln</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{language === 'en' ? 'New task' : 'Neue Aufgabe'}</button> : null}</div>
     </div>
     <div className="board-filters" role="search" aria-label="Board-Filter">
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Karten suchen…" aria-label="Karten suchen" aria-describedby="board-filter-help" /></label>
@@ -571,9 +576,16 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
         {creatingIn === column.id && visibility !== 'archived' ? <form className="new-card-form" onSubmit={(event) => void addCard(event, column.id)}><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Aufgabe benennen…" aria-label="Neue Karte" /><div className="inline-actions"><button className="primary-button small" type="submit">Hinzufügen</button><button className="icon-button" type="button" onClick={() => setCreatingIn(null)} aria-label="Abbrechen"><X size={15} /></button></div></form> : null}
       </BoardColumn>)}
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> Spalte hinzufügen</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder="Spaltenname" aria-label="Neue Spalte" maxLength={80} required /><button className="secondary-button small" type="submit">Erstellen</button></form> : null}
-    </div></div> : <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
-      groupBy={groupBy} language={language} onOpenCard={openBoardCard}
-      onSavePlanning={async (cardId, area, nextStep) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep })))} />}
+    </div></div> : <div className="board-table-content">
+      {creatingIn === columns[0]?.id && visibility !== 'archived' ? <form className="board-table-create" aria-label={language === 'en' ? 'Create task' : 'Aufgabe erstellen'} onSubmit={(event) => void addCard(event, columns[0]!.id)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setCreatingIn(null); setTitle(''); } }}>
+        <label><span>{language === 'en' ? `New task in ${columns[0]!.name}` : `Neue Aufgabe in ${columns[0]!.name}`}</span><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={language === 'en' ? 'Task name' : 'Aufgabe benennen…'} /></label>
+        <button className="primary-button small" type="submit">{language === 'en' ? 'Add task' : 'Hinzufügen'}</button>
+        <button className="text-button" type="button" onClick={() => { setCreatingIn(null); setTitle(''); }}>{language === 'en' ? 'Cancel' : 'Abbrechen'}</button>
+      </form> : null}
+      <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
+        groupBy={groupBy} language={language} onOpenCard={openBoardCard}
+        onSavePlanning={async (cardId, area, nextStep) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep })))} />
+    </div>}
     <BoardDependencyTrace projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
       memberActivityError={memberActivityError}
