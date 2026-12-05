@@ -109,6 +109,7 @@ it('emits terminal state before Git evidence and advances a same-checkout follow
   try {
     const project = store.createProject({ name: 'Synthetic', path: root });
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Follow-on' });
+    const otherCard = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Another card, same checkout' });
     const agent = store.saveAgent({ name: 'Quick process', kind: 'custom', command: process.execPath,
       args: ['-e', "console.log('done')"], model: null, enabled: true });
     const events: SessionEvent[] = [];
@@ -131,6 +132,10 @@ it('emits terminal state before Git evidence and advances a same-checkout follow
     expect(events.some((event) => event.sessionId === first.id && event.type === 'state')).toBe(true);
     expect(completionCount).toBe(0);
     expect(secondId).toBeNull();
+    expect(() => runner!.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false }))
+      .toThrow('Git-Ergebnisaufnahme');
+    expect(() => runner!.start({ cardId: otherCard.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false }))
+      .toThrow('Git-Ergebnisaufnahme');
     releaseFirst!(true);
     for (let attempt = 0; attempt < 120 && completionCount < 2; attempt += 1)
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
@@ -139,6 +144,10 @@ it('emits terminal state before Git evidence and advances a same-checkout follow
     const firstEvents = events.filter((event) => event.sessionId === first.id).map((event) => event.type);
     expect(firstEvents.indexOf('state')).toBeLessThan(firstEvents.indexOf('evidence'));
     expect(recorder).toHaveBeenCalledTimes(2);
+    const independentCardRun = runner.start({ cardId: otherCard.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false });
+    for (let attempt = 0; attempt < 120 && store.session(independentCardRun.id).state === 'running'; attempt += 1)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    expect(store.session(independentCardRun.id).state).toBe('exited');
   } finally { runner?.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
 }, 15_000);
 
@@ -160,6 +169,8 @@ it('keeps a manual stop immediate and emits no late evidence after runner dispos
     runner.stop(run.id);
     expect(store.session(run.id).state).toBe('stopped');
     expect(events.some((event) => event.sessionId === run.id && event.type === 'state' && event.state === 'stopped')).toBe(true);
+    expect(() => runner!.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false }))
+      .toThrow('Git-Ergebnisaufnahme');
     for (let attempt = 0; attempt < 120 && !releaseResult; attempt += 1)
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
     expect(releaseResult).not.toBeNull();

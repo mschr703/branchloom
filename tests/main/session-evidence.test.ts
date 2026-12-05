@@ -62,7 +62,15 @@ describe('per-session launch and QA evidence', () => {
       runner.stop(run.id);
       store.saveAgent({ ...agent, model: 'changed-later' });
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: run.id }).launch?.configuredModel).toBe('configured-fixture');
-      const emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' });
+      let emptyRun: ReturnType<SessionRunner['start']> | null = null;
+      for (let attempt = 0; attempt < 100 && !emptyRun; attempt += 1) {
+        try { emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' }); }
+        catch (reason) {
+          if (!String(reason).includes('Git-Ergebnisaufnahme')) throw reason;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+      if (!emptyRun) throw new Error('Checkout capture did not release a stopped run.');
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: emptyRun.id }).launch).toMatchObject({ sources: [], promptDelivery: 'none', configuredModel: 'changed-later' });
       runner.stop(emptyRun.id);
       runner.dispose(); store.close();
