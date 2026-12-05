@@ -12,7 +12,7 @@ module.exports = {
     icon: join(__dirname, 'assets', 'branchloom'),
     asar: false,
     ignore: [
-      /^\/(?:\.git|\.github|\.githooks|\.venv|coverage|out|src|tests)(?:\/|$)/,
+      /^\/(?:\.git|\.github|\.githooks|\.venv|coverage|mobile|out|src|tests)(?:\/|$)/,
       /^\/(?:AGENTS\.md|vite\.config\.mts|vitest\.config\.mts|tsconfig\..*\.json)$/,
       /^\/(?:\.env(?:\..*)?|.*\.sqlite(?:-wal|-shm)?|.*\.log)$/,
     ],
