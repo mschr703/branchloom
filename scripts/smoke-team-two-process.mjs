@@ -43,6 +43,10 @@ const CDP_TIMEOUT_MS = 15_000;
 const calendarScreenshotPath = process.env.BRANCHLOOM_TEAM_CALENDAR_SCREENSHOT;
 if (calendarScreenshotPath && !isAbsolute(calendarScreenshotPath))
   throw new Error('BRANCHLOOM_TEAM_CALENDAR_SCREENSHOT must be absolute.');
+const dstUiSmoke = process.argv.includes('--dst-ui-smoke');
+const dstScreenshotDir = process.env.BRANCHLOOM_DST_SCREENSHOT_DIR;
+if (dstScreenshotDir && !isAbsolute(dstScreenshotDir))
+  throw new Error('BRANCHLOOM_DST_SCREENSHOT_DIR must be absolute.');
 
 // A CDP command can otherwise wait forever for a renderer reply. Keep this
 // outer watchdog independent of the per-step deadline and kill only children
@@ -357,6 +361,76 @@ try {
     const screenshot = await owner.page.command('Page.captureScreenshot', { format: 'png' });
     writeFileSync(calendarScreenshotPath, Buffer.from(screenshot.data, 'base64'));
     process.stdout.write(`TEAM_CALENDAR_SCREENSHOT ${calendarScreenshotPath}\n`);
+  }
+  if (dstUiSmoke) {
+    if (await owner.page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') !== 'Europe/Berlin')
+      throw new Error('DST UI smoke requires the Electron renderer timezone Europe/Berlin (set TZ).');
+    await owner.page.evaluate(`(async () => {
+      document.querySelector('.team-calendar-detail-head .text-button').click();
+      const inputs = document.querySelectorAll('.team-calendar-time input[type="datetime-local"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      for (const [index, time] of ['2026-10-25T02:15', '2026-10-25T02:45'].entries()) {
+        setter.call(inputs[index], time);
+        inputs[index].dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      document.querySelector('.team-calendar-detail')?.scrollIntoView({ block: 'center' });
+    })()`);
+    const choices = await owner.page.evaluate(`[...document.querySelectorAll('.team-calendar-time select')]
+      .map((select) => ({ label: select.getAttribute('aria-label'),
+        options: [...select.options].map((option) => ({ value: option.value, text: option.textContent })) }))`);
+    if (choices.length !== 2 || choices[0].options[1]?.value !== '2026-10-25T00:15:00.000Z' ||
+        choices[0].options[2]?.value !== '2026-10-25T01:15:00.000Z' ||
+        choices[1].options[1]?.value !== '2026-10-25T00:45:00.000Z' ||
+        choices[1].options[2]?.value !== '2026-10-25T01:45:00.000Z')
+      throw new Error(`DST editor did not expose both exact instants: ${JSON.stringify(choices)}`);
+    await owner.page.evaluate(`(async () => {
+      const title = document.querySelector('.team-calendar-detail input[maxlength="160"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(title, 'Synthetic clock-change review');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+      const selects = document.querySelectorAll('.team-calendar-time select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      for (const [index, instant] of ['2026-10-25T00:15:00.000Z', '2026-10-25T01:45:00.000Z'].entries()) {
+        setter.call(selects[index], instant);
+        selects[index].dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    const selected = await owner.page.evaluate(`({ title: document.querySelector('.team-calendar-detail input[maxlength="160"]')?.value,
+      instants: [...document.querySelectorAll('.team-calendar-time select')].map((select) => select.value) })`);
+    if (selected.title !== 'Synthetic clock-change review' ||
+        selected.instants[0] !== '2026-10-25T00:15:00.000Z' ||
+        selected.instants[1] !== '2026-10-25T01:45:00.000Z')
+      throw new Error(`DST editor did not retain the selected occurrences: ${JSON.stringify(selected)}`);
+    if (dstScreenshotDir) {
+      mkdirSync(dstScreenshotDir, { recursive: true });
+      const capture = async (name) => {
+        const screenshot = await owner.page.command('Page.captureScreenshot', { format: 'png' });
+        const path = join(dstScreenshotDir, name);
+        writeFileSync(path, Buffer.from(screenshot.data, 'base64'));
+        process.stdout.write(`DST_CALENDAR_SCREENSHOT ${path}\n`);
+      };
+      await capture('calendar-dst-light.png');
+      await owner.page.command('Emulation.setDeviceMetricsOverride', {
+        width: 760, height: 900, deviceScaleFactor: 1, mobile: false,
+      });
+      await owner.page.evaluate(`(async () => {
+        document.querySelector('.team-calendar-detail')?.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      })()`);
+      const narrow = await owner.page.evaluate(`({ width: innerWidth,
+        choices: [...document.querySelectorAll('.team-calendar-time select')].map((item) => {
+          const rect = item.getBoundingClientRect(); return { left: rect.left, right: rect.right, width: rect.width };
+        }) })`);
+      if (narrow.width !== 760 || narrow.choices.some((item) => item.width < 160 || item.left < 0 || item.right > narrow.width))
+        throw new Error(`DST choice overflows narrow Electron viewport: ${JSON.stringify(narrow)}`);
+      await capture('calendar-dst-light-narrow.png');
+      await owner.page.evaluate(`document.querySelector('.theme-toggle').click()`);
+      await waitFor(() => owner.page.evaluate(`document.documentElement.dataset.theme === 'dark'`), 'dark theme for DST editor');
+      await capture('calendar-dst-dark-narrow.png');
+      await owner.page.command('Emulation.clearDeviceMetricsOverride', {});
+    }
+    process.stdout.write('TEAM_CALENDAR_DST_UI_OK\n');
   }
   await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
     .find((button) => button.textContent.trim() === 'Kalender')).click()`);

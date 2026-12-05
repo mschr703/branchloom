@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { TeamCalendarView } from '../../src/renderer/components/TeamCalendarView';
+import { TeamCalendarView, localTimeInstants } from '../../src/renderer/components/TeamCalendarView';
 import { ProjectCalendarView } from '../../src/renderer/components/ProjectCalendarView';
 import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../../src/shared/team-calendar';
 import type { ProjectSnapshot } from '../../src/shared/types';
@@ -24,10 +24,78 @@ const snapshot: TeamCalendarSnapshot = { projectId, observedAt: new Date().toISO
 
 let mount: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
+const originalTimeZone = process.env.TZ;
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   mount?.remove(); mount = null; root = null;
   Reflect.deleteProperty(window, 'studio');
+  if (originalTimeZone === undefined) delete process.env.TZ;
+  else process.env.TZ = originalTimeZone;
+});
+
+it('distinguishes a spring gap from both real instants in an autumn overlap', () => {
+  process.env.TZ = 'Europe/Berlin';
+  expect(localTimeInstants('2026-03-29T02:30')).toEqual([]);
+  expect(localTimeInstants('2026-10-25T02:30')).toEqual([
+    '2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z',
+  ]);
+  expect(localTimeInstants('2026-10-25T03:30')).toEqual(['2026-10-25T02:30:00.000Z']);
+  expect(localTimeInstants('2026-02-31T12:00')).toEqual([]);
+});
+
+it('requires an explicit overlap choice and saves the selected UTC instants', async () => {
+  process.env.TZ = 'Europe/Berlin';
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const setInput = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const inputs = mount!.querySelectorAll('input[type="datetime-local"]');
+  await act(async () => {
+    setInput(mount!.querySelector('input[maxlength="160"]')!, 'Clock change review');
+    setInput(inputs[0] as HTMLInputElement, '2026-10-25T02:15');
+    setInput(inputs[1] as HTMLInputElement, '2026-10-25T02:45');
+  });
+  expect(mount!.querySelectorAll('select[aria-label*="doppelter Stunde"]')).toHaveLength(2);
+  const save = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Termin anlegen')!;
+  await act(async () => { save.click(); });
+  expect(mount!.textContent).toContain('Diese Uhrzeit kommt zweimal vor');
+  expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+  const selects = mount!.querySelectorAll<HTMLSelectElement>('select[aria-label*="doppelter Stunde"]');
+  await act(async () => {
+    selects[0].value = '2026-10-25T00:15:00.000Z';
+    selects[0].dispatchEvent(new Event('change', { bubbles: true }));
+    selects[1].value = '2026-10-25T01:45:00.000Z';
+    selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => { save.click(); });
+  expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({
+    startsAt: '2026-10-25T00:15:00.000Z', endsAt: '2026-10-25T01:45:00.000Z', timeZone: 'Europe/Berlin',
+  }));
+});
+
+it('keeps the later occurrence when an existing overlap event is edited', async () => {
+  process.env.TZ = 'Europe/Berlin';
+  const saved = { ...event, startsAt: '2026-10-25T01:15:00.000Z', endsAt: '2026-10-25T01:45:00.000Z' };
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [saved] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: saved.id, startsAt: saved.startsAt, token: 3 }} />); });
+  const startChoice = mount!.querySelector<HTMLSelectElement>('select[aria-label="Anfang bei doppelter Stunde"]');
+  expect(startChoice?.value).toBe(saved.startsAt);
+  expect(startChoice?.selectedOptions[0].textContent).toContain('Zweite Stunde');
+  await act(async () => {
+    const input = mount!.querySelector('input[maxlength="160"]') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Review after clock change');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const save = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Änderungen speichern')!;
+  await act(async () => { save.click(); });
+  expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({
+    startsAt: saved.startsAt, endsAt: saved.endsAt, title: 'Review after clock change',
+  }));
 });
 
 function setup(canManage: boolean, source = snapshot) {
