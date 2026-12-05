@@ -88,6 +88,33 @@ it('opens the canonical remote board but does not expose task controls to a read
   } finally { await view.cleanup(); }
 });
 
+it('switches the same authorized cards between Kanban and a member-specific planning table', async () => {
+  const memberId = uuid('000000000097');
+  const preference = `team:${workspaceId}:${projectId}:${memberId}`;
+  const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(preference)}`;
+  const groupingKey = `branchloom:board-grouping:v1:${encodeURIComponent(preference)}`;
+  localStorage.removeItem(layoutKey); localStorage.removeItem(groupingKey);
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
+    planningArea: 'Interface', nextStep: 'Review spacing', plannedDueDate: null, memberRun: null }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.host.querySelector('.task-card')).not.toBeNull();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    expect(view.host.querySelector('.task-card')).toBeNull();
+    expect(view.host.querySelector('.team-planner-table')?.textContent).toContain('Review spacing');
+    expect(view.host.querySelector('.team-planner-table')?.textContent).toContain('Interface');
+    expect(localStorage.getItem(layoutKey)).toBe('table');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-group-switch button:last-child')!.click(); });
+    expect(view.host.querySelector('.team-planner-table-group h3')?.textContent).toContain('To Do');
+    expect(localStorage.getItem(groupingKey)).toBe('stage');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-planner-table-task button')!.click(); });
+    expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')).not.toBeNull();
+    expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).not.toBeNull();
+  } finally { await view.cleanup(); localStorage.removeItem(layoutKey); localStorage.removeItem(groupingKey); }
+});
+
 it('reports an opened member card and clears the location on close or unmount', async () => {
   const view = setup(false);
   try {

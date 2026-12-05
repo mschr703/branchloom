@@ -12,6 +12,7 @@ async function mount(api: Record<string, unknown>) {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([]),
     listTeamTopicMutes: vi.fn().mockResolvedValue([]), ...api,
   } });
   const host = document.createElement('div'); document.body.append(host);

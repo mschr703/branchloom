@@ -12,6 +12,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   listTeamMemberRunEvents,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
+import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
@@ -23,6 +24,7 @@ import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
+import { listTeamManagerReplies, requestTeamManagerReply } from './team-manager-replies';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
@@ -371,6 +373,7 @@ export class TeamCoordinatorHttp {
       const planBundleAccept = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/accept$/.exec(path);
       const planBundleDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/([0-9a-f-]{36})\/decision$/.exec(path);
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
+      const managerReplies = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/manager-replies$/.exec(path);
       const topicMutes = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/mutes$/.exec(path);
       const calendar = /^\/v1\/projects\/([0-9a-f-]{36})\/calendar\/events$/.exec(path);
       if (calendar && request.method === 'GET') {
@@ -412,6 +415,20 @@ export class TeamCoordinatorHttp {
           credential: actorCredential, projectId: projectMessages[1]!,
           mutationId: value.mutationId as string, body: value.body,
           topicCardId: value.topicCardId as string | null | undefined }));
+      }
+      if (managerReplies && request.method === 'GET') {
+        const topic = requestUrl.searchParams.get('topic');
+        const topicCardId = topic === 'general' ? null : topic?.startsWith('card:') ? topic.slice(5) : '';
+        return reply(response, 200, { replies: listTeamManagerReplies(this.store, {
+          credential: actorCredential, projectId: managerReplies[1]!, topicCardId }) });
+      }
+      if (managerReplies && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, await requestTeamManagerReply(this.store, {
+          credential: actorCredential, projectId: managerReplies[1]!,
+          sourceMessageId: value.sourceMessageId as string, question: value.question as string,
+          mutationId: value.mutationId as string,
+        }, this.managerExecutor));
       }
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,
@@ -571,10 +588,11 @@ export class TeamCoordinatorHttp {
         const view = this.store.db.transaction(() => {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!);
-          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id FROM cards WHERE project_id = ? AND archived_at IS NULL
-            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null }>;
+          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date FROM cards WHERE project_id = ? AND archived_at IS NULL
+            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null }>;
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
+          const plannedDueDates = new Map(rows.map((row) => [row.id, row.planned_due_date]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
               run.stop_requested_at AS stopRequestedAt
@@ -600,6 +618,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             assigneeMemberId: assignees.get(card.id) ?? null,
+            plannedDueDate: plannedDueDates.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null })), recentMemberRuns };
         })();
         return reply(response, 200, view);
@@ -709,6 +728,30 @@ export class TeamCoordinatorHttp {
       }
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
       const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning$/.exec(path);
+      const planningRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests$/.exec(path);
+      const planningDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
+      if (request.method === 'GET' && planningRequests) {
+        return reply(response, 200, listTeamCardPlanningRequests(this.store.db, { credential: actorCredential,
+          projectId: planningRequests[1]!, cardId: planningRequests[2]! }));
+      }
+      if (request.method === 'POST' && planningRequests) {
+        const value = await body(request);
+        return reply(response, 200, proposeTeamCardPlanning(this.store, { credential: actorCredential,
+          projectId: planningRequests[1]!, cardId: planningRequests[2]!, planningArea: value.planningArea as string | null,
+          nextStep: value.nextStep as string | null, rationale: value.rationale as string,
+          baseRevision: value.baseRevision as number, mutationId: value.mutationId as string }));
+      }
+      if (request.method === 'POST' && planningDecision) {
+        const value = await body(request);
+        const result = decideTeamCardPlanning(this.store, { credential: actorCredential,
+          projectId: planningDecision[1]!, cardId: planningDecision[2]!, requestId: planningDecision[3]!,
+          decision: value.decision as 'accept' | 'reject', reason: value.reason as string,
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated && result.request.status === 'accepted')
+          this.broadcastCard(planningDecision[1]!, planningDecision[2]!, result.request.committedRevision!);
+        return;
+      }
       if (request.method === 'POST' && planning) {
         const value = await body(request);
         const result = setTeamCardPlanning(this.store, { credential: actorCredential,
@@ -792,6 +835,20 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Mutation ID was already used for another card planning action.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Card changed. Reload before proposing planning.' ||
+        message === 'Card changed. Review the current card before deciding.' ||
+        message === 'Planning request was already decided.' ||
+        message === 'Planning request is unavailable.' ||
+        message === 'Mutation ID was already used for a different request.' ||
+        message === 'Mutation ID was already used for a different decision.' ||
+        message === 'The proposing member no longer has planning rights.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'Only an owner or admin may decide planning.') {
+        reply(response, 403, { error: 'Team action is not permitted' });
+      } else if (message === 'Too many pending planning requests for this card.') {
+        reply(response, 429, { error: message });
+      } else if (message === 'Planning request contains sensitive content. Remove it before sharing.') {
+        reply(response, 400, { error: message });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager settings changed. Reload before saving.') {
@@ -802,7 +859,21 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Only the team owner can request a manager brief.') {
         reply(response, 403, { error: 'Team action is not permitted' });
+      } else if (message === 'Only the team owner can request a manager reply.') {
+        reply(response, 403, { error: 'Team action is not permitted' });
+      } else if (message === 'Manager reply mutation already used for another request.' ||
+        message === 'Team manager access or settings changed. Request a fresh reply.' ||
+        message === 'Team manager agent changed. Request a fresh reply.' ||
+        message === 'Team context changed. Request a fresh reply.' ||
+        message === 'The selected team message changed. Request a fresh reply.' ||
+        message === 'The selected team message is unavailable.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'A team manager reply is already running for this project.' ||
+        message === 'The team manager reply limit is reached.') {
+        reply(response, 429, { error: message });
       } else if (message === 'Choose a team manager agent first.') {
+        reply(response, 400, { error: message });
+      } else if (message === 'Choose a human team message for the manager.') {
         reply(response, 400, { error: message });
       } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
         message === 'The selected team manager CLI is unavailable.' ||
@@ -832,11 +903,13 @@ export class TeamCoordinatorHttp {
       } else if (message.includes('not permitted') || message.includes('cannot invite') || message.includes('cannot be removed')) {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
-        message.startsWith('Invalid team card') || message.startsWith('Invalid team draft') ||
+        message.startsWith('Invalid team card') || message.startsWith('Invalid planning') ||
+        message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
         message.startsWith('Invalid Whiteboard promotion') ||
         message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message') ||
         message.startsWith('Invalid team manager settings') ||
+        message.startsWith('Invalid team manager reply') ||
         message.startsWith('Invalid team calendar') ||
         message.startsWith('Invalid team topic mute')) {
         reply(response, 400, { error: 'Invalid team command' });

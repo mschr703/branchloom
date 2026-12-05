@@ -6,6 +6,7 @@ import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { checkedBoard } from '../../src/main/team-remote-client';
+import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning } from '../../src/main/team-card-planning-requests';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamProjectAccess } from '../../src/main/team-workspace';
 
@@ -76,13 +77,116 @@ it('shares bounded planning fields without exposing sensitive text and enforces 
     expect((await write(f.admin.credential, 0)).status).toBe(409);
     expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0]).toMatchObject({
       planningArea: 'Access', nextStep: 'Check the review', revision: 1 });
+    f.store.updateCard({ id: f.card.id, plannedDueDate: '2026-12-09' });
+    expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0]?.plannedDueDate).toBe('2026-12-09');
     f.store.updateCard({ id: f.card.id, nextStep: `Token sk-${'a'.repeat(24)}` });
     const response = await (await board(f.editor.credential)).json();
     expect(JSON.stringify(response)).not.toContain('sk-');
     expect(checkedBoard(response).cards[0]).toMatchObject({ nextStep: '[Sensitive planning text hidden]' });
     expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], nextStep: 'x'.repeat(241) }] }))
       .toThrow('invalid team board');
-    expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], planningArea: undefined }] }))
+    expect(checkedBoard({ ...response, cards: [{ ...response.cards[0], planningArea: undefined,
+      nextStep: undefined, plannedDueDate: undefined }] }).cards[0]).toMatchObject({
+      planningArea: null, nextStep: null, plannedDueDate: null,
+    });
+    for (const invalid of [{ planningArea: 42 }, { nextStep: ['bad'] }, { plannedDueDate: false }]) {
+      expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], ...invalid }] }))
+        .toThrow('invalid team board');
+    }
+    expect(() => checkedBoard({ ...response, cards: [{ ...response.cards[0], plannedDueDate: '2026-02-30' }] }))
       .toThrow('invalid team board');
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('keeps a member proposal separate until an admin accepts the exact current revision', () => {
+  const f = fixture();
+  try {
+    const request = { credential: f.editor.credential, projectId: f.project.id, cardId: f.card.id,
+      planningArea: 'Access', nextStep: 'Agree on roles', rationale: 'The current plan needs a clear owner.',
+      baseRevision: 0, mutationId: randomUUID() };
+    const submitted = proposeTeamCardPlanning(f.store, request);
+    expect(submitted).toMatchObject({ repeated: false, request: { status: 'pending', baseRevision: 0 } });
+    expect(proposeTeamCardPlanning(f.store, request)).toMatchObject({ repeated: true, request: { id: submitted.request.id } });
+    expect(() => proposeTeamCardPlanning(f.store, { ...request, nextStep: 'Different' })).toThrow('Mutation ID');
+    expect(() => proposeTeamCardPlanning(f.store, { ...request, mutationId: randomUUID(),
+      rationale: `Key sk-${'a'.repeat(24)}` })).toThrow('sensitive content');
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: null, nextStep: null });
+    expect(listTeamCardPlanningRequests(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, cardId: f.card.id })[0]).toMatchObject({ id: submitted.request.id,
+      authorName: 'Editor', rationale: request.rationale });
+    const decision = { credential: f.admin.credential, projectId: f.project.id, cardId: f.card.id,
+      requestId: submitted.request.id, decision: 'accept' as const, reason: 'Reviewed for this project.',
+      expectedRevision: 0, mutationId: randomUUID() };
+    expect(() => decideTeamCardPlanning(f.store, { ...decision, credential: f.editor.credential })).toThrow('not permitted');
+    expect(decideTeamCardPlanning(f.store, decision)).toMatchObject({ repeated: false,
+      request: { status: 'accepted', committedRevision: 1 } });
+    expect(decideTeamCardPlanning(f.store, decision)).toMatchObject({ repeated: true,
+      request: { status: 'accepted', committedRevision: 1 } });
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: 'Access', nextStep: 'Agree on roles' });
+    expect(() => decideTeamCardPlanning(f.store, { ...decision, mutationId: randomUUID() })).toThrow('already decided');
+  } finally { f.store.close(); }
+});
+
+it('rejects stale/revoked proposals and keeps rejected decisions after reopening the database', () => {
+  const f = fixture();
+  let closed = false;
+  try {
+    const make = (baseRevision: number) => proposeTeamCardPlanning(f.store, { credential: f.editor.credential,
+      projectId: f.project.id, cardId: f.card.id, planningArea: 'Review', nextStep: 'Check the plan',
+      rationale: 'An explicit step helps the team.', baseRevision, mutationId: randomUUID() }).request;
+    const stale = make(0);
+    f.store.updateCard({ id: f.card.id, title: 'Host revised task' });
+    expect(() => decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: stale.id, decision: 'accept', reason: '', expectedRevision: 0,
+      mutationId: randomUUID() })).toThrow('Card changed');
+    expect(decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: stale.id, decision: 'reject', reason: 'Outdated after the host edit.',
+      expectedRevision: 0, mutationId: randomUUID() }).request.status).toBe('rejected');
+    const current = make(1);
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.editor.member.id, 'none');
+    expect(() => decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: current.id, decision: 'accept', reason: '', expectedRevision: 1,
+      mutationId: randomUUID() })).toThrow('no longer has planning rights');
+    expect(() => listTeamCardPlanningRequests(f.store.db, { credential: f.editor.credential,
+      projectId: f.project.id, cardId: f.card.id })).toThrow('not permitted');
+    const rejected = decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: current.id, decision: 'reject', reason: 'Member access was removed.',
+      expectedRevision: 1, mutationId: randomUUID() });
+    expect(rejected.request.status).toBe('rejected');
+    f.store.close();
+    closed = true;
+    const reopened = new StudioStore(join(f.root, 'studio.sqlite'));
+    try {
+      expect(listTeamCardPlanningRequests(reopened.db, { credential: f.owner.credential,
+        projectId: f.project.id, cardId: f.card.id }).find((item) => item.id === current.id))
+        .toMatchObject({ status: 'rejected', decisionReason: 'Member access was removed.' });
+    } finally { reopened.close(); }
+  } finally { if (!closed) f.store.close(); }
+});
+
+it('accepts a member proposal through the authenticated HTTP path and denies direct member edits', async () => {
+  const f = fixture(); const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    const base = await coordinator.start();
+    const route = `${base}/v1/projects/${f.project.id}/cards/${f.card.id}`;
+    const post = (credential: string, suffix: string, payload: object) => fetch(`${route}/${suffix}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const proposed = await post(f.editor.credential, 'planning-requests', { planningArea: 'Access',
+      nextStep: 'Confirm roles', rationale: 'The team needs a named next step.', baseRevision: 0, mutationId: randomUUID() });
+    expect(proposed.status).toBe(200);
+    const requestId = (await proposed.json()).request.id as string;
+    expect((await post(f.editor.credential, 'planning', { planningArea: 'Access', nextStep: 'Confirm roles',
+      expectedRevision: 0, mutationId: randomUUID() })).status).toBe(403);
+    expect((await post(f.editor.credential, `planning-requests/${requestId}/decision`, {
+      decision: 'accept', reason: '', expectedRevision: 0, mutationId: randomUUID() })).status).toBe(403);
+    expect((await post(f.owner.credential, `planning-requests/${requestId}/decision`, {
+      decision: 'accept', reason: 'Checked with the team.', expectedRevision: 0, mutationId: randomUUID() })).status).toBe(200);
+    const list = await fetch(`${route}/planning-requests`, { headers: { Authorization: `Bearer ${f.editor.credential}` } });
+    expect((await list.json())[0]).toMatchObject({ id: requestId, status: 'accepted', committedRevision: 1 });
+    expect(checkedBoard(await (await fetch(`${base}/v1/projects/${f.project.id}/board`,
+      { headers: { Authorization: `Bearer ${f.editor.credential}` } })).json()).cards[0])
+      .toMatchObject({ planningArea: 'Access', nextStep: 'Confirm roles', revision: 1 });
   } finally { await coordinator.close(); f.store.close(); }
 });

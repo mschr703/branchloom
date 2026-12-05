@@ -520,6 +520,18 @@ try {
       item.textContent.includes(${JSON.stringify(sharedPlanningArea)}) &&
       item.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
     'owner planning visible on member Board', 20_000);
+  await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
+    .find((button) => button.textContent.trim() === 'Tabelle')).click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .team-planner-table tr')]
+    .find((row) => row.textContent.includes(${JSON.stringify(card.title)}) &&
+      row.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
+    'same canonical planning visible in member table', 20_000);
+  await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-group-switch button')]
+    .find((button) => button.textContent.trim() === 'Bearbeitungsstufe')).click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .team-planner-table-group h3')
+    ?.textContent.includes('To Do')`), 'member table grouped by work stage');
+  await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
+    .find((button) => button.textContent.trim() === 'Kanban')).click()`);
   const deniedPlanningWrite = await member.page.evaluate(`window.studio.setTeamCardPlanning({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)}, planningArea: 'Member override', nextStep: null,
@@ -552,6 +564,48 @@ try {
   if (memberPlanning.area !== sharedPlanningArea || memberPlanning.step !== sharedNextStep ||
     !memberPlanning.readOnly || memberPlanning.save)
     throw new Error(`Member planning drawer is not a read-only canonical view: ${JSON.stringify(memberPlanning)}`);
+  const proposedStep = 'Confirm the shared plan with the team';
+  await member.page.evaluate(`(() => {
+    const form = document.querySelector('.remote-team-card-detail .team-planning-requests form');
+    const step = form?.querySelector('input[aria-label="Vorgeschlagener nächster Schritt"]');
+    const reason = form?.querySelector('textarea[aria-label="Begründung des Planungsvorschlags"]');
+    if (!step || !reason) throw new Error('Member planning proposal form is missing.');
+    const set = (element, value) => {
+      const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(step, ${JSON.stringify(proposedStep)});
+    set(reason, 'The next shared action should be explicit before work starts.');
+    form.querySelector('button[type="submit"]').click();
+  })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-planning-requests [role="status"]')
+    ?.textContent.includes('Vorschlag eingereicht')`), 'member proposal saved through the card drawer', 20_000);
+  const planningProposal = await owner.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) => item.nextStep === ${JSON.stringify(proposedStep)}))`);
+  if (!planningProposal || planningProposal.status !== 'pending')
+    throw new Error('Member proposal did not reach the owner coordinator.');
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}) &&
+      [...item.querySelectorAll('button')].some((button) => button.textContent.includes('Übernehmen'))))`),
+  'owner sees member planning proposal in the team card drawer', 20_000);
+  await owner.page.evaluate(`(() => {
+    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+      .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
+    const accept = [...request.querySelectorAll('button')].find((button) => button.textContent.includes('Übernehmen'));
+    if (!accept || accept.disabled) throw new Error('Owner cannot approve the visible proposal.');
+    accept.click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests [role="status"]')
+    ?.textContent.includes('Vorschlag übernommen')`), 'owner approved proposal through the visible UI', 20_000);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]')
+    ?.value === ${JSON.stringify(proposedStep)}`), 'accepted member planning visible on the canonical card', 20_000);
+  const memberProposalHistory = await member.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} })`);
+  if (!memberProposalHistory.some((item) => item.id === planningProposal.id && item.status === 'accepted'))
+    throw new Error('Member did not receive the accepted planning decision.');
   const memberCardPresence = `window.studio.teamProjectPresence({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)} }).then((members) => members.some((item) =>
       item.displayName === 'Member' && item.view === 'board' && item.cardId === ${JSON.stringify(card.id)}))`;

@@ -1,0 +1,97 @@
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
+import type { CardPriority } from '../../shared/types';
+import type { LanguagePreference } from '../language';
+import './team-planner-table-view.css';
+
+type TeamCard = CollaborativeTeamBoard['cards'][number];
+export type TeamPlannerGrouping = 'area' | 'stage';
+
+interface Props {
+  board: CollaborativeTeamBoard;
+  members: TeamProjectMember[] | null;
+  groupBy: TeamPlannerGrouping;
+  language: LanguagePreference;
+  onOpenCard: (cardId: string) => void;
+}
+
+interface Group { key: string; label: string; cards: TeamCard[] }
+
+const priorityLabels: Record<LanguagePreference, Record<CardPriority, string>> = {
+  de: { none: 'Keine', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', urgent: 'Dringend' },
+  en: { none: 'None', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' },
+};
+
+/** A remote table is a read-only projection of the board, never an independent plan. */
+export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: TeamPlannerGrouping): Group[] {
+  if (groupBy === 'stage') {
+    const known = new Set(board.columns.map((column) => column.id));
+    const groups = board.columns.map((column) => ({
+      key: column.id,
+      label: column.name,
+      cards: board.cards.filter((card) => card.columnId === column.id),
+    })).filter((group) => group.cards.length > 0);
+    const unplaced = board.cards.filter((card) => !known.has(card.columnId));
+    return unplaced.length ? [...groups, { key: 'unplaced', label: '', cards: unplaced }] : groups;
+  }
+
+  const groups = new Map<string, Group>();
+  for (const card of board.cards) {
+    const label = card.planningArea?.trim() || '';
+    const key = label.toLocaleLowerCase();
+    const group = groups.get(key) ?? { key, label, cards: [] };
+    group.cards.push(card);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => !a.key ? 1 : !b.key ? -1 : a.label.localeCompare(b.label));
+}
+
+function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, en: boolean): { name: string; initials: string | null } {
+  if (!card.assigneeMemberId) return { name: en ? 'Unassigned' : 'Nicht zugewiesen', initials: null };
+  if (!members) return { name: en ? 'Loading members' : 'Mitglieder werden geladen', initials: null };
+  const member = members.find((item) => item.id === card.assigneeMemberId);
+  if (!member) return { name: en ? 'Member unavailable' : 'Mitglied nicht verfügbar', initials: null };
+  const name = member.displayName.trim();
+  return { name, initials: name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase()).join('') };
+}
+
+function plannedDayLabel(value: string | null, language: LanguagePreference): string {
+  if (!value) return language === 'en' ? 'Not planned' : 'Nicht geplant';
+  return new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'de-DE', {
+    day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
+  }).format(new Date(`${value}T00:00:00Z`));
+}
+
+export function TeamPlannerTableView({ board, members, groupBy, language, onOpenCard }: Props) {
+  const en = language === 'en';
+  const groups = groupTeamPlannerCards(board, groupBy);
+  return <section className="team-planner-table" aria-label={en ? 'Team tasks as a table' : 'Teamaufgaben als Tabelle'}>
+    {groups.length === 0 ? <p className="team-planner-table-empty">{en ? 'No tasks on this board.' : 'Keine Aufgaben auf diesem Board.'}</p> : null}
+    {groups.map((group) => {
+      const label = group.label || (groupBy === 'stage' ? (en ? 'Other stage' : 'Andere Stufe') : (en ? 'No area' : 'Ohne Bereich'));
+      return <section className="team-planner-table-group" key={group.key}>
+        <h3><span>{label}</span><small>{group.cards.length} {en ? (group.cards.length === 1 ? 'task' : 'tasks') : (group.cards.length === 1 ? 'Aufgabe' : 'Aufgaben')}</small></h3>
+        <div className="team-planner-table-scroll" role="region" tabIndex={0} aria-label={`${label}: ${en ? 'task table' : 'Aufgabentabelle'}`}>
+          <table><thead><tr>
+            <th scope="col">{en ? 'Task' : 'Aufgabe'}</th>
+            <th scope="col">{en ? 'Responsibility' : 'Verantwortung'}</th>
+            <th scope="col">{en ? 'Next step' : 'Nächster Schritt'}</th>
+            <th scope="col">{en ? 'Planned day' : 'Termin'}</th>
+            <th scope="col">{en ? 'Priority' : 'Priorität'}</th>
+          </tr></thead><tbody>
+            {group.cards.map((card) => {
+              const owner = memberLabel(card, members, en);
+              return <tr key={card.id} data-card-id={card.id}>
+                <td className="team-planner-table-task"><button type="button" onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong></button></td>
+                <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
+                <td data-label={en ? 'Next step' : 'Nächster Schritt'} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (en ? 'Not set' : 'Nicht festgelegt')}</td>
+                <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
+                <td data-label={en ? 'Priority' : 'Priorität'}><span className={`team-planner-table-priority is-${card.priority}`}>{priorityLabels[language][card.priority]}</span></td>
+              </tr>;
+            })}
+          </tbody></table>
+        </div>
+      </section>;
+    })}
+    {board.truncated ? <p className="team-planner-table-note">{en ? 'This board is truncated. Some tasks may not be shown.' : 'Dieses Board ist gekürzt. Einige Aufgaben werden möglicherweise nicht angezeigt.'}</p> : null}
+  </section>;
+}

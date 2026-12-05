@@ -1,0 +1,265 @@
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { TeamConnectionStore } from '../../src/main/team-connection-store';
+import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { installTeamManagerReplies, listTeamManagerReplies, requestTeamManagerReply } from '../../src/main/team-manager-replies';
+import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
+  setTeamProjectAccess } from '../../src/main/team-workspace';
+
+const secure = {
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (value: string) => Buffer.from(`sealed:${value}`),
+  decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
+};
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-replies-test-'));
+  const git = (args: string[]) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) throw new Error(String(result.stderr));
+  };
+  git(['init', '-q']);
+  git(['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '--allow-empty', '-qm', 'base']);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  installTeamManagerReplies(store.db);
+  const project = store.createProject({ name: 'Synthetic project', path: root });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team',
+    projectId: project.id, ownerName: 'Owner' });
+  const member = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret,
+    'Colleague');
+  const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex',
+    command: process.execPath, args: [], model: null, enabled: true });
+  saveTeamManagerSettings(store, { credential: owner.credential, expectedRevision: 0,
+    agentId: agent.id, model: null, effort: 'medium', initiative: 'attentive' });
+  const first = postTeamProjectMessage(store, { credential: member.credential, projectId: project.id,
+    mutationId: randomUUID(), body: 'We need a review of the proposed navigation.' }).message;
+  const second = postTeamProjectMessage(store, { credential: owner.credential, projectId: project.id,
+    mutationId: randomUUID(), body: 'Can we split the scope for this task?' }).message;
+  const dispose = () => { store.close(); rmSync(root, { recursive: true, force: true }); };
+  return { root, store, project, owner, member, agent, first, second, dispose };
+}
+
+it('persists a cited read-only reply, allows another reader, and idempotently retries without another model call', async () => {
+  const f = fixture();
+  const execute = vi.fn(async (invocation: { executable: string; args: string[]; cwd: string;
+    outputPath: string; stdin?: string }) => {
+    expect(invocation.executable).toBe(process.execPath);
+    expect(invocation.args).toContain('--ignore-user-config');
+    expect(invocation.args).toContain('--ephemeral');
+    expect(invocation.args.slice(invocation.args.indexOf('--sandbox'),
+      invocation.args.indexOf('--sandbox') + 2)).toEqual(['--sandbox', 'read-only']);
+    expect(invocation.cwd).not.toBe(f.root);
+    expect(invocation.stdin).toContain(f.first.body);
+    expect(invocation.stdin).toContain(f.second.body);
+    expect(invocation.stdin).not.toContain(f.root);
+    expect(invocation.stdin).not.toContain(f.owner.credential);
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'First clarify the navigation scope.',
+      citedMessageIds: [f.first.id, f.second.id] }));
+  });
+  try {
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: f.second.id, question: 'What should the team clarify next?', mutationId: randomUUID() };
+    const first = await requestTeamManagerReply(f.store, input, execute);
+    expect(first.repeated).toBe(false);
+    expect(first.reply).toMatchObject({ projectId: f.project.id, sourceMessageId: f.second.id,
+      body: 'First clarify the navigation scope.', citedMessageIds: [f.first.id, f.second.id],
+      agentId: f.agent.id, agentName: f.agent.name, topicCardId: null });
+    expect(listTeamManagerReplies(f.store, { credential: f.member.credential, projectId: f.project.id,
+      topicCardId: null })).toEqual([first.reply]);
+    expect(await requestTeamManagerReply(f.store, input, execute)).toMatchObject({ repeated: true, reply: first.reply });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(f.store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages').get())
+      .toEqual({ count: 2 });
+  } finally { f.dispose(); }
+});
+
+it('rejects members, reused mutation IDs, and citations outside supplied same-topic human messages', async () => {
+  const f = fixture();
+  try {
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: f.second.id, question: 'What next?', mutationId: randomUUID() };
+    await expect(requestTeamManagerReply(f.store, { ...input, credential: f.member.credential },
+      async () => { throw new Error('must not run'); })).rejects.toThrow('Only the team owner');
+    await expect(requestTeamManagerReply(f.store, input, async (invocation) => {
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Unsupported.',
+        citedMessageIds: [randomUUID()] }));
+    })).rejects.toThrow('outside its supplied context');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+    const successful = await requestTeamManagerReply(f.store, input, async (invocation) => {
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the scope.',
+        citedMessageIds: [f.second.id] }));
+    });
+    expect(successful.repeated).toBe(false);
+    await expect(requestTeamManagerReply(f.store, { ...input, question: 'Different question' },
+      async () => { throw new Error('must not run'); })).rejects.toThrow('mutation already used');
+  } finally { f.dispose(); }
+});
+
+it('rechecks access and settings after model execution; revocation hides stored replies', async () => {
+  const f = fixture();
+  try {
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: f.second.id, question: 'What next?', mutationId: randomUUID() };
+    await expect(requestTeamManagerReply(f.store, input, async (invocation) => {
+      saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+        agentId: null, model: null, effort: null, initiative: 'quiet' });
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Untrusted.',
+        citedMessageIds: [f.second.id] }));
+    })).rejects.toThrow('access or settings changed');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 2,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive' });
+    await requestTeamManagerReply(f.store, { ...input, mutationId: randomUUID() }, async (invocation) => {
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the next step.',
+        citedMessageIds: [f.second.id] }));
+    });
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'none');
+    expect(() => listTeamManagerReplies(f.store, { credential: f.member.credential,
+      projectId: f.project.id, topicCardId: null })).toThrow('not permitted');
+  } finally { f.dispose(); }
+});
+
+it('omits saved AI draft messages and refuses stale cited human context', async () => {
+  const f = fixture();
+  try {
+    const generated = postTeamProjectMessage(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, mutationId: randomUUID(),
+      body: `${TEAM_WHITEBOARD_AI_MESSAGE_PREFIX}This is a saved AI draft.` }).message;
+    const selected = postTeamProjectMessage(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, mutationId: randomUUID(), body: 'Please help scope this decision.' }).message;
+    const base = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: selected.id, question: 'What should we discuss?', mutationId: randomUUID() };
+    await expect(requestTeamManagerReply(f.store, { ...base, sourceMessageId: generated.id },
+      async () => { throw new Error('must not run'); })).rejects.toThrow('human team message');
+    await expect(requestTeamManagerReply(f.store, base, async (invocation) => {
+      expect(invocation.stdin).not.toContain(generated.id);
+      expect(invocation.stdin).not.toContain('saved AI draft');
+      f.store.db.prepare('UPDATE team_project_messages SET body = ? WHERE id = ?')
+        .run('Edited after model context was collected.', f.first.id);
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the scope.',
+        citedMessageIds: [f.first.id, selected.id] }));
+    })).rejects.toThrow('Team context changed');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
+it('coalesces a same-ID retry and blocks a second paid request while one is running', async () => {
+  const f = fixture();
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
+  const execute = vi.fn(async (invocation: { outputPath: string }) => {
+    await barrier;
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Discuss the navigation first.',
+      citedMessageIds: [f.second.id] }));
+  });
+  try {
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: f.second.id, question: 'What next?', mutationId: randomUUID() };
+    const first = requestTeamManagerReply(f.store, input, execute);
+    const retry = requestTeamManagerReply(f.store, input, execute);
+    await expect(requestTeamManagerReply(f.store, { ...input, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('already running');
+    release();
+    const [a, b] = await Promise.all([first, retry]);
+    expect(a.reply.id).toBe(b.reply.id);
+    expect(execute).toHaveBeenCalledTimes(1);
+  } finally { release(); f.dispose(); }
+});
+
+it('keeps card-topic context and replies out of the general team thread', async () => {
+  const f = fixture();
+  try {
+    const columnId = f.store.snapshot(f.project.id).columns[0]!.id;
+    const card = f.store.createCard({ projectId: f.project.id, columnId,
+      title: 'Synthetic card', description: 'Synthetic only.' });
+    const scoped = postTeamProjectMessage(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, mutationId: randomUUID(), body: 'Review the card navigation.',
+      topicCardId: card.id }).message;
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: scoped.id, question: 'What next for this card?', mutationId: randomUUID() };
+    const result = await requestTeamManagerReply(f.store, input, async (invocation) => {
+      expect(invocation.stdin).toContain(scoped.id);
+      expect(invocation.stdin).not.toContain(f.first.id);
+      expect(invocation.stdin).not.toContain(f.second.id);
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the navigation goal.',
+        citedMessageIds: [scoped.id] }));
+    });
+    expect(result.reply.topicCardId).toBe(card.id);
+    expect(listTeamManagerReplies(f.store, { credential: f.member.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+    expect(listTeamManagerReplies(f.store, { credential: f.member.credential,
+      projectId: f.project.id, topicCardId: card.id })).toEqual([result.reply]);
+  } finally { f.dispose(); }
+});
+
+it('keeps a failed CLI attempt out of the shared transcript', async () => {
+  const f = fixture();
+  try {
+    await expect(requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: f.second.id,
+      question: 'What next?', mutationId: randomUUID() }, async () => {
+      throw new Error('Synthetic CLI unavailable');
+    })).rejects.toThrow('Synthetic CLI unavailable');
+    expect(listTeamManagerReplies(f.store, { credential: f.member.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
+it('serves a persisted reply through the authenticated coordinator to a second member client', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined,
+    async (invocation) => {
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'First agree on the card scope.',
+        citedMessageIds: [f.second.id] }));
+    });
+  try {
+    const base = await coordinator.start();
+    const memberDenied = await fetch(`${base}/v1/projects/${f.project.id}/discussion/manager-replies`, {
+      method: 'POST', headers: { Authorization: `Bearer ${f.member.credential}`,
+        'Content-Type': 'application/json' }, body: JSON.stringify({ sourceMessageId: f.second.id,
+          question: 'What next?', mutationId: randomUUID() }) });
+    expect(memberDenied.status).toBe(403);
+    const ownerConnections = new TeamConnectionStore(f.root, secure);
+    await ownerConnections.save({ workspaceId: f.owner.workspaceId, memberId: f.owner.owner.id,
+      displayName: f.owner.owner.displayName, role: 'owner', credential: f.owner.credential,
+      coordinatorUrl: base });
+    const memberRoot = mkdtempSync(join(tmpdir(), 'branchloom-manager-reader-'));
+    try {
+      const memberConnections = new TeamConnectionStore(memberRoot, secure);
+      await memberConnections.save({ workspaceId: f.owner.workspaceId, memberId: f.member.member.id,
+        displayName: f.member.member.displayName, role: 'developer', credential: f.member.credential,
+        coordinatorUrl: base });
+      const ownerClient = new TeamRemoteClient(ownerConnections, new TeamJoinAttemptStore(f.root, secure));
+      const memberClient = new TeamRemoteClient(memberConnections, new TeamJoinAttemptStore(memberRoot, secure));
+      const mutationId = randomUUID();
+      const result = await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId,
+        projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId });
+      expect(result.reply.body).toBe('First agree on the card scope.');
+      expect(await memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
+        projectId: f.project.id, topicCardId: null })).toEqual([result.reply]);
+      vi.spyOn(memberClient as unknown as { authenticated: (...args: unknown[]) => Promise<unknown> },
+        'authenticated').mockResolvedValueOnce({ replies: [{ ...result.reply, topicCardId: randomUUID() }] });
+      await expect(memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
+        projectId: f.project.id, topicCardId: null }))
+        .rejects.toThrow('Coordinator returned a manager reply for another topic.');
+      expect(await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId,
+        projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId }))
+        .toMatchObject({ repeated: true, reply: result.reply });
+    } finally { rmSync(memberRoot, { recursive: true, force: true }); }
+  } finally { await coordinator.close(); f.dispose(); }
+});

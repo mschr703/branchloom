@@ -117,6 +117,20 @@ export function installTeamWorkspaces(db: Database.Database): void {
     base_revision INTEGER NOT NULL, committed_revision INTEGER NOT NULL,
     created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, mutation_id)
   );
+  CREATE TABLE IF NOT EXISTS team_card_planning_requests (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    author_id TEXT NOT NULL REFERENCES team_members(id),
+    planning_area TEXT, next_step TEXT, rationale TEXT NOT NULL,
+    base_revision INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected')),
+    created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT REFERENCES team_members(id),
+    decision_reason TEXT, committed_revision INTEGER,
+    submit_mutation_id TEXT NOT NULL, decision_mutation_id TEXT,
+    UNIQUE(workspace_id, submit_mutation_id), UNIQUE(workspace_id, decision_mutation_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_card_planning_requests_card
+    ON team_card_planning_requests(project_id, card_id, created_at DESC);
   CREATE TABLE IF NOT EXISTS team_agent_launches (
     workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
     mutation_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

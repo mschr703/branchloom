@@ -58,14 +58,18 @@ public static class BranchloomInstallerCapture {
     return progress != IntPtr.Zero && IsWindowVisible(progress);
   }
 
-  public static bool ClickFinishIfReady(IntPtr window) {
+  public static bool FinishReady(IntPtr window) {
     IntPtr button = GetDlgItem(window, 1);
     if (button == IntPtr.Zero || !IsWindowVisible(button) || !IsWindowEnabled(button)) return false;
     var title = new StringBuilder(100);
     GetWindowText(button, title, title.Capacity);
     string label = title.ToString().Replace("&", "").Trim().ToLowerInvariant();
-    if (!(label.Contains("finish") || label.Contains("fertig") || label.Contains("close") || label.Contains("schließen"))) return false;
-    return PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+    return label.Contains("finish") || label.Contains("fertig") || label.Contains("close") || label.Contains("schließen");
+  }
+
+  public static bool ClickFinishIfReady(IntPtr window) {
+    if (!FinishReady(window)) return false;
+    return PostMessage(GetDlgItem(window, 1), 0x00F5, IntPtr.Zero, IntPtr.Zero);
   }
 
   private static double LitFraction(Bitmap image) {
@@ -173,6 +177,8 @@ if ((Get-Item -LiteralPath $evidence).Length -lt 2500) {
 }
 $installDeadline = [DateTime]::UtcNow.AddMinutes(3)
 $finishClicked = $false
+$finishReadySince = $null
+$finishReadyHandle = [IntPtr]::Zero
 while ([DateTime]::UtcNow -lt $installDeadline) {
   $setup.Refresh()
   if ($setup.HasExited) { break }
@@ -180,8 +186,19 @@ while ([DateTime]::UtcNow -lt $installDeadline) {
     $_.MainWindowHandle -ne [IntPtr]::Zero -and
       ($_.MainWindowTitle -match '(?i)Branchloom.*Setup' -or $_.ProcessName -like 'Branchloom-Setup*')
   })
-  foreach ($window in $windows) {
-    if ([BranchloomInstallerCapture]::ClickFinishIfReady($window.MainWindowHandle)) {
+  $readyFinish = @($windows | Where-Object {
+    [BranchloomInstallerCapture]::FinishReady($_.MainWindowHandle)
+  })
+  if ($readyFinish.Count -eq 0) {
+    $finishReadySince = $null
+    $finishReadyHandle = [IntPtr]::Zero
+  } elseif ($null -eq $finishReadySince -or $finishReadyHandle -ne $readyFinish[0].MainWindowHandle) {
+    # NSIS briefly exposes a Close button while AutoCloseWindow dismisses the
+    # install page. Only a persistent finish page requires an extra click.
+    $finishReadySince = [DateTime]::UtcNow
+    $finishReadyHandle = $readyFinish[0].MainWindowHandle
+  } elseif (([DateTime]::UtcNow - $finishReadySince).TotalSeconds -ge 3) {
+    if ([BranchloomInstallerCapture]::ClickFinishIfReady($finishReadyHandle)) {
       $finishClicked = $true
     }
   }
