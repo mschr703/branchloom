@@ -36,9 +36,14 @@ const validPlanningText = (value: unknown, max: number, required = false): boole
     : value === null && !required;
 function checkedPlanningRequest(value: unknown, projectId: string, cardId: string): TeamCardPlanningRequest {
   const row = record(value);
+  const updatesPlannedDueDate = row?.updatesPlannedDueDate ?? false;
+  const plannedDueDate = row?.plannedDueDate ?? null;
   if (!row || !UUID.test(String(row.id)) || row.projectId !== projectId || row.cardId !== cardId ||
     !UUID.test(String(row.authorId)) || typeof row.authorName !== 'string' || row.authorName.length > 80 ||
     !validPlanningText(row.planningArea, 80) || !validPlanningText(row.nextStep, 240) ||
+    typeof updatesPlannedDueDate !== 'boolean' ||
+    (plannedDueDate !== null && (typeof plannedDueDate !== 'string' || !validCalendarDate(plannedDueDate))) ||
+    (!updatesPlannedDueDate && plannedDueDate !== null) ||
     !validPlanningText(row.rationale, 500, true) || !Number.isSafeInteger(row.baseRevision) ||
     (row.sourceMessageId != null && !UUID.test(String(row.sourceMessageId))) ||
     (row.sourceManagerReplyId != null && !UUID.test(String(row.sourceManagerReplyId))) ||
@@ -50,7 +55,7 @@ function checkedPlanningRequest(value: unknown, projectId: string, cardId: strin
     !validPlanningText(row.decisionReason, 500) ||
     (row.committedRevision !== null && (!Number.isSafeInteger(row.committedRevision) || Number(row.committedRevision) < 0)))
     throw new Error('Coordinator returned an invalid planning request.');
-  return { ...row, sourceMessageId: row.sourceMessageId ?? null,
+  return { ...row, plannedDueDate, updatesPlannedDueDate, sourceMessageId: row.sourceMessageId ?? null,
     sourceManagerReplyId: row.sourceManagerReplyId ?? null } as unknown as TeamCardPlanningRequest;
 }
 function checkedPlanningResult(value: unknown, projectId: string, cardId: string): { request: TeamCardPlanningRequest; repeated: boolean } {
@@ -1332,25 +1337,31 @@ export class TeamRemoteClient {
   }
 
   async proposeCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
-    planningArea: string | null; nextStep: string | null; rationale: string;
+    planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; rationale: string;
     baseRevision: number; mutationId: string; sourceMessageId?: string | null;
     sourceManagerReplyId?: string | null }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
       !Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0 ||
       !validPlanningText(input.planningArea, 80) || !validPlanningText(input.nextStep, 240) ||
+      (input.plannedDueDate !== undefined && input.plannedDueDate !== null &&
+        (typeof input.plannedDueDate !== 'string' || !validCalendarDate(input.plannedDueDate))) ||
       !validPlanningText(input.rationale, 500, true) ||
       (input.sourceMessageId != null && !UUID.test(input.sourceMessageId)) ||
       (input.sourceManagerReplyId != null && (!UUID.test(input.sourceManagerReplyId) || !input.sourceMessageId)))
       throw new Error('Invalid planning request.');
     const result = checkedPlanningResult(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`, {
-        planningArea: input.planningArea, nextStep: input.nextStep, rationale: input.rationale,
+        planningArea: input.planningArea, nextStep: input.nextStep,
+        ...(input.plannedDueDate === undefined ? {} : { plannedDueDate: input.plannedDueDate }),
+        rationale: input.rationale,
         baseRevision: input.baseRevision, mutationId: input.mutationId,
         sourceMessageId: input.sourceMessageId ?? null,
         sourceManagerReplyId: input.sourceManagerReplyId ?? null,
       }), input.projectId, input.cardId);
     if (result.request.sourceMessageId !== (input.sourceMessageId ?? null) ||
-      result.request.sourceManagerReplyId !== (input.sourceManagerReplyId ?? null))
+      result.request.sourceManagerReplyId !== (input.sourceManagerReplyId ?? null) ||
+      result.request.updatesPlannedDueDate !== (input.plannedDueDate !== undefined) ||
+      result.request.plannedDueDate !== (input.plannedDueDate ?? null))
       throw new Error('Coordinator confirmed a different planning source.');
     return result;
   }

@@ -129,7 +129,9 @@ export function installTeamWorkspaces(db: Database.Database): void {
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     author_id TEXT NOT NULL REFERENCES team_members(id),
-    planning_area TEXT, next_step TEXT, rationale TEXT NOT NULL,
+    planning_area TEXT, next_step TEXT, planned_due_date TEXT,
+    updates_planned_due_date INTEGER NOT NULL DEFAULT 0 CHECK(updates_planned_due_date IN (0, 1)),
+    rationale TEXT NOT NULL,
     source_message_id TEXT, source_manager_reply_id TEXT,
     base_revision INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected')),
     created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT REFERENCES team_members(id),
@@ -236,6 +238,10 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_message_id TEXT');
   if (!planningColumns.some((column) => column.name === 'source_manager_reply_id'))
     db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_manager_reply_id TEXT');
+  if (!planningColumns.some((column) => column.name === 'planned_due_date'))
+    db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN planned_due_date TEXT');
+  if (!planningColumns.some((column) => column.name === 'updates_planned_due_date'))
+    db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN updates_planned_due_date INTEGER NOT NULL DEFAULT 0');
   if (!memberColumns.some((column) => column.name === 'role_revision')) {
     db.exec('ALTER TABLE team_members ADD COLUMN role_revision INTEGER NOT NULL DEFAULT 0');
   }

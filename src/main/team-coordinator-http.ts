@@ -751,7 +751,9 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         return reply(response, 200, proposeTeamCardPlanning(this.store, { credential: actorCredential,
           projectId: planningRequests[1]!, cardId: planningRequests[2]!, planningArea: value.planningArea as string | null,
-          nextStep: value.nextStep as string | null, rationale: value.rationale as string,
+          nextStep: value.nextStep as string | null,
+          plannedDueDate: value.plannedDueDate as string | null | undefined,
+          rationale: value.rationale as string,
           baseRevision: value.baseRevision as number, mutationId: value.mutationId as string,
           sourceMessageId: value.sourceMessageId as string | null | undefined,
           sourceManagerReplyId: value.sourceManagerReplyId as string | null | undefined }));

@@ -9,7 +9,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const workspaceId = 'c0d80a08-c5b2-4c73-b523-81bc7964d8c6';
 const projectId = '207ade91-4598-4ed1-b81e-d8d40bff0078';
 const card = { id: '39aef13e-b110-4e27-a824-218952aa2ef0', planningArea: 'Access',
-  nextStep: 'Check the review', revision: 1 };
+  nextStep: 'Check the review', plannedDueDate: '2026-12-09', revision: 1 };
 let mount: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
 afterEach(async () => {
@@ -75,10 +75,12 @@ it('submits a member proposal without directly editing the canonical card', asyn
     onReload={async () => undefined} />); });
   const rationale = mount!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Begründung des Planungsvorschlags"]')!;
   await act(async () => { change(input('Vorgeschlagener nächster Schritt'), 'Confirm roles');
+    change(input('Vorgeschlagener Termin'), '2026-12-10');
     change(rationale, 'The team needs a named next action.'); });
   await act(async () => { (mount!.querySelector('button[type="submit"]') as HTMLButtonElement).click(); });
   expect(api.proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ cardId: card.id,
-    nextStep: 'Confirm roles', baseRevision: 1, rationale: 'The team needs a named next action.' }));
+    nextStep: 'Confirm roles', plannedDueDate: '2026-12-10', baseRevision: 1,
+    rationale: 'The team needs a named next action.' }));
   expect(mount?.textContent).toContain('bestätigte Karte bleibt unverändert');
 });
 
@@ -86,7 +88,8 @@ it('requires a readable exact source before an admin accepts a sourced proposal'
   const sourceMessageId = 'c999e57c-8e80-4719-9cf1-4897a46d6b1f';
   const request: TeamCardPlanningRequest = { id: '2b653f1a-a940-4e8d-a5ef-90bc4662b945',
     projectId, cardId: card.id, authorId: '4a91d4e5-2c7e-4eeb-aefd-c3e523e32155', authorName: 'Alex',
-    planningArea: 'Review', nextStep: 'Check the source', rationale: 'From chat', baseRevision: 1,
+    planningArea: 'Review', nextStep: 'Check the source', plannedDueDate: null,
+    updatesPlannedDueDate: false, rationale: 'From chat', baseRevision: 1,
     sourceMessageId, sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00.000Z',
     decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null };
   const source: TeamCardPlanningSource = { requestId: request.id, sourceMessageId,
@@ -113,7 +116,8 @@ it('reports a removed source and leaves the sourced proposal rejectable', async 
   const sourceMessageId = 'c999e57c-8e80-4719-9cf1-4897a46d6b1f';
   const request: TeamCardPlanningRequest = { id: '2b653f1a-a940-4e8d-a5ef-90bc4662b945',
     projectId, cardId: card.id, authorId: '4a91d4e5-2c7e-4eeb-aefd-c3e523e32155', authorName: 'Alex',
-    planningArea: 'Review', nextStep: 'Check the source', rationale: 'From chat', baseRevision: 1,
+    planningArea: 'Review', nextStep: 'Check the source', plannedDueDate: null,
+    updatesPlannedDueDate: false, rationale: 'From chat', baseRevision: 1,
     sourceMessageId, sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00.000Z',
     decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null };
   const api = setup([request], { requestId: request.id, sourceMessageId, sourceManagerReplyId: null,

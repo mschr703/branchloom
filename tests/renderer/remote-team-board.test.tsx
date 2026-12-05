@@ -27,11 +27,14 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer') {
+function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer',
+  planningRights: { canProposePlan?: boolean; canAcceptPlan?: boolean } = {}) {
   const teamBoard = vi.fn().mockResolvedValue(board);
   const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [], hasMore: false });
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role },
-    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask, canStartAgent, canShareResult }] });
+    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask,
+      canStartAgent, canShareResult, canProposePlan: Boolean(planningRights.canProposePlan),
+      canAcceptPlan: Boolean(planningRights.canAcceptPlan) }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
   const assignTeamCard = vi.fn().mockResolvedValue({ cardId, assigneeMemberId: uuid('000000000097'), revision: 1, repeated: false });
   const teamProjectMembers = vi.fn().mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
@@ -52,6 +55,8 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const sendTeamMemberResultShare = vi.fn();
   const checkTeamMemberResultShareReceipt = vi.fn().mockResolvedValue(null);
   const cancelTeamMemberResultShare = vi.fn().mockResolvedValue(undefined);
+  const pendingCardPlanningDecisions = vi.fn().mockResolvedValue({ items: [], truncated: false });
+  const teamCardPlanningRequests = vi.fn().mockResolvedValue([]);
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers,
@@ -61,6 +66,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     teamConnections, previewTeamMemberResult,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
+    pendingCardPlanningDecisions, teamCardPlanningRequests,
     onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), startTeamMemberAgent,
     chooseTeamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     stopTeamMemberAgent: vi.fn().mockResolvedValue(true) } });
@@ -70,6 +76,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   return { host, root, teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, localTeamMemberActivity, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
+    pendingCardPlanningDecisions, teamCardPlanningRequests,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
@@ -123,6 +130,54 @@ it('switches the same authorized cards between Kanban and a member-specific plan
     expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')).not.toBeNull();
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).not.toBeNull();
   } finally { await view.cleanup(); localStorage.removeItem(layoutKey); localStorage.removeItem(groupingKey); }
+});
+
+it('opens the canonical proposal form from a member table row without a direct card write', async () => {
+  const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(`team:${workspaceId}:${projectId}:${uuid('000000000097')}`)}`;
+  localStorage.removeItem(layoutKey);
+  const view = setup(false, false, false, 'editor', { canProposePlan: true });
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
+    planningArea: 'Review', nextStep: 'Check the plan', plannedDueDate: '2026-12-09', memberRun: null }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    const action = [...view.host.querySelectorAll<HTMLButtonElement>('.team-planner-table-action button')]
+      .find((button) => button.textContent?.includes('Änderung vorschlagen'))!;
+    await act(async () => { action.click(); });
+    expect(view.host.querySelector('.remote-team-card-detail .team-planning-requests form')).not.toBeNull();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Vorgeschlagener Planungsbereich');
+    expect(view.host.querySelector<HTMLInputElement>('input[aria-label="Vorgeschlagener Termin"]')?.value)
+      .toBe('2026-12-09');
+    expect(view.setTeamCardPriority).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); localStorage.removeItem(layoutKey); }
+});
+
+it('routes an admin table indicator to the exact pending request in canonical review', async () => {
+  const layoutKey = `branchloom:board-layout:v1:${encodeURIComponent(`team:${workspaceId}:${projectId}:${uuid('000000000097')}`)}`;
+  localStorage.removeItem(layoutKey);
+  const view = setup(true, false, false, 'admin', { canProposePlan: true, canAcceptPlan: true });
+  const requestId = uuid('000000000075');
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
+    planningArea: 'Review', nextStep: null, plannedDueDate: null, memberRun: null }] });
+  view.pendingCardPlanningDecisions.mockResolvedValue({ items: [{ requestId, cardId,
+    cardTitle: 'Build sign-in', authorName: 'Alex', createdAt: '2026-12-05T05:00:00Z',
+    hasSource: false }], truncated: false });
+  view.teamCardPlanningRequests.mockResolvedValue([{ id: requestId, projectId, cardId,
+    authorId: uuid('000000000076'), authorName: 'Alex', planningArea: 'Access',
+    nextStep: 'Review scope', plannedDueDate: null, updatesPlannedDueDate: false,
+    rationale: 'The plan needs an owner.', baseRevision: 0, sourceMessageId: null,
+    sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00Z',
+    decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null }]);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    expect(view.pendingCardPlanningDecisions).toHaveBeenCalledWith({ workspaceId, projectId });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-planner-table-action button')!.click(); });
+    expect(view.host.querySelector(`#team-planning-request-${requestId}`)?.getAttribute('data-focused')).toBe('true');
+    expect(view.host.querySelector(`#team-planning-request-${requestId}`)?.textContent).toContain('Review scope');
+  } finally { await view.cleanup(); localStorage.removeItem(layoutKey); }
 });
 
 it('reports an opened member card and clears the location on close or unmount', async () => {
