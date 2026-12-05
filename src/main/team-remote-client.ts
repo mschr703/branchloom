@@ -282,6 +282,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     if (!card || typeof card.id !== 'string' || !UUID.test(card.id) || typeof card.columnId !== 'string' ||
       !columnIds.has(card.columnId) || typeof card.title !== 'string' || card.title.length > 200 ||
       typeof card.priority !== 'string' || !PRIORITIES.includes(card.priority) ||
+      (card.planningArea !== null && (typeof card.planningArea !== 'string' || card.planningArea.length > 80 || /[\x00-\x1f\x7f]/.test(card.planningArea))) ||
+      (card.nextStep !== null && (typeof card.nextStep !== 'string' || card.nextStep.length > 240 || /[\x00-\x1f\x7f]/.test(card.nextStep))) ||
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
       (card.assigneeMemberId !== null &&
@@ -300,6 +302,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
+      planningArea: card.planningArea as string | null, nextStep: card.nextStep as string | null,
       runningSince: card.runningSince as string | null, revision: card.revision,
       assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
@@ -1144,6 +1147,29 @@ export class TeamRemoteClient {
       throw new Error('Coordinator returned an invalid card priority result.');
     }
     return { cardId: input.cardId, revision: value.revision as number, priority: input.priority, repeated: value.repeated };
+  }
+
+  async setCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    planningArea: string | null; nextStep: string | null; expectedRevision: number; mutationId: string }): Promise<{
+    cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean;
+  }> {
+    const validText = (value: unknown, max: number) => value === null ||
+      (typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value));
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+      !validText(input.planningArea, 80) || !validText(input.nextStep, 240))
+      throw new Error('Invalid team card planning command.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning`, {
+        planningArea: input.planningArea, nextStep: input.nextStep,
+        expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+      }));
+    if (!value || value.cardId !== input.cardId || !Number.isSafeInteger(value.revision) ||
+      Number(value.revision) < 0 || !validText(value.planningArea, 80) || !validText(value.nextStep, 240) ||
+      typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid card planning result.');
+    return { cardId: input.cardId, revision: value.revision as number,
+      planningArea: value.planningArea as string | null, nextStep: value.nextStep as string | null,
+      repeated: value.repeated };
   }
 
   async assignCard(input: { workspaceId: string; projectId: string; cardId: string;

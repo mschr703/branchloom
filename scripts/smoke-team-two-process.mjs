@@ -376,16 +376,84 @@ try {
     .find((button) => button.textContent.trim() === 'Karten')).click()`);
   await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
     .find((button) => button.textContent.trim() === 'Karten')).click()`);
+  // The host commits planning from its real Board card editor. The invited
+  // editor must see the same canonical fields but cannot bypass approval rights.
+  const sharedPlanningArea = 'Synthetic product area';
+  const sharedNextStep = 'Review the next synthetic task';
+  await owner.page.evaluate(`([...document.querySelectorAll('.side-nav button')]
+    .find((button) => button.textContent.trim() === 'Board')).click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}))`),
+    'host card on normal Board before planning', 20_000);
+  await owner.page.evaluate(`document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}).click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.card-drawer .card-planning-editor input'))`),
+    'host planning editor', 15_000);
+  await owner.page.evaluate(`(async () => {
+    const form = document.querySelector('.card-drawer .card-planning-editor');
+    const area = form.querySelectorAll('input')[0];
+    const step = form.querySelectorAll('input')[1];
+    if (!area || !step) throw new Error('Shared planning inputs are missing.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(area, ${JSON.stringify(sharedPlanningArea)});
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setter.call(step, ${JSON.stringify(sharedNextStep)});
+    step.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const save = form.querySelector('button[type="submit"]');
+    if (!save || save.disabled) throw new Error('Host planning save is not available.');
+    save.click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.card-planning-editor [role="status"]')
+    ?.textContent.includes('Planung gespeichert')`), 'host planning saved', 20_000);
+  const canonicalPlanning = await owner.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
+  }).then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
+  if (canonicalPlanning?.planningArea !== sharedPlanningArea || canonicalPlanning?.nextStep !== sharedNextStep)
+    throw new Error(`Host planning did not reach the canonical Board: ${JSON.stringify(canonicalPlanning)}`);
+  await navigateTeam(owner.page);
+  await openDraft(owner.page, card.title);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Member') &&
     document.querySelector('.team-live-location')?.textContent.includes('Team')`), 'guest team-page location', 15_000);
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
     'host card on the member main board');
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)}) &&
+      item.textContent.includes(${JSON.stringify(sharedPlanningArea)}) &&
+      item.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
+    'owner planning visible on member Board', 20_000);
+  const deniedPlanningWrite = await member.page.evaluate(`window.studio.setTeamCardPlanning({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)}, planningArea: 'Member override', nextStep: null,
+    expectedRevision: ${canonicalPlanning.revision}, mutationId: crypto.randomUUID()
+  }).then(() => null, (reason) => String(reason?.message ?? reason))`);
+  if (!deniedPlanningWrite || !(/Only a project owner or admin|not permitted/i).test(deniedPlanningWrite))
+    throw new Error(`Member unexpectedly applied shared planning: ${deniedPlanningWrite}`);
+  await member.page.reload();
+  await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
+    'member reload after shared planning');
+  await navigateTeam(member.page);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-open-shared-board"))'),
+    'member shared Board after planning reload', 20_000);
+  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)}) &&
+      item.textContent.includes(${JSON.stringify(sharedPlanningArea)}) &&
+      item.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
+    'shared planning still visible after member reload', 20_000);
   await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-card-detail .team-card-draft textarea:not(:disabled)"))'),
     'shared card editor on member main board');
+  const memberPlanning = await member.page.evaluate(`(() => {
+    const area = document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer Planungsbereich"]');
+    const step = document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]');
+    return { area: area?.value, step: step?.value, readOnly: area?.readOnly && step?.readOnly,
+      save: Boolean(document.querySelector('.remote-team-card-detail .team-card-planning button[type="submit"]')) };
+  })()`);
+  if (memberPlanning.area !== sharedPlanningArea || memberPlanning.step !== sharedNextStep ||
+    !memberPlanning.readOnly || memberPlanning.save)
+    throw new Error(`Member planning drawer is not a read-only canonical view: ${JSON.stringify(memberPlanning)}`);
   const memberCardPresence = `window.studio.teamProjectPresence({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)} }).then((members) => members.some((item) =>
       item.displayName === 'Member' && item.view === 'board' && item.cardId === ${JSON.stringify(card.id)}))`;

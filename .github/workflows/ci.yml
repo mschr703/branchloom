@@ -33,6 +33,7 @@ jobs:
       - run: npm run typecheck --prefix mobile
       - run: npm test
       - run: npm run build
+      - run: node scripts/smoke-board-actual.mjs
       - run: npm run bundle:ios --prefix mobile
       - run: npm run smoke:f17
       - run: npm run smoke:team-review

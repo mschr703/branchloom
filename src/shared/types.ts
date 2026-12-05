@@ -197,6 +197,9 @@ export interface StudioAPI {
     actorId: string; runId: string; type: 'state' | 'output' | 'raw'; data: string }) => void): () => void;
   setTeamCardPriority(input: { workspaceId: string; projectId: string; cardId: string; priority: CardPriority;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; revision: number; priority: CardPriority; repeated: boolean }>;
+  setTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    planningArea: string | null; nextStep: string | null; expectedRevision: number; mutationId: string }): Promise<{
+      cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean }>;
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;

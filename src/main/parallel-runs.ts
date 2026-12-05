@@ -15,9 +15,12 @@ export function installParallelRuns(db: Database.Database): void {
   if (!qaColumns.some((column) => column.name === 'content_revision')) {
     db.exec('ALTER TABLE card_qa_reports ADD COLUMN content_revision INTEGER');
   }
-  db.exec(`CREATE TRIGGER IF NOT EXISTS card_content_revision_update AFTER UPDATE OF title, description, priority, labels_json, wireframe_required ON cards
+  // Recreate the trigger for existing databases so host-side planning edits invalidate stale team commands too.
+  db.exec('DROP TRIGGER IF EXISTS card_content_revision_update');
+  db.exec(`CREATE TRIGGER card_content_revision_update AFTER UPDATE OF title, description, priority, labels_json, wireframe_required, planning_area, next_step ON cards
     WHEN OLD.title <> NEW.title OR OLD.description <> NEW.description OR OLD.priority <> NEW.priority
       OR OLD.labels_json <> NEW.labels_json OR OLD.wireframe_required <> NEW.wireframe_required
+      OR OLD.planning_area IS NOT NEW.planning_area OR OLD.next_step IS NOT NEW.next_step
     BEGIN UPDATE cards SET content_revision = OLD.content_revision + 1 WHERE id = NEW.id; END;
   CREATE TRIGGER IF NOT EXISTS card_criterion_revision_insert AFTER INSERT ON card_acceptance_criteria
     BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = NEW.card_id; END;

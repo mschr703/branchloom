@@ -486,6 +486,50 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
 }
 
 /** A revisioned business command. Free-form collaborative text uses a separate document path. */
+export function setTeamCardPlanning(store: StudioStore, input: {
+  credential: string; projectId: string; cardId: string; planningArea: string | null; nextStep: string | null;
+  expectedRevision: number; mutationId: string;
+}): { cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const validText = (value: unknown, max: number) => value === null ||
+    (typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value));
+  if (!input || ![input.projectId, input.cardId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
+    !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+    !validText(input.planningArea, 80) || !validText(input.nextStep, 240)) throw new Error('Invalid team card planning command.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    if (actor.role !== 'owner' && actor.role !== 'admin')
+      throw new Error('Only a project owner or admin may apply card planning directly.');
+    const planningArea = input.planningArea?.trim() || null;
+    const nextStep = input.nextStep?.trim() || null;
+    const payload = JSON.stringify({ planningArea, nextStep });
+    const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
+      FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
+        command: string; payload_json: string; base_revision: number; committed_revision: number } | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
+        previous.command !== 'set_planning' || previous.payload_json !== payload || previous.base_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another card planning action.');
+      return { cardId: input.cardId, revision: previous.committed_revision, planningArea, nextStep, repeated: true };
+    }
+    const card = store.card(input.cardId);
+    if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    assertNoTeamMemberRun(store.db, card.id);
+    const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+    if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
+    const saved = store.updateCard({ id: card.id, planningArea, nextStep });
+    const after = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+    store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
+      command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'set_planning', payload,
+        current.content_revision, after.content_revision, new Date().toISOString());
+    return { cardId: card.id, revision: after.content_revision, planningArea: saved.planningArea ?? null,
+      nextStep: saved.nextStep ?? null, repeated: false };
+  }).immediate();
+}
+
+/** A revisioned business command. Free-form collaborative text uses a separate document path. */
 export function setTeamCardPriority(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; priority: CardPriority;
   expectedRevision: number; mutationId: string;
