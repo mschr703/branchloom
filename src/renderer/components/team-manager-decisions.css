@@ -1,0 +1,15 @@
+.team-manager-decisions { border-block: 1px solid var(--border); padding: 18px 0; margin: 12px 0; }
+.team-manager-decisions header { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; }
+.team-manager-decisions h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.team-manager-decisions header p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.team-manager-decisions header time { color: var(--muted); white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.team-manager-decisions > p { color: var(--muted); font-size: 12px; }
+.team-manager-decisions ol { list-style: none; margin: 14px 0 0; padding: 0; }
+.team-manager-decisions li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--border); }
+.team-manager-decisions li > div:first-child { display: grid; gap: 3px; min-width: 0; }
+.team-manager-decisions li small, .team-manager-decisions li time { color: var(--muted); font-size: 11px; }
+.team-manager-decisions li strong { font-size: 13px; font-weight: 620; overflow-wrap: anywhere; }
+.team-manager-decision-actions { display: flex; gap: 7px; flex-wrap: wrap; flex-shrink: 0; }
+.team-manager-decision-actions button { min-height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.team-manager-decision-actions button:hover { border-color: var(--accent); }
+@media (max-width: 680px) { .team-manager-decisions header, .team-manager-decisions li { align-items: start; flex-direction: column; } }

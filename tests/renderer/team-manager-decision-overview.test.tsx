@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamManagerDecisionOverview } from '../../src/renderer/components/TeamManagerDecisionOverview';
+
+const workspaceId = 'workspace';
+const projectId = 'project';
+const task = { id: 'request', projectId, status: 'pending', title: 'Review onboarding',
+  requesterName: 'Alex', nodeId: 'source-node', createdAt: '2026-12-05T05:00:00.000Z' };
+
+afterEach(() => {
+  document.body.replaceChildren();
+  Reflect.deleteProperty(window, 'studio');
+  Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+});
+
+it('shows only authenticated pending requests and opens their saved source or review row', async () => {
+  const listTeamPlanRequests = vi.fn().mockResolvedValue([task]);
+  const listTeamPlanBundles = vi.fn().mockResolvedValue([]);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true }] }),
+    listTeamPlanRequests, listTeamPlanBundles,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const row = document.createElement('div'); row.id = 'team-plan-request-request'; document.body.append(row);
+  const scroll = vi.fn(); row.scrollIntoView = scroll;
+  const root = createRoot(host); const onOpenNode = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={onOpenNode} />); });
+    expect(listTeamPlanRequests).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(listTeamPlanBundles).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(host.textContent).toContain('Review onboarding');
+    const buttons = [...host.querySelectorAll('li button')];
+    await act(async () => { buttons[0]!.click(); buttons[1]!.click(); });
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(onOpenNode).toHaveBeenCalledWith('source-node');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); row.remove(); }
+});
+
+it('hides decision facts if the fresh rights check fails', async () => {
+  const listTeamPlanRequests = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'developer' },
+      projects: [{ id: projectId, canAcceptPlan: true }] }),
+    listTeamPlanRequests, listTeamPlanBundles: vi.fn(),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} />); });
+    expect(listTeamPlanRequests).not.toHaveBeenCalled();
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('approval rights');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('discards fetched requests if admin rights are revoked before the overview renders', async () => {
+  const teamWorkspace = vi.fn()
+    .mockResolvedValueOnce({ member: { role: 'admin' }, projects: [{ id: projectId, canAcceptPlan: true }] })
+    .mockResolvedValue({ member: { role: 'developer' }, projects: [{ id: projectId, canAcceptPlan: true }] });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace,
+    listTeamPlanRequests: vi.fn().mockResolvedValue([task]),
+    listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} />); });
+    expect(teamWorkspace).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('approval rights');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest';
+import type { TeamPlanBundleRequest, TeamPlanRequest } from '../../src/shared/team-whiteboard';
+import { teamManagerDecisionItems } from '../../src/renderer/team-manager-decisions';
+
+const task = (id: string, projectId = 'project', status: TeamPlanRequest['status'] = 'pending') => ({
+  id, projectId, status, title: `Task ${id}`, requesterName: 'Alex', nodeId: `node-${id}`,
+  createdAt: '2026-12-05T05:00:00.000Z',
+}) as TeamPlanRequest;
+const bundle = (id: string, projectId = 'project', status: TeamPlanBundleRequest['status'] = 'pending') => ({
+  id, projectId, status, requesterName: 'Sam', createdAt: '2026-12-05T04:00:00.000Z',
+  preview: { source: { title: 'API' }, target: { title: 'UI' }, sourceNodeId: `node-${id}` },
+}) as TeamPlanBundleRequest;
+
+it('uses only pending requests from the selected project and keeps their exact source IDs', () => {
+  const items = teamManagerDecisionItems('project',
+    [task('task'), task('accepted', 'project', 'approved'), task('foreign', 'other')],
+    [bundle('bundle'), bundle('foreign-bundle', 'other')]);
+  expect(items).toEqual([
+    { id: 'bundle', kind: 'bundle', title: 'API + UI', requesterName: 'Sam',
+      sourceNodeId: 'node-bundle', createdAt: '2026-12-05T04:00:00.000Z' },
+    { id: 'task', kind: 'task', title: 'Task task', requesterName: 'Alex',
+      sourceNodeId: 'node-task', createdAt: '2026-12-05T05:00:00.000Z' },
+  ]);
+});
+
+it('returns no invented decision when both authenticated request lists are empty', () => {
+  expect(teamManagerDecisionItems('project', [], [])).toEqual([]);
+});
