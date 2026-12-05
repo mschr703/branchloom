@@ -12,7 +12,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   listTeamMemberRunEvents,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
-import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning } from './team-card-planning-requests';
+import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning,
+  teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
@@ -729,7 +730,12 @@ export class TeamCoordinatorHttp {
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
       const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning$/.exec(path);
       const planningRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests$/.exec(path);
+      const planningSource = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests\/([0-9a-f-]{36})\/source$/.exec(path);
       const planningDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
+      if (request.method === 'GET' && planningSource) {
+        return reply(response, 200, teamCardPlanningSource(this.store.db, { credential: actorCredential,
+          projectId: planningSource[1]!, cardId: planningSource[2]!, requestId: planningSource[3]! }));
+      }
       if (request.method === 'GET' && planningRequests) {
         return reply(response, 200, listTeamCardPlanningRequests(this.store.db, { credential: actorCredential,
           projectId: planningRequests[1]!, cardId: planningRequests[2]! }));

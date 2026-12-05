@@ -80,6 +80,39 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
   } finally { await view.unmount(); }
 });
 
+it('keeps a chat proposal editable when the card changes and requires an explicit new baseline', async () => {
+  const source = sample();
+  const initial = { cards: [{ id: 'card-1', title: 'Review setup', planningArea: 'Old area',
+    nextStep: 'Old step', revision: 1 }] };
+  const revised = { cards: [{ id: 'card-1', title: 'Review setup', planningArea: 'New area',
+    nextStep: 'New step', revision: 2 }] };
+  const teamBoard = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(revised);
+  const proposeTeamCardPlanning = vi.fn(async (input: Record<string, unknown>) => ({
+    request: { id: 'request-1', cardId: input.cardId, sourceMessageId: input.sourceMessageId,
+      sourceManagerReplyId: input.sourceManagerReplyId }, repeated: false }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]), teamBoard,
+    proposeTeamCardPlanning }, true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { [...view.host.querySelectorAll('button')].find((item) =>
+      item.textContent === 'Planung aus Nachricht vorschlagen')!.click(); });
+    await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
+      'The original idea still matters.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
+    expect(view.host.textContent).toContain('Neuer Kartenstand');
+    expect(view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')?.disabled).toBe(true);
+    await act(async () => { [...view.host.querySelectorAll('button')].find((item) =>
+      item.textContent === 'Aktuellen Kartenstand als Entwurf laden')!.click(); });
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Planungsbereich aus Gespräch"]')?.value).toBe('New area');
+    expect(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')?.value)
+      .toBe('The original idea still matters.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ baseRevision: 2,
+      planningArea: 'New area', nextStep: 'New step' }));
+  } finally { await view.unmount(); }
+});
+
 it('shows a cited manager reply as AI, not a human post, and clears it after a failed authorized refresh', async () => {
   const source = sample();
   const replies: Array<Record<string, unknown>> = [];

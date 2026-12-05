@@ -14,6 +14,16 @@ export interface TeamCardPlanningRequest {
   decidedAt: string | null; decidedBy: string | null; decisionReason: string | null;
   committedRevision: number | null;
 }
+export interface TeamCardPlanningSource {
+  requestId: string;
+  sourceMessageId: string | null;
+  sourceManagerReplyId: string | null;
+  available: boolean;
+  message: { id: string; authorName: string; body: string; createdAt: string;
+    topicCardId: string | null } | null;
+  managerReply: { id: string; agentName: string; question: string; body: string;
+    createdAt: string } | null;
+}
 type Row = { id: string; project_id: string; card_id: string; author_id: string; author_name: string;
   planning_area: string | null; next_step: string | null; rationale: string; base_revision: number;
   source_message_id: string | null; source_manager_reply_id: string | null;
@@ -55,6 +65,38 @@ export function listTeamCardPlanningRequests(db: Database.Database, input: { cre
   return (db.prepare(`${select} WHERE request.workspace_id = ? AND request.project_id = ? AND request.card_id = ?
     ORDER BY CASE request.status WHEN 'pending' THEN 0 ELSE 1 END,
       request.created_at DESC, request.id DESC LIMIT 100`).all(actor.workspaceId, input.projectId, input.cardId) as Row[]).map(map);
+}
+
+/** Read a proposal's exact saved sources, including messages older than the chat window. */
+export function teamCardPlanningSource(db: Database.Database, input: { credential: string;
+  projectId: string; cardId: string; requestId: string }): TeamCardPlanningSource {
+  if (!input || ![input.projectId, input.cardId, input.requestId].every((id) => typeof id === 'string' && UUID.test(id)))
+    throw new Error('Invalid planning source request.');
+  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'read');
+  if (!db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL')
+    .get(input.cardId, input.projectId)) throw new Error('Team card is unavailable.');
+  const request = db.prepare(`SELECT source_message_id AS sourceMessageId,
+    source_manager_reply_id AS sourceManagerReplyId FROM team_card_planning_requests
+    WHERE id = ? AND workspace_id = ? AND project_id = ? AND card_id = ?`)
+    .get(input.requestId, actor.workspaceId, input.projectId, input.cardId) as {
+      sourceMessageId: string | null; sourceManagerReplyId: string | null } | undefined;
+  if (!request) throw new Error('Planning request is unavailable.');
+  const savedMessage = request.sourceMessageId ? db.prepare(`SELECT id, author_name AS authorName,
+    body, created_at AS createdAt, topic_card_id AS topicCardId FROM team_project_messages
+    WHERE id = ? AND workspace_id = ? AND project_id = ?`).get(request.sourceMessageId,
+      actor.workspaceId, input.projectId) as TeamCardPlanningSource['message'] : null;
+  const message = savedMessage && !savedMessage.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) &&
+    (savedMessage.topicCardId === null || savedMessage.topicCardId === input.cardId) ? savedMessage : null;
+  const savedReply = message && request.sourceManagerReplyId ? db.prepare(`SELECT id,
+    agent_name AS agentName, question, body, created_at AS createdAt FROM team_manager_replies
+    WHERE id = ? AND workspace_id = ? AND project_id = ? AND source_message_id = ?
+    AND (topic_card_id IS NULL OR topic_card_id = ?)`)
+    .get(request.sourceManagerReplyId, actor.workspaceId, input.projectId,
+      message.id, input.cardId) as TeamCardPlanningSource['managerReply'] : null;
+  return { requestId: input.requestId, sourceMessageId: request.sourceMessageId,
+    sourceManagerReplyId: request.sourceManagerReplyId, message,
+    managerReply: savedReply ?? null,
+    available: Boolean(message && (!request.sourceManagerReplyId || savedReply)) };
 }
 
 export function proposeTeamCardPlanning(store: StudioStore, input: { credential: string; projectId: string; cardId: string;
@@ -149,6 +191,9 @@ export function decideTeamCardPlanning(store: StudioStore, input: { credential: 
       throw new Error('Card changed. Review the current card before deciding.');
     let committedRevision: number | null = null;
     if (input.decision === 'accept') {
+      if (row.source_message_id && !teamCardPlanningSource(store.db, { credential: input.credential,
+        projectId: input.projectId, cardId: input.cardId, requestId: row.id }).available)
+        throw new Error('Planning source is unavailable. Review or reject this proposal.');
       if (!teamMemberHasProjectCapability(store.db, row.author_id, input.projectId, 'propose_plan'))
         throw new Error('The proposing member no longer has planning rights.');
       assertNoTeamMemberRun(store.db, input.cardId);

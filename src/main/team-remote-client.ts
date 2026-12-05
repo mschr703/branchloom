@@ -13,7 +13,7 @@ import type { TeamManagerReply, TeamManagerReplyResult } from './team-manager-re
 import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
-import type { TeamCardPlanningRequest } from './team-card-planning-requests';
+import type { TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
   TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
@@ -57,6 +57,31 @@ function checkedPlanningResult(value: unknown, projectId: string, cardId: string
   const result = record(value);
   if (!result || typeof result.repeated !== 'boolean') throw new Error('Coordinator returned an invalid planning result.');
   return { request: checkedPlanningRequest(result.request, projectId, cardId), repeated: result.repeated };
+}
+function checkedPlanningSource(value: unknown, requestId: string, cardId: string): TeamCardPlanningSource {
+  const source = record(value);
+  if (!source || source.requestId !== requestId ||
+    (source.sourceMessageId !== null && !UUID.test(String(source.sourceMessageId))) ||
+    (source.sourceManagerReplyId !== null && !UUID.test(String(source.sourceManagerReplyId))) ||
+    (source.sourceManagerReplyId !== null && source.sourceMessageId === null) ||
+    typeof source.available !== 'boolean') throw new Error('Coordinator returned an invalid planning source.');
+  const message = source.message === null ? null : record(source.message);
+  if (source.message !== null && (!message || message.id !== source.sourceMessageId ||
+    typeof message.authorName !== 'string' || message.authorName.length > 80 ||
+    typeof message.body !== 'string' || message.body.length > 2_000 ||
+    typeof message.createdAt !== 'string' || !Number.isFinite(Date.parse(message.createdAt)) ||
+    (message.topicCardId !== null && message.topicCardId !== cardId)))
+    throw new Error('Coordinator returned an invalid planning source.');
+  const reply = source.managerReply === null ? null : record(source.managerReply);
+  if (source.managerReply !== null && (!reply || !message || reply.id !== source.sourceManagerReplyId ||
+    typeof reply.agentName !== 'string' || reply.agentName.length > 80 ||
+    typeof reply.question !== 'string' || reply.question.length > 600 ||
+    typeof reply.body !== 'string' || reply.body.length > 2_000 ||
+    typeof reply.createdAt !== 'string' || !Number.isFinite(Date.parse(reply.createdAt))))
+    throw new Error('Coordinator returned an invalid planning source.');
+  if (source.available !== Boolean(message && (!source.sourceManagerReplyId || reply)))
+    throw new Error('Coordinator returned an invalid planning source.');
+  return source as unknown as TeamCardPlanningSource;
 }
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
@@ -1267,6 +1292,15 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`);
     if (!Array.isArray(value) || value.length > 100) throw new Error('Coordinator returned invalid planning requests.');
     return value.map((item) => checkedPlanningRequest(item, input.projectId, input.cardId));
+  }
+
+  async cardPlanningSource(input: { workspaceId: string; projectId: string; cardId: string;
+    requestId: string }): Promise<TeamCardPlanningSource> {
+    if (![input.projectId, input.cardId, input.requestId].every((id) => UUID.test(id)))
+      throw new Error('Invalid planning source request.');
+    return checkedPlanningSource(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests/${input.requestId}/source`),
+      input.requestId, input.cardId);
   }
 
   async proposeCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
