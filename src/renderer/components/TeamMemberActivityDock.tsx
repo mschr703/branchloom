@@ -41,6 +41,8 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const filtered = runs.filter(({ run }) => scope === 'all' ||
     (scope === 'mine' ? (!run || run.actorId === ownMemberId)
       : Boolean(run && run.actorId !== ownMemberId)));
+  const filteredEvents = events.filter((event) => scope === 'all' ||
+    (scope === 'mine' ? event.actorId === ownMemberId : event.actorId !== ownMemberId));
   const selectedLog = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.card : null;
   const selectedRun = selectedLogCardId ? filtered.find(({ card }) => card.id === selectedLogCardId)?.run : null;
   const selectedActivity = selectedLog && ownMemberId && localActivity[selectedLog.id]?.actorId === ownMemberId &&
@@ -96,7 +98,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
       </div>
       {events.length || eventsError ? <section className="team-member-event-feed" aria-label="Bestätigte Agentenereignisse">
         <h3>Verlauf <small>{offline || eventsError ? 'Letzter bekannter Stand' : 'Koordinator-Meldungen'}</small></h3>
-        {events.slice(-8).reverse().map((event) => {
+        {filteredEvents.slice(-8).reverse().map((event) => {
           const visible = cards.some((card) => card.id === event.cardId);
           return <button key={event.sequence} type="button" className="team-member-event" data-kind={event.kind}
             disabled={!visible} onClick={() => onOpenCard(event.cardId)}
@@ -107,7 +109,8 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
           </button>;
         })}
         {eventsError && !events.length ? <p className="board-session-empty">Ereignisverlauf nicht verfügbar.</p> : null}
-        {events.length ? <p className="team-member-activity-limit">Letzte acht aus dem begrenzt geladenen Verlauf. Einträge sind Koordinator-Meldungen und enthalten keine Agentenausgabe.</p> : null}
+        {!filteredEvents.length && events.length ? <p className="board-session-empty">Für diese Auswahl ist kein Agentenereignis gemeldet.</p> : null}
+        {filteredEvents.length ? <p className="team-member-activity-limit">Letzte acht passende Einträge aus dem begrenzt geladenen Verlauf. Koordinator-Meldungen enthalten keine Agentenausgabe.</p> : null}
       </section> : null}
       {selectedActivity && (selectedActivity.output || selectedActivity.raw) ? <section className="team-member-activity-log" aria-label="Lokale Agentenausgabe">
         <header><strong>{selectedLog?.title}</strong><span>Letzter lokaler Ausschnitt · maximal 12.000 Zeichen</span></header>
