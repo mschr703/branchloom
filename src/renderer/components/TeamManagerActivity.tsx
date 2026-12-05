@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { visibleTeamManagerActivity } from '../team-manager-activity';
+import { teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
 import { teamManagerUpdates } from '../team-manager-updates';
 
 const labels: Record<TeamMemberRunEvent['kind'], string> = {
@@ -12,11 +13,18 @@ const labels: Record<TeamMemberRunEvent['kind'], string> = {
   owner_resolved: 'Vom Owner geklärt',
 };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const calendarTime = (instant: string, timeZone: string): string => {
+  try { return new Date(instant).toLocaleString('de-DE', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    timeZone, timeZoneName: 'short',
+  }); } catch { return instant; }
+};
 
 /** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
-export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard }: {
+export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard, onOpenCalendar }: {
   workspaceId: string; projectId: string; visibleCards: string[]; isOwner: boolean;
   onOpenCard: (cardId: string) => void;
+  onOpenCalendar?: () => void;
 }) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
@@ -25,11 +33,19 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const [brief, setBrief] = useState<TeamManagerBrief | null>(null);
   const [briefError, setBriefError] = useState('');
   const [briefBusy, setBriefBusy] = useState(false);
+  const [calendar, setCalendar] = useState<TeamManagerCalendarOutlook | null>(null);
+  const [calendarError, setCalendarError] = useState('');
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const calendarRequest = useRef(0);
+  const settingsRevision = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
     let pending = false;
+    calendarRequest.current += 1;
+    settingsRevision.current = null;
     setSettings(null); setEvents([]); setLoaded(false); setError('');
+    setCalendar(null); setCalendarError('');
     const load = async () => {
       if (!active || pending || document.hidden) return;
       pending = true;
@@ -38,21 +54,29 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
           window.studio.teamManagerSettings(workspaceId),
           window.studio.teamMemberRunEvents({ workspaceId, projectId }),
         ]);
-        if (active) { setSettings(nextSettings); setEvents(page.events); setError(''); setLoaded(true); }
+        if (active) {
+          if (settingsRevision.current !== null && settingsRevision.current !== nextSettings.revision) {
+            calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
+          }
+          settingsRevision.current = nextSettings.revision;
+          setSettings(nextSettings); setEvents(page.events); setError(''); setLoaded(true);
+        }
       } catch (reason) {
-        if (active) { setSettings(null); setEvents([]); setError(messageOf(reason)); setLoaded(true); }
+        if (active) { calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
+          setSettings(null); setEvents([]); setError(messageOf(reason)); setLoaded(true); }
       } finally { pending = false; }
     };
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) {
-        setBrief(null); void load();
+        calendarRequest.current += 1;
+        setBrief(null); setCalendar(null); setCalendarBusy(false); void load();
       }
     };
     void load();
     const timer = setInterval(() => { void load(); }, 5_000);
     document.addEventListener('visibilitychange', load);
     window.addEventListener('branchloom:team-manager-settings-changed', changed);
-    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', load);
+    return () => { active = false; calendarRequest.current += 1; clearInterval(timer); document.removeEventListener('visibilitychange', load);
       window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
   }, [workspaceId, projectId]);
 
@@ -65,9 +89,38 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     catch (reason) { setBriefError(messageOf(reason)); }
     finally { setBriefBusy(false); }
   };
+  const requestCalendar = async () => {
+    if (!isOwner || !settings) return;
+    const request = ++calendarRequest.current;
+    setCalendarBusy(true); setCalendarError(''); setCalendar(null);
+    try {
+      const snapshot = await window.studio.teamCalendarEvents({ workspaceId, projectId });
+      if (request === calendarRequest.current) setCalendar(teamManagerCalendarOutlook(snapshot, settings.initiative));
+    } catch (reason) { if (request === calendarRequest.current) setCalendarError(messageOf(reason)); }
+    finally { if (request === calendarRequest.current) setCalendarBusy(false); }
+  };
   return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
     <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
     <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
+    {isOwner && settings ? <div className="team-manager-calendar">
+      <button type="button" className="secondary-button" disabled={calendarBusy || Boolean(error)}
+        onClick={() => { void requestCalendar(); }}>
+        {calendarBusy ? 'Kalender wird gelesen …' : 'Kalenderausblick abrufen'}
+      </button>
+      {calendarError ? <p className="inline-error" role="alert">Kalender nicht erreichbar: {calendarError}</p> : null}
+      {calendar ? <div className="team-manager-calendar-outlook" role="status">
+        <div className="team-manager-brief-heading"><strong>Teamtermine · nächste {calendar.horizonDays} Tage</strong>
+          <time dateTime={calendar.observedAt}>{new Date(calendar.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+        {calendar.events.length ? <ol>{calendar.events.map((event) => <li key={event.id}>
+          <span>{event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</span>
+          <time dateTime={event.startsAt}>{calendarTime(event.startsAt, event.timeZone)}</time>
+        </li>)}</ol> : <p>Keine laufenden oder bevorstehenden Teamtermine in diesem Zeitraum.</p>}
+        {calendar.remaining ? <p>Weitere {calendar.remaining} Termine in diesem Zeitraum stehen im Teamkalender.</p> : null}
+        {calendar.truncated ? <p>Der Kalenderabruf ist auf 500 Einträge begrenzt; weitere Termine können fehlen.</p> : null}
+        <p>Quelle: aktueller Teamkalender. Die Aufmerksamkeitsstufe begrenzt nur diesen Ausblick.</p>
+        {onOpenCalendar ? <button type="button" className="text-button" onClick={onOpenCalendar}>Teamkalender öffnen</button> : null}
+      </div> : null}
+    </div> : null}
     {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
       disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
       {briefBusy ? 'Manager fasst zusammen …' : 'Aktivität zusammenfassen'}
