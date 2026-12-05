@@ -13,7 +13,7 @@ import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   listTeamMemberRunEvents, reserveTeamMemberRun,
-  setTeamCapabilityGrant } from '../../src/main/team-workspace';
+  setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 
 const secure = {
   isAsyncEncryptionAvailable: async () => true,
@@ -59,6 +59,16 @@ it('returns no invented activity and never calls a model when no run event exist
     await expect(createTeamManagerBrief(f.store,
       { credential: f.member.credential, projectId: f.project.id },
       async () => { throw new Error('Model must not run'); })).rejects.toThrow('Only the team owner');
+  } finally { f.dispose(); }
+});
+
+it('keeps the run-event source behind current project read access', () => {
+  const f = fixture();
+  try {
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'read');
+    expect(listTeamMemberRunEvents(f.store.db, f.member.credential, f.project.id).events).toEqual([]);
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'none');
+    expect(() => listTeamMemberRunEvents(f.store.db, f.member.credential, f.project.id)).toThrow();
   } finally { f.dispose(); }
 });
 

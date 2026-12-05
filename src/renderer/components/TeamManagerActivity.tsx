@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
-import { visibleTeamManagerActivity } from '../team-manager-activity';
+import { recentMemberRunCounts, visibleTeamManagerActivity } from '../team-manager-activity';
 import { teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
 import { teamManagerUpdates } from '../team-manager-updates';
 
@@ -28,6 +28,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
 }) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
+  const [hasMoreEvents, setHasMoreEvents] = useState(false);
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [brief, setBrief] = useState<TeamManagerBrief | null>(null);
@@ -44,7 +45,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     let pending = false;
     calendarRequest.current += 1;
     settingsRevision.current = null;
-    setSettings(null); setEvents([]); setLoaded(false); setError('');
+    setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
     setCalendar(null); setCalendarError('');
     const load = async () => {
       if (!active || pending || document.hidden) return;
@@ -59,11 +60,11 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
             calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
           }
           settingsRevision.current = nextSettings.revision;
-          setSettings(nextSettings); setEvents(page.events); setError(''); setLoaded(true);
+          setSettings(nextSettings); setEvents(page.events); setHasMoreEvents(page.hasMore); setError(''); setLoaded(true);
         }
       } catch (reason) {
         if (active) { calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
-          setSettings(null); setEvents([]); setError(messageOf(reason)); setLoaded(true); }
+          setSettings(null); setEvents([]); setHasMoreEvents(false); setError(messageOf(reason)); setLoaded(true); }
       } finally { pending = false; }
     };
     const changed = (event: Event) => {
@@ -82,6 +83,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
 
   const shown = visibleTeamManagerActivity(events, settings?.initiative ?? 'attentive');
   const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
+  const recentRuns = recentMemberRunCounts(events);
   const cardIds = new Set(visibleCards);
   const requestBrief = async () => {
     setBriefBusy(true); setBriefError(''); setBrief(null);
@@ -102,6 +104,18 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
     <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
     <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
+    {loaded && !error ? <div className="team-member-run-counts" aria-label="Gemeldete Läufe je Mitglied">
+      <div className="team-member-run-counts-heading"><strong>Läufe je Mitglied</strong><span>Letzte 24 Stunden · bis zu 100 neueste Ereignisse</span></div>
+      {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>
+        <strong>{member.actorName}</strong>
+        <span>{member.runningReported} laufend gemeldet</span>
+        <span>{member.succeeded} erfolgreich</span>
+        <span>{member.failed} fehlgeschlagen</span>
+        {member.other ? <span>{member.other} sonstige Zustände</span> : null}
+      </li>)}</ul> : <p>Keine zuordenbaren Mitgliederläufe im abgerufenen Ausschnitt.</p>}
+      <p>Quelle: authentifizierte Koordinator-Meldungen. Pro Lauf zählt nur der letzte gemeldete Zustand; „laufend“ ist kein Live-Heartbeat. Keine lokalen CLI-Tokens oder Kosten.</p>
+      {hasMoreEvents || recentRuns.unattributed ? <p className="team-member-run-counts-limit">Ausschnitt unvollständig{hasMoreEvents ? ': ältere Meldungen fehlen' : ''}{recentRuns.unattributed ? `${hasMoreEvents ? ';' : ':'} ${recentRuns.unattributed} Lauf${recentRuns.unattributed === 1 ? '' : 'e'} ohne belegbaren Ausführenden nicht gezählt` : ''}.</p> : null}
+    </div> : null}
     {isOwner && settings ? <div className="team-manager-calendar">
       <button type="button" className="secondary-button" disabled={calendarBusy || Boolean(error)}
         onClick={() => { void requestCalendar(); }}>
