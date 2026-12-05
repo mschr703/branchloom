@@ -754,6 +754,11 @@ it('keeps a device-level preview rejection visible without showing result detail
 
 it('drops a cached board when the coordinator rejects a later access check', async () => {
   const view = setup(false);
+  view.teamProjectMembers.mockResolvedValue([{ id: uuid('000000000097'), displayName: 'Ada',
+    role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
+    canManageTask: false, canStartAgent: true },
+  { id: uuid('000000000098'), displayName: 'Kai', role: 'editor', roleRevision: 0,
+    projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }]);
   view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], memberRun: {
     runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada',
     state: 'running', updatedAt: '2026-11-29T10:30:00.000Z',
@@ -762,6 +767,7 @@ it('drops a cached board when the coordinator rejects a later access check', asy
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).not.toBeNull();
+    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')?.textContent).toContain('Kai');
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     view.teamBoard.mockRejectedValueOnce(new Error('Access revoked.'));
@@ -770,6 +776,9 @@ it('drops a cached board when the coordinator rejects a later access check', asy
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     expect(view.host.textContent).toContain('Access revoked.');
+    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')?.textContent).not.toContain('Kai');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')?.textContent).not.toContain('Kai');
   } finally { await view.cleanup(); }
 });
 
