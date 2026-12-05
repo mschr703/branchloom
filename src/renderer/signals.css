@@ -576,6 +576,13 @@
   :root[data-theme] .board-filters.is-table .board-table-sort { grid-column: 1; min-width: 0; }
   :root[data-theme] .board-filters.is-table .board-table-sort select { min-width: 0; max-width: 100%; }
   :root[data-theme] .board-filters.is-table .board-filter-options { grid-column: 2; }
+  :root[data-theme] .remote-team-board .board-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  :root[data-theme] .remote-team-board .board-filters .remote-team-assignee-filter { grid-column: 1; }
+  :root[data-theme] .remote-team-board .board-filters.is-table .remote-team-assignee-filter { grid-row: 3; }
+  :root[data-theme] .remote-team-board .board-filters.is-table .board-group-switch { grid-row: 2; }
+  :root[data-theme] .remote-team-board .board-filters.is-table .board-table-sort:not(.remote-team-assignee-filter) { grid-column: 2; grid-row: 3; }
+  :root[data-theme] .remote-team-board .board-filters .board-filter-count { grid-column: 1; }
+  :root[data-theme] .remote-team-board .board-filters > .text-button { grid-column: 2; }
 }
 @media (forced-colors: active) {
   :root[data-theme] .column-indicator { color: ButtonText; }

@@ -9,6 +9,8 @@ import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
+import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeamBoardAssigneeFilter,
+  teamBoardAssigneeMatches, type TeamBoardAssigneeFilter } from '../team-board-assignee-filter';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
@@ -62,6 +64,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('kanban');
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>('area');
   const [tableSort, setTableSort] = useState<BoardTableSort>('board');
+  const [assigneeFilter, setAssigneeFilter] = useState<TeamBoardAssigneeFilter>('all');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
@@ -84,6 +87,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     setBoardLayout(viewPreferenceId ? readBoardLayout(boardPreferenceStorage(), viewPreferenceId) : 'kanban');
     setGroupBy(viewPreferenceId ? readBoardGrouping(boardPreferenceStorage(), viewPreferenceId) : 'area');
     setTableSort(viewPreferenceId ? readBoardTableSort(boardPreferenceStorage(), viewPreferenceId) : 'board');
+    setAssigneeFilter(viewPreferenceId ? readTeamBoardAssigneeFilter(boardPreferenceStorage(), viewPreferenceId) : 'all');
   }, [viewPreferenceId]);
   const chooseBoardLayout = (next: BoardLayout) => {
     setBoardLayout(next);
@@ -96,6 +100,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const chooseTableSort = (next: BoardTableSort) => {
     setTableSort(next);
     if (viewPreferenceId) saveBoardTableSort(boardPreferenceStorage(), viewPreferenceId, next);
+  };
+  const chooseAssigneeFilter = (next: TeamBoardAssigneeFilter) => {
+    setAssigneeFilter(next);
+    if (viewPreferenceId) saveTeamBoardAssigneeFilter(boardPreferenceStorage(), viewPreferenceId, next);
   };
 
   useEffect(() => {
@@ -299,7 +307,10 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       workerActivity[selected.id]?.runId === selected.memberRun.runId))
     ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
-  const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
+  const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
+    members?.map((member) => member.id) ?? null);
+  const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+    && teamBoardAssigneeMatches(card.assigneeMemberId, effectiveAssigneeFilter)) ?? [];
   const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
   const offline = Boolean(error && isTransportOutage(error));
   useEffect(() => {
@@ -334,10 +345,11 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         : 'Projekt sicher angehalten · neue Agentenstarts sind gesperrt.'}</p> : null}
     <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={onTeam}>Team</button></nav>
       <div className="board-layout-switch" role="group" aria-label="Boarddarstellung"><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>Kanban</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>Tabelle</button></div></div>
-    <div className="board-filters" role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
+    <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
+      <label className="board-table-sort remote-team-assignee-filter">Verantwortung<select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label="Teamkarten nach Verantwortung filtern" title="Persönliche Ansicht; gemeinsame Karten bleiben unverändert"><option value="all">Alle Karten</option>{ownMemberId ? <option value={`member:${ownMemberId}`}>Meine Karten</option> : null}<option value="unassigned">Nicht zugewiesen</option>{members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>)}</select></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label="Aufgaben gruppieren"><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>Planungsbereich</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>Bearbeitungsstufe</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">Sortieren<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label="Teamaufgaben sortieren" title="Nur Ansicht; ändert weder Board- noch Agentenreihenfolge"><option value="board">Board-Reihenfolge</option><option value="due">Nächster Termin</option></select></label> : null}
-      {query ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
+      {query || effectiveAssigneeFilter !== 'all' ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline ? 'Verbindung unterbrochen. Prüfe, ob Branchloom beim Host geöffnet ist; auf einem zweiten Gerät auch Tailscale und den aktivierten Team-Zugang. Letzter bestätigter Board-Stand; gemeinsame Aktionen warten auf die Wiederverbindung. Der offene Textentwurf bleibt lokal gesichert.' : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} sortBy={tableSort} language="de"
@@ -355,7 +367,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong>
           {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
           <span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
-        </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
+        </button></div>)}{cards.length === 0 ? <p className="empty-column">{query || effectiveAssigneeFilter !== 'all' ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
     })}</div>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}

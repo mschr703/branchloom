@@ -1,4 +1,5 @@
 .remote-team-board .board-columns{overflow-x:auto;display:flex;align-items:stretch;gap:10px;min-height:260px;padding:0 0 10px}
+.remote-team-assignee-filter select{max-width:min(42vw,180px);text-overflow:ellipsis}
 .sidebar-shared-project{overflow:hidden;margin:0 0 7px;padding:5px 2px;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 .remote-team-board .board-column{display:flex;flex-direction:column;flex:none}
 .remote-team-board .column-body{overflow-y:auto;min-height:150px;padding:7px}
