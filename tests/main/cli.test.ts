@@ -29,7 +29,7 @@ function fixture() {
   return { store, card, dbPath };
 }
 
-describe('real CLI PTY', () => {
+describe('real CLI process transports', () => {
   it('keeps synthetic Codex JSONL events separately from the readable transcript', async () => {
     const { store, card } = fixture();
     const script = join(roots[roots.length - 1]!, 'codex-fixture.cjs');

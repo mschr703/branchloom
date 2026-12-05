@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
 
-const mock = vi.hoisted(() => ({ launches: [] as Array<{ executable: string; args: string[]; cwd: string; writes: string[]; data: (value: string) => void }> }));
-vi.mock('node-pty', () => ({
-  spawn: vi.fn((executable: string, args: string[], options: { cwd: string }) => {
+const mock = vi.hoisted(() => ({
+  launches: [] as Array<{ executable: string; args: string[]; cwd: string; writes: string[]; data: (value: string) => void }>,
+  launch(executable: string, args: string[], options: { cwd: string }) {
       const launch = { executable, args, cwd: options.cwd, writes: [] as string[], data: (_value: string) => undefined };
-      mock.launches.push(launch);
+      this.launches.push(launch);
       return {
         cols: 100, rows: 30,
         onData(callback: (value: string) => void) { launch.data = callback; return { dispose() {} }; },
@@ -17,7 +17,11 @@ vi.mock('node-pty', () => ({
         write(value: string) { launch.writes.push(value); },
         resize() {}, kill() {},
       };
-  }),
+  },
+}));
+vi.mock('node-pty', () => ({ spawn: vi.fn((...args: Parameters<typeof mock.launch>) => mock.launch(...args)) }));
+vi.mock('../../src/main/codex-pipe-process', () => ({
+  CodexPipeProcess: function MockCodexPipeProcess(...args: Parameters<typeof mock.launch>) { return mock.launch(...args); },
 }));
 
 const roots: string[] = [];

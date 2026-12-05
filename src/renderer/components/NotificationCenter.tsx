@@ -162,12 +162,13 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const teamRefresh = useRef<(() => void) | null>(null);
+  const calendarRefresh = useRef<(() => void) | null>(null);
   const currentTeamProject = useRef(activeProjectId);
   currentTeamProject.current = activeProjectId;
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamCalendar || typeof window.studio?.teamConnections !== 'function') {
-      setCalendarNotices([]); setCalendarLimited(false); setCalendarError(''); return;
+      setCalendarNotices([]); setCalendarLimited(false); setCalendarError(''); calendarRefresh.current = null; return;
     }
     let active = true;
     let generation = 0;
@@ -189,6 +190,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         if (active && requestId === generation) setCalendarError('Teamtermine konnten nicht geprüft werden.');
       });
     };
+    calendarRefresh.current = refresh;
     refresh();
     const timer = setInterval(refresh, 30_000);
     const visible = () => {
@@ -196,7 +198,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       else refresh();
     };
     document.addEventListener('visibilitychange', visible);
-    return () => { active = false; generation++; clearInterval(timer);
+    return () => { active = false; generation++; clearInterval(timer); calendarRefresh.current = null;
       document.removeEventListener('visibilitychange', visible); };
   }, [activeProjectId, Boolean(onOpenTeamCalendar), reminderPreferences]);
 
@@ -358,7 +360,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   return <div className="notification-center" ref={root}>
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${badge} ${language === 'en' ? 'new' : 'neu'}` : ''}`}
-      aria-expanded={open} aria-haspopup="dialog" onClick={() => { if (!open) teamRefresh.current?.(); setOpen((value) => !value); }}>
+      aria-expanded={open} aria-haspopup="dialog" onClick={() => {
+        if (!open) { teamRefresh.current?.(); calendarRefresh.current?.(); }
+        setOpen((value) => !value);
+      }}>
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative as relativePath, resolve } from 'node:path';
-import { spawn as spawnPty, type IPty } from 'node-pty';
+import { spawn as spawnPty } from 'node-pty';
 import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
@@ -12,6 +12,7 @@ import { buildAntigravityArgs } from './antigravity';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CodexJsonlOutput } from './codex-jsonl';
+import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { savedWhiteboardCardContext } from './whiteboard-card-context';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
@@ -228,7 +229,7 @@ export class AgentSpawnError extends Error {
 
 /** A single explicit user-triggered agent run. No shell string or implicit restart. */
 export class SessionRunner {
-  private readonly processes = new Map<string, IPty>();
+  private readonly processes = new Map<string, AgentProcess>();
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
@@ -322,14 +323,17 @@ export class SessionRunner {
       this.store.finishSession(row.id, 'failed', null);
       throw error;
     }
-    let child: IPty;
+    let child: AgentProcess;
     try {
-      child = spawnPty(launcher.executable, args, {
+      const options = {
         cwd: worktree?.cwd ?? project.path,
         env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
-      });
+      };
+      child = agent.kind === 'codex' && input.mode === 'one-shot'
+        ? new CodexPipeProcess(launcher.executable, args, options)
+        : spawnPty(launcher.executable, args, options);
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
@@ -406,7 +410,7 @@ export class SessionRunner {
     const row = reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
     recordSessionApiContract(this.store, card.id, row.id);
     recordSessionComponentChoices(this.store, card.id, row.id);
-    let child: IPty;
+    let child: AgentProcess;
     try {
       const metadataEnv = this.metadataBridge?.environment(row.id) ?? {};
       const browserEnv = this.browserBridge?.environment(row.id) ?? {};
@@ -451,12 +455,17 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: IPty, codexJson = false): void {
+  private attachProcess(row: Session, child: AgentProcess, codexJson = false): void {
     const decoder = codexJson ? new CodexJsonlOutput() : null;
     if (decoder) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
     this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: 'Agent started', state: 'running' });
     this.recordCapability(row.id, 'start');
+    // Keep diagnostic stderr in the local raw log without treating telemetry,
+    // CLI internals or potentially sensitive tool details as agent progress.
+    child.onDiagnostic?.((data) => {
+      if (!this.disposed && this.store.session(row.id).state === 'running') this.store.appendCodexRawLog(row.id, data);
+    });
     child.onData((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
       if (decoder) this.store.appendCodexRawLog(row.id, data);

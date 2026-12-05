@@ -151,7 +151,7 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   </button>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; chatOverlayProjectId?: string | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; onSelectedProject?: (projectId: string | null) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const lastCalendarScrollToken = useRef<number | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -170,6 +170,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, focusPlanRequest, fo
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
   const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion' | 'calendar'>('cards');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    onSelectedProject?.(workspace?.projects.some((item) => item.id === remoteProjectId) ? remoteProjectId : null);
+  }, [workspace, remoteProjectId, onSelectedProject]);
+  useEffect(() => () => onSelectedProject?.(null), [onSelectedProject]);
 
   useEffect(() => {
     if (!focusDiscussion) return;
