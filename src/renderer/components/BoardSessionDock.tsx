@@ -38,12 +38,13 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard,
   teamPresence = [], workflowEvidence = {} }: Props) {
   const running = snapshot.sessions.filter((session) => session.state === 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const recent = [...snapshot.sessions].filter((session) => session.state !== 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
+  const recent = [...snapshot.sessions].filter((session) => session.state !== 'running')
+    .sort((a, b) => (b.endedAt ?? b.startedAt).localeCompare(a.endedAt ?? a.startedAt)).slice(0, 3);
   const [agentFilter, setAgentFilter] = useState('all');
   const [followAgentId, setFollowAgentId] = useState<string | null>(null);
   const followedLatest = followAgentId ? [...snapshot.sessions].filter((session) => session.agentId === followAgentId)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] : null;
-  const baseVisible = agentFilter === 'all' ? (running.length ? running : recent)
+  const baseVisible = agentFilter === 'all' ? [...running, ...recent]
     : [...snapshot.sessions].filter((session) => session.agentId === agentFilter)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
   const visible = followedLatest && !baseVisible.some((session) => session.id === followedLatest.id)
@@ -123,7 +124,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         {!memberActivity ? <span className="board-session-scope-note">Meine/Team: Mitgliedszuordnung fehlt noch</span> : null}
       </div>
       {showLocal && visible.length ? <div className="board-session-layout">
-        <div className="board-session-agent-list" aria-label={running.length ? 'Laufende Agenten' : 'Letzte Agentenläufe'}>
+        <div className="board-session-agent-list" aria-label="Laufende und letzte Agentenläufe">
           {filtered.map((session) => {
             const card = snapshot.cards.find((item) => item.id === session.cardId);
             const agent = snapshot.agents.find((item) => item.id === session.agentId);

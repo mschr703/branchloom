@@ -84,6 +84,35 @@ it('can filter to an older agent even while newer sessions exist', async () => {
   }
 });
 
+it('keeps recently completed runs inspectable while another agent is active', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenSession = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const finished = { ...session, id: 'finished', state: 'exited' as const,
+    startedAt: '2026-01-01T10:00:00.000Z', endedAt: '2026-01-01T12:35:00.000Z', output: 'Checked synthetic diff' };
+  const older = { ...finished, id: 'older', startedAt: '2026-01-01T11:00:00.000Z',
+    endedAt: '2026-01-01T11:30:00.000Z', output: 'Older result' };
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [older, session, finished] }} onOpenSession={onOpenSession} />); });
+    const rows = [...host.querySelectorAll<HTMLButtonElement>('.board-session-agent')];
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Läuft'), expect.stringContaining('Checked synthetic diff'), expect.stringContaining('Older result'),
+    ]);
+    await act(async () => { rows[1]!.click(); });
+    expect(host.querySelector('.board-session-detail')?.textContent).toContain('Checked synthetic diff');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-detail header button')!.click(); });
+    expect(onOpenSession).toHaveBeenLastCalledWith('card', 'finished');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
 it('opens a newly active run and keeps the finished session visible', async () => {
   const host = document.createElement('div');
   document.body.append(host);
