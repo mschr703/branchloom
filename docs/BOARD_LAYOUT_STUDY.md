@@ -1,5 +1,7 @@
 # Board layout study
 
+This document records the earlier isolated design study. The current Board has a working Kanban/Table switch backed by saved cards; [STATUS](STATUS.md) describes its verified behavior and limits. The preview below still uses disposable example data.
+
 This is a separate design preview for the project header and planning table. It is deliberately not a new production board view. The eight tasks, three people, agent activity, progress values, dates, and repository label shown in it are synthetic examples.
 
 ## Open the preview
