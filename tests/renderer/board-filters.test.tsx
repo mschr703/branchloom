@@ -16,6 +16,40 @@ const cards: Card[] = [
 ];
 
 describe('board filters and archive visibility', () => {
+  it('saves the table date through the canonical local card API', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const updateCard = vi.fn().mockResolvedValue({ ...cards[0], plannedDueDate: '2026-03-05' });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { updateCard } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const snapshot = {
+      project: { id: 'planner-date-test', name: 'Sample', path: 'C:\\sample', createdAt: stamp },
+      columns: [{ id: 'todo', projectId: 'planner-date-test', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+      cards: [{ ...cards[0]!, projectId: 'planner-date-test', plannedDueDate: '2026-02-11' }], agents: [], sessions: [], workflows: [], notes: [],
+    } as ProjectSnapshot;
+    try {
+      await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} language="en" />); });
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find((button) => button.textContent === 'Table')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Edit due date for Aktive Suche"]')!.click(); });
+      const form = host.querySelector<HTMLFormElement>('.planner-table-edit-row form')!;
+      const input = form.querySelector<HTMLInputElement>('input[type="date"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => { setter.call(input, '2026-03-05'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      expect(updateCard).toHaveBeenCalledWith({ id: 'active', planningArea: null, nextStep: null, plannedDueDate: '2026-03-05' });
+      expect(host.querySelector('.planner-table-view')).not.toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+      else Reflect.deleteProperty(window, 'studio');
+      window.localStorage.removeItem('branchloom:board-layout:v1:planner-date-test');
+      host.remove();
+    }
+  });
   it('creates a task from the table without switching layout or starting an agent', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

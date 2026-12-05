@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { Card, Column, Session } from '../../src/shared/types';
 import { groupPlannerCards, latestCardSession } from '../../src/renderer/planner-table-model';
-import { PlannerTableView } from '../../src/renderer/components/PlannerTableView';
+import { PlannerTableView, plannedDateDraft } from '../../src/renderer/components/PlannerTableView';
 
 const stamp = '2026-01-01T10:00:00.000Z';
 const columns: Column[] = [
@@ -109,10 +109,66 @@ it('edits saved planning fields directly in a table row without opening or start
     await act(async () => { setter.call(inputs[0], 'Access'); inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
       setter.call(inputs[1], '  Agree on access  '); inputs[1]!.dispatchEvent(new Event('input', { bubbles: true })); });
     await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(onSavePlanning).toHaveBeenCalledWith('first', 'Access', 'Agree on access');
+    expect(onSavePlanning).toHaveBeenCalledWith('first', 'Access', 'Agree on access', '2026-02-11');
     expect(onOpenCard).not.toHaveBeenCalled();
     expect(host.querySelector('.planner-table-edit-row')).toBeNull();
     expect(host.querySelector('[role="status"]')?.textContent).toContain('gespeichert');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('edits the saved due date inline and keeps the card in the table', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  const onSavePlanning = vi.fn(async () => true);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[cards[0]!]} columns={columns} sessions={sessions} projectMembers={null} groupBy="stage" language="en" onOpenCard={onOpenCard} onSavePlanning={onSavePlanning} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Edit due date for Plan invitation"]')!.click(); });
+    const form = host.querySelector<HTMLFormElement>('.planner-table-edit-row form')!;
+    const input = form.querySelector<HTMLInputElement>('input[type="date"]')!;
+    expect(document.activeElement).toBe(input);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(input, '2026-03-05'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(onSavePlanning).toHaveBeenCalledWith('first', null, null, '2026-03-05');
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(host.querySelector('.planner-table-edit-row')).toBeNull();
+    expect(host.querySelector('.planner-table-task')).not.toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('cancels a date edit without saving and rejects invalid calendar days', async () => {
+  expect(plannedDateDraft('2026-03-05')).toBe('2026-03-05');
+  expect(plannedDateDraft('')).toBeNull();
+  expect(() => plannedDateDraft('2026-02-30')).toThrow('Invalid calendar date');
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onSavePlanning = vi.fn(async () => true);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[cards[0]!]} columns={columns} sessions={sessions} projectMembers={null} groupBy="stage" language="en" onOpenCard={() => undefined} onSavePlanning={onSavePlanning} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Edit due date for Plan invitation"]')!.click(); });
+    const form = host.querySelector<HTMLFormElement>('.planner-table-edit-row form')!;
+    const input = form.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(input, '2026-03-05'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { form.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    expect(onSavePlanning).not.toHaveBeenCalled();
+    expect(host.querySelector('.planner-table-edit-row')).toBeNull();
+    expect(host.querySelector('.planner-table-date')?.getAttribute('dateTime')).toBe('2026-02-11');
   } finally {
     await act(async () => { root.unmount(); });
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
