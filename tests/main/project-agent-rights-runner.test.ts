@@ -5,6 +5,9 @@ import { join } from 'node:path';
 
 const pty = vi.hoisted(() => ({ spawn: vi.fn((..._args: unknown[]) => ({ onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), kill() {} })) }));
 vi.mock('node-pty', () => ({ spawn: pty.spawn }));
+vi.mock('../../src/main/codex-pipe-process', () => ({
+  CodexPipeProcess: function MockCodexPipeProcess(...args: unknown[]) { return pty.spawn(...args); },
+}));
 
 import { SessionRunner } from '../../src/main/cli';
 import { setProjectCodexWorkflowAccess } from '../../src/main/project-agent-rights';

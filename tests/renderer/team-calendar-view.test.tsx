@@ -64,6 +64,17 @@ it('opens a reminder source event in another month instead of only opening the c
   expect(mount?.textContent).toContain('Termin aus der Erinnerung geöffnet');
 });
 
+it('refreshes an older calendar snapshot before focusing a newly created reminder event', async () => {
+  const { teamCalendarEvents } = setup(false, { ...snapshot, events: [] });
+  teamCalendarEvents.mockResolvedValueOnce({ ...snapshot, events: [] });
+  teamCalendarEvents.mockResolvedValue({ ...snapshot, events: [event] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: event.id, startsAt: event.startsAt, token: 2 }} />); });
+  expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
+  expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).toBe(event.title);
+});
+
 it('lets an admin explicitly save a new event through the team API', async () => {
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
   await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}

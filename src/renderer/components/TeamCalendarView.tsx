@@ -39,6 +39,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const [confirmCancel, setConfirmCancel] = useState(false);
   const mutationId = useRef<string | null>(null);
   const lastFocusToken = useRef<number | null>(null);
+  const lastFocusRefreshToken = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -67,19 +68,30 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
 
   useEffect(() => {
     if (!focusEvent || !snapshot || lastFocusToken.current === focusEvent.token) return;
-    lastFocusToken.current = focusEvent.token;
     const target = snapshot.events.find((event) => event.id === focusEvent.id &&
       event.startsAt === focusEvent.startsAt && !event.cancelledAt);
     if (!target) {
-      setError('Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.');
-      return;
+      if (lastFocusRefreshToken.current === focusEvent.token) return;
+      lastFocusRefreshToken.current = focusEvent.token;
+      let active = true;
+      void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
+        if (!active) return;
+        setSnapshot(current);
+        if (!current.events.some((event) => event.id === focusEvent.id &&
+          event.startsAt === focusEvent.startsAt && !event.cancelledAt)) {
+          lastFocusToken.current = focusEvent.token;
+          setError('Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.');
+        }
+      }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+      return () => { active = false; };
     }
+    lastFocusToken.current = focusEvent.token;
     const start = new Date(target.startsAt);
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
     setSelectedDay(eventDay(target));
     setEditing(target); setForm(fromEvent(target)); setConfirmCancel(false);
     mutationId.current = null; setNotice('Termin aus der Erinnerung geöffnet.'); setError('');
-  }, [focusEvent?.token, snapshot]);
+  }, [focusEvent?.token, snapshot, workspaceId, projectId]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>

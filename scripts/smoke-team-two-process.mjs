@@ -294,6 +294,8 @@ try {
   if (joined.workspaceId !== hosted.workspaceId || joined.memberId === hosted.members[0]?.id) {
     throw new Error('The second app did not obtain an independent member identity.');
   }
+  await member.page.evaluate(`localStorage.setItem('branchloom:team-calendar-reminder-preferences:v1',
+    JSON.stringify({ enabled: true, leadMinutes: 15, quietStart: '00:00', quietEnd: '00:00' }))`);
   await member.page.reload();
   await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
     'member reload');
@@ -372,6 +374,28 @@ try {
   }).then(() => null, (reason) => String(reason?.message ?? reason))`);
   if (!deniedCalendarWrite?.includes('not permitted'))
     throw new Error(`Member unexpectedly wrote the shared calendar: ${deniedCalendarWrite}`);
+  // A member with no local clone still receives a source-backed in-app reminder
+  // for a confirmed, explicitly assigned team event.
+  const reminderTitle = 'Synthetic member reminder';
+  const upcoming = new Date(Date.now() + 10 * 60_000);
+  const reminderEvent = await owner.page.evaluate(`window.studio.saveTeamCalendarEvent({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    eventId: null, expectedRevision: 0, mutationId: crypto.randomUUID(), kind: 'review',
+    title: ${JSON.stringify(reminderTitle)}, startsAt: ${JSON.stringify(upcoming.toISOString())},
+    endsAt: ${JSON.stringify(new Date(upcoming.getTime() + 30 * 60_000).toISOString())},
+    timeZone: 'UTC', agenda: 'Synthetic review agenda', participantIds: [${JSON.stringify(joined.memberId)}],
+    cardId: ${JSON.stringify(card.id)}, cancelled: false,
+  })`);
+  if (reminderEvent.event.title !== reminderTitle) throw new Error('Owner reminder event was not stored.');
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.notification-trigger'))`), 'member notification bell');
+  await member.page.evaluate(`document.querySelector('.notification-trigger').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.notification-reminder-open')]
+    .find((button) => button.textContent.includes(${JSON.stringify(reminderTitle)})))`),
+  'member receives authorized meeting reminder', 20_000);
+  await member.page.evaluate(`([...document.querySelectorAll('.notification-reminder-open')]
+    .find((button) => button.textContent.includes(${JSON.stringify(reminderTitle)}))).click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-detail input[maxlength="160"]')
+    ?.value === ${JSON.stringify(reminderTitle)}`), 'member opens exact reminder source');
   await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
     .find((button) => button.textContent.trim() === 'Karten')).click()`);
   await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]

@@ -8,21 +8,25 @@ import '../session-terminal.css';
 interface Props {
   session: Pick<Session, 'id' | 'state' | 'output'>;
   ariaLabel?: string;
+  allowInput?: boolean;
   onInput?: (id: string, data: string) => Promise<void>;
   onResize?: (id: string, cols: number, rows: number) => Promise<void>;
 }
 
 /** A real VT terminal is needed for interactive CLIs and Codex's resume picker. */
-export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerminal', onInput, onResize }: Props) {
+export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerminal', allowInput = true, onInput, onResize }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const writtenRef = useRef('');
-  const runningRef = useRef(session.state === 'running');
+  const runningRef = useRef(session.state === 'running' && allowInput);
   const inputRef = useRef(onInput ?? ((id: string, data: string) => window.studio.writeSessionInput({ sessionId: id, data })));
   const resizeRef = useRef(onResize ?? ((id: string, cols: number, rows: number) => window.studio.resizeSession({ sessionId: id, cols, rows })));
   const [inputError, setInputError] = useState('');
 
-  useEffect(() => { runningRef.current = session.state === 'running'; }, [session.state]);
+  useEffect(() => {
+    runningRef.current = session.state === 'running' && allowInput;
+    if (terminalRef.current) terminalRef.current.options.disableStdin = !allowInput;
+  }, [session.state, allowInput]);
   inputRef.current = onInput ?? ((id, data) => window.studio.writeSessionInput({ sessionId: id, data }));
   resizeRef.current = onResize ?? ((id, cols, rows) => window.studio.resizeSession({ sessionId: id, cols, rows }));
 
@@ -35,6 +39,7 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
       cursorBlink: true,
       scrollback: 5000,
       screenReaderMode: true,
+      disableStdin: !allowInput,
       fontSize: 12,
       fontFamily: 'Cascadia Code, Consolas, monospace',
       // A stable neutral console stays legible in both Branchloom themes.

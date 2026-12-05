@@ -7,7 +7,9 @@ import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/compo
 import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { sessionAttention } from '../../src/renderer/session-dock-model';
+import { inputModeFromEvidence } from '../../src/renderer/session-input-mode';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
+import type { SessionRunEvidence } from '../../src/shared/session-evidence';
 import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
 
 const startedAt = '2026-01-01T12:30:00.000Z';
@@ -101,7 +103,7 @@ it('opens a newly active run and keeps the finished session visible', async () =
     expect(host.textContent).toContain('Review invitation flow');
     expect(host.textContent).toContain('Codex');
     expect(host.querySelector('.board-session-detail pre')?.textContent).toContain('Noch keine Ausgabe');
-    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Agent lenken');
+    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Sitzung öffnen');
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: '\u001b[32mread\u001b[0m file.ts\nedit filter\ncheck preview\n' }] }} onOpenSession={onOpenSession} />); });
     expect(host.querySelector('.board-session-detail pre')?.textContent).toBe('read file.ts\nedit filter\ncheck preview');
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-detail button')!.click(); });
@@ -113,6 +115,36 @@ it('opens a newly active run and keeps the finished session visible', async () =
     expect(host.querySelector('.board-session-agent')?.textContent).toContain('Review invitation flow');
   } finally {
     await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('offers live input only after verified interactive launch evidence', async () => {
+  const oneShot = { launch: { agentKind: 'codex', mode: 'one-shot' } } as SessionRunEvidence;
+  const interactive = { launch: { agentKind: 'codex', mode: 'interactive' } } as SessionRunEvidence;
+  expect(inputModeFromEvidence(null)).toBe('unknown');
+  expect(inputModeFromEvidence(oneShot)).toBe('one-shot');
+  expect(inputModeFromEvidence(interactive)).toBe('interactive');
+  const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    sessionRunEvidence: vi.fn().mockResolvedValueOnce(oneShot).mockResolvedValueOnce(interactive),
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={() => undefined} />); });
+    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Sitzung öffnen');
+    const later = { ...session, id: 'later-run', startedAt: '2026-01-01T12:40:00.000Z' };
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [later] }} onOpenSession={() => undefined} />); });
+    expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Agent lenken');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
+    else Reflect.deleteProperty(window, 'studio');
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     host.remove();
@@ -277,4 +309,14 @@ it('shows the selected run when a card has multiple saved sessions', () => {
   rendered.innerHTML = html;
   expect([...rendered.querySelectorAll('button')].find((button) => button.textContent?.includes('Agent starten'))?.disabled).toBe(true);
   expect(rendered.querySelector('.resume-controls')).toBeNull();
+});
+
+it('does not offer an unverified running Codex session a live message field', () => {
+  const snapshot = { ...base, sessions: [session], queue: { projectId: 'p', state: 'off', templateWorkflowId: null,
+    activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as ProjectSnapshot;
+  const html = renderToStaticMarkup(<CardPanel card={base.cards[0]!} snapshot={snapshot}
+    mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} onOpenCard={() => undefined} />);
+  expect(html).toContain('Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt');
+  expect(html).not.toContain('Nachricht an Agent');
+  expect(html).toContain('Stoppen');
 });

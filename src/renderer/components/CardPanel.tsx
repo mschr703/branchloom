@@ -38,6 +38,7 @@ import { startConflictRadarRefresh } from '../conflict-radar-schedule';
 import { parallelStartWarning } from '../parallel-run-gate';
 import { addCardLabel, labelSuggestions } from '../card-labels';
 import { observedSessionActivity } from '../activity-transcript';
+import { useSessionInputMode } from '../session-input-mode';
 import '../card-label-editor.css';
 import './card-panel.css';
 
@@ -132,6 +133,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
     return stop;
   }, [card.id, session?.id, session?.state]);
   const sessionAgent = session ? snapshot.agents.find((item) => item.id === session.agentId) : null;
+  const sessionInputMode = useSessionInputMode(card.projectId, session, sessionAgent?.kind);
   const enabledAgents = snapshot.agents.filter((item) => item.enabled);
   const cardColumn = snapshot.columns.find((column) => column.id === card.columnId);
   const columnAgent = enabledAgents.find((item) => item.id === cardColumn?.agentId);
@@ -241,7 +243,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || !message.trim()) return;
+    if (!session || sessionInputMode !== 'interactive' || !message.trim()) return;
     const sent = await mutate(() => window.studio.sendSession({ sessionId: session.id, text: message.trim() }));
     if (sent !== null) setMessage('');
   }
@@ -350,9 +352,12 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenD
         {sessions.length > 1 ? <label className="field-label">Sitzung auswählen<select aria-label="Sitzung auswählen" value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{snapshot.agents.find((agent) => agent.id === item.agentId)?.name ?? 'Agent unbekannt'} · {new Date(item.startedAt).toLocaleString('de-DE')} · {item.state === 'running' ? 'Läuft' : item.state === 'failed' ? 'Fehlgeschlagen' : item.state === 'stopped' ? 'Gestoppt' : 'Beendet'}</option>)}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> Haltepunkt nach Schritt {flow.haltpoint!.afterStepIndex + 1} {flow.haltpoint!.state === 'reached' ? 'erreicht. Der nächste Agentenlauf wartet auf Fortsetzung.' : 'angefordert. Dieser Schritt kann noch laufen.'}</p>)}
         {session ? <>
-          <Suspense fallback={<div className="terminal-empty">Terminal wird geladen…</div>}><SessionTerminal key={session.id} session={session} /></Suspense>
+          <Suspense fallback={<div className="terminal-empty">Terminal wird geladen…</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? 'Interaktives Agententerminal' : 'Agentenausgabe ohne Eingabe'} /></Suspense>
           <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} />
-          {session.state === 'running' ? <div className="terminal-controls"><form onSubmit={(event) => void send(event)}><input aria-label="Nachricht an Agent" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Nachricht an Agent senden…" /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label="Senden"><Send size={17} /></button></form><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button></div> : null}
+          {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
+            ? <form onSubmit={(event) => void send(event)}><input aria-label="Nachricht an Agent" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Nachricht an Agent senden…" /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label="Senden"><Send size={17} /></button></form>
+            : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? 'Dieser Codex-Durchlauf nimmt während der Ausführung keine weiteren Eingaben an. Für eine neue Anweisung starte nach Abschluss einen weiteren Lauf.' : 'Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt. Seine Ausgabe bleibt lesbar.'}</p>}
+            <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button></div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
             {session.codexThreadId ? <p className="section-copy">Codex hat dieses Gespräch als <code>{session.codexThreadId}</code> gemeldet. Prüfe vorher den Kartenverlauf und mögliche Dateiänderungen. Der alte Auftrag wird nicht erneut gesendet.</p>
               : <p className="section-copy">Für diesen Lauf wurde keine Codex-Gesprächs-ID zuverlässig erfasst. Wähle das passende Gespräch im Codex-Terminal selbst aus; der alte Auftrag wird nicht erneut gesendet.</p>}

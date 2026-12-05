@@ -8,6 +8,7 @@ import { observedSessionActivity, observedSessionSteps, readableSessionOutput } 
 import { cardWorkflowSignal } from '../board-workflow-signals';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { agentCardHistory, sessionAttention } from '../session-dock-model';
+import { useSessionInputMode } from '../session-input-mode';
 import './board-session-dock.css';
 
 interface Props {
@@ -60,6 +61,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
     ?? filtered.find((session) => session.id === selectedSessionId) ?? filtered[0] ?? null;
   const selectedCard = selected ? snapshot.cards.find((card) => card.id === selected.cardId) : null;
   const selectedAgent = selected ? snapshot.agents.find((agent) => agent.id === selected.agentId) : null;
+  const selectedInputMode = useSessionInputMode(snapshot.project.id, selected, selectedAgent?.kind);
   const excerpt = selected ? sessionOutputPreview(selected.output, 9, 1500) : '';
   const recentSteps = selected ? observedSessionSteps(selected.output) : [];
   const selectedColumn = selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId) : null;
@@ -138,8 +140,8 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         </div>
         {selected ? <><section className="board-session-detail" aria-label="Ausgewählter Agentenlauf">
           <header><div><span className="board-session-source">{selectedAgent?.name ?? 'Agent unbekannt'} · {selectedAgent?.kind ?? 'CLI'} · #{selectedCard?.id.slice(0, 6) ?? '—'}</span><strong>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</strong><span>{selectedColumn?.name ?? 'Karte nicht verfügbar'} · {stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
-            {selectedCard ? <button type="button" title={selected.state === 'running' ? 'Öffnet die Karte mit der laufenden Sitzung und dem Nachrichtenfeld' : undefined}
-              onClick={() => onOpenSession(selectedCard.id, selected.id)}>{selected.state === 'running' ? 'Agent lenken' : 'Sitzung öffnen'}</button> : null}</header>
+            {selectedCard ? <button type="button" title={selected.state === 'running' && selectedInputMode === 'interactive' ? 'Öffnet die Karte mit der laufenden Sitzung und dem Nachrichtenfeld' : undefined}
+              onClick={() => onOpenSession(selectedCard.id, selected.id)}>{selected.state === 'running' && selectedInputMode === 'interactive' ? 'Agent lenken' : 'Sitzung öffnen'}</button> : null}</header>
           {selectedCard ? <div className="board-session-follow"><span>Aktuelle Karte: <strong>#{selectedCard.id.slice(0, 6)} · {selectedCard.title}</strong></span>
             <button type="button" aria-pressed={followAgentId === selected.agentId} onClick={() => { const enable = followAgentId !== selected.agentId; followedCardId.current = enable ? selectedCard.id : null; setFollowAgentId(enable ? selected.agentId : null); setSelectedSessionId(null); if (enable) onShowCard?.(selectedCard.id); }}>{followAgentId === selected.agentId ? 'Folge Agent' : 'Agent folgen'}</button>
             <button type="button" disabled={!onShowCard} onClick={() => onShowCard?.(selectedCard.id)}>Karte zeigen</button></div> : null}
