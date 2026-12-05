@@ -40,6 +40,7 @@ jobs:
       - run: npm run smoke:team-workspace
       - run: npm run smoke:team-secret-migration
       - run: npm run smoke:team-two-process
+      - run: node scripts/smoke-team-chat-planning-source.mjs
       - run: node scripts/smoke-team-two-process.mjs --crash-owner
       - run: node scripts/smoke-team-two-process.mjs --crash-owner --restart-member-before-reconnect
       - run: npm run smoke:dev-accounts
