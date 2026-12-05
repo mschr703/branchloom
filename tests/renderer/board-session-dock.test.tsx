@@ -8,7 +8,7 @@ import { observedSessionActivity, observedSessionSteps, readableSessionOutput } 
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { sessionAttention, workflowAttentionForSession } from '../../src/renderer/session-dock-model';
 import { inputModeFromEvidence } from '../../src/renderer/session-input-mode';
-import type { ProjectSnapshot, Session } from '../../src/shared/types';
+import type { ProjectSnapshot, Session, SessionEvent } from '../../src/shared/types';
 import type { SessionRunEvidence } from '../../src/shared/session-evidence';
 import type { HostedTeamMemberActivity } from '../../src/main/team-local-service';
 import type { WorkflowRunEvidence } from '../../src/shared/workflow-evidence';
@@ -195,6 +195,38 @@ it('shows only the selected finished run Git snapshot and opens its card for cur
     sessionRunEvidence.mockResolvedValue({ ...result, cardId: 'another-card' });
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...finished, id: 'later-run' }] }} onOpenSession={onOpenSession} />); });
     expect(host.querySelector('.board-session-git-result')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('refreshes a stopped run when its exact Git evidence arrives after process exit', async () => {
+  const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+  let eventSink: ((event: SessionEvent) => void) | null = null;
+  const baseEvidence = { sessionId: 'run', projectId: 'p', cardId: 'card', launch: null, linkedQa: [], gitResult: null };
+  const sessionRunEvidence = vi.fn().mockResolvedValue(baseEvidence);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { sessionRunEvidence,
+    onSessionEvent: (callback: (event: SessionEvent) => void) => { eventSink = callback; return () => { eventSink = null; }; } } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'stopped' }] }} onOpenSession={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(host.querySelector('.board-session-git-result')).toBeNull();
+    sessionRunEvidence.mockResolvedValue({ ...baseEvidence, gitResult: { git: { scope: 'project', head: 'a'.repeat(40),
+      dirty: true, checkedAt: startedAt }, files: ['stopped.txt'], fileCount: 1, truncated: false, preexistingChanges: false } });
+    await act(async () => { eventSink?.({ sessionId: 'run', cardId: 'card', type: 'evidence', data: 'Git result recorded' }); });
+    expect(host.querySelector('.board-session-git-result')?.textContent).toContain('stopped.txt');
+    const calls = sessionRunEvidence.mock.calls.length;
+    await act(async () => { eventSink?.({ sessionId: 'other', cardId: 'card', type: 'evidence', data: 'Git result recorded' }); });
+    expect(sessionRunEvidence).toHaveBeenCalledTimes(calls);
   } finally {
     await act(async () => { root.unmount(); });
     if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
