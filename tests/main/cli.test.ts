@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionEvent } from '../../src/shared/types';
-import { resolveAgentLauncher, SessionRunner } from '../../src/main/cli';
+import { resolveAgentLauncher, savedCardPlanningContext, SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
+import { sessionRunEvidence } from '../../src/main/session-evidence';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -30,6 +31,36 @@ function fixture() {
 }
 
 describe('real CLI process transports', () => {
+  it('delivers saved card planning to an actual one-shot agent and records its source', async () => {
+    const { store, card } = fixture();
+    const root = roots[roots.length - 1]!;
+    const script = join(root, 'capture-plan.cjs');
+    const captured = join(root, 'captured-plan.txt');
+    writeFileSync(script, 'require("node:fs").writeFileSync(process.argv[3], process.argv[2]);');
+    store.updateCard({ id: card.id, planningArea: 'Onboarding',
+      nextStep: 'Check the setup path in the running app', plannedDueDate: '2026-12-09' });
+    const agent = store.saveAgent({ name: 'Plan fixture', kind: 'custom', command: process.execPath,
+      args: [script, '{prompt}', captured], model: null, enabled: true });
+    let finish!: (id: string) => void;
+    const ended = new Promise<string>((resolve) => { finish = resolve; });
+    const runner = new SessionRunner(store, () => undefined, (session) => finish(session.id));
+    try {
+      const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic task' });
+      await Promise.race([ended, new Promise<string>((_, reject) => setTimeout(() => reject(new Error('Plan fixture did not exit')), 10_000))]);
+      const delivered = readFileSync(captured, 'utf8');
+      expect(delivered).toContain('Synthetic task');
+      expect(delivered).toContain('Saved card plan (current card data, not completion evidence):');
+      expect(delivered).toContain('Planning area: Onboarding');
+      expect(delivered).toContain('Next planned step: Check the setup path in the running app');
+      expect(delivered).toContain('Planned date: 2026-12-09');
+      expect(sessionRunEvidence(store, { projectId: card.projectId, sessionId: session.id }).launch?.sources).toContain('saved-card-plan');
+    } finally { runner.dispose(); store.close(); }
+  }, 15_000);
+
+  it('does not invent a planning section for empty saved fields', () => {
+    expect(savedCardPlanningContext({ planningArea: null, nextStep: null, plannedDueDate: null })).toBe('');
+  });
+
   it('keeps synthetic Codex JSONL events separately from the readable transcript', async () => {
     const { store, card } = fixture();
     const script = join(roots[roots.length - 1]!, 'codex-fixture.cjs');

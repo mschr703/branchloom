@@ -6,7 +6,7 @@
 
 *A board in the current light appearance. This image uses generated tasks, a simulated running session, and sample output to show the session rail; no CLI process or user account is involved. Other screenshots below also use disposable project data.*
 
-The current source lets each person switch the same Board cards between Kanban and a planning table. The choice is saved locally per project and person. The earlier [board layout study](docs/BOARD_LAYOUT_STUDY.md) records the design exploration; the published v0.1.19 installer predates the working table.
+The current source lets each person switch the same Board cards between Kanban and a planning table. The choice is saved locally per project and person. A launched local card agent receives the saved planning area, next step and date as labelled card context when a prompt is delivered; this does not prove the agent acted on them. Team members' remote agent runs do not yet receive these fields. The earlier [board layout study](docs/BOARD_LAYOUT_STUDY.md) records the design exploration; the published v0.1.19 installer predates the working table.
 
 An [iPhone team companion preview](docs/MOBILE_IOS.md) is in source development. It reads permitted team projects, board cards and reported agent state through an authenticated coordinator. Its first physical TestFlight run is still pending; the Windows app remains the main workspace.
 
