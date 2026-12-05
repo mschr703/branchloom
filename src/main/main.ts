@@ -1704,7 +1704,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
   smokeStore.appendOutput(session.id, 'Read the setup route and checked the visible form.\n');
   smokeStore.finishSession(session.id, 'exited', 0);
   writeFileSync(join(projectRoot, 'synthetic-result.txt'), 'Synthetic Board result\n');
-  recordSessionGitResult(smokeStore, session.id, projectRoot);
+  await recordSessionGitResult(smokeStore, session.id, projectRoot);
   await new Promise<void>((resolve, reject) => {
     smokeWindow.webContents.once('did-finish-load', () => resolve());
     smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
