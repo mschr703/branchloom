@@ -81,6 +81,12 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const boardViewers = teamPresence.filter((member) => member.view === 'board');
   const cardViewers = selectedCard ? boardViewers.filter((member) => member.cardId === selectedCard.id) : [];
   const memberRuns = [...(memberActivity?.runs ?? []), ...(memberActivity?.recent ?? [])];
+  const localSummary = `${running.length} aktiv · ${recent.length} zuletzt`;
+  const summary = memberActivity ? `${running.length} lokal aktiv · ${recent.length} lokal zuletzt · ${memberRuns.length}${memberActivity.truncated ? '+' : ''} ${memberRuns.length === 1 && !memberActivity.truncated ? 'Team-Meldung' : 'Team-Meldungen'}`
+    : memberActivityError ? `${localSummary} · Team-Meldungen nicht verfügbar` : localSummary;
+  const accessibleSummary = `${running.length} ${running.length === 1 ? 'aktiver lokaler Lauf' : 'aktive lokale Läufe'}, ${recent.length} ${recent.length === 1 ? 'zuletzt gespeicherter lokaler Lauf' : 'zuletzt gespeicherte lokale Läufe'}`;
+  const accessibleTeamSummary = memberActivity ? `, ${memberRuns.length}${memberActivity.truncated ? ' oder mehr' : ''} ${memberRuns.length === 1 && !memberActivity.truncated ? 'Team-Meldung' : 'Team-Meldungen'}`
+    : memberActivityError ? ', Team-Meldungen nicht verfügbar' : '';
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
   const fetchedRunEvidence = runEvidence?.sessionId === selected?.id ? runEvidence : null;
@@ -127,11 +133,12 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   }, [expanded, selected?.id, selected?.cardId]);
 
   return <section className="board-session-dock" aria-label="Agentensitzungen">
-    <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined} onClick={() => setExpanded((value) => !value)}>
+    <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined}
+      aria-label={`Agentensitzungen: ${accessibleSummary}${accessibleTeamSummary}; ${expanded ? 'einklappen' : 'ausklappen'}`}
+      onClick={() => setExpanded((value) => !value)}>
       <Terminal size={15} aria-hidden="true" />
       <span>Agentensitzungen</span>
-      <strong>{memberActivity ? `${running.length} lokal aktiv · ${memberRuns.length}${memberActivity.truncated ? '+' : ''} ${memberRuns.length === 1 ? 'Team-Meldung' : 'Team-Meldungen'}`
-        : memberActivityError ? `${running.length} lokal aktiv · Team-Meldungen nicht verfügbar` : `${running.length} aktiv`}</strong>
+      <strong>{summary}</strong>
       <ChevronDown size={15} aria-hidden="true" />
     </button>
     {expanded ? <div id="board-session-list" className={`board-session-list board-session-workspace${memberActivity ? ' has-member-reports' : ''}`}>

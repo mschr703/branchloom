@@ -25,6 +25,24 @@ const base = {
   notes: [],
 } as ProjectSnapshot;
 
+it('counts active and at most three recent saved local runs in the collapsed header', () => {
+  const finished = Array.from({ length: 5 }, (_, index): Session => ({ ...session, id: `finished-${index}`,
+    state: 'exited', endedAt: `2026-01-01T12:3${index}:00.000Z`, exitCode: 0 }));
+  const saved = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: finished }} onOpenSession={() => undefined} />);
+  expect(saved).toContain('0 aktiv · 3 zuletzt');
+  expect(saved).toContain('aria-label="Agentensitzungen: 0 aktive lokale Läufe, 3 zuletzt gespeicherte lokale Läufe; ausklappen"');
+  const withActive = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: [session, ...finished] }} onOpenSession={() => undefined} />);
+  expect(withActive).toContain('1 aktiv · 3 zuletzt');
+  expect(withActive).toContain('1 aktiver lokaler Lauf');
+  const memberActivity: HostedTeamMemberActivity = { ownerMemberId: 'owner', observedAt: startedAt, truncated: true,
+    runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member', actorName: 'Colleague',
+      state: 'running', updatedAt: startedAt, stopRequestedAt: null }], recent: [] };
+  const withTeam = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: [session, ...finished] }}
+    memberActivity={memberActivity} onOpenSession={() => undefined} />);
+  expect(withTeam).toContain('1 lokal aktiv · 3 lokal zuletzt · 1+ Team-Meldungen');
+  expect(withTeam).toContain('1 oder mehr Team-Meldungen');
+});
+
 it('shows review or failure only when a saved state supports it', () => {
   expect(sessionAttention(session, null)).toBeNull();
   expect(sessionAttention({ ...session, state: 'exited' }, null)).toBeNull();
@@ -445,7 +463,7 @@ it('keeps local output separate from owner-visible coordinator member reports', 
   try {
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: 'edited local.ts' }] }}
       memberActivity={memberActivity} onOpenSession={onOpenSession} onOpenMemberCard={onOpenMemberCard} />); });
-    expect(host.textContent).toContain('1 lokal aktiv · 1 Team-Meldung');
+    expect(host.textContent).toContain('1 lokal aktiv · 0 lokal zuletzt · 1 Team-Meldung');
     expect(host.textContent).toContain('edited local.ts');
     expect(host.textContent).toContain('Colleague');
     expect(host.querySelector('.board-session-member-reports')?.textContent).not.toContain('edited local.ts');
