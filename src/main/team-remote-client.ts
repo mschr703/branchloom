@@ -1349,6 +1349,14 @@ export class TeamRemoteClient {
       (input.sourceMessageId != null && !UUID.test(input.sourceMessageId)) ||
       (input.sourceManagerReplyId != null && (!UUID.test(input.sourceManagerReplyId) || !input.sourceMessageId)))
       throw new Error('Invalid planning request.');
+    if (input.plannedDueDate !== undefined) {
+      // Older coordinators silently discard this field but still persist area/step requests.
+      // Check a positive protocol capability before the first write to avoid a ghost proposal.
+      const workspace = record(await this.authenticated(input.workspaceId, '/v1/workspace'));
+      const capabilities = record(workspace?.protocolCapabilities);
+      if (capabilities?.cardPlanningDueDate !== 1)
+        throw new Error('The team coordinator must be updated before submitting a planning date. No proposal was sent.');
+    }
     const result = checkedPlanningResult(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`, {
         planningArea: input.planningArea, nextStep: input.nextStep,

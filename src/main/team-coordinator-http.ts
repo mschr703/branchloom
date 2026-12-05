@@ -309,7 +309,9 @@ export class TeamCoordinatorHttp {
           LEFT JOIN team_project_defaults defaults ON defaults.project_id = project.id
           WHERE linked.workspace_id = ? AND (? = 'owner' OR COALESCE(permission.access, defaults.access, 'edit') != 'none')
           ORDER BY project.name, project.id`).all(actor.id, actor.workspaceId, actor.role) as Array<{ id: string; name: string }>;
-        return reply(response, 200, { member: actor, projects: projects.map((project) => {
+        return reply(response, 200, { member: actor,
+          protocolCapabilities: { cardPlanningDueDate: 1 },
+          projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
           let canStartAgent = true;
