@@ -64,7 +64,7 @@ export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude
 export interface AgentDetection { kind: AgentPreset['kind']; command: string; available: boolean; version: string | null; status: 'ready' | 'found' | 'missing' | 'timeout' | 'error'; profileId?: string }
 export type AgentCapability = 'start' | 'input' | 'stop' | 'resume';
 export interface AgentCapabilityEvidence { agentId: string; capability: AgentCapability; sessionId: string; observedAt: string }
-export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; worktreePath?: string | null; codexThreadId?: string | null }
+export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; lastOutputAt?: string | null; worktreePath?: string | null; codexThreadId?: string | null }
 /** Decoded Codex JSONL terminal text, stored locally and fetched only on request. */
 export interface SessionRawLog { projectId: string; cardId: string; sessionId: string; format: 'codex-jsonl'; text: string; truncatedCharacters: number }
 export interface InterruptedSessionReview { sessionId: string; projectId: string; cardId: string; cardTitle: string; agentName: string; interruptedAt: string; worktreePath: string | null }

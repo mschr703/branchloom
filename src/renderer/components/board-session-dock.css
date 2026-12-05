@@ -155,6 +155,8 @@
 :root[data-theme] .board-session-agent-copy strong { font-size: 13px; }
 :root[data-theme] .board-session-agent-copy small, :root[data-theme] .board-session-agent-copy > span { font-size: 11px; }
 :root[data-theme] .board-session-agent-copy .board-session-agent-card { color: var(--text); font-weight: 550; }
+:root[data-theme] .board-session-agent-copy .board-session-output-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+:root[data-theme] .board-session-output-time time, :root[data-theme] .board-session-timeline-heading time { font: inherit; }
 :root[data-theme] .board-session-agent-state { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
 :root[data-theme] .board-session-agent[data-attention='review'] .board-session-agent-state { color: var(--warning); }
 :root[data-theme] .board-session-detail { display: flex; flex-direction: column; gap: 0; padding: 0; border-radius: 0; background: var(--surface); color: var(--text); overflow: auto; }

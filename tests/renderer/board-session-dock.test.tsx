@@ -157,6 +157,32 @@ it('limits the dock preview to the latest three readable lines', () => {
   expect(sessionOutputPreview('read file.ts\n{"type":"item.updated","private":"data"}\nedit file.ts')).toBe('read file.ts\nedit file.ts');
 });
 
+it('shows only a recorded output timestamp and keeps historical output time unknown', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const output = 'Read synthetic route\n';
+    const lastOutputAt = '2026-01-01T12:32:00.000Z';
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output, lastOutputAt }] }} onOpenSession={() => undefined} />); });
+    expect(host.querySelector('.board-session-agent-copy .board-session-output-time time')?.getAttribute('datetime')).toBe(lastOutputAt);
+    expect(host.querySelector('.board-session-timeline-heading time')?.getAttribute('datetime')).toBe(lastOutputAt);
+    expect(host.querySelector('.board-session-timeline')?.textContent).toContain('keinen gespeicherten Einzelzeitpunkt');
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output, lastOutputAt: null }] }} onOpenSession={() => undefined} />); });
+    expect(host.querySelector('.board-session-agent-copy')?.textContent).toContain('Ausgabezeit nicht erfasst');
+    expect(host.querySelector('.board-session-timeline-heading')?.textContent).toContain('Ausgabezeit nicht erfasst');
+    expect(host.querySelector('.board-session-timeline-heading time')).toBeNull();
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={() => undefined} />); });
+    expect(host.querySelector('.board-session-agent-copy .board-session-output-time')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
 it('keeps recent CLI output in order without assigning invented line times', () => {
   expect(observedSessionSteps('old\n\u001b[32mread file.ts\u001b[0m\n{"type":"item.updated","private":"data"}\nedit file.ts\ncheck preview\n'))
     .toEqual(['read file.ts', 'edit file.ts', 'check preview']);
