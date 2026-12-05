@@ -672,7 +672,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = requestTeamMemberRunStop(this.store, { credential: actorCredential,
           projectId: stopRequest[1]!, runId: stopRequest[2]!, mutationId: value.mutationId as string });
-        const { cardBrief: _privateBrief, ...run } = result.run;
+        const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...run } = result.run;
         return reply(response, result.repeated ? 200 : 201, { run, repeated: result.repeated });
       }
       const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
