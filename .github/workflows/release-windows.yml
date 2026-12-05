@@ -34,6 +34,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: node scripts/smoke-board-actual.mjs
       - run: npm run smoke:team-secret-migration
       - run: npm run smoke:team-two-process
       - run: node scripts/smoke-team-two-process.mjs --crash-owner

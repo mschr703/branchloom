@@ -10,6 +10,7 @@ import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-
 import { publishBoardCardLocation } from '../team-presence-location';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
+import { TeamCardPlanningControl } from './TeamCardPlanningControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
@@ -29,6 +30,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean } | null>(null);
   const [canRequestStop, setCanRequestStop] = useState(false);
+  const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
@@ -213,6 +215,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         if (!project) throw new Error('No longer authorized for this project.');
         if (active) { setBoard(nextBoard); setRights(project);
           setCanRequestStop(project.canManageTask && (workspace.member.role === 'owner' || workspace.member.role === 'admin'));
+          setCanApplyPlanning(project.canManageTask && (workspace.member.role === 'owner' || workspace.member.role === 'admin'));
           setOwnMemberId(workspace.member.id); setError(''); }
       } catch (reason) {
         // A transport outage keeps the last authenticated draft mounted so its
@@ -222,7 +225,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
           const message = errorText(reason);
           setError(message);
           if (!isTransportOutage(message)) {
-            setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setSelectedId(null);
+            setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
+            setOwnMemberId(null); setSelectedId(null);
           }
         }
       } finally { loading = false; }
@@ -278,7 +282,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
         <div className="column-body">{cards.map((card) => <div className="board-card-wrap" key={card.id}><button type="button" className={`task-card${!offline && (card.runningSince || (card.memberRun && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) === 'fresh')) ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={offline && (card.runningSince || card.memberRun) ? 'uncertain' : card.memberRun?.state === 'running' && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) !== 'fresh' ? 'uncertain' : card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={card.assigneeMemberId ? `team-card-assignee-${card.id}` : undefined} aria-pressed={selectedId === card.id} onClick={() => { setSelectedId(card.id); setNotice(''); }}>
-          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong><span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
+          <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span><strong>{card.title}</strong>
+          {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
+          <span className="task-card-footer"><span className="task-card-agent-state" data-freshness={card.memberRun ? memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) : undefined}>{card.memberRun ? `${card.memberRun.actorName} · ${memberRunReportLabel(card.memberRun.state, card.memberRun.updatedAt, board.observedAt, card.memberRun.stopRequestedAt)}` : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}</span>{card.assigneeMemberId ? <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span> : null}</span>
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
     })}</div><TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
@@ -290,6 +296,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
+      <TeamCardPlanningControl key={`planning:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
+        card={selected} canApply={canApplyPlanning && !offline} onReload={reload} onSaved={() => setNotice('Planung gespeichert.')} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}

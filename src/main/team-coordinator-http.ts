@@ -7,7 +7,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
-  setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents,
   type TeamRole } from './team-workspace';
@@ -708,6 +708,17 @@ export class TeamCoordinatorHttp {
         return;
       }
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
+      const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning$/.exec(path);
+      if (request.method === 'POST' && planning) {
+        const value = await body(request);
+        const result = setTeamCardPlanning(this.store, { credential: actorCredential,
+          projectId: planning[1]!, cardId: planning[2]!, planningArea: value.planningArea as string | null,
+          nextStep: value.nextStep as string | null, expectedRevision: value.expectedRevision as number,
+          mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(planning[1]!, planning[2]!, result.revision);
+        return;
+      }
       if (request.method === 'POST' && priority) {
         const value = await body(request);
         const result = setTeamCardPriority(this.store, { credential: actorCredential,
@@ -777,6 +788,10 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
+      } else if (message === 'Only a project owner or admin may apply card planning directly.') {
+        reply(response, 403, { error: message });
+      } else if (message === 'Mutation ID was already used for another card planning action.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager settings changed. Reload before saving.') {
