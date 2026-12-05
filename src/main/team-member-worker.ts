@@ -79,7 +79,9 @@ function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
     run.mutationId !== input.mutationId ||
     run.cardRevision !== input.expectedRevision || !HASH.test(run.baseCommit) ||
     typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
-    typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000) {
+    typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000 ||
+    (run.cardPlanningContext !== undefined &&
+      (typeof run.cardPlanningContext !== 'string' || run.cardPlanningContext.length > 500))) {
     throw new Error('Coordinator returned an invalid member run.');
   }
 }
@@ -194,9 +196,12 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (run.state !== 'reserved') throw new Error('This member run has already been claimed or completed.');
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
     if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
+    const planningContext = run.cardPlanningContext ?? '';
     assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
-      { field: 'Team card brief', text: run.cardBrief }]);
-    const prompt = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}`;
+      { field: 'Team card brief', text: run.cardBrief },
+      ...(planningContext ? [{ field: 'Saved team card planning', text: planningContext }] : [])]);
+    const prompt = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}` +
+      (planningContext ? `\n\n${planningContext}` : '');
     if (prompt.length > 30_000) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     mkdirSync(input.worktreeBase, { recursive: true });
@@ -220,7 +225,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');
     }
     if (response.run.actorId !== run.actorId || response.run.baseCommit !== run.baseCommit ||
-      response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief) {
+      response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief ||
+      (response.run.cardPlanningContext ?? '') !== planningContext) {
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;

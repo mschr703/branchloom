@@ -34,11 +34,15 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     'commit', '--allow-empty', '-qm', 'base']);
   git(root, ['clone', '-q', hostPath, memberPath]);
   const script = join(root, 'synthetic-cli.cjs');
-  writeFileSync(script, "require('node:fs').writeFileSync('member-result.txt', 'ready');");
+  writeFileSync(script, "require('node:fs').writeFileSync('member-result.txt', process.argv[2]);");
   const store = new StudioStore(join(root, 'host.sqlite'));
   const project = store.createProject({ name: 'Synthetic shared project', path: hostPath });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
     title: 'Build a sample', description: 'Only use synthetic data.' });
+  store.updateCard({ id: card.id, planningArea: 'Onboarding',
+    nextStep: 'Check the setup path in the running app', plannedDueDate: '2026-12-09' });
+  const cardRevision = (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(card.id) as { revision: number }).revision;
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic workspace', projectId: project.id, ownerName: 'Owner' });
   const member = acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret, 'Member');
@@ -63,18 +67,26 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     const output: string[] = [];
     const eventOwners: Array<{ actorId: string; runId: string }> = [];
     const result = await runTeamMemberWorker({ remote, workspaceId: owner.workspaceId,
-      projectId: project.id, cardId: card.id, expectedRevision: 0, mutationId: randomUUID(),
+      projectId: project.id, cardId: card.id, expectedRevision: cardRevision, mutationId: randomUUID(),
       deviceId: randomUUID(), checkoutPath: memberPath, worktreeBase: join(root, 'member-worktrees'),
       agent: { id: randomUUID(), name: 'Synthetic CLI', kind: 'custom', command: process.execPath,
         args: [script, '{prompt}'], model: null, enabled: true },
       onEvent: (event) => { output.push(event.data); eventOwners.push({ actorId: event.actorId, runId: event.runId }); },
     });
     expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true, changedPaths: ['member-result.txt'] });
+    const deliveredPrompt = readFileSync(join(result.worktreePath, 'member-result.txt'), 'utf8');
+    expect(deliveredPrompt).toContain('Saved card plan (current card data, not completion evidence):');
+    expect(deliveredPrompt).toContain('Planning area: Onboarding');
+    expect(deliveredPrompt).toContain('Next planned step: Check the setup path in the running app');
+    expect(deliveredPrompt).toContain('Planned date: 2026-12-09');
+    expect((store.db.prepare('SELECT card_plan_context AS plan FROM team_member_runs WHERE id = ?')
+      .get(result.runId) as { plan: string }).plan).toContain('Planning area: Onboarding');
     expect(output).toContain('Local agent finished.');
     expect(eventOwners.length).toBeGreaterThan(0);
     expect(eventOwners.every((event) => event.actorId === member.member.id && event.runId === result.runId)).toBe(true);
-    expect((await call(`/v1/projects/${project.id}/cards/${card.id}/member-runs`)).run)
-      .toMatchObject({ id: result.runId, state: 'succeeded', changedPaths: ['member-result.txt'] });
+    const visibleRun = (await call(`/v1/projects/${project.id}/cards/${card.id}/member-runs`)).run;
+    expect(visibleRun).toMatchObject({ id: result.runId, state: 'succeeded', changedPaths: ['member-result.txt'] });
+    expect(visibleRun).not.toHaveProperty('cardPlanningContext');
     const sharedBoard = await call(`/v1/projects/${project.id}/board`);
     expect(sharedBoard.recentMemberRuns).toEqual([expect.objectContaining({ runId: result.runId,
       cardId: card.id, actorId: member.member.id, state: 'succeeded', exitCode: 0 })]);
@@ -90,7 +102,7 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     expect((await call(`/v1/projects/${project.id}/member-runs/events?after=${eventFeed.events.at(-1).sequence}`)).events)
       .toEqual([]);
     expect(setTeamCardPriority(store, { credential: owner.credential, projectId: project.id,
-      cardId: card.id, priority: 'high', expectedRevision: 0, mutationId: randomUUID() }).priority).toBe('high');
+      cardId: card.id, priority: 'high', expectedRevision: cardRevision, mutationId: randomUUID() }).priority).toBe('high');
     revokeTeamMember(store.db, owner.credential, member.member.id);
     await expect(call(`/v1/projects/${project.id}/member-runs/events`)).rejects.toThrow('401');
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { assertProjectCanStart } from './project-pause';
@@ -40,6 +41,8 @@ export interface TeamAgentLaunch {
 export interface TeamMemberRun {
   id: string; workspaceId: string; projectId: string; cardId: string; actorId: string; deviceId: string;
   mutationId: string; cardRevision: number; baseCommit: string; cardTitle: string; cardBrief: string;
+  /** Private, revision-bound card data sent only to the member that reserved this run. */
+  cardPlanningContext?: string;
   state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
   createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
   stopRequestedAt: string | null;
@@ -146,7 +149,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     actor_id TEXT NOT NULL REFERENCES team_members(id), device_id TEXT NOT NULL,
     mutation_id TEXT NOT NULL, card_revision INTEGER NOT NULL, base_commit TEXT NOT NULL,
-    card_title TEXT NOT NULL, card_brief TEXT NOT NULL,
+    card_title TEXT NOT NULL, card_brief TEXT NOT NULL, card_plan_context TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL CHECK(state IN ('reserved','dispatching','running','succeeded','failed','cancelled','expired')),
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     exit_code INTEGER, changed_paths_json TEXT NOT NULL DEFAULT '[]',
@@ -239,12 +242,14 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_requested_by TEXT');
   if (!runColumns.some((column) => column.name === 'stop_mutation_id'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_mutation_id TEXT');
+  if (!runColumns.some((column) => column.name === 'card_plan_context'))
+    db.exec("ALTER TABLE team_member_runs ADD COLUMN card_plan_context TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
 }
 
 type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string;
-  card_title: string; card_brief: string; state: TeamMemberRun['state']; created_at: string;
+  card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
   stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null };
 
@@ -252,7 +257,8 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
   return { id: row.id, workspaceId: row.workspace_id, projectId: row.project_id, cardId: row.card_id,
     actorId: row.actor_id, deviceId: row.device_id, mutationId: row.mutation_id,
     cardRevision: row.card_revision, baseCommit: row.base_commit, cardTitle: row.card_title,
-    cardBrief: row.card_brief, state: row.state, createdAt: row.created_at, expiresAt: row.expires_at,
+    cardBrief: row.card_brief, cardPlanningContext: row.card_plan_context, state: row.state,
+    createdAt: row.created_at, expiresAt: row.expires_at,
     updatedAt: row.updated_at, exitCode: row.exit_code,
     stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
 }
@@ -330,10 +336,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
-      mutation_id, card_revision, base_commit, card_title, card_brief, state, created_at, expires_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
+      mutation_id, card_revision, base_commit, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      baseCommit, card.title, card.description, timestamp, expiresAt, timestamp);
+      baseCommit, card.title, card.description, savedCardPlanningContext(card), timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false };
@@ -480,7 +486,7 @@ export function teamMemberRunForCard(db: Database.Database, credential: string, 
   const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;
-  const { cardBrief: _privateBrief, ...visible } = memberRun(row);
+  const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = memberRun(row);
   return visible;
 }
 

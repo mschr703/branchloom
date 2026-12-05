@@ -486,7 +486,9 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     !Number.isSafeInteger(item.cardRevision) || Number(item.cardRevision) < 0 ||
     typeof item.baseCommit !== 'string' || !/^[0-9a-f]{40,64}$/i.test(item.baseCommit) ||
     typeof item.cardTitle !== 'string' || item.cardTitle.length > 200 ||
-    includeBrief && (typeof item.cardBrief !== 'string' || item.cardBrief.length > 100_000) ||
+    includeBrief && (typeof item.cardBrief !== 'string' || item.cardBrief.length > 100_000 ||
+      (item.cardPlanningContext !== undefined && (typeof item.cardPlanningContext !== 'string' ||
+        item.cardPlanningContext.length > 500))) ||
     !['reserved', 'dispatching', 'running', 'succeeded', 'failed', 'cancelled', 'expired'].includes(String(item.state)) ||
     !['createdAt', 'expiresAt', 'updatedAt'].every((key) => typeof item[key] === 'string' && !Number.isNaN(Date.parse(item[key] as string))) ||
     (item.stopRequestedAt != null && (typeof item.stopRequestedAt !== 'string' || !Number.isFinite(Date.parse(item.stopRequestedAt)))) ||
@@ -496,8 +498,11 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     throw new Error('Coordinator returned an invalid team member run.');
   }
   item.stopRequestedAt ??= null;
-  if (includeBrief) return item as unknown as TeamMemberRun;
-  const { cardBrief: _ignored, ...visible } = item;
+  if (includeBrief) {
+    item.cardPlanningContext ??= '';
+    return item as unknown as TeamMemberRun;
+  }
+  const { cardBrief: _ignored, cardPlanningContext: _privatePlan, ...visible } = item;
   return visible as unknown as Omit<TeamMemberRun, 'cardBrief'>;
 }
 
