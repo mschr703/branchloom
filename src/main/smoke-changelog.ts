@@ -66,18 +66,22 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     await wait(() => document.querySelector('.sidebar')?.textContent?.includes('Changelog Smoke'), 'selected project');
     const nav = await wait(() => [...document.querySelectorAll('.sidebar button')].find((button) => button.textContent?.trim() === 'Changelog'), 'changelog navigation');
     nav.click();
+    const story = await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
+      ? document.querySelector('.changelog-card-stories') : null, 'card evidence story');
+    if (!story.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
+      || !story.textContent.includes('Synthetic changelog CLI: mit Exit 0 beendet')) throw new Error('Card story lost linked integration or run evidence.');
     const deliveries = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-deliveries') : null, 'saved receipt');
     if (!deliveries.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !deliveries.textContent.includes('Diff: für diesen Stand geprüft')
       || !deliveries.textContent.includes('test:smoke: passed, Exit 0')) throw new Error('Changelog lost current or matching evidence.');
-    const runLink = document.querySelector('.changelog-runs button.changelog-source-link');
-    if (!runLink) throw new Error('Saved run was not linked in the Changelog.');
+    const runLink = story.querySelector('.changelog-story-evidence button');
+    if (!runLink) throw new Error('Saved run was not linked from the card story.');
     runLink.click();
     await wait(() => document.querySelector('.activity-transcript-output')?.textContent?.includes('SYNTHETIC_CHANGELOG_RUN'), 'linked saved session');
     nav.click();
-    const reopened = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
-      ? document.querySelector('.changelog-deliveries') : null, 'reopened Changelog');
+    const reopened = await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
+      ? document.querySelector('.changelog-card-stories') : null, 'reopened Changelog');
     reopened.querySelector('button.changelog-source-link')?.click();
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Changelog evidence card'), 'linked card');
     return true;
