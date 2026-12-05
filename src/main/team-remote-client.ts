@@ -40,6 +40,9 @@ function checkedPlanningRequest(value: unknown, projectId: string, cardId: strin
     !UUID.test(String(row.authorId)) || typeof row.authorName !== 'string' || row.authorName.length > 80 ||
     !validPlanningText(row.planningArea, 80) || !validPlanningText(row.nextStep, 240) ||
     !validPlanningText(row.rationale, 500, true) || !Number.isSafeInteger(row.baseRevision) ||
+    (row.sourceMessageId != null && !UUID.test(String(row.sourceMessageId))) ||
+    (row.sourceManagerReplyId != null && !UUID.test(String(row.sourceManagerReplyId))) ||
+    (row.sourceManagerReplyId != null && row.sourceMessageId == null) ||
     Number(row.baseRevision) < 0 || !['pending', 'accepted', 'rejected'].includes(String(row.status)) ||
     typeof row.createdAt !== 'string' || row.createdAt.length > 40 ||
     (row.decidedAt !== null && (typeof row.decidedAt !== 'string' || row.decidedAt.length > 40)) ||
@@ -47,7 +50,8 @@ function checkedPlanningRequest(value: unknown, projectId: string, cardId: strin
     !validPlanningText(row.decisionReason, 500) ||
     (row.committedRevision !== null && (!Number.isSafeInteger(row.committedRevision) || Number(row.committedRevision) < 0)))
     throw new Error('Coordinator returned an invalid planning request.');
-  return row as unknown as TeamCardPlanningRequest;
+  return { ...row, sourceMessageId: row.sourceMessageId ?? null,
+    sourceManagerReplyId: row.sourceManagerReplyId ?? null } as unknown as TeamCardPlanningRequest;
 }
 function checkedPlanningResult(value: unknown, projectId: string, cardId: string): { request: TeamCardPlanningRequest; repeated: boolean } {
   const result = record(value);
@@ -1267,16 +1271,26 @@ export class TeamRemoteClient {
 
   async proposeCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
     planningArea: string | null; nextStep: string | null; rationale: string;
-    baseRevision: number; mutationId: string }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
+    baseRevision: number; mutationId: string; sourceMessageId?: string | null;
+    sourceManagerReplyId?: string | null }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
       !Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0 ||
       !validPlanningText(input.planningArea, 80) || !validPlanningText(input.nextStep, 240) ||
-      !validPlanningText(input.rationale, 500, true)) throw new Error('Invalid planning request.');
-    return checkedPlanningResult(await this.authenticated(input.workspaceId,
+      !validPlanningText(input.rationale, 500, true) ||
+      (input.sourceMessageId != null && !UUID.test(input.sourceMessageId)) ||
+      (input.sourceManagerReplyId != null && (!UUID.test(input.sourceManagerReplyId) || !input.sourceMessageId)))
+      throw new Error('Invalid planning request.');
+    const result = checkedPlanningResult(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`, {
         planningArea: input.planningArea, nextStep: input.nextStep, rationale: input.rationale,
         baseRevision: input.baseRevision, mutationId: input.mutationId,
+        sourceMessageId: input.sourceMessageId ?? null,
+        sourceManagerReplyId: input.sourceManagerReplyId ?? null,
       }), input.projectId, input.cardId);
+    if (result.request.sourceMessageId !== (input.sourceMessageId ?? null) ||
+      result.request.sourceManagerReplyId !== (input.sourceManagerReplyId ?? null))
+      throw new Error('Coordinator confirmed a different planning source.');
+    return result;
   }
 
   async decideCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;

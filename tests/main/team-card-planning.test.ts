@@ -3,9 +3,12 @@ import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { checkedBoard } from '../../src/main/team-remote-client';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning } from '../../src/main/team-card-planning-requests';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -125,6 +128,80 @@ it('keeps a member proposal separate until an admin accepts the exact current re
     expect(f.store.card(f.card.id)).toMatchObject({ planningArea: 'Access', nextStep: 'Agree on roles' });
     expect(() => decideTeamCardPlanning(f.store, { ...decision, mutationId: randomUUID() })).toThrow('already decided');
   } finally { f.store.close(); }
+});
+
+it('binds a chat or manager source to one authorized card without changing the card before review', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    const human = postTeamProjectMessage(f.store, { credential: f.editor.credential, projectId: f.project.id,
+      mutationId: randomUUID(), body: 'We should clarify the handoff.', topicCardId: f.card.id }).message;
+    const replyId = randomUUID();
+    f.store.db.prepare(`INSERT INTO team_manager_replies (id, workspace_id, project_id, mutation_id, requested_by,
+      source_message_id, source_created_at, topic_card_id, question, body, cited_message_ids,
+      agent_id, agent_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(replyId, f.owner.workspaceId, f.project.id, randomUUID(), f.owner.owner.id, human.id,
+        human.createdAt, f.card.id, 'What is next?', 'Review the handoff.', JSON.stringify([human.id]),
+        'codex', 'Codex', new Date().toISOString());
+    const payload = { credential: f.editor.credential, projectId: f.project.id, cardId: f.card.id,
+      planningArea: 'Handoff', nextStep: 'Agree on the review owner', rationale: 'Discussed by the team.',
+      baseRevision: 0, mutationId: randomUUID(), sourceMessageId: human.id, sourceManagerReplyId: replyId };
+    const result = proposeTeamCardPlanning(f.store, payload);
+    expect(result.request).toMatchObject({ status: 'pending', sourceMessageId: human.id,
+      sourceManagerReplyId: replyId });
+    expect(proposeTeamCardPlanning(f.store, payload)).toMatchObject({ repeated: true, request: { id: result.request.id } });
+    expect(() => proposeTeamCardPlanning(f.store, { ...payload, sourceManagerReplyId: null })).toThrow('Mutation ID');
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: null, nextStep: null });
+    expect(listTeamCardPlanningRequests(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, cardId: f.card.id })[0]).toMatchObject({ sourceMessageId: human.id,
+      sourceManagerReplyId: replyId });
+    expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
+      sourceManagerReplyId: randomUUID() })).toThrow('source reply is unavailable');
+    expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
+      sourceMessageId: randomUUID(), sourceManagerReplyId: null })).toThrow('source message is unavailable');
+    const other = f.store.createCard({ projectId: f.project.id,
+      columnId: f.store.snapshot(f.project.id).columns[0]!.id, title: 'Other synthetic task' });
+    expect(() => proposeTeamCardPlanning(f.store, { ...payload, cardId: other.id,
+      mutationId: randomUUID() })).toThrow('source message is unavailable');
+    const generated = postTeamProjectMessage(f.store, { credential: f.editor.credential, projectId: f.project.id,
+      mutationId: randomUUID(), body: `${TEAM_WHITEBOARD_AI_MESSAGE_PREFIX} synthetic draft`,
+      topicCardId: f.card.id }).message;
+    expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
+      sourceMessageId: generated.id, sourceManagerReplyId: null })).toThrow('source message is unavailable');
+    const base = await coordinator.start();
+    const response = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/planning-requests`, {
+      method: 'POST', headers: { Authorization: `Bearer ${f.editor.credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, credential: undefined, mutationId: randomUUID(), sourceManagerReplyId: null }),
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).request).toMatchObject({ sourceMessageId: human.id, sourceManagerReplyId: null });
+    expect(decideTeamCardPlanning(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: result.request.id, decision: 'accept', reason: 'Reviewed',
+      expectedRevision: 0, mutationId: randomUUID() }).request).toMatchObject({ status: 'accepted',
+      sourceMessageId: human.id, sourceManagerReplyId: replyId });
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('adds nullable source columns when opening an existing planning-request database', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-planning-migration-'));
+  roots.push(root);
+  const path = join(root, 'studio.sqlite');
+  const old = new Database(path);
+  old.exec(`CREATE TABLE team_card_planning_requests (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    card_id TEXT NOT NULL, author_id TEXT NOT NULL, planning_area TEXT,
+    next_step TEXT, rationale TEXT NOT NULL, base_revision INTEGER NOT NULL,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT,
+    decided_by TEXT, decision_reason TEXT, committed_revision INTEGER,
+    submit_mutation_id TEXT NOT NULL, decision_mutation_id TEXT,
+    UNIQUE(workspace_id, submit_mutation_id), UNIQUE(workspace_id, decision_mutation_id));`);
+  old.close();
+  const store = new StudioStore(path);
+  try {
+    const names = (store.db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>).map((column) => column.name);
+    expect(names).toContain('source_message_id');
+    expect(names).toContain('source_manager_reply_id');
+  } finally { store.close(); }
 });
 
 it('rejects stale/revoked proposals and keeps rejected decisions after reopening the database', () => {
