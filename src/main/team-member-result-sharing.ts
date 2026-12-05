@@ -7,7 +7,7 @@ import type { MemberBundleIdentity, PendingTeamMemberBundle, TeamMemberBundleOut
 import { previewTeamMemberResult } from './team-member-result-preview';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
-import type { TeamMemberRun } from './team-workspace';
+import type { TeamMemberRunSummary } from './team-workspace';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
@@ -94,7 +94,7 @@ export class TeamMemberResultSharing {
     return local;
   }
 
-  private async currentRun(input: MemberResultTarget): Promise<Omit<TeamMemberRun, 'cardBrief'>> {
+  private async currentRun(input: MemberResultTarget): Promise<TeamMemberRunSummary> {
     const local = await this.currentGrant(input);
     const run = await this.deps.remote.memberRunForCard(input);
     if (!run || run.id !== input.runId || run.workspaceId !== input.workspaceId ||

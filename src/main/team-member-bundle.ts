@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { TeamMemberRun } from './team-workspace';
+import type { TeamMemberRunSummary } from './team-workspace';
 import { localMemberWorktreePath } from './team-member-device';
 import { previewTeamMemberResult } from './team-member-result-preview';
 import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
@@ -59,7 +59,7 @@ async function sha256(path: string): Promise<string> {
  * This function does not upload, import, merge, push or authorize a transfer.
  */
 export async function prepareTeamMemberBundle(input: {
-  run: Omit<TeamMemberRun, 'cardBrief'>;
+  run: TeamMemberRunSummary;
   worktreeBase: string;
   appDataDirectory: string;
   /** The HEAD the member inspected before choosing to share. */

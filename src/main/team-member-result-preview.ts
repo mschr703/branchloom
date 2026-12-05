@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import type { TeamMemberRun } from './team-workspace';
+import type { TeamMemberRunSummary } from './team-workspace';
 import { localMemberWorktreePath } from './team-member-device';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -49,7 +49,7 @@ function sensitivePath(path: string): boolean {
  * and does not send the result to the coordinator or certify its contents safe.
  */
 export function previewTeamMemberResult(input: {
-  run: Omit<TeamMemberRun, 'cardBrief'>; worktreeBase: string;
+  run: TeamMemberRunSummary; worktreeBase: string;
 }): TeamMemberResultPreview {
   const { run } = input;
   if (!run || ![run.id, run.projectId, run.cardId].every((id) => typeof id === 'string' && UUID.test(id)) ||
@@ -129,7 +129,7 @@ export async function previewOwnTeamMemberResult(input: {
   workspaceId: string; projectId: string; cardId: string; runId: string;
   memberId: string; deviceId: string; worktreeBase: string;
   readRun: (target: { workspaceId: string; projectId: string; cardId: string }) =>
-    Promise<Omit<TeamMemberRun, 'cardBrief'> | null>;
+    Promise<TeamMemberRunSummary | null>;
 }): Promise<TeamMemberResultPreview> {
   if (![input.workspaceId, input.projectId, input.cardId, input.runId,
     input.memberId, input.deviceId].every((id) => typeof id === 'string' && UUID.test(id))) {

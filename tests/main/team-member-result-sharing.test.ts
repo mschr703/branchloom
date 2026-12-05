@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
-import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamMemberRunSummary } from '../../src/main/team-workspace';
 import type { TeamMemberResultPreview } from '../../src/main/team-member-result-preview';
 import type { MemberTransferManifest, MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
 import type { PendingTeamMemberBundle } from '../../src/main/team-member-bundle-outbox';
@@ -25,7 +25,7 @@ function fixture() {
     bundleSha256: createHash('sha256').update(bundle).digest('hex'),
     changedPaths: ['src/example.ts'], createdAt: new Date().toISOString(),
   };
-  const run: Omit<TeamMemberRun, 'cardBrief'> = {
+  const run: TeamMemberRunSummary = {
     id: runId, workspaceId, projectId, cardId, actorId: memberId, deviceId,
     mutationId: randomUUID(), cardRevision: 0, baseCommit, cardTitle: 'Synthetic result',
     state: 'succeeded', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
