@@ -24,6 +24,8 @@ function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{
     discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined),
     listTeamTopicMutes: vi.fn().mockResolvedValue([]),
     setTeamTopicMute: vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input),
+    teamManagerSettings: vi.fn().mockResolvedValue({ initiative: 'attentive' }),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [] }),
     ...api,
   } });
   const host = document.createElement('div'); document.body.append(host);
@@ -33,6 +35,39 @@ function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{
       memberId={actorId} canPost={canPost} topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('shows only source-backed run notices for the selected card topic', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [
+    { sequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
+      actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now },
+    { sequence: 18, projectId, runId: 'run-18', cardId: 'another-card', cardTitle: 'Other work',
+      actorId: 'member-b', actorName: 'Ben', kind: 'succeeded', occurredAt: now },
+    { sequence: 19, projectId: 'other-project', runId: 'run-19', cardId, cardTitle: 'Review setup',
+      actorId: 'member-c', actorName: 'Carl', kind: 'succeeded', occurredAt: now },
+  ] });
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamMemberRunEvents },
+    false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).not.toContain('Agentenlauf');
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.textContent).toContain('Fehler gemeldet');
+    expect(view.host.textContent).toContain('Quelle #17');
+    expect(view.host.textContent).not.toContain('Ben');
+    expect(view.host.textContent).not.toContain('Carl');
+    expect(teamMemberRunEvents).toHaveBeenCalledWith({ workspaceId, projectId });
+    teamMemberRunEvents.mockRejectedValueOnce(new Error('Access revoked'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain('Quelle #17');
+    expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
+  } finally { await view.unmount(); }
+});
 
 it('keeps card-topic messages and sends scoped to the selected card', async () => {
   const cardId = 'card-topic';

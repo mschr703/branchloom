@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { RefreshCw, Send } from 'lucide-react';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
+import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import './team-project-discussion.css';
 
 const MAX_BODY = 2_000;
@@ -184,6 +185,8 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
         <option key={card.id} value={card.id}>Karte · {card.title}</option>)}</select></label>
       <button type="button" className="team-discussion-mute" aria-pressed={muted} disabled={muteBusy || loading || Boolean(readError)}
         onClick={() => void toggleMute()}>{muteBusy ? 'Speichert…' : muted ? 'Hinweise einschalten' : 'Hinweise stummschalten'}</button></div>
+    {topicCardId && !readError ? <TeamCardRunUpdates workspaceId={workspaceId} projectId={projectId}
+      cardId={topicCardId} active={active} /> : null}
     {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">Nachrichten werden geladen…</p>
       : !readError && messages.length === 0 ? <p className="team-discussion-empty">Noch kein Gespräch. Beginne mit einer Frage zum gemeinsamen Projekt.</p> : null}
