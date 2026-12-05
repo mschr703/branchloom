@@ -113,6 +113,65 @@ it('keeps recently completed runs inspectable while another agent is active', as
   }
 });
 
+it('shows only QA reports linked to the selected run and opens their saved source', async () => {
+  const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+  const sessionRunEvidence = vi.fn().mockResolvedValue({ sessionId: 'run', projectId: 'p', cardId: 'card', launch: null,
+    linkedQa: [{ reportId: 'report-1', linkedAt: startedAt, status: 'passed', startedAt,
+      endedAt: '2026-01-01T12:40:00.000Z', requestedUrl: 'http://127.0.0.1:5181/', viewportWidth: 1280, viewportHeight: 800 },
+    { reportId: 'report-2', linkedAt: startedAt, status: 'failed', startedAt,
+      endedAt: '2026-01-01T12:41:00.000Z', requestedUrl: 'http://127.0.0.1:5181/', viewportWidth: 430, viewportHeight: 760 }] });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { sessionRunEvidence } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenQaReport = vi.fn();
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'exited', endedAt: '2026-01-01T12:36:00.000Z' }] }}
+      onOpenSession={() => undefined} onOpenQaReport={onOpenQaReport} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(sessionRunEvidence).toHaveBeenCalledWith({ projectId: 'p', sessionId: 'run' });
+    expect(host.querySelector('.board-session-linked-qa')?.textContent).toContain('Ohne erfasste Fehler');
+    expect(host.querySelector('.board-session-linked-qa li[data-status="failed"]')?.textContent).toContain('Mit Fehlern');
+    expect(host.querySelector('.board-session-linked-qa')?.textContent).toContain('Manuell verknüpfte Berichte');
+    expect(host.querySelector('.board-session-linked-qa')?.textContent).not.toContain('http://127.0.0.1');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-session-linked-qa button')].find((button) => button.textContent === 'Bericht öffnen')!.click(); });
+    expect(onOpenQaReport).toHaveBeenCalledWith('card', 'report-1');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('does not show a QA result when the evidence belongs to another card', async () => {
+  const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+  Object.defineProperty(window, 'studio', { configurable: true, value: { sessionRunEvidence: vi.fn().mockResolvedValue({
+    sessionId: 'run', projectId: 'p', cardId: 'other-card', launch: null,
+    linkedQa: [{ reportId: 'foreign-report', status: 'passed' }],
+  }) } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, state: 'exited' }] }} onOpenSession={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
+    expect(host.querySelector('.board-session-linked-qa')).toBeNull();
+    expect(host.querySelector('.board-session-context-body')?.textContent).toContain('Laufbelege sind gerade nicht verfügbar');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousStudio) Object.defineProperty(window, 'studio', previousStudio);
+    else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
 it('opens a newly active run and keeps the finished session visible', async () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -158,7 +217,7 @@ it('offers live input only after verified interactive launch evidence', async ()
   expect(inputModeFromEvidence(interactive)).toBe('interactive');
   const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    sessionRunEvidence: vi.fn().mockResolvedValueOnce(oneShot).mockResolvedValueOnce(interactive),
+    sessionRunEvidence: vi.fn().mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(sessionId === 'later-run' ? interactive : oneShot)),
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);

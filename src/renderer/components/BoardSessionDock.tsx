@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, ChevronDown, Code2, Eye, Sparkles, Terminal } from 'lucide-react';
 import type { ProjectSnapshot, Session } from '../../shared/types';
+import type { SessionRunEvidence } from '../../shared/session-evidence';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
@@ -19,6 +20,7 @@ interface Props {
   onOpenMemberCard?: (cardId: string) => void;
   onShowCard?: (cardId: string) => void;
   onOpenTeamCard?: (cardId: string) => void;
+  onOpenQaReport?: (cardId: string, reportId: string) => void;
   teamPresence?: TeamPresenceMember[];
   workflowEvidence?: Record<string, WorkflowRunEvidence>;
 }
@@ -35,7 +37,7 @@ const outputTime = (session: Session) => session.lastOutputAt && Number.isFinite
   ? new Date(session.lastOutputAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : null;
 
 export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = null,
-  memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard,
+  memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard, onOpenQaReport,
   teamPresence = [], workflowEvidence = {} }: Props) {
   const running = snapshot.sessions.filter((session) => session.state === 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const recent = [...snapshot.sessions].filter((session) => session.state !== 'running')
@@ -53,6 +55,8 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'team'>('all');
   const [detailTab, setDetailTab] = useState<'result' | 'cards' | 'team' | 'notices'>('result');
+  const [evidenceRefresh, setEvidenceRefresh] = useState(0);
+  const [runEvidence, setRunEvidence] = useState<{ sessionId: string; value: SessionRunEvidence | null; error: boolean } | null>(null);
   const previousCount = useRef(running.length);
   const followedCardId = useRef<string | null>(null);
   const agentOptions = [...new Set(snapshot.sessions.map((session) => session.agentId))].map((id) => ({
@@ -80,6 +84,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const memberRuns = [...(memberActivity?.runs ?? []), ...(memberActivity?.recent ?? [])];
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
+  const fetchedRunEvidence = runEvidence?.sessionId === selected?.id ? runEvidence : null;
 
   useEffect(() => {
     if (running.length > previousCount.current) setExpanded(true);
@@ -96,6 +101,23 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
     followedCardId.current = followedLatest.cardId;
     onShowCard(followedLatest.cardId);
   }, [followAgentId, followedLatest?.cardId, onShowCard]);
+  useEffect(() => {
+    if (!expanded || !selected || detailTab !== 'result') return;
+    let active = true;
+    setRunEvidence(null);
+    if (typeof window.studio?.sessionRunEvidence !== 'function') {
+      setRunEvidence({ sessionId: selected.id, value: null, error: true });
+      return;
+    }
+    void window.studio.sessionRunEvidence({ projectId: snapshot.project.id, sessionId: selected.id })
+      .then((value) => {
+        if (!active) return;
+        const valid = value.sessionId === selected.id && value.projectId === snapshot.project.id && value.cardId === selected.cardId;
+        setRunEvidence({ sessionId: selected.id, value: valid ? value : null, error: !valid });
+      })
+      .catch(() => { if (active) setRunEvidence({ sessionId: selected.id, value: null, error: true }); });
+    return () => { active = false; };
+  }, [snapshot.project.id, selected?.id, detailTab, evidenceRefresh, expanded]);
 
   return <section className="board-session-dock" aria-label="Agentensitzungen">
     <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined} onClick={() => setExpanded((value) => !value)}>
@@ -165,7 +187,26 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
         </section>
         <aside className="board-session-context" aria-label="Kontext zur Sitzung">
           <nav aria-label="Sitzungsdetails">{([['result', 'Ergebnis'], ['cards', 'Karten'], ['team', 'Team'], ['notices', 'Hinweise']] as const).map(([id, label]) => <button key={id} type="button" aria-current={detailTab === id ? 'page' : undefined} onClick={() => setDetailTab(id)}>{label}</button>)}</nav>
-          {detailTab === 'result' ? <div className="board-session-context-body"><h3>Ergebnis und Kontext</h3><p>{selected.state === 'running' ? 'Der Agent arbeitet noch. Ein Funktionsresultat ist nicht bestätigt.' : selected.state === 'exited' ? 'Der Prozess ist beendet. Prüfe Diff und Tests auf der Karte.' : 'Ein fertiges Ergebnis ist nicht belegt.'}</p>{selectedSignal ? <><h4>Kartenworkflow über alle Läufe</h4><p>{selectedSignal.summary}</p></> : null}<p className="board-session-evidence-note">Nur gespeicherte Zustände und beobachtete CLI-Ausgabe. Interne Modellgedanken sind nicht zugänglich.</p></div> : null}
+          {detailTab === 'result' ? <div className="board-session-context-body"><h3>Ergebnis und Kontext</h3><p>{selected.state === 'running' ? 'Der Agent arbeitet noch. Ein Funktionsresultat ist nicht bestätigt.' : selected.state === 'exited' ? 'Der Prozess ist beendet. Prüfe Diff und Tests auf der Karte.' : 'Ein fertiges Ergebnis ist nicht belegt.'}</p>{selectedSignal ? <><h4>Kartenworkflow über alle Läufe</h4><p>{selectedSignal.summary}</p></> : null}
+            {fetchedRunEvidence?.value?.linkedQa.length ? <div className="board-session-linked-qa">
+              <div><h4>Diesem Lauf zugeordnete Browser-QA</h4>
+                <button type="button" onClick={() => setEvidenceRefresh((value) => value + 1)}>Aktualisieren</button></div>
+              <ul>{fetchedRunEvidence.value.linkedQa.map((qa) => <li key={qa.reportId} data-status={qa.status}>
+                <span><strong>{qa.status !== 'passed' ? <AlertTriangle size={12} aria-hidden="true" /> : null}
+                  {qa.status === 'passed' ? 'Ohne erfasste Fehler' : qa.status === 'failed' ? 'Mit Fehlern' : 'Prüffehler'}</strong>
+                  <small>{Number.isFinite(Date.parse(qa.endedAt))
+                    ? <time dateTime={qa.endedAt}>{new Date(qa.endedAt).toLocaleString('de-DE')}</time> : 'Zeitpunkt unbekannt'}
+                    {' · '}{qa.viewportWidth} × {qa.viewportHeight}</small></span>
+                <button type="button" disabled={!onOpenQaReport}
+                  onClick={() => onOpenQaReport?.(selected.cardId, qa.reportId)}>Bericht öffnen</button>
+              </li>)}</ul>
+              <p>Manuell verknüpfte Berichte. Sie belegen weder eine vom Agenten ausgeführte Prüfung noch den aktuellen Code-Stand.</p>
+            </div> : null}
+            {!fetchedRunEvidence ? <p role="status">Prüfbelege werden geladen.</p>
+              : fetchedRunEvidence.error ? <p role="status">Laufbelege sind gerade nicht verfügbar.</p>
+                : !fetchedRunEvidence.value?.linkedQa.length ? <p>Diesem Lauf ist kein Browser-QA-Bericht zugeordnet.</p> : null}
+            <p className="board-session-evidence-note">Nur gespeicherte Zustände und beobachtete CLI-Ausgabe. Interne Modellgedanken sind nicht zugänglich.</p>
+          </div> : null}
           {detailTab === 'cards' ? <div className="board-session-context-body"><h3>Karten dieses Agenten</h3><ol className="board-session-history">{history.map(({ card, session }) => <li key={session.cardId}><button type="button" disabled={!card || !onShowCard} onClick={() => card && onShowCard?.(card.id)}><strong>{card?.title ?? 'Karte nicht mehr verfügbar'}</strong><small>#{session.cardId.slice(0, 6)} · {new Date(session.startedAt).toLocaleString('de-DE')} · {stateLabel(session)}</small></button></li>)}</ol><p>Die Auswahl folgt neuen Sitzungen desselben Agenten, wenn „Agent folgen“ aktiv ist.</p></div> : null}
           {detailTab === 'team' ? <div className="board-session-context-body"><h3>Team am Board</h3>{cardViewers.length ? <><strong>{cardViewers.length} {cardViewers.length === 1 ? 'Mitglied sieht' : 'Mitglieder sehen'} diese Karte</strong><ul className="board-session-presence">{cardViewers.map((member) => <li key={member.memberId}><Eye size={14} aria-hidden="true" />{member.displayName} · Karte geöffnet</li>)}</ul></> : null}{boardViewers.filter((member) => member.cardId !== selectedCard?.id).length ? <ul className="board-session-presence">{boardViewers.filter((member) => member.cardId !== selectedCard?.id).map((member) => <li key={member.memberId}><Eye size={14} aria-hidden="true" />{member.displayName} · sieht das Board</li>)}</ul> : !cardViewers.length ? <p>{onOpenTeamCard ? 'Gerade schaut kein anderes Mitglied auf das Board.' : 'Für dieses Projekt ist keine Live-Anwesenheit verfügbar.'}</p> : null}<p className="board-session-evidence-note">Anwesenheit zeigt eine geöffnete Ansicht, keine Bearbeitung oder Sitzungsausgabe.</p>{selectedCard && onOpenTeamCard ? <button type="button" onClick={() => onOpenTeamCard(selectedCard.id)}>Karte im Team besprechen</button> : null}</div> : null}
           {detailTab === 'notices' ? <div className="board-session-context-body"><h3>Hinweise zu diesem Lauf</h3>{attention ? <><div className="board-session-notice"><Bell size={14} aria-hidden="true" /><strong>{attention.title}</strong></div><p>{attention.detail}</p><p>{attention.next}</p></> : <p>Für diesen Lauf ist kein Fehler oder manueller Review-Zustand gespeichert.</p>}<p className="board-session-evidence-note">Weitere offene Aufgaben und die Mitteilungseinstellungen findest du über die Glocke oben rechts. Hier erscheinen nur belegte Zustände des ausgewählten Laufs.</p></div> : null}
