@@ -1,0 +1,5 @@
+.team-planning-source { display: grid; gap: 4px; margin: 9px 0; padding: 10px 12px; border-left: 2px solid var(--border); background: var(--surface-2); }
+.team-planning-source strong { font-size: 11px; color: var(--text); }
+.team-planning-source small { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.team-planning-source p { margin: 2px 0 7px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.team-planning-source p[role="alert"] { color: var(--danger, var(--text)); }

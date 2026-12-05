@@ -7,9 +7,10 @@ import Database from 'better-sqlite3';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { checkedBoard } from '../../src/main/team-remote-client';
-import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
-import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning } from '../../src/main/team-card-planning-requests';
+import { decideTeamCardPlanning, listTeamCardPlanningRequests, proposeTeamCardPlanning,
+  teamCardPlanningSource } from '../../src/main/team-card-planning-requests';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamProjectAccess } from '../../src/main/team-workspace';
 
@@ -155,6 +156,9 @@ it('binds a chat or manager source to one authorized card without changing the c
     expect(listTeamCardPlanningRequests(f.store.db, { credential: f.owner.credential,
       projectId: f.project.id, cardId: f.card.id })[0]).toMatchObject({ sourceMessageId: human.id,
       sourceManagerReplyId: replyId });
+    expect(teamCardPlanningSource(f.store.db, { credential: f.admin.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: result.request.id })).toMatchObject({ available: true,
+      message: { id: human.id, body: human.body }, managerReply: { id: replyId, body: 'Review the handoff.' } });
     expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
       sourceManagerReplyId: randomUUID() })).toThrow('source reply is unavailable');
     expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
@@ -169,6 +173,11 @@ it('binds a chat or manager source to one authorized card without changing the c
     expect(() => proposeTeamCardPlanning(f.store, { ...payload, mutationId: randomUUID(),
       sourceMessageId: generated.id, sourceManagerReplyId: null })).toThrow('source message is unavailable');
     const base = await coordinator.start();
+    const sourceResponse = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/planning-requests/${result.request.id}/source`,
+      { headers: { Authorization: `Bearer ${f.admin.credential}` } });
+    expect(sourceResponse.status).toBe(200);
+    expect(await sourceResponse.json()).toMatchObject({ available: true, sourceMessageId: human.id,
+      sourceManagerReplyId: replyId, managerReply: { body: 'Review the handoff.' } });
     const response = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/planning-requests`, {
       method: 'POST', headers: { Authorization: `Bearer ${f.editor.credential}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, credential: undefined, mutationId: randomUUID(), sourceManagerReplyId: null }),
@@ -180,6 +189,41 @@ it('binds a chat or manager source to one authorized card without changing the c
       expectedRevision: 0, mutationId: randomUUID() }).request).toMatchObject({ status: 'accepted',
       sourceMessageId: human.id, sourceManagerReplyId: replyId });
   } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('inspects an older exact chat source and blocks acceptance after it disappears', () => {
+  const f = fixture();
+  try {
+    const source = postTeamProjectMessage(f.store, { credential: f.editor.credential, projectId: f.project.id,
+      mutationId: randomUUID(), body: 'Original proposal context.' }).message;
+    const request = proposeTeamCardPlanning(f.store, { credential: f.editor.credential, projectId: f.project.id,
+      cardId: f.card.id, planningArea: 'Review', nextStep: 'Check the source', rationale: 'Context from chat.',
+      sourceMessageId: source.id, baseRevision: 0, mutationId: randomUUID() }).request;
+    for (let index = 0; index < 101; index++) postTeamProjectMessage(f.store, {
+      credential: f.editor.credential, projectId: f.project.id, mutationId: randomUUID(),
+      body: `Later synthetic note ${index}` });
+    expect(listTeamProjectMessages(f.store, { credential: f.admin.credential,
+      projectId: f.project.id }).some((message) => message.id === source.id)).toBe(false);
+    expect(teamCardPlanningSource(f.store.db, { credential: f.admin.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: request.id })).toMatchObject({
+        available: true, message: { id: source.id, body: source.body }, managerReply: null });
+    expect(() => teamCardPlanningSource(f.store.db, { credential: f.admin.credential,
+      projectId: f.project.id, cardId: randomUUID(), requestId: request.id })).toThrow('unavailable');
+    f.store.db.prepare('DELETE FROM team_project_messages WHERE id = ?').run(source.id);
+    expect(teamCardPlanningSource(f.store.db, { credential: f.owner.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: request.id })).toMatchObject({
+        available: false, message: null });
+    expect(() => decideTeamCardPlanning(f.store, { credential: f.admin.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: request.id, decision: 'accept', reason: '', expectedRevision: 0,
+      mutationId: randomUUID() })).toThrow('source is unavailable');
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: null, nextStep: null });
+    expect(decideTeamCardPlanning(f.store, { credential: f.admin.credential, projectId: f.project.id,
+      cardId: f.card.id, requestId: request.id, decision: 'reject', reason: 'Source unavailable.',
+      expectedRevision: 0, mutationId: randomUUID() }).request.status).toBe('rejected');
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.editor.member.id, 'none');
+    expect(() => teamCardPlanningSource(f.store.db, { credential: f.editor.credential,
+      projectId: f.project.id, cardId: f.card.id, requestId: request.id })).toThrow('not permitted');
+  } finally { f.store.close(); }
 });
 
 it('adds nullable source columns when opening an existing planning-request database', () => {

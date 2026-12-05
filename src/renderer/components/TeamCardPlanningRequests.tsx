@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TeamCardPlanningRequest } from '../../main/team-card-planning-requests';
+import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../main/team-card-planning-requests';
+import './team-card-planning-requests.css';
 
 const hidden = '[Sensitive planning text hidden]';
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -16,6 +17,8 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const [rationale, setRationale] = useState('');
   const [baseRevision, setBaseRevision] = useState(card.revision);
   const [decisionReason, setDecisionReason] = useState<Record<string, string>>({});
+  const [sourceReview, setSourceReview] = useState<TeamCardPlanningSource | null>(null);
+  const [sourceLoadingId, setSourceLoadingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -32,9 +35,10 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
       pending = true;
       try {
         const next = await window.studio.teamCardPlanningRequests({ workspaceId, projectId, cardId: card.id });
-        if (active) { setRequests(next); setError(''); }
+        if (active) { setRequests(next); setError('');
+          setSourceReview((current) => current && next.some((request) => request.id === current.requestId) ? current : null); }
       } catch (reason) {
-        if (active) { setRequests([]); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
+        if (active) { setRequests([]); setSourceReview(null); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
       } finally { pending = false; }
     };
     void load();
@@ -57,6 +61,23 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     finally { setBusy(false); }
   }
 
+  async function inspectSource(request: TeamCardPlanningRequest): Promise<TeamCardPlanningSource> {
+    const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
+      cardId: card.id, requestId: request.id });
+    if (source.requestId !== request.id || source.sourceMessageId !== request.sourceMessageId ||
+      source.sourceManagerReplyId !== request.sourceManagerReplyId)
+      throw new Error('Der Host lieferte eine andere Quelle.');
+    return source;
+  }
+
+  async function openSource(request: TeamCardPlanningRequest) {
+    if (offline || sourceLoadingId) return;
+    setSourceLoadingId(request.id); setError(''); setSourceReview(null);
+    try { setSourceReview(await inspectSource(request)); }
+    catch (reason) { setError(`Quelle nicht abrufbar: ${message(reason)}`); }
+    finally { setSourceLoadingId(null); }
+  }
+
   async function decide(request: TeamCardPlanningRequest, decision: 'accept' | 'reject') {
     if (!canDecide || offline || busy || request.status !== 'pending') return;
     const reason = (decisionReason[request.id] ?? '').trim();
@@ -67,9 +88,15 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     decisionMutations.current.set(key, { id: mutationId, reason });
     setBusy(true); setError(''); setNotice('');
     try {
+      if (decision === 'accept' && request.sourceMessageId) {
+        const source = await inspectSource(request);
+        if (!source.available) throw new Error('Die Quelle ist nicht mehr verfügbar. Der Vorschlag kann nur abgelehnt werden.');
+        setSourceReview(source);
+      }
       await window.studio.decideTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
         requestId: request.id, decision, reason, expectedRevision: request.baseRevision, mutationId });
       decisionMutations.current.delete(key);
+      setSourceReview(null);
       setNotice(decision === 'accept' ? 'Vorschlag übernommen.' : 'Vorschlag mit Begründung abgelehnt.');
       setRefresh((value) => value + 1);
       if (decision === 'accept') {
@@ -108,13 +135,27 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         Quelle: {request.sourceManagerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} · Nachricht #{request.sourceMessageId.slice(0, 8)}
         {request.sourceManagerReplyId ? ` · Antwort #${request.sourceManagerReplyId.slice(0, 8)}` : ''}
       </p> : null}
+      {request.sourceMessageId ? <button type="button" className="text-button" disabled={offline || Boolean(sourceLoadingId)}
+        onClick={() => void openSource(request)}>{sourceLoadingId === request.id ? 'Lade Quelle…' : 'Quelle prüfen'}</button> : null}
+      {sourceReview?.requestId === request.id ? <div className="team-planning-source" aria-label="Gespeicherte Planungsquelle">
+        {sourceReview.available ? <>
+          <strong>Gespeicherte Teamnachricht</strong>
+          <small>{sourceReview.message!.authorName} · {new Date(sourceReview.message!.createdAt).toLocaleString('de-DE')}</small>
+          <p>{sourceReview.message!.body}</p>
+          {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
+            <small>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE')}</small>
+            <p>{sourceReview.managerReply.body}</p></> : null}
+        </> : <p role="alert">Die verknüpfte Nachricht oder Manager-Antwort ist nicht mehr verfügbar. Nicht übernehmen; bei Bedarf mit Grund ablehnen.</p>}
+      </div> : null}
       {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}
       {canDecide && !offline ? <div className="team-planning-request-actions">
         <input aria-label={`Entscheidungsgrund für ${request.authorName}`} placeholder="Grund für Ablehnung" maxLength={500}
           value={decisionReason[request.id] ?? ''} disabled={busy}
-          onChange={(event) => { setDecisionReason((current) => ({ ...current, [request.id]: event.currentTarget.value }));
+          onChange={(event) => { const reason = event.currentTarget.value;
+            setDecisionReason((current) => ({ ...current, [request.id]: reason }));
             decisionMutations.current.delete(`${request.id}:reject`); }} />
-        <button type="button" className="secondary-button small" disabled={busy || request.baseRevision !== card.revision}
+        <button type="button" className="secondary-button small" disabled={busy || request.baseRevision !== card.revision ||
+          Boolean(request.sourceMessageId && (sourceReview?.requestId !== request.id || !sourceReview.available))}
           onClick={() => void decide(request, 'accept')}>Übernehmen</button>
         <button type="button" className="text-button" disabled={busy}
           onClick={() => void decide(request, 'reject')}>Ablehnen</button>

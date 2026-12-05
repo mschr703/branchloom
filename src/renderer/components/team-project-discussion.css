@@ -85,6 +85,8 @@
 .team-chat-planning-draft button:disabled { opacity: .5; cursor: not-allowed; }
 .team-chat-planning-draft form p { margin: 0; }
 .team-chat-planning-draft form p[role="alert"] { color: var(--danger, var(--text)); }
+.team-chat-planning-stale { display: grid; gap: 5px; padding: 9px 0; border-block: 1px solid var(--border); }
+.team-chat-planning-stale p { margin: 0; }
 @media (max-width: 650px) {
   .team-project-discussion { margin-top: 15px; }
   .team-discussion-messages { max-height: 42vh; }

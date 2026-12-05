@@ -22,6 +22,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
   const [step, setStep] = useState('');
   const [rationale, setRationale] = useState('');
   const [baseRevision, setBaseRevision] = useState<number | null>(null);
+  const [freshCard, setFreshCard] = useState<CollaborativeTeamBoard['cards'][number] | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -32,7 +33,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
 
   useEffect(() => {
     let active = true;
-    setCards([]); setLoading(true); setError('');
+    setCards([]); setLoading(true); setError(''); setFreshCard(null);
     void window.studio.teamBoard({ workspaceId, projectId }).then((board) => {
       if (!active) return;
       const available = source.topicCardId ? board.cards.filter((card) => card.id === source.topicCardId) : board.cards;
@@ -49,19 +50,24 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
   const chooseCard = (id: string) => {
     const card = cards.find((item) => item.id === id);
     setCardId(id); setArea(card?.planningArea ?? ''); setStep(card?.nextStep ?? '');
-    setBaseRevision(card?.revision ?? null); setError(''); mutation.current = null;
+    setBaseRevision(card?.revision ?? null); setFreshCard(null); setError(''); mutation.current = null;
   };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || loading || !selected || protectedCard || baseRevision === null || !rationale.trim()) return;
+    if (busy || loading || !selected || protectedCard || freshCard || baseRevision === null || !rationale.trim()) return;
     setBusy(true); setError('');
     try {
       // The card may have changed while this draft was open. Do not silently
       // retarget a proposal to a newer plan or another card.
       const board = await window.studio.teamBoard({ workspaceId, projectId });
-      if (board.cards.find((card) => card.id === cardId)?.revision !== baseRevision)
-        throw new Error('The card changed. Close this draft and review its current planning.');
+      const current = board.cards.find((card) => card.id === cardId);
+      if (!current) throw new Error('Die Karte ist nicht mehr verfügbar.');
+      if (current.revision !== baseRevision) {
+        setFreshCard(current);
+        setError('Die Karte hat sich geändert. Vergleiche den neuen Stand, bevor du den Entwurf einreichst.');
+        return;
+      }
       const result = await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, cardId,
         planningArea: area.trim() || null, nextStep: step.trim() || null, rationale: rationale.trim(),
         baseRevision, sourceMessageId: source.messageId, sourceManagerReplyId: source.managerReplyId,
@@ -86,6 +92,15 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
             {cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}
           </select></label>
           {protectedCard ? <p role="alert">Diese Karte enthält ausgeblendete Planungsdaten. Bitte mit einem Admin direkt an der Karte prüfen.</p> : null}
+          {freshCard ? <div className="team-chat-planning-stale" role="status">
+            <strong>Neuer Kartenstand</strong>
+            <p>Planungsbereich: {freshCard.planningArea ?? 'ohne'} · Nächster Schritt: {freshCard.nextStep ?? 'ohne'}</p>
+            <button type="button" onClick={() => { setArea(freshCard.planningArea ?? '');
+              setStep(freshCard.nextStep ?? ''); setBaseRevision(freshCard.revision);
+              setCards((current) => current.map((card) => card.id === freshCard.id ? freshCard : card));
+              setFreshCard(null); setError(''); mutation.current = null;
+            }}>Aktuellen Kartenstand als Entwurf laden</button>
+          </div> : null}
           <label>Planungsbereich<input aria-label="Planungsbereich aus Gespräch" value={area} maxLength={80} disabled={busy}
             onChange={(event) => { setArea(event.currentTarget.value); mutation.current = null; }} /></label>
           <label>Nächster Schritt<input aria-label="Nächster Schritt aus Gespräch" value={step} maxLength={240} disabled={busy}
@@ -93,7 +108,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
           <label>Warum passt die Änderung?<textarea aria-label="Begründung aus Gespräch" value={rationale} maxLength={500} disabled={busy}
             onChange={(event) => { setRationale(event.currentTarget.value); mutation.current = null; }} /></label>
           <p>Du formulierst den Plan selbst. Die Nachricht ist nur eine nachvollziehbare Quelle; kein Agent startet dadurch.</p>
-          <button type="submit" disabled={busy || protectedCard || !rationale.trim()}>{busy ? 'Prüfe…' : 'Zur Prüfung einreichen'}</button>
+          <button type="submit" disabled={busy || protectedCard || Boolean(freshCard) || !rationale.trim()}>{busy ? 'Prüfe…' : 'Zur Prüfung einreichen'}</button>
         </>}
       </form>}
     {error ? <p className="team-discussion-error" role="alert">{error}</p> : null}

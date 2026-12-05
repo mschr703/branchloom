@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamCardPlanningRequests } from '../../src/renderer/components/TeamCardPlanningRequests';
-import type { TeamCardPlanningRequest } from '../../src/main/team-card-planning-requests';
+import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../src/main/team-card-planning-requests';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const workspaceId = 'c0d80a08-c5b2-4c73-b523-81bc7964d8c6';
@@ -18,15 +18,16 @@ afterEach(async () => {
   Reflect.deleteProperty(window, 'studio');
 });
 
-function setup(requests: TeamCardPlanningRequest[] = []) {
+function setup(requests: TeamCardPlanningRequest[] = [], source?: TeamCardPlanningSource) {
   const teamCardPlanningRequests = vi.fn(async () => requests);
   const proposeTeamCardPlanning = vi.fn(async () => ({ request: requests[0], repeated: false }));
   const decideTeamCardPlanning = vi.fn(async () => ({ request: requests[0], repeated: false }));
+  const teamCardPlanningSource = vi.fn(async () => source!);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamCardPlanningRequests, proposeTeamCardPlanning, decideTeamCardPlanning,
+    teamCardPlanningRequests, teamCardPlanningSource, proposeTeamCardPlanning, decideTeamCardPlanning,
   } });
   mount = document.createElement('div'); document.body.append(mount); root = createRoot(mount);
-  return { teamCardPlanningRequests, proposeTeamCardPlanning, decideTeamCardPlanning };
+  return { teamCardPlanningRequests, teamCardPlanningSource, proposeTeamCardPlanning, decideTeamCardPlanning };
 }
 const input = (label: string) => mount!.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 function change(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -64,4 +65,52 @@ it('submits a member proposal without directly editing the canonical card', asyn
   expect(api.proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ cardId: card.id,
     nextStep: 'Confirm roles', baseRevision: 1, rationale: 'The team needs a named next action.' }));
   expect(mount?.textContent).toContain('bestätigte Karte bleibt unverändert');
+});
+
+it('requires a readable exact source before an admin accepts a sourced proposal', async () => {
+  const sourceMessageId = 'c999e57c-8e80-4719-9cf1-4897a46d6b1f';
+  const request: TeamCardPlanningRequest = { id: '2b653f1a-a940-4e8d-a5ef-90bc4662b945',
+    projectId, cardId: card.id, authorId: '4a91d4e5-2c7e-4eeb-aefd-c3e523e32155', authorName: 'Alex',
+    planningArea: 'Review', nextStep: 'Check the source', rationale: 'From chat', baseRevision: 1,
+    sourceMessageId, sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00.000Z',
+    decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null };
+  const source: TeamCardPlanningSource = { requestId: request.id, sourceMessageId,
+    sourceManagerReplyId: null, available: true, managerReply: null,
+    message: { id: sourceMessageId, authorName: 'Alex', body: 'Please review this exact plan.',
+      createdAt: '2026-12-05T04:59:00.000Z', topicCardId: card.id } };
+  const api = setup([request], source);
+  await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+    projectId={projectId} card={card} canPropose={false} canDecide offline={false}
+    onReload={async () => undefined} />); });
+  const accept = [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Übernehmen') as HTMLButtonElement;
+  expect(accept.disabled).toBe(true);
+  const inspect = [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Quelle prüfen')!;
+  await act(async () => { inspect.click(); });
+  expect(mount?.textContent).toContain('Please review this exact plan.');
+  expect(accept.disabled).toBe(false);
+  await act(async () => { accept.click(); });
+  expect(api.teamCardPlanningSource).toHaveBeenCalledTimes(2);
+  expect(api.decideTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({
+    requestId: request.id, decision: 'accept', expectedRevision: 1 }));
+});
+
+it('reports a removed source and leaves the sourced proposal rejectable', async () => {
+  const sourceMessageId = 'c999e57c-8e80-4719-9cf1-4897a46d6b1f';
+  const request: TeamCardPlanningRequest = { id: '2b653f1a-a940-4e8d-a5ef-90bc4662b945',
+    projectId, cardId: card.id, authorId: '4a91d4e5-2c7e-4eeb-aefd-c3e523e32155', authorName: 'Alex',
+    planningArea: 'Review', nextStep: 'Check the source', rationale: 'From chat', baseRevision: 1,
+    sourceMessageId, sourceManagerReplyId: null, status: 'pending', createdAt: '2026-12-05T05:00:00.000Z',
+    decidedAt: null, decidedBy: null, decisionReason: null, committedRevision: null };
+  const api = setup([request], { requestId: request.id, sourceMessageId, sourceManagerReplyId: null,
+    available: false, message: null, managerReply: null });
+  await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+    projectId={projectId} card={card} canPropose={false} canDecide offline={false}
+    onReload={async () => undefined} />); });
+  await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Quelle prüfen')!.click(); });
+  expect(mount?.textContent).toContain('nicht mehr verfügbar');
+  expect((([...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Übernehmen')) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => { change(input('Entscheidungsgrund für Alex'), 'Source is gone.'); });
+  await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Ablehnen')!.click(); });
+  expect(api.decideTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ decision: 'reject',
+    reason: 'Source is gone.' }));
 });
