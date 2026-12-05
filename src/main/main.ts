@@ -1611,9 +1611,10 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const form = await wait(() => document.querySelector('.planner-table-edit-row form'), 'inline planner form');
     const inputs = form.querySelectorAll('input');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    if (inputs.length !== 2 || !setter) throw new Error('Inline planner inputs are missing.');
+    if (inputs.length !== 3 || !setter) throw new Error('Inline planner inputs are missing.');
     setter.call(inputs[0], 'Review'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     setter.call(inputs[1], 'Confirm the setup path'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+    setter.call(inputs[2], '2026-12-10'); inputs[2].dispatchEvent(new Event('input', { bubbles: true }));
     const save = await wait(() => form.querySelector('button[type="submit"]:not(:disabled)'), 'inline planner save');
     save.click();
     await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved planning area');
@@ -1622,7 +1623,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     return true;
   })()`);
   const savedPlan = smokeStore.card(created[0]!.id);
-  if (savedPlan.planningArea !== 'Review' || savedPlan.nextStep !== 'Confirm the setup path') {
+  if (savedPlan.planningArea !== 'Review' || savedPlan.nextStep !== 'Confirm the setup path' || savedPlan.plannedDueDate !== '2026-12-10') {
     throw new Error('Inline table edit did not persist the card plan.');
   }
   await new Promise<void>((resolve, reject) => {
@@ -1647,6 +1648,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const table = await wait(() => document.querySelector('.planner-table-view'), 'table after reload');
     const row = await wait(() => table.querySelector('tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved area after reload');
     if (!row.textContent?.includes('Confirm the setup path')) throw new Error('Saved next step missing after reload.');
+    if (row.querySelector('time')?.getAttribute('datetime') !== '2026-12-10') throw new Error('Saved date missing after reload.');
     return true;
   })()`);
   await smokeWindow.webContents.executeJavaScript(`(async () => {

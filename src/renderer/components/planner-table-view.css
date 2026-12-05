@@ -29,12 +29,13 @@
 .planner-table-owner, .planner-table-date, .planner-table-next { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; white-space: nowrap; }
 .planner-table-owner > span:last-child, .planner-table-next { overflow: hidden; text-overflow: ellipsis; }
 .planner-table-next-cell { display: flex; align-items: center; gap: 5px; max-width: 100%; }
+.planner-table-date-cell { display: flex; align-items: center; gap: 4px; }
 .planner-table-next-cell .planner-table-next { min-width: 0; }
 .planner-table-edit-trigger { display: inline-grid; place-items: center; flex: none; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 .planner-table-edit-trigger:hover, .planner-table-edit-trigger[aria-expanded='true'] { background: var(--surface-2); color: var(--text); }
 .planner-table-edit-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .planner-table-scroll .planner-table-edit-row td { height: auto; padding: 12px 14px; background: var(--surface-2); }
-.planner-table-edit-row form { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(260px, 2fr) auto; align-items: end; gap: 10px; }
+.planner-table-edit-row form { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(230px, 2fr) minmax(150px, 1fr) auto; align-items: end; gap: 10px; }
 .planner-table-edit-row label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; }
 .planner-table-edit-row input { width: 100%; min-width: 0; height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
 .planner-table-edit-row input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
