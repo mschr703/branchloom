@@ -13,7 +13,7 @@ import type { TeamManagerReply, TeamManagerReplyResult } from './team-manager-re
 import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
-import type { TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
+import type { TeamCardPlanningDecisionList, TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
   TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
@@ -1292,6 +1292,26 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`);
     if (!Array.isArray(value) || value.length > 100) throw new Error('Coordinator returned invalid planning requests.');
     return value.map((item) => checkedPlanningRequest(item, input.projectId, input.cardId));
+  }
+
+  async pendingCardPlanningDecisions(input: { workspaceId: string; projectId: string }): Promise<TeamCardPlanningDecisionList> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid planning decision query.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/planning-decisions`));
+    if (!value || !Array.isArray(value.items) || value.items.length > 100 || typeof value.truncated !== 'boolean')
+      throw new Error('Coordinator returned invalid planning decisions.');
+    const items = value.items.map((item) => {
+      const row = record(item);
+      if (!row || !UUID.test(String(row.requestId)) || !UUID.test(String(row.cardId)) ||
+        typeof row.cardTitle !== 'string' || row.cardTitle.length > 240 ||
+        typeof row.authorName !== 'string' || row.authorName.length > 80 ||
+        typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
+        typeof row.hasSource !== 'boolean') throw new Error('Coordinator returned invalid planning decisions.');
+      return { requestId: row.requestId as string, cardId: row.cardId as string,
+        cardTitle: row.cardTitle as string, authorName: row.authorName as string,
+        createdAt: row.createdAt as string, hasSource: row.hasSource as boolean };
+    });
+    return { items, truncated: value.truncated };
   }
 
   async cardPlanningSource(input: { workspaceId: string; projectId: string; cardId: string;

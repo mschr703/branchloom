@@ -26,3 +26,15 @@ it('uses only pending requests from the selected project and keeps their exact s
 it('returns no invented decision when both authenticated request lists are empty', () => {
   expect(teamManagerDecisionItems('project', [], [])).toEqual([]);
 });
+
+it('places a confirmed card proposal in the same chronological decision list', () => {
+  expect(teamManagerDecisionItems('project', [task('task')], [], [{
+    requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Jo', createdAt: '2026-12-05T04:30:00.000Z', hasSource: true,
+  }])).toEqual([
+    { id: 'proposal', kind: 'card', title: 'Review navigation', requesterName: 'Jo',
+      cardId: 'card', hasSource: true, createdAt: '2026-12-05T04:30:00.000Z' },
+    { id: 'task', kind: 'task', title: 'Task task', requesterName: 'Alex',
+      sourceNodeId: 'node-task', createdAt: '2026-12-05T05:00:00.000Z' },
+  ]);
+});

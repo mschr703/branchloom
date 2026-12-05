@@ -491,6 +491,8 @@ function installIpc(): void {
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
   bind('setTeamCardPlanning', (input: Parameters<StudioAPI['setTeamCardPlanning']>[0]) => teamRemoteClient.setCardPlanning(input));
   bind('teamCardPlanningRequests', (input: Parameters<StudioAPI['teamCardPlanningRequests']>[0]) => teamRemoteClient.cardPlanningRequests(input));
+  bind('pendingCardPlanningDecisions', (input: Parameters<StudioAPI['pendingCardPlanningDecisions']>[0]) =>
+    teamRemoteClient.pendingCardPlanningDecisions(input));
   bind('teamCardPlanningSource', (input: Parameters<StudioAPI['teamCardPlanningSource']>[0]) => teamRemoteClient.cardPlanningSource(input));
   bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));

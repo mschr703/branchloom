@@ -72,6 +72,7 @@ const studio: StudioAPI = {
   setTeamCardPriority: (input) => invoke('setTeamCardPriority', input),
   setTeamCardPlanning: (input) => invoke('setTeamCardPlanning', input),
   teamCardPlanningRequests: (input) => invoke('teamCardPlanningRequests', input),
+  pendingCardPlanningDecisions: (input) => invoke('pendingCardPlanningDecisions', input),
   teamCardPlanningSource: (input) => invoke('teamCardPlanningSource', input),
   proposeTeamCardPlanning: (input) => invoke('proposeTeamCardPlanning', input),
   decideTeamCardPlanning: (input) => invoke('decideTeamCardPlanning', input),

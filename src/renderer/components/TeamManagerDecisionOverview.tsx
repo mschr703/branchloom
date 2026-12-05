@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
+import type { TeamCardPlanningSource } from '../../main/team-card-planning-requests';
 import './team-manager-decisions.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const MAX_VISIBLE = 5;
 
 /** A small, source-backed project view. The existing inboxes remain responsible for decisions. */
-export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode }: {
+export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode, onOpenCard }: {
   workspaceId: string; projectId: string; onOpenNode: (nodeId: string) => void;
+  onOpenCard: (cardId: string) => boolean;
 }) {
   const [items, setItems] = useState<TeamManagerDecisionItem[]>([]);
   const [limited, setLimited] = useState(false);
@@ -15,13 +17,14 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [sourceReview, setSourceReview] = useState<TeamCardPlanningSource | null>(null);
   const sequence = useRef(0);
 
   useEffect(() => {
     let active = true;
     let pending = false;
     const generation = ++sequence.current;
-    setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice('');
+    setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
     const load = async () => {
       if (!active || pending || document.hidden) return;
       pending = true;
@@ -31,9 +34,11 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!['owner', 'admin'].includes(workspace.member.role) || !project?.canAcceptPlan)
           throw new Error('Current project approval rights are unavailable.');
-        const [tasks, bundles] = await Promise.all([
+        const [tasks, bundles, cards] = await Promise.all([
           window.studio.listTeamPlanRequests({ workspaceId, projectId }),
           window.studio.listTeamPlanBundles({ workspaceId, projectId }),
+          project.canManageTask ? window.studio.pendingCardPlanningDecisions({ workspaceId, projectId })
+            : Promise.resolve({ items: [], truncated: false }),
         ]);
         if (!current()) return;
         const latest = await window.studio.teamWorkspace(workspaceId);
@@ -41,8 +46,9 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
           !latest.projects.some((item) => item.id === projectId && item.canAcceptPlan))
           throw new Error('Current project approval rights are unavailable.');
         if (current()) {
-          setItems(teamManagerDecisionItems(projectId, tasks, bundles));
-          setLimited(tasks.length === 100 || bundles.length === 100);
+          const canReviewCards = latest.projects.some((item) => item.id === projectId && item.canManageTask);
+          setItems(teamManagerDecisionItems(projectId, tasks, bundles, canReviewCards ? cards.items : []));
+          setLimited(tasks.length === 100 || bundles.length === 100 || (canReviewCards && cards.truncated));
           setObservedAt(new Date().toISOString()); setError(''); setLoading(false);
         }
       } catch (reason) {
@@ -59,27 +65,49 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   }, [workspaceId, projectId]);
 
   const openRequest = (item: TeamManagerDecisionItem) => {
+    if (item.kind === 'card') {
+      setSourceReview(null);
+      setNotice(onOpenCard(item.cardId) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
+      return;
+    }
     const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
     const target = document.getElementById(id);
     if (target) { setNotice(''); target.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }
     else setNotice('Der Antrag ist nicht mehr in der geladenen Prüfungsliste. Aktualisiere das Teamprojekt.');
   };
+  const inspectCardSource = async (item: Extract<TeamManagerDecisionItem, { kind: 'card' }>) => {
+    const generation = sequence.current;
+    setNotice(''); setSourceReview(null);
+    try {
+      const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
+        cardId: item.cardId, requestId: item.id });
+      if (sequence.current !== generation) return;
+      if (source.requestId !== item.id || !source.available)
+        throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
+      setSourceReview(source);
+    } catch (reason) { if (sequence.current === generation) setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`); }
+  };
   return <section className="team-manager-decisions" aria-label="Meine Teamentscheidungen">
     <header><div><h3>Was braucht meine Entscheidung?</h3>
-      <p>Offene Anträge aus dem gemeinsamen Whiteboard. Die Freigabe erfolgt am Originalantrag.</p></div>
+      <p>Offene Vorschläge für Whiteboard und Karten. Die Freigabe erfolgt am Originalantrag.</p></div>
       {observedAt ? <time dateTime={observedAt}>Stand {new Date(observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
     {loading ? <p role="status">Entscheidungen werden geladen …</p> : error ?
       <p className="inline-error" role="alert">Entscheidungen nicht erreichbar: {error}</p> :
       items.length ? <><ol>{items.slice(0, MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
-        <div><small>{item.kind === 'task' ? 'Eine Aufgabenbox' : 'Zwei Aufgabenboxen'} · von {item.requesterName}</small>
+        <div><small>{item.kind === 'card' ? 'Kartenplanung' : item.kind === 'task' ? 'Eine Aufgabenbox' : 'Zwei Aufgabenboxen'} · von {item.requesterName}</small>
           <strong>{item.title}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
         <div className="team-manager-decision-actions"><button type="button" onClick={() => openRequest(item)}>Antrag prüfen</button>
-          <button type="button" onClick={() => onOpenNode(item.sourceNodeId)}>Quelle öffnen</button></div>
+          {item.kind === 'card' ? item.hasSource ? <button type="button" onClick={() => void inspectCardSource(item)}>Quelle prüfen</button> : null
+            : <button type="button" onClick={() => onOpenNode(item.sourceNodeId)}>Quelle öffnen</button>}</div>
+        {item.kind === 'card' && sourceReview?.requestId === item.id ? <div className="team-manager-decision-source">
+          <strong>Gespeicherte Teamnachricht</strong><p>{sourceReview.message?.body}</p>
+          {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
+            <p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>
         {items.length > MAX_VISIBLE ? <p>{items.length - MAX_VISIBLE} weitere geladene Anträge stehen in den Prüfbereichen.</p> : null}
-        {limited ? <p>Die Koordinatorliste ist auf 100 Anträge je Art begrenzt; weitere können fehlen.</p> : null}
-      </> : <p>Keine offenen Whiteboard-Anträge in den geladenen Koordinatorlisten.</p>}
+        {limited ? <p>Die Koordinatorlisten sind begrenzt; weitere Anträge können fehlen.</p> : null}
+      </> : <p>Keine offenen Anträge in den geladenen Koordinatorlisten.</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;
 }
