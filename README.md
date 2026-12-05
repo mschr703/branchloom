@@ -6,7 +6,7 @@
 
 *A board in the current light appearance. This image uses generated tasks, a simulated running session, and sample output to show the session rail; no CLI process or user account is involved. Other screenshots below also use disposable project data.*
 
-An [isolated board layout study](docs/BOARD_LAYOUT_STUDY.md) is available from source for feedback on a calmer project header and a planning-first table. It uses synthetic data and is not yet a saved view in the installed app.
+The current source lets each person switch the same Board cards between Kanban and a planning table. The choice is saved locally per project and person. The earlier [board layout study](docs/BOARD_LAYOUT_STUDY.md) records the design exploration; the published v0.1.19 installer predates the working table.
 
 An [iPhone team companion preview](docs/MOBILE_IOS.md) is in source development. It reads permitted team projects, board cards and reported agent state through an authenticated coordinator. Its first physical TestFlight run is still pending; the Windows app remains the main workspace.
 
@@ -96,6 +96,8 @@ The **Teamgespräch** area lets project members exchange saved messages in the s
 In the current source, the Team owner can save one shared Manager agent profile, optional model and effort, and an attention level. Members can see the choice. The owner can explicitly ask an enabled Codex CLI profile for a brief of the last 24 hours of coordinator-confirmed member-run events, or ask it about a selected human Team message. The answer is shown separately with its supplied sources and cannot change a plan or impersonate a teammate. The CLI's read-only sandbox does not guarantee that it cannot read other host data; [the exact boundary is documented](docs/TEAM_SYNC.md). Neither action starts a background Manager; automatic participation and real CLI field acceptance remain open.
 
 The Team owner can also request a sourced calendar outlook from Team activity. It reads the shared calendar when clicked and shows the next saved meetings and reviews; the Manager attention level sets a 2-, 7-, or 14-day window. This is a deterministic calendar view, not an AI-generated appointment or automatic team notification.
+
+In Team, owners and project admins also see a compact **What needs my decision?** overview of pending one-box and two-box Whiteboard plan requests. Each entry opens its original request or source box. It uses authenticated coordinator records and does not approve anything itself; other decision types remain in their existing review areas.
 
 Team also shows a read-only, attention-filtered view of recent coordinator-confirmed member-run transitions, with actor, card, and time. Routine transitions are grouped into a quarter-hour report once that window closes; success, failure and stop signals appear immediately. Each report names its source event numbers, and the individual transitions remain available. This is an in-app view, not a background notification or an AI-authored post. It does not expose another member's CLI text or infer the agent's thoughts.
 
