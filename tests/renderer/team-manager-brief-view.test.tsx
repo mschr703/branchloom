@@ -57,5 +57,54 @@ it('does not offer the model action to a regular project member', async () => {
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
     expect(host.querySelector('.team-manager-brief-action')).toBeNull();
+    expect(host.querySelector('.team-manager-calendar')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('reads the authenticated team calendar on explicit request and links to the full calendar', async () => {
+  const startsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+  const teamCalendarEvents = vi.fn().mockResolvedValue({ projectId: 'project', observedAt: new Date().toISOString(),
+    truncated: false, events: [{ id: 'meeting', projectId: 'project', kind: 'meeting', title: 'Synthetic planning',
+      startsAt, endsAt: new Date(Date.parse(startsAt) + 60 * 60_000).toISOString(), timeZone: 'Europe/Berlin',
+      agenda: '', participantIds: [], cardId: null, revision: 1, cancelledAt: null,
+      createdBy: 'owner', createdAt: startsAt, updatedAt: startsAt }] });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
+    teamCalendarEvents,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host); const onOpenCalendar = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={[]} isOwner onOpenCard={() => undefined}
+      onOpenCalendar={onOpenCalendar} />); });
+    expect(teamCalendarEvents).not.toHaveBeenCalled();
+    await act(async () => { (host.querySelector('.team-manager-calendar button') as HTMLButtonElement).click(); });
+    expect(teamCalendarEvents).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
+    expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Synthetic planning');
+    expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Quelle: aktueller Teamkalender');
+    await act(async () => { (host.querySelector('.team-manager-calendar-outlook button') as HTMLButtonElement).click(); });
+    expect(onOpenCalendar).toHaveBeenCalledOnce();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('clears calendar facts after a failed current read', async () => {
+  const teamCalendarEvents = vi.fn().mockRejectedValue(new Error('Access was revoked'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
+    teamCalendarEvents,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={[]} isOwner onOpenCard={() => undefined} />); });
+    await act(async () => { (host.querySelector('.team-manager-calendar button') as HTMLButtonElement).click(); });
+    expect(host.querySelector('.team-manager-calendar-outlook')).toBeNull();
+    expect(host.querySelector('.team-manager-calendar [role="alert"]')?.textContent).toContain('Access was revoked');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
