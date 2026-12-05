@@ -2,7 +2,7 @@
 
 Branchloom has a small, native iPhone companion in `mobile/`. It is a read-only view of an existing team workspace. An invited member can join, switch between permitted projects, read up to 200 current board cards, and see the coordinator's last reported agent state. It cannot run an agent on the phone, edit cards, send team messages, or mirror the Windows design workspace. The owner laptop and its coordinator must be running; this is not the future hosted team service.
 
-The first physical-device TestFlight acceptance is **pending**. A successful Metro bundle or local HTTP test does not mean an iPhone has run the app.
+Build 0.1.0 (4) is processed and marked `IN_BETA_TESTING` for an internal TestFlight group. The first physical-device acceptance is **pending**. A successful upload or local HTTP test does not mean an iPhone has run the app.
 
 ## Build for TestFlight
 
@@ -20,6 +20,10 @@ npx eas-cli@latest build --platform ios --profile production
 The first EAS build requires interactive Apple signing setup. Enter Apple credentials and the one-time code yourself in the EAS CLI prompt; do not paste them into an issue, commit or chat. Once the production build succeeds, use `npx eas-cli@latest submit --platform ios --profile production` to send that build to App Store Connect. Create or select the `com.mschr703.branchloom` app record when prompted. In App Store Connect, add the account holder to an internal TestFlight group, wait for Apple to process the build, then install it through the TestFlight app on the iPhone. Internal testing is distinct from a public App Store release.
 
 If EAS reports that credentials are not set up in non-interactive mode, rerun the `build` command above without `--non-interactive` and complete the signing prompts. Do not put an Apple API key or certificate in this repository. A later source change requires a new iOS build before it appears in TestFlight.
+
+## Direct install for a registered test device
+
+If the internal TestFlight invitation email cannot be received, the `preview` EAS profile builds an ad hoc signed iOS app for explicitly registered devices. This is a separate distribution method and does not send a TestFlight code. Run `npx eas-cli@latest device:create` from `mobile/`, choose the website option, and open the private registration URL on the iPhone in Safari. The device owner must install the downloaded registration profile in iOS Settings. After registration, build with `npx eas-cli@latest build --platform ios --profile preview` and include the new device in the ad hoc provisioning profile. Open the finished build's private installation URL on that same iPhone. A new build is required for devices registered after an earlier build. On iOS 16 or newer, Developer Mode may be required to run an internal distribution build. Do not put device identifiers, registration URLs or install URLs in the public repository.
 
 ## Connect the iPhone to a local team
 
