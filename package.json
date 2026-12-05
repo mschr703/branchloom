@@ -34,6 +34,7 @@
     "smoke:team-board": "npm run build:main && node scripts/run-team-board-smoke.cjs",
     "smoke:team-workspace": "npm run build && node scripts/smoke-electron.mjs --team-workspace --timeout-ms 300000",
     "smoke:team-two-process": "npm run build && node scripts/smoke-team-two-process.mjs",
+    "smoke:team-chat-plan-source": "npm run build && node scripts/smoke-team-chat-planning-source.mjs",
     "smoke:team-secret-migration": "npm run build:main && node scripts/smoke-team-secret-migration.cjs",
     "smoke:team-review-tailnet": "npm run build:main && node scripts/run-team-review-smoke.cjs --tailnet",
     "smoke:team-tailnet": "npm run build:main && node scripts/smoke-team-tailnet.mjs",

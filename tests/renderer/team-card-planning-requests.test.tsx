@@ -53,6 +53,21 @@ it('keeps unsent member text after a canonical card revision and requires explic
   expect(input('Vorgeschlagener nächster Schritt').value).toBe('New host plan');
 });
 
+it('loads the initial review even when the owner window is backgrounded', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  try {
+    const api = setup();
+    await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+      projectId={projectId} card={card} canPropose={false} canDecide offline={false}
+      onReload={async () => undefined} />); });
+    expect(api.teamCardPlanningRequests).toHaveBeenCalledTimes(1);
+  } finally {
+    if (descriptor) Object.defineProperty(document, 'hidden', descriptor);
+    else Reflect.deleteProperty(document, 'hidden');
+  }
+});
+
 it('submits a member proposal without directly editing the canonical card', async () => {
   const api = setup();
   await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
