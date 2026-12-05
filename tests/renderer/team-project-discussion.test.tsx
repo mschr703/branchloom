@@ -9,6 +9,7 @@ import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whitebo
 const workspaceId = 'workspace';
 const projectId = 'project';
 const memberId = 'member';
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const sample = (overrides: Partial<TeamProjectMessage> = {}): TeamProjectMessage => ({
   id: 'message-1', projectId, mutationId: 'mutation-1', authorId: 'peer', authorName: 'Alex Morgan',
   body: 'Let us review the plan together.', topicCardId: null,
@@ -18,11 +19,13 @@ const sample = (overrides: Partial<TeamProjectMessage> = {}): TeamProjectMessage
 const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
-function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{ id: string; title: string }> = []) {
+function mount(api: Record<string, unknown>, canPost = true,
+  topicCards: Array<{ id: string; title: string }> = [], canAskManager = false) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
     discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined),
     listTeamTopicMutes: vi.fn().mockResolvedValue([]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([]),
     setTeamTopicMute: vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input),
     teamManagerSettings: vi.fn().mockResolvedValue({ initiative: 'attentive' }),
     teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [] }),
@@ -32,9 +35,106 @@ function mount(api: Record<string, unknown>, canPost = true, topicCards: Array<{
   const root = createRoot(host);
   const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number }) =>
     <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
-      memberId={actorId} canPost={canPost} topicCards={topicCards} focusTopic={focusTopic} active={active} />;
+      memberId={actorId} canPost={canPost} canAskManager={canAskManager}
+      topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('shows a cited manager reply as AI, not a human post, and clears it after a failed authorized refresh', async () => {
+  const source = sample();
+  const replies: Array<Record<string, unknown>> = [];
+  const listTeamManagerReplies = vi.fn(async () => replies);
+  const postTeamProjectMessage = vi.fn();
+  const requestTeamManagerReply = vi.fn(async (input: { mutationId: string; question: string }) => {
+    const reply = { id: 'manager-reply', projectId, mutationId: input.mutationId,
+      sourceMessageId: source.id, sourceCreatedAt: source.createdAt, topicCardId: null,
+      question: input.question, body: 'First agree on navigation scope.',
+      citedMessageIds: [source.id], agentId: 'agent-id', agentName: 'Codex',
+      createdAt: '2026-11-29T05:01:00.000Z' };
+    replies.push(reply);
+    return { reply, repeated: false };
+  });
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies, requestTeamManagerReply, postTeamProjectMessage }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const ask = [...view.host.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Manager zu dieser Nachricht fragen')!;
+    await act(async () => { ask.click(); });
+    expect(view.host.textContent).toContain('Quelle: Alex Morgan');
+    expect(view.host.textContent).toContain('bis zu sieben ältere Nachrichten dieses Themas gehen an den Modellanbieter');
+    expect(view.host.textContent).toContain('Deine Frage und die AI-Antwort werden für alle Projektmitglieder');
+    const request = [...view.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort anfordern')!;
+    await act(async () => { request.click(); });
+    expect(requestTeamManagerReply).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId,
+      sourceMessageId: source.id, question: 'Welche nächsten Schritte würdest du vorschlagen?' }));
+    expect(view.host.textContent).toContain('First agree on navigation scope.');
+    expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
+    expect(view.host.textContent).toContain('Manager · Codex');
+    expect(view.host.querySelector('button[aria-label^="Quellnachricht"]')).toBeTruthy();
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    listTeamManagerReplies.mockRejectedValueOnce(new Error('Access revoked'));
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.textContent).not.toContain('First agree on navigation scope.');
+    expect(view.host.textContent).toContain('Teamgespräch nicht erreichbar');
+  } finally { await view.unmount(); }
+});
+
+it('keeps human team chat available on an older host without the manager route, but fails closed on denial', async () => {
+  const listTeamManagerReplies = vi.fn().mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 404).'))
+    .mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 403).'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    listTeamManagerReplies }, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Let us review the plan together.');
+    expect(view.host.textContent).not.toContain('Teamgespräch nicht erreichbar');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.textContent).not.toContain('Let us review the plan together.');
+    expect(view.host.textContent).toContain('Teamgespräch nicht erreichbar');
+  } finally { await view.unmount(); }
+});
+
+it('retries an uncertain manager request with its original mutation ID', async () => {
+  const source = sample();
+  const requestTeamManagerReply = vi.fn().mockRejectedValueOnce(new Error('Network reply unavailable'))
+    .mockImplementationOnce(async (input: { mutationId: string; question: string }) => ({
+      reply: { id: 'reply', projectId, mutationId: input.mutationId, sourceMessageId: source.id,
+        topicCardId: null, question: input.question }, repeated: true,
+    }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    requestTeamManagerReply }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const ask = [...view.host.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Manager zu dieser Nachricht fragen')!;
+    await act(async () => { ask.click(); });
+    const request = [...view.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort anfordern')!;
+    await act(async () => { request.click(); });
+    expect(view.host.textContent).toContain('Network reply unavailable');
+    await act(async () => { request.click(); });
+    expect(requestTeamManagerReply).toHaveBeenCalledTimes(2);
+    expect(requestTeamManagerReply.mock.calls[0]![0].mutationId)
+      .toBe(requestTeamManagerReply.mock.calls[1]![0].mutationId);
+  } finally { await view.unmount(); }
+});
+
+it('lets a non-owner read a saved manager reply without showing a paid request action', async () => {
+  const source = sample();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([{ id: 'manager-reply', projectId,
+      mutationId: 'mutation-manager', sourceMessageId: source.id,
+      sourceCreatedAt: source.createdAt, topicCardId: null,
+      question: 'What next?', body: 'Review the source first.', citedMessageIds: [source.id],
+      agentId: 'agent-id', agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' }]) },
+  false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Review the source first.');
+    expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
+    expect(view.host.textContent).not.toContain('Manager zu dieser Nachricht fragen');
+  } finally { await view.unmount(); }
+});
 
 it('shows only source-backed run notices for the selected card topic', async () => {
   const cardId = 'card-run';

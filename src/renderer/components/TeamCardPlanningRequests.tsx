@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react';
+import type { TeamCardPlanningRequest } from '../../main/team-card-planning-requests';
+
+const hidden = '[Sensitive planning text hidden]';
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Proposal history is separate from the canonical planning fields and never starts work. */
+export function TeamCardPlanningRequests({ workspaceId, projectId, card, canPropose, canDecide, offline, onReload }: {
+  workspaceId: string; projectId: string;
+  card: { id: string; planningArea: string | null; nextStep: string | null; revision: number };
+  canPropose: boolean; canDecide: boolean; offline: boolean; onReload: () => Promise<void>;
+}) {
+  const [requests, setRequests] = useState<TeamCardPlanningRequest[]>([]);
+  const [area, setArea] = useState(card.planningArea ?? '');
+  const [step, setStep] = useState(card.nextStep ?? '');
+  const [rationale, setRationale] = useState('');
+  const [baseRevision, setBaseRevision] = useState(card.revision);
+  const [decisionReason, setDecisionReason] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const proposalMutation = useRef<string | null>(null);
+  const decisionMutations = useRef(new Map<string, { id: string; reason: string }>());
+  const protectedText = card.planningArea === hidden || card.nextStep === hidden;
+  const staleDraft = card.revision !== baseRevision;
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    const load = async () => {
+      if (pending || !active || document.hidden || offline) return;
+      pending = true;
+      try {
+        const next = await window.studio.teamCardPlanningRequests({ workspaceId, projectId, cardId: card.id });
+        if (active) { setRequests(next); setError(''); }
+      } catch (reason) {
+        if (active) { setRequests([]); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
+      } finally { pending = false; }
+    };
+    void load();
+    const timer = setInterval(() => { void load(); }, 5_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [workspaceId, projectId, card.id, refresh, offline]);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canPropose || offline || protectedText || busy || staleDraft || !rationale.trim()) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
+        planningArea: area.trim() || null, nextStep: step.trim() || null, rationale: rationale.trim(),
+        baseRevision, mutationId: proposalMutation.current ??= crypto.randomUUID() });
+      proposalMutation.current = null;
+      setRationale(''); setNotice('Vorschlag eingereicht. Die bestätigte Karte bleibt unverändert.');
+      setRefresh((value) => value + 1);
+    } catch (reason) { setError(message(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function decide(request: TeamCardPlanningRequest, decision: 'accept' | 'reject') {
+    if (!canDecide || offline || busy || request.status !== 'pending') return;
+    const reason = (decisionReason[request.id] ?? '').trim();
+    if (decision === 'reject' && !reason) { setError('Für eine Ablehnung ist eine Begründung nötig.'); return; }
+    const key = `${request.id}:${decision}`;
+    const retained = decisionMutations.current.get(key);
+    const mutationId = retained?.reason === reason ? retained.id : crypto.randomUUID();
+    decisionMutations.current.set(key, { id: mutationId, reason });
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await window.studio.decideTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
+        requestId: request.id, decision, reason, expectedRevision: request.baseRevision, mutationId });
+      decisionMutations.current.delete(key);
+      setNotice(decision === 'accept' ? 'Vorschlag übernommen.' : 'Vorschlag mit Begründung abgelehnt.');
+      setRefresh((value) => value + 1);
+      if (decision === 'accept') {
+        try { await onReload(); }
+        catch { setError('Vorschlag übernommen. Der aktuelle Board-Stand konnte noch nicht geladen werden.'); }
+      }
+    } catch (reason) { setError(message(reason)); }
+    finally { setBusy(false); }
+  }
+
+  const pending = requests.filter((request) => request.status === 'pending');
+  return <section className="team-planning-requests" aria-label="Planungsvorschläge">
+    <div className="team-card-planning-heading"><strong>Vorschläge</strong><span>{pending.length} offen</span></div>
+    {canPropose && !canDecide && !protectedText ? <form onSubmit={(event) => void submit(event)}>
+      <p>Schlag eine Änderung vor. Owner oder Projekt-Admin prüft sie vor der Übernahme.</p>
+      <div className="team-card-planning-fields">
+        <label>Planungsbereich<input aria-label="Vorgeschlagener Planungsbereich" value={area} maxLength={80}
+          disabled={busy || offline} onChange={(event) => { setArea(event.currentTarget.value); proposalMutation.current = null; }} /></label>
+        <label>Nächster Schritt<input aria-label="Vorgeschlagener nächster Schritt" value={step} maxLength={240}
+          disabled={busy || offline} onChange={(event) => { setStep(event.currentTarget.value); proposalMutation.current = null; }} /></label>
+        <label>Warum diese Änderung?<textarea aria-label="Begründung des Planungsvorschlags" value={rationale} maxLength={500}
+          disabled={busy || offline} onChange={(event) => { setRationale(event.currentTarget.value); proposalMutation.current = null; }} /></label>
+      </div>
+      {staleDraft ? <p role="status">Die Karte hat sich geändert. Dein Entwurf bleibt erhalten. Prüfe den neuen Stand, bevor du ihn einreichst.
+        <button type="button" className="text-button" onClick={() => {
+          setArea(card.planningArea ?? ''); setStep(card.nextStep ?? ''); setBaseRevision(card.revision);
+          proposalMutation.current = null;
+        }}>Entwurf auf aktuellen Stand zurücksetzen</button></p> : null}
+      <button type="submit" className="secondary-button small" disabled={busy || offline || staleDraft || !rationale.trim()}>Zur Prüfung einreichen</button>
+    </form> : null}
+    {pending.map((request) => <article className="team-planning-request" key={request.id}>
+      <div><strong>{request.authorName}</strong><time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE')}</time></div>
+      <p>{request.planningArea || 'Ohne Bereich'} · {request.nextStep || 'Ohne nächsten Schritt'}</p>
+      <p>{request.rationale}</p>
+      {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}
+      {canDecide && !offline ? <div className="team-planning-request-actions">
+        <input aria-label={`Entscheidungsgrund für ${request.authorName}`} placeholder="Grund für Ablehnung" maxLength={500}
+          value={decisionReason[request.id] ?? ''} disabled={busy}
+          onChange={(event) => { setDecisionReason((current) => ({ ...current, [request.id]: event.currentTarget.value }));
+            decisionMutations.current.delete(`${request.id}:reject`); }} />
+        <button type="button" className="secondary-button small" disabled={busy || request.baseRevision !== card.revision}
+          onClick={() => void decide(request, 'accept')}>Übernehmen</button>
+        <button type="button" className="text-button" disabled={busy}
+          onClick={() => void decide(request, 'reject')}>Ablehnen</button>
+      </div> : null}
+    </article>)}
+    {requests.some((request) => request.status !== 'pending') ? <details><summary>Frühere Entscheidungen</summary>
+      {requests.filter((request) => request.status !== 'pending').map((request) => <p key={request.id}>
+        {request.status === 'accepted' ? 'Übernommen' : 'Abgelehnt'} · {request.authorName} · {request.rationale}
+        {request.decisionReason ? ` · ${request.decisionReason}` : ''}</p>)}
+    </details> : null}
+    {offline ? <p className="inline-note">Verbindung unterbrochen. Vorschläge und Entscheidungen warten auf den Koordinator.</p> : null}
+    {notice ? <p role="status" className="inline-note">{notice}</p> : null}
+    {error ? <p role="alert" className="inline-error">{error}</p> : null}
+  </section>;
+}

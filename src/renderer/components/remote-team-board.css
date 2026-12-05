@@ -36,3 +36,17 @@
 .team-card-planning-fields input{box-sizing:border-box;width:100%;height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);font-size:13px}
 .team-card-planning-fields input[readonly]{border-color:transparent;background:var(--bg)}
 .team-card-planning-actions{display:flex;justify-content:flex-end;margin-top:10px}
+.team-planning-requests{padding:0 0 16px;margin:0 0 16px;border-bottom:1px solid var(--border);font-size:12px}
+.team-planning-requests form{display:grid;gap:10px}
+.team-planning-requests form>p{margin:0;color:var(--muted);line-height:1.45}
+.team-planning-requests textarea,.team-planning-request-actions input{box-sizing:border-box;width:100%;min-height:34px;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+.team-planning-requests textarea{min-height:64px;resize:vertical}
+.team-planning-requests form>button{justify-self:end}
+.team-planning-request{padding:10px 0;border-top:1px solid var(--border)}
+.team-planning-request>div:first-child{display:flex;justify-content:space-between;gap:10px}
+.team-planning-request time,.team-planning-request small{color:var(--muted)}
+.team-planning-request p{margin:6px 0;line-height:1.45;overflow-wrap:anywhere}
+.team-planning-request-actions{display:flex;align-items:center;gap:6px;margin-top:9px;flex-wrap:wrap}
+.team-planning-request-actions input{flex:1 1 130px}
+.team-planning-requests details{padding-top:8px;color:var(--muted)}
+.team-planning-requests summary{cursor:pointer}

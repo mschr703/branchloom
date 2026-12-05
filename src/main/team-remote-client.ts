@@ -9,9 +9,11 @@ import type { TeamAgentLaunch, TeamMemberRun } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
+import type { TeamManagerReply, TeamManagerReplyResult } from './team-manager-replies';
 import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
+import type { TeamCardPlanningRequest } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
   TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
@@ -25,9 +27,33 @@ import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutation
   TeamCalendarSnapshot } from '../shared/team-calendar';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
+import { validCalendarDate } from '../shared/card-schedule';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const validPlanningText = (value: unknown, max: number, required = false): boolean =>
+  typeof value === 'string' ? (!required || Boolean(value.trim())) && value.length <= max && !/[\x00-\x1f\x7f]/.test(value)
+    : value === null && !required;
+function checkedPlanningRequest(value: unknown, projectId: string, cardId: string): TeamCardPlanningRequest {
+  const row = record(value);
+  if (!row || !UUID.test(String(row.id)) || row.projectId !== projectId || row.cardId !== cardId ||
+    !UUID.test(String(row.authorId)) || typeof row.authorName !== 'string' || row.authorName.length > 80 ||
+    !validPlanningText(row.planningArea, 80) || !validPlanningText(row.nextStep, 240) ||
+    !validPlanningText(row.rationale, 500, true) || !Number.isSafeInteger(row.baseRevision) ||
+    Number(row.baseRevision) < 0 || !['pending', 'accepted', 'rejected'].includes(String(row.status)) ||
+    typeof row.createdAt !== 'string' || row.createdAt.length > 40 ||
+    (row.decidedAt !== null && (typeof row.decidedAt !== 'string' || row.decidedAt.length > 40)) ||
+    (row.decidedBy !== null && !UUID.test(String(row.decidedBy))) ||
+    !validPlanningText(row.decisionReason, 500) ||
+    (row.committedRevision !== null && (!Number.isSafeInteger(row.committedRevision) || Number(row.committedRevision) < 0)))
+    throw new Error('Coordinator returned an invalid planning request.');
+  return row as unknown as TeamCardPlanningRequest;
+}
+function checkedPlanningResult(value: unknown, projectId: string, cardId: string): { request: TeamCardPlanningRequest; repeated: boolean } {
+  const result = record(value);
+  if (!result || typeof result.repeated !== 'boolean') throw new Error('Coordinator returned an invalid planning result.');
+  return { request: checkedPlanningRequest(result.request, projectId, cardId), repeated: result.repeated };
+}
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
 const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
@@ -47,6 +73,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
+    plannedDueDate: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
   recentMemberRuns: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
@@ -171,6 +198,25 @@ function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProje
   return { ...item, topicCardId: item.topicCardId ?? null } as unknown as TeamProjectMessage;
 }
 
+function checkedTeamManagerReply(value: unknown, projectId: string): TeamManagerReply {
+  const item = record(value);
+  const validDate = (date: unknown) => typeof date === 'string' && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString() === date;
+  if (!item || item.projectId !== projectId ||
+    ['id', 'mutationId', 'sourceMessageId', 'agentId'].some((key) => !UUID.test(String(item[key]))) ||
+    !validDate(item.sourceCreatedAt) || !validDate(item.createdAt) ||
+    (item.topicCardId !== null && !UUID.test(String(item.topicCardId))) ||
+    typeof item.question !== 'string' || !item.question.trim() || item.question.length > 600 ||
+    typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2_000 ||
+    typeof item.agentName !== 'string' || !item.agentName.trim() || item.agentName.length > 120 ||
+    !Array.isArray(item.citedMessageIds) || item.citedMessageIds.length < 1 || item.citedMessageIds.length > 8 ||
+    item.citedMessageIds.some((id) => !UUID.test(String(id))) ||
+    !item.citedMessageIds.includes(item.sourceMessageId) ||
+    new Set(item.citedMessageIds).size !== item.citedMessageIds.length)
+    throw new Error('Coordinator returned an invalid manager reply.');
+  return item as unknown as TeamManagerReply;
+}
+
 function checkedTeamTopicMutes(value: unknown): Array<string | null> {
   const item = record(value);
   if (!item || !Array.isArray(item.mutedTopics) || item.mutedTopics.length > 500 ||
@@ -279,11 +325,14 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   const columnIds = new Set(columns.map((column) => column.id));
   const cards = item.cards.map((raw) => {
     const card = record(raw);
+    // Older coordinators omit these optional planning fields. Missing means
+    // unknown; malformed values still fail the authenticated board boundary.
     if (!card || typeof card.id !== 'string' || !UUID.test(card.id) || typeof card.columnId !== 'string' ||
       !columnIds.has(card.columnId) || typeof card.title !== 'string' || card.title.length > 200 ||
       typeof card.priority !== 'string' || !PRIORITIES.includes(card.priority) ||
-      (card.planningArea !== null && (typeof card.planningArea !== 'string' || card.planningArea.length > 80 || /[\x00-\x1f\x7f]/.test(card.planningArea))) ||
-      (card.nextStep !== null && (typeof card.nextStep !== 'string' || card.nextStep.length > 240 || /[\x00-\x1f\x7f]/.test(card.nextStep))) ||
+      (card.planningArea != null && (typeof card.planningArea !== 'string' || card.planningArea.length > 80 || /[\x00-\x1f\x7f]/.test(card.planningArea))) ||
+      (card.nextStep != null && (typeof card.nextStep !== 'string' || card.nextStep.length > 240 || /[\x00-\x1f\x7f]/.test(card.nextStep))) ||
+      (card.plannedDueDate != null && (typeof card.plannedDueDate !== 'string' || !validCalendarDate(card.plannedDueDate))) ||
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
       (card.assigneeMemberId !== null &&
@@ -302,7 +351,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
-      planningArea: card.planningArea as string | null, nextStep: card.nextStep as string | null,
+      planningArea: card.planningArea as string | null ?? null, nextStep: card.nextStep as string | null ?? null,
+      plannedDueDate: card.plannedDueDate as string | null ?? null,
       runningSince: card.runningSince as string | null, revision: card.revision,
       assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
@@ -931,6 +981,41 @@ export class TeamRemoteClient {
       observedAt: item.observedAt, sources };
   }
 
+  async listTeamManagerReplies(input: { workspaceId: string; projectId: string;
+    topicCardId: string | null }): Promise<TeamManagerReply[]> {
+    if (!UUID.test(input.projectId) || (input.topicCardId !== null && !UUID.test(input.topicCardId)))
+      throw new Error('Invalid team manager reply scope.');
+    const topic = input.topicCardId === null ? 'general' : `card:${input.topicCardId}`;
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/manager-replies?topic=${encodeURIComponent(topic)}`));
+    if (!value || !Array.isArray(value.replies) || value.replies.length > 100)
+      throw new Error('Coordinator returned invalid manager replies.');
+    return value.replies.map((reply: unknown) => {
+      const checked = checkedTeamManagerReply(reply, input.projectId);
+      if (checked.topicCardId !== input.topicCardId)
+        throw new Error('Coordinator returned a manager reply for another topic.');
+      return checked;
+    });
+  }
+
+  async requestTeamManagerReply(input: { workspaceId: string; projectId: string;
+    sourceMessageId: string; question: string; mutationId: string }): Promise<TeamManagerReplyResult> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.sourceMessageId) || !UUID.test(input.mutationId) ||
+      typeof input.question !== 'string' || !input.question.trim() || input.question.length > 600)
+      throw new Error('Invalid team manager reply request.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/manager-replies`, {
+        sourceMessageId: input.sourceMessageId, question: input.question, mutationId: input.mutationId,
+      }, MAX_RESPONSE, undefined, 100_000));
+    if (!value || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid manager reply receipt.');
+    const reply = checkedTeamManagerReply(value.reply, input.projectId);
+    if (reply.sourceMessageId !== input.sourceMessageId || reply.mutationId !== input.mutationId ||
+      reply.question !== input.question.trim())
+      throw new Error('Coordinator returned an unrelated manager reply.');
+    return { reply, repeated: value.repeated };
+  }
+
   async teamManagerSettings(workspaceId: string): Promise<TeamManagerSettings> {
     if (!UUID.test(workspaceId)) throw new Error('Invalid team workspace.');
     return checkedTeamManagerSettings(await this.authenticated(workspaceId,
@@ -1170,6 +1255,45 @@ export class TeamRemoteClient {
     return { cardId: input.cardId, revision: value.revision as number,
       planningArea: value.planningArea as string | null, nextStep: value.nextStep as string | null,
       repeated: value.repeated };
+  }
+
+  async cardPlanningRequests(input: { workspaceId: string; projectId: string; cardId: string }): Promise<TeamCardPlanningRequest[]> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId)) throw new Error('Invalid planning request query.');
+    const value = await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`);
+    if (!Array.isArray(value) || value.length > 100) throw new Error('Coordinator returned invalid planning requests.');
+    return value.map((item) => checkedPlanningRequest(item, input.projectId, input.cardId));
+  }
+
+  async proposeCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    planningArea: string | null; nextStep: string | null; rationale: string;
+    baseRevision: number; mutationId: string }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
+      !Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0 ||
+      !validPlanningText(input.planningArea, 80) || !validPlanningText(input.nextStep, 240) ||
+      !validPlanningText(input.rationale, 500, true)) throw new Error('Invalid planning request.');
+    return checkedPlanningResult(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`, {
+        planningArea: input.planningArea, nextStep: input.nextStep, rationale: input.rationale,
+        baseRevision: input.baseRevision, mutationId: input.mutationId,
+      }), input.projectId, input.cardId);
+  }
+
+  async decideCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    requestId: string; decision: 'accept' | 'reject'; reason: string;
+    expectedRevision: number; mutationId: string }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.requestId) ||
+      !UUID.test(input.mutationId) || !['accept', 'reject'].includes(input.decision) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+      !validPlanningText(input.reason, 500, input.decision === 'reject'))
+      throw new Error('Invalid planning decision.');
+    const result = checkedPlanningResult(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests/${input.requestId}/decision`, {
+        decision: input.decision, reason: input.reason, expectedRevision: input.expectedRevision,
+        mutationId: input.mutationId,
+      }), input.projectId, input.cardId);
+    if (result.request.id !== input.requestId) throw new Error('Coordinator returned an unrelated planning decision.');
+    return result;
   }
 
   async assignCard(input: { workspaceId: string; projectId: string; cardId: string;

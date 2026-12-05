@@ -176,6 +176,10 @@ export interface StudioAPI {
   teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
     Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
   teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
+  listTeamManagerReplies(input: { workspaceId: string; projectId: string; topicCardId: string | null }):
+    Promise<import('../main/team-manager-replies').TeamManagerReply[]>;
+  requestTeamManagerReply(input: { workspaceId: string; projectId: string; sourceMessageId: string;
+    question: string; mutationId: string }): Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<Omit<import('../main/team-workspace').TeamMemberRun, 'cardBrief'> | null>;
@@ -200,6 +204,16 @@ export interface StudioAPI {
   setTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
     planningArea: string | null; nextStep: string | null; expectedRevision: number; mutationId: string }): Promise<{
       cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean }>;
+  teamCardPlanningRequests(input: { workspaceId: string; projectId: string; cardId: string }):
+    Promise<import('../main/team-card-planning-requests').TeamCardPlanningRequest[]>;
+  proposeTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    planningArea: string | null; nextStep: string | null; rationale: string;
+    baseRevision: number; mutationId: string }): Promise<{
+      request: import('../main/team-card-planning-requests').TeamCardPlanningRequest; repeated: boolean }>;
+  decideTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+    requestId: string; decision: 'accept' | 'reject'; reason: string;
+    expectedRevision: number; mutationId: string }): Promise<{
+      request: import('../main/team-card-planning-requests').TeamCardPlanningRequest; repeated: boolean }>;
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;

@@ -46,12 +46,14 @@ describe('read-only team board invitation', () => {
     const secretTitle = store.createCard({ projectId: project.id, columnId: columns[0]!.id,
       title: `Token sk-${'a'.repeat(24)}`, description: 'Private description C:\\Users\\someone\\profile' });
     store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id, worktreePath: 'C:\\Users\\someone\\worktree' });
+    store.updateCard({ id: card.id, plannedDueDate: '2026-12-09' });
     mkdirSync(join(root, 'other'));
     const other = store.createProject({ name: 'Other project', path: join(root, 'other') });
     store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Other project card' });
     const view = teamBoardSnapshot(store, project.id);
     expect(view.cards).toHaveLength(2);
     expect(view.cards.find((item) => item.id === card.id)?.runningSince).toBeTruthy();
+    expect(view.cards.find((item) => item.id === card.id)).not.toHaveProperty('plannedDueDate');
     expect(view.cards.find((item) => item.id === secretTitle.id)?.title).toBe('[Sensitive title hidden]');
     const serialized = JSON.stringify(view);
     expect(serialized).not.toContain('Private description');

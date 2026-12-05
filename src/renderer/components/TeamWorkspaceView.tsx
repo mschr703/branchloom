@@ -8,6 +8,7 @@ import { memberRunReportLabel } from '../member-run-freshness';
 import { viewName } from './WorkspaceNavigation';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
+import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
@@ -363,6 +364,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
           memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}
           canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
+          canAskManager={workspace.member.role === 'owner'}
           topicCards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
           focusTopic={focusDiscussion?.workspaceId === workspaceId && focusDiscussion.projectId === remoteProjectId
             ? { cardId: focusDiscussion.topicCardId, token: focusDiscussion.token } : null}
@@ -399,6 +401,14 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             workspaceId={workspaceId} projectId={remoteProjectId} card={selectedCard}
             members={projectMembers} rosterError={rosterError}
             canManageTask={workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
+            onReload={async () => { setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })); }} />
+          <TeamCardPlanningRequests key={`planning-requests:${selectedCard.id}`} workspaceId={workspaceId}
+            projectId={remoteProjectId} card={selectedCard}
+            canPropose={workspace?.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
+            canDecide={workspace?.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true &&
+              workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true &&
+              (workspace.member.role === 'owner' || workspace.member.role === 'admin')}
+            offline={isTransportOutage(error)}
             onReload={async () => { setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })); }} />
           <TeamCardDraftEditor key={`${workspaceId}:${remoteProjectId}:${selectedCard.id}`}
             workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id} cardTitle={selectedCard.title}

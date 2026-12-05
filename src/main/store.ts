@@ -39,6 +39,7 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installTeamWhiteboard } from './team-whiteboard';
 import { installTeamProjectDiscussion } from './team-project-discussion';
+import { installTeamManagerReplies } from './team-manager-replies';
 import { installTeamManagerSettings } from './team-manager-settings';
 import { installTeamTopicMutes } from './team-topic-mutes';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
@@ -247,6 +248,7 @@ export class StudioStore {
     installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
+    installTeamManagerReplies(this.db);
     installTeamTopicMutes(this.db);
     installBugReplay(this.db);
     installQaCoverage(this.db);

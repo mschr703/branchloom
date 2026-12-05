@@ -394,6 +394,10 @@ function installIpc(): void {
     teamRemoteClient.memberRunEvents(input));
   bind('teamManagerBrief', (input: Parameters<StudioAPI['teamManagerBrief']>[0]) =>
     teamRemoteClient.teamManagerBrief(input));
+  bind('listTeamManagerReplies', (input: Parameters<StudioAPI['listTeamManagerReplies']>[0]) =>
+    teamRemoteClient.listTeamManagerReplies(input));
+  bind('requestTeamManagerReply', (input: Parameters<StudioAPI['requestTeamManagerReply']>[0]) =>
+    teamRemoteClient.requestTeamManagerReply(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     teamMemberDevice.checkout(input.workspaceId, input.projectId));
   bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
@@ -482,6 +486,9 @@ function installIpc(): void {
   });
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
   bind('setTeamCardPlanning', (input: Parameters<StudioAPI['setTeamCardPlanning']>[0]) => teamRemoteClient.setCardPlanning(input));
+  bind('teamCardPlanningRequests', (input: Parameters<StudioAPI['teamCardPlanningRequests']>[0]) => teamRemoteClient.cardPlanningRequests(input));
+  bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
+  bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));

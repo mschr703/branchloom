@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
+import { groupTeamPlannerCards, TeamPlannerTableView } from '../../src/renderer/components/TeamPlannerTableView';
+
+const board: CollaborativeTeamBoard = {
+  projectName: 'Sample', observedAt: '2026-01-01T10:00:00Z',
+  columns: [{ id: 'todo', name: 'To Do' }, { id: 'doing', name: 'In progress' }],
+  cards: [
+    { id: 'card-a', columnId: 'todo', title: 'Plan header', priority: 'high', planningArea: 'Interface', nextStep: 'Review spacing', plannedDueDate: '2026-12-09', runningSince: null, revision: 1, assigneeMemberId: 'member-a', memberRun: null },
+    { id: 'card-b', columnId: 'doing', title: 'Review navigation', priority: 'medium', planningArea: 'Interface', nextStep: null, plannedDueDate: null, runningSince: null, revision: 2, assigneeMemberId: null, memberRun: null },
+    { id: 'card-c', columnId: 'todo', title: 'Choose scope', priority: 'none', planningArea: null, nextStep: null, plannedDueDate: null, runningSince: null, revision: 3, assigneeMemberId: 'removed-member', memberRun: null },
+  ],
+  recentMemberRuns: [], queueState: 'off', projectPauseState: 'active', truncated: false,
+};
+const members: TeamProjectMember[] = [{ id: 'member-a', displayName: 'Alex Lee', role: 'developer', roleRevision: 1,
+  projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }];
+
+const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+afterEach(() => {
+  if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct);
+  else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  document.body.innerHTML = '';
+});
+
+async function render(groupBy: 'area' | 'stage', source = board, roster: TeamProjectMember[] | null = members) {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  await act(async () => { root.render(<TeamPlannerTableView board={source} members={roster} groupBy={groupBy} language="en" onOpenCard={onOpenCard} />); });
+  return { host, onOpenCard, async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
+}
+
+it('groups the same canonical board cards by area or by workflow stage', () => {
+  expect(groupTeamPlannerCards(board, 'area').map((group) => [group.label, group.cards.map((card) => card.id)]))
+    .toEqual([['Interface', ['card-a', 'card-b']], ['', ['card-c']]]);
+  expect(groupTeamPlannerCards(board, 'stage').map((group) => [group.label, group.cards.map((card) => card.id)]))
+    .toEqual([['To Do', ['card-a', 'card-c']], ['In progress', ['card-b']]]);
+});
+
+it('shows real responsibility, next step and priority, and opens the canonical card', async () => {
+  const view = await render('area');
+  try {
+    expect(view.host.textContent).toContain('Alex Lee');
+    expect(view.host.textContent).toContain('Review spacing');
+    expect(view.host.textContent).toContain('High');
+    expect(view.host.textContent).toContain('Unassigned');
+    expect(view.host.textContent).toContain('Member unavailable');
+    expect(view.host.textContent).toContain('Not set');
+    expect(view.host.textContent).toContain('Dec 09, 2026');
+    expect(view.host.textContent).toContain('Not planned');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[data-card-id="card-b"] button')!.click(); });
+    expect(view.onOpenCard).toHaveBeenCalledExactlyOnceWith('card-b');
+    expect(view.host.querySelectorAll('input, select, textarea')).toHaveLength(0);
+  } finally { await view.cleanup(); }
+});
+
+it('does not infer a missing member identity while the roster loads', async () => {
+  const view = await render('stage', board, null);
+  try {
+    expect(view.host.textContent).toContain('Loading members');
+    expect(view.host.textContent).not.toContain('Alex Lee');
+  } finally { await view.cleanup(); }
+});
+
+it('shows the empty board and disclosure of a truncated board without making up tasks', async () => {
+  const view = await render('area', { ...board, cards: [], truncated: true });
+  try {
+    expect(view.host.textContent).toContain('No tasks on this board.');
+    expect(view.host.textContent).toContain('Some tasks may not be shown.');
+    expect(view.host.querySelectorAll('tbody tr')).toHaveLength(0);
+  } finally { await view.cleanup(); }
+});
