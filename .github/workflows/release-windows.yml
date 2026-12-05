@@ -30,7 +30,10 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           if ($LASTEXITCODE -ne 0) { throw "Release tag must point to a commit on main." }
       - run: npm ci
+      - name: Install iPhone client dependencies for the shared test suite
+        run: npm ci --prefix mobile
       - run: npm audit --audit-level=critical
+      - run: npm audit --prefix mobile --audit-level=critical
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
