@@ -599,7 +599,7 @@ try {
     const rows = [...document.querySelectorAll('.remote-team-board .team-planner-table tr[data-card-id]')]
       .map((row) => row.dataset.cardId);
     return document.querySelector('.remote-team-board .board-filter-count')?.textContent.includes(expected.length + ' Treffer')
-      && rows.length === expected.length && rows.every((id) => expected.includes(id));
+      && JSON.stringify(rows.sort()) === JSON.stringify([...expected].sort());
   })()`), 'personal assignee filter on shared table');
   await member.page.command('Emulation.setDeviceMetricsOverride', {
     width: 430, height: 800, deviceScaleFactor: 1, mobile: false,
@@ -622,10 +622,14 @@ try {
     throw new Error(`Shared Board table toolbar overlaps at 430 CSS px: ${JSON.stringify(narrowToolbar)}`);
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
     .find((button) => button.textContent.trim() === 'Kanban')).click()`);
-  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]')
-    ?.value === 'unassigned' && document.querySelectorAll('.remote-team-board .task-card').length === ${expectedUnassigned.length}
-    && Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
-      .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'same assignee filter on shared Kanban');
+  await waitFor(() => member.page.evaluate(`(() => {
+    const expected = ${JSON.stringify(expectedUnassigned)};
+    const wraps = [...document.querySelectorAll('.remote-team-board .board-card-wrap[data-card-id]')];
+    const shown = wraps.map((item) => item.dataset.cardId);
+    return document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]')?.value === 'unassigned'
+      && JSON.stringify(shown.sort()) === JSON.stringify([...expected].sort())
+      && wraps.some((item) => item.textContent.includes(${JSON.stringify(card.title)}));
+  })()`), 'same assignee filter on shared Kanban');
   await member.page.evaluate(`(() => {
     const select = document.querySelector('.remote-team-board select[aria-label="Teamkarten nach Verantwortung filtern"]');
     select.value = 'all';
