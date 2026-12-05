@@ -2,6 +2,10 @@
 
 Das aktuelle öffentliche Windows-Paket ist [v0.1.20](https://github.com/mschr703/branchloom/releases/tag/v0.1.20) auf Commit `d4fb15e`. Die [Release-CI 47493184562](https://github.com/mschr703/branchloom/actions/runs/47493184562) bestand einschließlich Gesamttests, Windows-Paketprüfung und Veröffentlichung. Der heruntergeladene Installer `Branchloom-Setup-0.1.20.exe` (140.082.707 Bytes) stimmt per SHA-512 mit `latest.yml` und per SHA-256 mit dem GitHub-Digest `d09e91d3c4f16532c7f5cb9bc4d9c83478961d513248dbc8013385f7a20426e1` sowie der Desktop-Kopie überein. Ein installierter Wechsel von v0.1.19 ist noch nicht abgenommen: Der erste [Abnahmelauf 47496325854](https://github.com/mschr703/branchloom/actions/runs/47496325854) stoppte vor dem Installer, weil der Testablauf die inzwischen auf 0.1.21 weiterentwickelte `main`-Paketversion statt der veröffentlichten Zielversion 0.1.20 prüfte. Das wird im Testablauf korrigiert. Der Installer ist nicht signiert; ein Test auf dem echten Nutzergerät steht aus.
 
+Die echte Aufnahme der Installationsseite aus dem v0.1.20-Release-Lauf:
+
+![Branchloom-Setup v0.1.20 mit schmalem Kopf, Logo und ruhigem Fortschrittsbalken](assets/branchloom-setup-v0.1.20.png)
+
 Der fokussierte synthetische Teamplanungs-Smoke läuft lokal mit `node scripts/smoke-team-two-process.mjs --planning-only`. Für ein bereits entpacktes Windows-Paket akzeptiert er zusätzlich `--executable <absoluter Pfad zu Branchloom.exe>`. Er öffnet zwei isolierte Testprofile und prüft Tabelle, Mitgliedsvorschlag und Admin-Übernahme, ohne ein vorhandenes Branchloom-Profil zu verwenden. Die Windows-Installer- und Release-CI führen diesen Paketpfad aus; ein grüner Quell-Smoke allein ersetzt keinen grünen Paketlauf.
 
 Der Update-Dock im installierten Abnahmelauf mit einem synthetischen Testprojekt:
