@@ -7,9 +7,17 @@
     "production": {
       "distribution": "store",
       "autoIncrement": true
+    },
+    "preview": {
+      "distribution": "internal",
+      "autoIncrement": true
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6843176386"
+      }
+    }
   }
 }
