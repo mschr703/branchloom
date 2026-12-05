@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clickablePoint } from './installed-update-ui.mjs';
+import { verifyUpdateTargetCheckout } from './installed-update-target.mjs';
 
 const REPOSITORY = 'mschr703/branchloom';
 const EVIDENCE = join(process.cwd(), 'update-acceptance-evidence');
@@ -39,6 +40,12 @@ if (process.argv.includes('--check-version-inputs')) {
   process.stdout.write(`INSTALLED_UPDATE_VERSION_INPUTS_OK ${pair.old} -> ${pair.next}\n`);
   process.exit(0);
 }
+if (process.argv.includes('--check-target-checkout')) {
+  const pair = releasePair(process.env.BRANCHLOOM_UPDATE_FROM, process.env.BRANCHLOOM_UPDATE_TO);
+  const head = verifyUpdateTargetCheckout(process.cwd(), pair.next);
+  process.stdout.write(`INSTALLED_UPDATE_TARGET_CHECKOUT_OK v${pair.next} ${head}\n`);
+  process.exit(0);
+}
 if (process.argv.includes('--test-process-query')) {
   if (process.platform !== 'win32') fail('The process-query check requires Windows.');
   const present = matchingProcesses('powershell*', 'powershell', 'branchloom-acceptance-no-match-');
@@ -55,9 +62,7 @@ if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
   || !process.env.APPDATA || !process.env.LOCALAPPDATA) {
   fail('Installed update acceptance requires the official fresh GitHub-hosted Windows runner.');
 }
-if (JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).version !== NEW) {
-  fail(`The checked-out package must be version ${NEW}.`);
-}
+verifyUpdateTargetCheckout(process.cwd(), NEW);
 const profile = join(process.env.APPDATA, 'jarvis-studio');
 if (existsSync(profile)) fail('Runner already has a Branchloom user profile; refusing to touch it.');
 mkdirSync(EVIDENCE, { recursive: true });

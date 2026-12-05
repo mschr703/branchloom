@@ -37,15 +37,27 @@ jobs:
           node-version: '24'
       - name: Validate release version pair
         run: node scripts/accept-installed-update.mjs --check-version-inputs
+      # Keep the acceptance script from this reviewed main revision. Only the
+      # target package is checked out at the published release tag.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ inputs.new_version }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify target release checkout
+        working-directory: release-source
+        run: node ../scripts/accept-installed-update.mjs --check-target-checkout
       - name: Check process query with one present and one absent name
         run: node scripts/accept-installed-update.mjs --test-process-query
       - name: Exercise installed update
-        run: node scripts/accept-installed-update.mjs
+        working-directory: release-source
+        run: node ../scripts/accept-installed-update.mjs
       - name: Upload synthetic UI evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: installed-update-acceptance
-          path: update-acceptance-evidence/
+          path: release-source/update-acceptance-evidence/
           if-no-files-found: ignore
           retention-days: 7
