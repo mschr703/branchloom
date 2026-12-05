@@ -19,11 +19,13 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   const [notice, setNotice] = useState('');
   const [sourceReview, setSourceReview] = useState<TeamCardPlanningSource | null>(null);
   const sequence = useRef(0);
+  const sourceReadSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
     let pending = false;
     const generation = ++sequence.current;
+    sourceReadSequence.current += 1;
     setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
     const load = async () => {
       if (!active || pending || document.hidden) return;
@@ -60,13 +62,14 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     const timer = setInterval(() => { void load(); }, 8_000);
     const visible = () => { if (!document.hidden) void load(); };
     document.addEventListener('visibilitychange', visible);
-    return () => { active = false; sequence.current += 1; clearInterval(timer);
+    return () => { active = false; sequence.current += 1; sourceReadSequence.current += 1; clearInterval(timer);
       document.removeEventListener('visibilitychange', visible); };
   }, [workspaceId, projectId]);
 
   const openRequest = (item: TeamManagerDecisionItem) => {
+    sourceReadSequence.current += 1;
+    setSourceReview(null);
     if (item.kind === 'card') {
-      setSourceReview(null);
       setNotice(onOpenCard(item.cardId) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
       return;
     }
@@ -77,15 +80,19 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   };
   const inspectCardSource = async (item: Extract<TeamManagerDecisionItem, { kind: 'card' }>) => {
     const generation = sequence.current;
+    const request = ++sourceReadSequence.current;
     setNotice(''); setSourceReview(null);
     try {
       const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
         cardId: item.cardId, requestId: item.id });
-      if (sequence.current !== generation) return;
+      if (sequence.current !== generation || sourceReadSequence.current !== request) return;
       if (source.requestId !== item.id || !source.available)
         throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
       setSourceReview(source);
-    } catch (reason) { if (sequence.current === generation) setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`); }
+    } catch (reason) {
+      if (sequence.current === generation && sourceReadSequence.current === request)
+        setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`);
+    }
   };
   return <section className="team-manager-decisions" aria-label="Meine Teamentscheidungen">
     <header><div><h3>Was braucht meine Entscheidung?</h3>

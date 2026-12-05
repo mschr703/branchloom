@@ -73,6 +73,39 @@ it('opens a pending card proposal and re-reads its exact saved source without ap
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('keeps the most recently selected source when an earlier read finishes late', async () => {
+  const proposals = ['A', 'B'].map((id, index) => ({ requestId: id, cardId: `card-${id}`,
+    cardTitle: `Card ${id}`, authorName: 'Alex', createdAt: `2026-12-05T05:1${index}:00.000Z`, hasSource: true }));
+  const resolveSource: Record<string, (source: unknown) => void> = {};
+  const teamCardPlanningSource = vi.fn(({ requestId }: { requestId: string }) =>
+    new Promise((resolve) => { resolveSource[requestId] = resolve; }));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: proposals, truncated: false }),
+    teamCardPlanningSource,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
+    const rows = [...host.querySelectorAll('li')];
+    await act(async () => { (rows[0]!.querySelectorAll('button')[1] as HTMLButtonElement).click();
+      (rows[1]!.querySelectorAll('button')[1] as HTMLButtonElement).click(); });
+    expect(teamCardPlanningSource).toHaveBeenCalledTimes(2);
+    await act(async () => { resolveSource.B!({ requestId: 'B', available: true,
+      message: { body: 'Body from source B' }, managerReply: null }); });
+    expect(host.textContent).toContain('Body from source B');
+    await act(async () => { resolveSource.A!({ requestId: 'A', available: true,
+      message: { body: 'Body from source A' }, managerReply: null }); });
+    expect(host.textContent).toContain('Body from source B');
+    expect(host.textContent).not.toContain('Body from source A');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('hides decision facts if the fresh rights check fails', async () => {
   const listTeamPlanRequests = vi.fn();
   const pendingCardPlanningDecisions = vi.fn();
