@@ -584,7 +584,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       </form> : null}
       <PlannerTableView cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
         groupBy={groupBy} language={language} onOpenCard={openBoardCard}
-        onSavePlanning={async (cardId, area, nextStep, plannedDueDate) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep, plannedDueDate })))} />
+        onSavePlanning={async (cardId, area, nextStep, plannedDueDate) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep, plannedDueDate })))}
+        onSavePriority={async (cardId, priority) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, priority })))} />
     </div>}
     <BoardDependencyTrace projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     <BoardSessionDock key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}

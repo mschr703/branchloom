@@ -31,6 +31,18 @@ describe('card priorities and labels', () => {
     reopened.close();
   });
 
+  it('updates only saved priority without creating an agent session', () => {
+    const { dbPath, store, project, column } = fixture();
+    const created = store.createCard({ projectId: project.id, columnId: column.id, title: 'Priority-only edit', labels: ['Plan'] });
+    expect(store.updateCard({ id: created.id, priority: 'low' })).toMatchObject({ priority: 'low', labels: ['Plan'] });
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.card(created.id)).toMatchObject({ priority: 'low', labels: ['Plan'] });
+    expect(reopened.snapshot(project.id).sessions).toHaveLength(0);
+    reopened.close();
+  });
+
   it('rejects invalid metadata without overwriting a saved card', () => {
     const { store, project, column } = fixture();
     const created = store.createCard({ projectId: project.id, columnId: column.id, title: 'Keep me' });

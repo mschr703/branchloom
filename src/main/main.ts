@@ -1620,10 +1620,19 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved planning area');
     if (!document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]')?.textContent?.includes('Confirm the setup path'))
       throw new Error('Saved next step is not visible in the table.');
+    const priority = document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"] .planner-table-priority-select');
+    const prioritySetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(priority instanceof HTMLSelectElement) || !prioritySetter) throw new Error('Inline table priority is missing.');
+    prioritySetter.call(priority, 'urgent'); priority.dispatchEvent(new Event('change', { bubbles: true }));
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      if ((await window.studio.snapshot(${JSON.stringify(project.id)})).cards.find((item) => item.id === cardId)?.priority === 'urgent') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     return true;
   })()`);
   const savedPlan = smokeStore.card(created[0]!.id);
-  if (savedPlan.planningArea !== 'Review' || savedPlan.nextStep !== 'Confirm the setup path' || savedPlan.plannedDueDate !== '2026-12-10') {
+  if (savedPlan.planningArea !== 'Review' || savedPlan.nextStep !== 'Confirm the setup path' || savedPlan.plannedDueDate !== '2026-12-10' || savedPlan.priority !== 'urgent'
+    || smokeStore.snapshot(project.id).sessions.length !== 0) {
     throw new Error('Inline table edit did not persist the card plan.');
   }
   await new Promise<void>((resolve, reject) => {
@@ -1649,6 +1658,7 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     const row = await wait(() => table.querySelector('tr[data-card-id="' + cardId + '"][data-area="Review"]'), 'saved area after reload');
     if (!row.textContent?.includes('Confirm the setup path')) throw new Error('Saved next step missing after reload.');
     if (row.querySelector('time')?.getAttribute('datetime') !== '2026-12-10') throw new Error('Saved date missing after reload.');
+    if (row.querySelector('.planner-table-priority-select')?.value !== 'urgent') throw new Error('Saved priority missing after reload.');
     return true;
   })()`);
   await smokeWindow.webContents.executeJavaScript(`(async () => {

@@ -202,3 +202,58 @@ it('keeps unsaved input on a failed update and cancels it with Escape', async ()
     host.remove();
   }
 });
+
+it('changes priority from the table without opening a card or starting work', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  const onSavePriority = vi.fn(async () => true);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[cards[0]!]} columns={columns} sessions={sessions}
+      projectMembers={null} groupBy="stage" language="en" onOpenCard={onOpenCard} onSavePriority={onSavePriority} />); });
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Priority for Plan invitation"]')!;
+    expect(select.value).toBe('high');
+    await act(async () => { select.focus(); });
+    expect(document.activeElement).toBe(select);
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(select, 'urgent'); select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(onSavePriority).toHaveBeenCalledExactlyOnceWith('first', 'urgent');
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Priority saved');
+    await act(async () => { root.render(<PlannerTableView cards={[{ ...cards[0]!, priority: 'urgent' }]} columns={columns}
+      sessions={sessions} projectMembers={null} groupBy="stage" language="en" onOpenCard={onOpenCard} onSavePriority={onSavePriority} />); });
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="Priority for Plan invitation"]')?.value).toBe('urgent');
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});
+
+it('restores the previous priority on save failure and keeps archived rows read-only', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onSavePriority = vi.fn(async () => false);
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<PlannerTableView cards={[cards[0]!, { ...cards[1]!, archivedAt: stamp }]}
+      columns={columns} sessions={sessions} projectMembers={null} groupBy="stage" language="de"
+      onOpenCard={() => undefined} onSavePriority={onSavePriority} />); });
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Priorität für „Plan invitation“"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(select, 'low'); select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(onSavePriority).toHaveBeenCalledExactlyOnceWith('first', 'low');
+    expect(select.value).toBe('high');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('nicht gespeichert');
+    expect(host.querySelector('tr[data-card-id="second"] select')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    host.remove();
+  }
+});

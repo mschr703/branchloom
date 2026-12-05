@@ -9,11 +9,11 @@
 .planner-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); scrollbar-width: thin; }
 .planner-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .planner-table-scroll table { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed; }
-.planner-table-scroll th:nth-child(1) { width: 38%; }
+.planner-table-scroll th:nth-child(1) { width: 35%; }
 .planner-table-scroll th:nth-child(2) { width: 19%; }
 .planner-table-scroll th:nth-child(3) { width: 18%; }
 .planner-table-scroll th:nth-child(4) { width: 14%; }
-.planner-table-scroll th:nth-child(5) { width: 11%; }
+.planner-table-scroll th:nth-child(5) { width: 14%; }
 .planner-table-scroll th { height: 34px; padding: 0 14px; border-bottom: 1px solid var(--border); color: var(--muted); text-align: left; font-size: 11px; font-weight: 560; white-space: nowrap; }
 .planner-table-scroll td { min-width: 0; height: 62px; padding: 7px 14px; border-bottom: 1px solid var(--border); color: var(--text); font-size: 12px; }
 .planner-table-scroll tbody tr:last-child td { border-bottom: 0; }
@@ -57,6 +57,18 @@
 :root[data-theme='dark'] .planner-table-run-status.is-failed { color: #f0a99b; }
 .planner-table-date { color: var(--muted); font-variant-numeric: tabular-nums; }
 .planner-table-priority { display: inline-flex; align-items: center; min-height: 23px; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 610; }
+.planner-table-priority-field { position: relative; display: inline-flex; width: 100%; max-width: 110px; }
+.planner-table-priority-field > svg { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); pointer-events: none; color: currentColor; }
+.planner-table-priority-select { appearance: none; width: 100%; min-height: 28px; padding: 2px 23px 2px 8px; border: 1px solid transparent; border-radius: 4px; font: inherit; font-size: 11px; font-weight: 610; cursor: pointer; }
+.planner-table-view select.planner-table-priority-select { min-height: 28px; padding: 2px 23px 2px 8px; border-color: transparent; }
+.planner-table-view select.planner-table-priority-select.is-none { background: var(--surface); color: var(--muted); }
+.planner-table-view select.planner-table-priority-select.is-low { background: #e9ebee; color: #525c6b; }
+.planner-table-view select.planner-table-priority-select.is-medium { background: #ebe7f2; color: #62527b; }
+.planner-table-view select.planner-table-priority-select.is-high { background: #f4e8db; color: #8e542d; }
+.planner-table-view select.planner-table-priority-select.is-urgent { background: #f7dfda; color: #a54337; }
+.planner-table-priority-select:hover { border-color: var(--border); }
+.planner-table-priority-select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.planner-table-priority-select:disabled { cursor: wait; opacity: .7; }
 .planner-table-priority.is-none { color: var(--muted); }
 .planner-table-priority.is-low { background: #e9ebee; color: #525c6b; }
 .planner-table-priority.is-medium { background: #ebe7f2; color: #62527b; }
@@ -66,6 +78,10 @@
 :root[data-theme='dark'] .planner-table-priority.is-medium { background: #3e3848; color: #d3c3ed; }
 :root[data-theme='dark'] .planner-table-priority.is-high { background: #483a30; color: #efd0aa; }
 :root[data-theme='dark'] .planner-table-priority.is-urgent { background: #4a3431; color: #f5aca2; }
+:root[data-theme='dark'] .planner-table-view select.planner-table-priority-select.is-low { background: #363b42; color: #c9d4e0; }
+:root[data-theme='dark'] .planner-table-view select.planner-table-priority-select.is-medium { background: #3e3848; color: #d3c3ed; }
+:root[data-theme='dark'] .planner-table-view select.planner-table-priority-select.is-high { background: #483a30; color: #efd0aa; }
+:root[data-theme='dark'] .planner-table-view select.planner-table-priority-select.is-urgent { background: #4a3431; color: #f5aca2; }
 @media (max-width: 760px) {
   .planner-table-view { padding-right: 10px; }
   .planner-table-scroll { overflow: visible; }

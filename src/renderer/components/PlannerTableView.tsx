@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { CalendarDays, CircleAlert, LoaderCircle, Pencil } from 'lucide-react';
-import type { Card, Column, Session } from '../../shared/types';
+import { CalendarDays, ChevronDown, CircleAlert, LoaderCircle, Pencil } from 'lucide-react';
+import type { Card, CardPriority, Column, Session } from '../../shared/types';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { LanguagePreference } from '../language';
@@ -17,6 +17,7 @@ interface Props {
   language: LanguagePreference;
   onOpenCard: (cardId: string) => void;
   onSavePlanning?: (cardId: string, area: string | null, nextStep: string | null, plannedDueDate: string | null) => Promise<boolean>;
+  onSavePriority?: (cardId: string, priority: CardPriority) => Promise<boolean>;
 }
 
 interface PlanningDraft { cardId: string; area: string; nextStep: string; dueDate: string }
@@ -65,7 +66,7 @@ function observedRunStatus(session: Session | null, language: LanguagePreference
   return null;
 }
 
-export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, language, onOpenCard, onSavePlanning }: Props) {
+export function PlannerTableView({ cards, columns, sessions, projectMembers, groupBy, language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
   const groups = groupPlannerCards(cards, columns, groupBy);
   const en = language === 'en';
   const [editing, setEditing] = useState<PlanningDraft | null>(null);
@@ -73,6 +74,21 @@ export function PlannerTableView({ cards, columns, sessions, projectMembers, gro
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editingFocus, setEditingFocus] = useState<'area' | 'date'>('area');
+  const [priorityDraft, setPriorityDraft] = useState<{ cardId: string; value: CardPriority } | null>(null);
+  const [savingPriority, setSavingPriority] = useState<string | null>(null);
+  const [priorityError, setPriorityError] = useState('');
+
+  async function savePriority(card: Card, priority: CardPriority) {
+    if (!onSavePriority || card.archivedAt || savingPriority || priority === card.priority) return;
+    setPriorityDraft({ cardId: card.id, value: priority });
+    setSavingPriority(card.id); setPriorityError(''); setNotice('');
+    try {
+      const saved = await onSavePriority(card.id, priority);
+      if (!saved) { setPriorityError(en ? 'The priority was not saved. Try again.' : 'Die Priorität wurde nicht gespeichert. Versuche es erneut.'); return; }
+      setNotice(en ? `Priority saved for ${card.title}.` : `Priorität für „${card.title}“ gespeichert.`);
+    } catch (reason) { setPriorityError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setPriorityDraft(null); setSavingPriority(null); }
+  }
 
   function openEditor(card: Card, focus: 'area' | 'date') {
     setEditing({ cardId: card.id, area: card.planningArea ?? '', nextStep: card.nextStep ?? '', dueDate: card.plannedDueDate ?? '' });
@@ -107,6 +123,7 @@ export function PlannerTableView({ cards, columns, sessions, projectMembers, gro
 
   return <section className="planner-table-view" aria-label={en ? 'Tasks as a table' : 'Aufgaben als Tabelle'}>
     {notice ? <p className="planner-table-feedback" role="status">{notice}</p> : null}
+    {priorityError ? <p className="inline-error" role="alert">{priorityError}</p> : null}
     {groupBy === 'area' ? <p className="planner-table-source">{en ? 'Planning areas are saved on each card. Older cards keep their earlier label grouping.' : 'Planungsbereiche stehen an der Karte. Ältere Karten behalten ihre bisherige Label-Gruppierung.'}</p> : null}
     {groups.length === 0 ? <p className="planner-table-empty">{en ? 'No matching tasks.' : 'Keine passenden Aufgaben.'}</p> : null}
     {groups.map((group) => <section className="planner-table-group" key={group.key}>
@@ -127,7 +144,15 @@ export function PlannerTableView({ cards, columns, sessions, projectMembers, gro
               <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="planner-table-owner">{person.initials ? <span className="planner-table-avatar" aria-hidden="true">{person.initials}</span> : null}<span>{person.name}</span></span></td>
               <td data-label={en ? 'Next step' : 'Nächster Schritt'}><div className="planner-table-next-cell"><span className={`planner-table-next is-${next.tone}`} title={next.tone === 'planned' ? `${next.label} · ${en ? 'Manually saved plan' : 'Manuell gespeicherter Plan'}` : next.label}>{next.tone === 'running' ? <LoaderCircle size={13} aria-hidden="true" /> : next.tone === 'failed' ? <CircleAlert size={13} aria-hidden="true" /> : null}{next.label}</span>{onSavePlanning && !card.archivedAt ? <button className="planner-table-edit-trigger" type="button" disabled={saving} aria-label={en ? `Edit planning for ${card.title}` : `Planung für „${card.title}“ bearbeiten`} aria-expanded={isEditing} onClick={() => { if (isEditing) { setEditing(null); setError(''); } else openEditor(card, 'area'); }}><Pencil size={14} aria-hidden="true" /></button> : null}</div>{runStatus ? <span className={`planner-table-run-status is-${runStatus.tone}`}>{runStatus.tone === 'running' ? <LoaderCircle size={12} aria-hidden="true" /> : <CircleAlert size={12} aria-hidden="true" />}{runStatus.label}</span> : null}</td>
               <td data-label={en ? 'Due date' : 'Termin'}><div className="planner-table-date-cell">{date ? <time className="planner-table-date" dateTime={card.plannedDueDate!}><CalendarDays size={13} aria-hidden="true" />{date}</time> : <span className="planner-table-blank">—</span>}{onSavePlanning && !card.archivedAt ? <button className="planner-table-edit-trigger" type="button" disabled={saving} aria-label={en ? `Edit due date for ${card.title}` : `Termin für „${card.title}“ bearbeiten`} aria-expanded={isEditing} onClick={() => { if (isEditing) document.getElementById(`planner-date-${card.id}`)?.focus(); else openEditor(card, 'date'); }}><Pencil size={14} aria-hidden="true" /></button> : null}</div></td>
-              <td data-label={en ? 'Priority' : 'Priorität'}><span className={`planner-table-priority is-${card.priority}`}>{priorityLabels[en ? 'en' : 'de'][card.priority]}</span></td>
+              <td data-label={en ? 'Priority' : 'Priorität'}>{onSavePriority && !card.archivedAt
+                ? <span className="planner-table-priority-field"><select className={`planner-table-priority planner-table-priority-select is-${priorityDraft?.cardId === card.id ? priorityDraft.value : card.priority}`}
+                  aria-label={en ? `Priority for ${card.title}` : `Priorität für „${card.title}“`}
+                  value={priorityDraft?.cardId === card.id ? priorityDraft.value : card.priority}
+                  disabled={savingPriority !== null || saving}
+                  onChange={(event) => void savePriority(card, event.target.value as CardPriority)}>
+                  {(Object.keys(priorityLabels.de) as CardPriority[]).map((value) => <option key={value} value={value}>{priorityLabels[en ? 'en' : 'de'][value]}</option>)}
+                </select><ChevronDown size={12} aria-hidden="true" /></span>
+                : <span className={`planner-table-priority is-${card.priority}`}>{priorityLabels[en ? 'en' : 'de'][card.priority]}</span>}</td>
             </tr>{isEditing ? <tr className="planner-table-edit-row"><td colSpan={5}><form aria-label={en ? `Planning for ${card.title}` : `Planung für „${card.title}“`} onSubmit={(event) => void savePlanning(event, card)} onKeyDown={cancelOnEscape}>
               <label>{en ? 'Planning area' : 'Planungsbereich'}<input autoFocus={editingFocus === 'area'} value={editing.area} maxLength={80} disabled={saving} onChange={(event) => setEditing({ ...editing, area: event.target.value })} /></label>
               <label>{en ? 'Next step' : 'Nächster Schritt'}<input value={editing.nextStep} maxLength={240} disabled={saving} onChange={(event) => setEditing({ ...editing, nextStep: event.target.value })} /></label>
