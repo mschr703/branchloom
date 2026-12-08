@@ -42,7 +42,7 @@ describe('reviewed repo-to-whiteboard import', () => {
     const { repo, store, project } = fixture();
     const status = execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' });
     const proposal = await previewRepoMap(store, project.id);
-    expect(whiteboardSnapshot(store, project.id)).toEqual({ nodes: [], edges: [] });
+    expect(whiteboardSnapshot(store, project.id)).toEqual({ nodes: [], edges: [], sections: [] });
     expect(proposal.nodes.some((node) => node.kind === 'component-candidate')).toBe(true);
     expect(JSON.stringify(proposal)).not.toContain('synthetic-secret-content');
     const selected = proposal.nodes.map((node) => node.id);
@@ -65,7 +65,7 @@ describe('reviewed repo-to-whiteboard import', () => {
     writeFileSync(join(repo, 'src', 'components', 'Added.tsx'), 'export {}');
     execFileSync('git', ['-C', repo, 'add', '-A'], { stdio: 'ignore' });
     await expect(acceptRepoMap(store, { projectId: project.id, fingerprint: proposal.fingerprint, nodeIds: [proposal.nodes[0]!.id] })).rejects.toThrow('geändert');
-    expect(whiteboardSnapshot(store, project.id)).toEqual({ nodes: [], edges: [] });
+    expect(whiteboardSnapshot(store, project.id)).toEqual({ nodes: [], edges: [], sections: [] });
   });
 
   it('rolls back all additions when the whiteboard node limit is exceeded', async () => {
