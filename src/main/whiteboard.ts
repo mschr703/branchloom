@@ -2,23 +2,27 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker } from '../shared/types';
+import type { Card, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem } from '../shared/types';
 import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 
-type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; section_id: string | null; created_at: string; updated_at: string };
+type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; created_at: string; updated_at: string };
 type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; created_at: string; updated_at: string };
 type EdgeRow = { id: string; project_id: string; source_id: string; target_id: string; label: string; line_style: WhiteboardLineStyle; end_marker: WhiteboardEndMarker; plan_state: 'draft' | 'accepted'; created_at: string; updated_at: string; linked_card_id?: string | null };
 export const MAX_WHITEBOARD_NODES = 500;
 export const MAX_WHITEBOARD_EDGES = 1000;
 export const MAX_WHITEBOARD_SECTIONS = 100;
 
-const node = (row: NodeRow): WhiteboardNode => ({ id: row.id, projectId: row.project_id, title: row.title, description: row.description, x: row.x, y: row.y, width: row.width, height: row.height,
+const node = (row: NodeRow): WhiteboardNode => {
+  const checklist = parseChecklistItems(row.checklist_json);
+  return { id: row.id, projectId: row.project_id, title: row.title, description: row.description, x: row.x, y: row.y, width: row.width, height: row.height,
   shape: isShape(row.visual_kind) ? row.visual_kind : row.shape === 'step' || row.shape === 'decision' ? row.shape : 'card',
   reference: row.reference_kind === 'card' && row.card_id ? { kind: 'card', cardId: row.card_id } : row.reference_kind === 'idea' && row.idea_id ? { kind: 'idea', ideaId: row.idea_id } : (row.reference_kind === 'folder' || row.reference_kind === 'file') && row.folder_path ? { kind: row.reference_kind, path: row.folder_path } : null,
   sourceIdeaId: row.idea_id ?? null, materialUrl: row.material_url ?? null,
+  contentKind: row.content_kind === 'checklist' ? 'checklist' : row.content_kind === 'image' ? 'image' : 'plain', checklistItems: checklist.items, checklistError: checklist.error,
   planState: row.plan_state === 'draft' ? 'draft' : 'accepted', sectionId: row.section_id ?? null,
-  createdAt: row.created_at, updatedAt: row.updated_at });
+  createdAt: row.created_at, updatedAt: row.updated_at };
+};
 const section = (row: SectionRow): WhiteboardSection => ({ id: row.id, projectId: row.project_id, title: row.title,
   x: row.x, y: row.y, width: row.width, height: row.height, createdAt: row.created_at, updatedAt: row.updated_at });
 const edge = (row: EdgeRow): WhiteboardEdge => ({ id: row.id, projectId: row.project_id, sourceId: row.source_id, targetId: row.target_id, label: row.label,
@@ -38,7 +42,10 @@ export function installWhiteboard(db: Database.Database): void {
       plan_state TEXT NOT NULL DEFAULT 'accepted' CHECK (plan_state IN ('draft', 'accepted')),
       reference_kind TEXT, card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
       idea_id TEXT REFERENCES ideas(id) ON DELETE SET NULL,
-      folder_path TEXT, material_url TEXT, section_id TEXT REFERENCES whiteboard_sections(id) ON DELETE SET NULL,
+      folder_path TEXT, material_url TEXT,
+      content_kind TEXT NOT NULL DEFAULT 'plain',
+      checklist_json TEXT NOT NULL DEFAULT '[]',
+      section_id TEXT REFERENCES whiteboard_sections(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS whiteboard_edges (
@@ -91,6 +98,10 @@ export function installWhiteboard(db: Database.Database): void {
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN idea_id TEXT REFERENCES ideas(id) ON DELETE SET NULL');
   if (!columns.some((column) => column.name === 'material_url'))
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN material_url TEXT');
+  if (!columns.some((column) => column.name === 'content_kind'))
+    db.exec("ALTER TABLE whiteboard_nodes ADD COLUMN content_kind TEXT NOT NULL DEFAULT 'plain'");
+  if (!columns.some((column) => column.name === 'checklist_json'))
+    db.exec("ALTER TABLE whiteboard_nodes ADD COLUMN checklist_json TEXT NOT NULL DEFAULT '[]'");
   if (!columns.some((column) => column.name === 'section_id'))
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN section_id TEXT REFERENCES whiteboard_sections(id) ON DELETE SET NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS whiteboard_idea_origin ON whiteboard_nodes(project_id, idea_id) WHERE idea_id IS NOT NULL');
@@ -166,6 +177,41 @@ function checkedMaterialUrl(value: unknown): string | null {
 function checkedPlanState(value: unknown): 'draft' | 'accepted' {
   if (value === 'draft' || value === 'accepted') return value;
   throw new Error('Whiteboard plan state is invalid.');
+}
+
+function checkedContentKind(value: unknown): 'plain' | 'checklist' | 'image' {
+  if (value === 'plain' || value === 'checklist' || value === 'image') return value;
+  throw new Error('Whiteboard content type is invalid.');
+}
+
+function checkedChecklistItems(value: unknown): WhiteboardChecklistItem[] {
+  if (!Array.isArray(value) || value.length > 50) throw new Error('A Whiteboard checklist can contain at most 50 items.');
+  const ids = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== 'object') throw new Error('Whiteboard checklist item is invalid.');
+    const candidate = item as Record<string, unknown>;
+    if (typeof candidate.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(candidate.id) || ids.has(candidate.id))
+      throw new Error('Whiteboard checklist item ID is invalid or duplicated.');
+    ids.add(candidate.id);
+    if (typeof candidate.text !== 'string' || !candidate.text.trim() || candidate.text.length > 160 || candidate.text.includes('\0'))
+      throw new Error('Whiteboard checklist item text must contain 1 to 160 characters.');
+    if (typeof candidate.done !== 'boolean') throw new Error('Whiteboard checklist completion must be true or false.');
+    return { id: candidate.id, text: candidate.text.trim(), done: candidate.done };
+  });
+}
+
+function parseChecklistItems(raw: string): { items: WhiteboardChecklistItem[]; error: boolean } {
+  try { return { items: checkedChecklistItems(JSON.parse(raw)), error: false }; }
+  catch { return { items: [], error: true }; }
+}
+
+/** Render accepted checklist intent as bounded context; never treat completion ticks as execution evidence. */
+export function whiteboardNodePlanningText(node: WhiteboardNode, maxChars: number): string {
+  const items = node.contentKind === 'checklist'
+    ? node.checklistError ? '[Checklist unavailable: saved data is invalid]'
+      : (node.checklistItems ?? []).map((item) => `${item.done ? '[x]' : '[ ]'} ${item.text}`).join('; ')
+    : '';
+  return [node.description, items].filter(Boolean).join(' | ').slice(0, maxChars);
 }
 
 function sectionDimension(value: unknown, min: number, max: number): number {
@@ -287,13 +333,19 @@ export function deleteWhiteboardSection(store: StudioStore, input: { projectId: 
   })();
 }
 
-export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; sectionId?: string | null; planState?: 'draft' | 'accepted' }): WhiteboardNode {
+export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
   const reference = checkedReference(store, input.projectId, input.reference ?? null);
   const materialUrl = checkedMaterialUrl(input.materialUrl ?? null);
   const planState = checkedPlanState(input.planState ?? 'accepted');
+  const contentKind = checkedContentKind(input.contentKind ?? 'plain');
+  if (contentKind === 'image') throw new Error('An image block requires an explicit local PNG selection.');
+  const checklistItems = checkedChecklistItems(input.checklistItems ?? []);
+  if (contentKind === 'plain' && checklistItems.length) throw new Error('A plain Whiteboard item cannot contain checklist tasks.');
+  if (contentKind === 'checklist' && (input.shape !== 'note' || planState !== 'draft'))
+    throw new Error('A new Whiteboard checklist must be a draft note.');
   const sectionId = checkedSectionId(store, input.projectId, input.sectionId ?? null);
   if (reference?.kind === 'idea') {
     const placed = store.db.prepare('SELECT * FROM whiteboard_nodes WHERE project_id = ? AND idea_id = ?')
@@ -310,12 +362,12 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
-  store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, input.projectId, title, description, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, sectionId, stamp, stamp);
+  store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, input.projectId, title, description, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
   return requiredNode(store, id);
 }
 
-export function updateWhiteboardNode(store: StudioStore, input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; sectionId?: string | null; expectedUpdatedAt?: string }): WhiteboardNode {
+export function updateWhiteboardNode(store: StudioStore, input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): WhiteboardNode {
   const existing = requiredNode(store, input.id);
   if (existing.projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
   if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt) throw new Error('Whiteboard-Box wurde seit dem Entwurf geändert. Neu laden und erneut prüfen.');
@@ -325,13 +377,30 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   const materialUrl = input.materialUrl === undefined ? existing.materialUrl ?? null : checkedMaterialUrl(input.materialUrl);
   const sectionId = input.sectionId === undefined ? existing.sectionId ?? null : checkedSectionId(store, existing.projectId, input.sectionId);
   const shape = checkedShape(input.shape ?? existing.shape);
-  store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, idea_id = ?, folder_path = ?, material_url = ?, section_id = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ?')
-    .run(input.title === undefined ? existing.title : label(input.title, 'Titel', 120),
-      input.description === undefined ? existing.description : label(input.description, 'Beschreibung', 2000, true),
+  const contentKind = checkedContentKind(input.contentKind ?? existing.contentKind ?? 'plain');
+  const checklistItems = checkedChecklistItems(input.checklistItems ?? existing.checklistItems ?? []);
+  const checklistJson = existing.checklistError && input.checklistItems === undefined
+    ? (store.db.prepare('SELECT checklist_json FROM whiteboard_nodes WHERE id = ?').get(input.id) as { checklist_json: string }).checklist_json
+    : JSON.stringify(checklistItems);
+  if (contentKind === 'plain' && checklistItems.length) throw new Error('A plain Whiteboard item cannot contain checklist tasks.');
+  if (contentKind === 'checklist' && shape !== 'note') throw new Error('A Whiteboard checklist must remain a note-shaped item.');
+  if ((existing.contentKind === 'image') !== (contentKind === 'image'))
+    throw new Error('An image block can only be created or replaced with the image picker.');
+  if (contentKind === 'image' && (shape !== 'note' || checklistItems.length || materialUrl))
+    throw new Error('An image block cannot contain checklist tasks or a remote image URL.');
+  const title = input.title === undefined ? existing.title : label(input.title, 'Titel', 120);
+  const description = input.description === undefined ? existing.description : label(input.description, 'Beschreibung', 2000, true);
+  const contentChanged = title !== existing.title || description !== existing.description || shape !== existing.shape
+    || contentKind !== existing.contentKind || JSON.stringify(checklistItems) !== JSON.stringify(existing.checklistItems ?? [])
+    || JSON.stringify(reference) !== JSON.stringify(existing.reference) || materialUrl !== (existing.materialUrl ?? null);
+  const planState = existing.planState === 'accepted' && (existing.contentKind === 'checklist' || contentKind === 'checklist' || contentKind === 'image') && contentChanged
+    ? 'draft' : existing.planState;
+  store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, idea_id = ?, folder_path = ?, material_url = ?, content_kind = ?, checklist_json = ?, section_id = ?, plan_state = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ?')
+    .run(title, description,
       input.x === undefined ? existing.x : position(input.x), input.y === undefined ? existing.y : position(input.y),
       input.width === undefined ? existing.width : dimension(input.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH),
       input.height === undefined ? existing.height : dimension(input.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape,
-      reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, existing.sourceIdeaId ?? (reference?.kind === 'idea' ? reference.ideaId : null), reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, materialUrl, sectionId,
+      reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, existing.sourceIdeaId ?? (reference?.kind === 'idea' ? reference.ideaId : null), reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, materialUrl, contentKind, checklistJson, sectionId, planState,
       new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(), input.id);
   return requiredNode(store, input.id);
 }

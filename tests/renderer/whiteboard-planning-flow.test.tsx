@@ -10,14 +10,15 @@ vi.mock('@xyflow/react', async () => {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
     useNodesState: (initial: unknown[]) => { const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, () => undefined]; },
-    ReactFlow: ({ children, nodes, onInit, onNodeClick, onSelectionChange, selectionOnDrag }: {
-      children: React.ReactNode; nodes: Array<{ id: string; className?: string }>;
+    ReactFlow: ({ children, nodes, onInit, onNodeClick, onPaneClick, onSelectionChange, selectionOnDrag }: {
+      children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; data?: { label?: React.ReactNode } }>;
       onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
+      onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
     }) => {
       React.useEffect(() => { onInit({ fitView: () => Promise.resolve(true), screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
-      return <div className="react-flow">{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
-        {nodes.map((node) => <button type="button" key={node.id} data-node-id={node.id} className={node.className} onClick={(event) => onNodeClick?.(event, node)} />)}{children}</div>;
+      return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
+        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}{children}</div>;
     },
     NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null,
     ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
@@ -38,6 +39,165 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 };
 
 describe('Whiteboard planning surface', () => {
+  it('keeps unsaved checklist edits when leaving via empty canvas or another node is cancelled', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorConfirm = Object.getOwnPropertyDescriptor(window, 'confirm');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const board: WhiteboardSnapshot = { nodes: [makeNode({ contentKind: 'checklist', checklistItems: [{ id: 'step-1', text: 'Original task', done: false }] }),
+      makeNode({ id: 'n2', title: 'Another node', x: 420 })], edges: [], sections: [] };
+    const confirm = vi.fn(() => false);
+    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })) } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')!, 'Edited task'); });
+      expect(host.textContent).toContain('Ungespeicherte Änderungen');
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="empty-pane"]')!.click(); });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n2"]')!.click(); });
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-heading-actions button')].find((item) => item.textContent?.includes('Git-Struktur ansehen'))!.click(); });
+      expect(confirm).toHaveBeenCalledTimes(3);
+      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
+      confirm.mockReturnValue(true);
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n2"]')!.click(); });
+      expect(host.textContent).not.toContain('Ungespeicherte Änderungen');
+      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')).toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorConfirm) Object.defineProperty(window, 'confirm', priorConfirm); else Reflect.deleteProperty(window, 'confirm');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('places every library tool on the drop point while keeping click as an alternative', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
+    const createWhiteboardSection = vi.fn(async (input: { x: number; y: number }) => {
+      const section = { id: 's1', projectId: 'p', title: 'Neuer Bereich', x: input.x, y: input.y, width: 340, height: 400,
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+      board = { ...board, sections: [section] }; return section;
+    });
+    const chooseWhiteboardImage = vi.fn(async (input: { x: number; y: number }) => {
+      const image = makeNode({ id: 'image-1', title: 'Preview image', contentKind: 'image', x: input.x, y: input.y });
+      board = { ...board, nodes: [image] }; return image;
+    });
+    const replaceWhiteboardImage = vi.fn(async () => {
+      const image = makeNode({ ...board.nodes[0], updatedAt: '2026-01-01T00:00:01.000Z' });
+      board = { ...board, nodes: [image] }; return image;
+    });
+    const whiteboardImage = vi.fn(async () => 'data:image/png;base64,AAAA');
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardSection, chooseWhiteboardImage, replaceWhiteboardImage, whiteboardImage } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const drop = async (selector: string) => {
+      const tool = host.querySelector<HTMLButtonElement>(selector)!;
+      expect(tool.draggable).toBe(true);
+      const payload = new Map<string, string>();
+      const transfer = { types: ['application/x-branchloom-whiteboard-shape'], effectAllowed: 'none', dropEffect: 'none',
+        setData: (kind: string, value: string) => payload.set(kind, value), getData: (kind: string) => payload.get(kind) ?? '' };
+      const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(dragStart, 'dataTransfer', { value: transfer });
+      await act(async () => { tool.dispatchEvent(dragStart); });
+      expect(payload.size).toBe(1);
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { dataTransfer: { value: transfer }, clientX: { value: 500 }, clientY: { value: 360 } });
+      await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(event); });
+    };
+    const discard = async () => { await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find((item) => item.textContent?.trim() === 'Verwerfen')!.click(); }); };
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await drop('.wb-quick-note');
+      expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-x')).toBe('389');
+      expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-y')).toBe('310');
+      await discard();
+      await drop('.wb-quick-link');
+      expect(host.querySelector('.wb-unsaved-node.wb-shape-document')?.getAttribute('data-x')).toBe('389');
+      await discard();
+      await drop('.wb-quick-checklist');
+      expect(host.querySelector('.wb-unsaved-node.wb-node-checklist')?.getAttribute('data-y')).toBe('310');
+      await discard();
+      await drop('.wb-quick-image');
+      expect(chooseWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ x: 350, y: 260 }));
+      expect(host.querySelector<HTMLImageElement>('.wb-node-image img[alt="Preview image"]')?.src).toBe('data:image/png;base64,AAAA');
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-context-rail button')].find((item) => item.textContent?.includes('Ersetzen'))!.click(); });
+      expect(replaceWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', nodeId: 'image-1' }));
+      expect(whiteboardImage.mock.calls.length).toBeGreaterThanOrEqual(2);
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await drop('.wb-shape-rail-group button[aria-label="Prozess entwerfen"]');
+      expect(host.querySelector('.wb-unsaved-node.wb-shape-step')?.getAttribute('data-x')).toBe('389');
+      await discard();
+      await drop('.wb-quick-section');
+      expect(createWhiteboardSection).toHaveBeenCalledWith(expect.objectContaining({ x: 330, y: 160 }));
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await drop('.wb-shape-rail-group [title^="Gerade Linie"]');
+      expect(host.querySelector<HTMLInputElement>('.wb-line-coordinates input')?.value).toBe('430');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('creates and edits a checklist inline while keeping it a draft until accepted', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
+    const createWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const node = makeNode({ title: input.title, contentKind: input.contentKind, checklistItems: input.checklistItems, width: input.width ?? null });
+      board = { ...board, nodes: [node] }; return node;
+    });
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const node = makeNode({ ...board.nodes[0], title: input.title, checklistItems: input.checklistItems, updatedAt: '2026-01-01T00:00:01.000Z' });
+      board = { ...board, nodes: [node] }; return node;
+    });
+    const acceptWhiteboardNodeDraft = vi.fn(async () => {
+      const node = makeNode({ ...board.nodes[0], planState: 'accepted', updatedAt: '2026-01-01T00:00:02.000Z' });
+      board = { ...board, nodes: [node] }; return node;
+    });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardNode, updateWhiteboardNode, acceptWhiteboardNodeDraft } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-quick-checklist')!.click(); });
+      expect(host.querySelector('.wb-context-rail')).not.toBeNull();
+      expect(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')?.value).toBe('Neue Aufgabenliste');
+      await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')!, 'Launch checklist'); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-unsaved-node .wb-checklist-add')!.click(); });
+      await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node input[aria-label="Aufgabe 1"]')!, 'Review onboarding'); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-unsaved-node .wb-checklist-inline-save')!.click(); });
+      expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Launch checklist', shape: 'note', contentKind: 'checklist', planState: 'draft', checklistItems: [expect.objectContaining({ text: 'Review onboarding', done: false })] }));
+      expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+      await act(async () => { host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1 erledigt"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-node-checklist .wb-checklist-inline-save')!.click(); });
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ checklistItems: [expect.objectContaining({ text: 'Review onboarding', done: true })] }));
+      expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('In Plan übernehmen'))!.click(); });
+      expect(acceptWhiteboardNodeDraft).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('starts on an editable blank canvas and keeps a captured thought as a draft until approval', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
