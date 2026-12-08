@@ -52,7 +52,7 @@ export function listTeamProjectMessages(store: StudioStore, input: { credential:
   requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
   const topicFilter = input.topicCardId === undefined ? '' : ' AND topic_card_id IS ?';
   const rows = store.db.prepare(`SELECT * FROM team_project_messages WHERE project_id = ?${topicFilter}
-    ORDER BY created_at DESC, id DESC LIMIT ?`).all(input.projectId,
+    ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(input.projectId,
       ...(input.topicCardId === undefined ? [] : [input.topicCardId]), MAX_VISIBLE_MESSAGES) as MessageRow[];
   return rows.reverse().map(message);
 }
