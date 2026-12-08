@@ -576,28 +576,36 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const secondHandle = await runRenderer(`(async () => {
     const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
     node?.click();
+    let previous = '';
+    let stableSince = Date.now();
     for (let attempt = 0; attempt < 80; attempt++) {
       const handle = node?.querySelector('.wb-resize-handle.bottom.left');
       const corner = handle?.getBoundingClientRect();
       if (corner && handle && getComputedStyle(handle).visibility === 'visible') {
         const x = Math.round(corner.left + corner.width / 2), y = Math.round(corner.top + corner.height / 2);
-        if (document.elementFromPoint(x, y)?.closest('.wb-resize-handle')) return { x, y, hit: 'wb-resize-handle' };
+        const key = String(x) + ':' + String(y);
+        if (key !== previous) stableSince = Date.now();
+        previous = key;
+        if (Date.now() - stableSince > 400 && document.elementFromPoint(x, y)?.closest('.wb-resize-handle'))
+          return { x, y, hit: 'wb-resize-handle' };
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return { x: 0, y: 0, hit: 'missing or unreachable' };
   })()`);
   if (!String(secondHandle.hit).includes('wb-resize-handle')) throw new Error(`Saved box has no reachable direct resize handle: ${JSON.stringify(secondHandle)}`);
+  window.webContents.sendInputEvent({ type: 'mouseMove', x: secondHandle.x, y: secondHandle.y, movementX: 0, movementY: 0 });
+  await pause(120);
   window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: secondHandle.x, y: secondHandle.y, clickCount: 1 });
-  await pause(60);
+  await pause(120);
   for (let step = 1; step <= 5; step++) {
     const x = secondHandle.x - step * 8;
     const y = secondHandle.y + step * 5;
     window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -8, movementY: 5 });
-    await pause(35);
+    await pause(70);
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: secondHandle.x - 40, y: secondHandle.y + 25, clickCount: 1 });
-  await pause(180);
+  await pause(250);
   await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
@@ -610,7 +618,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error('Second direct resize did not reach its save action.');
+    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+    throw new Error('Second direct resize did not reach its save action: ' + JSON.stringify({
+      fields: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
+      nodeClass: node?.getAttribute('class'),
+      renderedSize: node && [getComputedStyle(node).width, getComputedStyle(node).height],
+      handleHit: document.elementFromPoint(${secondHandle.x}, ${secondHandle.y})?.getAttribute('class'),
+    }));
   })()`);
   let handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   for (let attempt = 0; attempt < 80 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
