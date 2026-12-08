@@ -255,6 +255,9 @@ it('inspects an older exact chat source and blocks acceptance after it disappear
     for (let index = 0; index < 101; index++) postTeamProjectMessage(f.store, {
       credential: f.editor.credential, projectId: f.project.id, mutationId: randomUUID(),
       body: `Later synthetic note ${index}` });
+    // Messages saved within one millisecond still follow insertion order.
+    f.store.db.prepare('UPDATE team_project_messages SET created_at = ? WHERE project_id = ?')
+      .run('2026-01-01T00:00:00.000Z', f.project.id);
     expect(listTeamProjectMessages(f.store, { credential: f.admin.credential,
       projectId: f.project.id }).some((message) => message.id === source.id)).toBe(false);
     expect(teamCardPlanningSource(f.store.db, { credential: f.admin.credential,

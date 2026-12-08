@@ -2693,8 +2693,15 @@ function createWindow(): void {
               pathInput.dispatchEvent(new Event('input', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && document.querySelector('.wb-impact-result'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('.wb-impact-result')) throw new Error('Veralteter Whiteboard-Importbeleg bleibt nach Pfadänderung sichtbar.');
-              const linkedNode = [...document.querySelectorAll('.wb-node')].find((item) => item.textContent?.includes('Smoke-Aufgabe'));
-              if (!linkedNode) throw new Error('Verknüpfte Whiteboard-Box fehlt im Canvas.');
+              const linkedSource = (await window.studio.whiteboard(boardProject.id)).nodes.find((item) =>
+                item.reference?.kind === 'card' && item.reference.cardId === bulkCard.id);
+              let linkedNode;
+              for (let attempt = 0; attempt < 100; attempt++) {
+                linkedNode = [...document.querySelectorAll('.wb-node')].find((item) => item.getAttribute('data-id') === linkedSource?.id);
+                if (linkedNode) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if (!linkedSource || !linkedNode?.textContent?.includes('Smoke-Karte')) throw new Error('Verknüpfte Whiteboard-Box fehlt im Canvas.');
               linkedNode.click();
               let openLinkedCard;
               for (let attempt = 0; attempt < 100; attempt++) {
