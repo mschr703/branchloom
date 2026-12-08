@@ -71,6 +71,18 @@ describe('ideas room', () => {
     store.close();
   });
 
+  it('does not convert an idea into a column configured for automatic agent start', () => {
+    const { store, project, columns } = fixture();
+    const saved = create(store, project.id);
+    const agent = store.snapshot(project.id).agents[0]!;
+    store.updateColumn({ id: columns[1]!.id, agentId: agent.id, autoStart: true });
+    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }))
+      .toThrow('without automatic agent start');
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+  });
+
   it('runs a bounded read-only Codex discussion only when called, without saving or creating a card', async () => {
     const { root, store, project } = fixture();
     writeFileSync(join(root, '.env'), 'PRIVATE_MARKER_DO_NOT_SEND');

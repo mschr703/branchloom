@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { StudioStore } from '../../src/main/store';
-import { createWhiteboardNode, deleteWhiteboardNode } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode } from '../../src/main/whiteboard';
 import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from '../../src/main/whiteboard-impact';
 
 const roots: string[] = [];
@@ -26,6 +26,22 @@ function fixture() {
 }
 
 describe('whiteboard direct-import impact', () => {
+  it('lets a draft inspect imports but creates a card only after explicit acceptance', () => {
+    const { store, project, file } = fixture();
+    file('src/ui/Button.tsx', 'export const Button = 1;');
+    file('src/App.tsx', "import './ui/Button';");
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Draft UI', x: 0, y: 0,
+      reference: { kind: 'folder', path: 'src/ui' }, planState: 'draft' });
+    const impact = analyzeWhiteboardImpact(store, { projectId: project.id, nodeId: draft.id });
+    const input = { projectId: project.id, nodeId: draft.id, referencePath: impact.referencePath,
+      site: impact.importers[0]!, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Check UI', description: '' };
+    expect(impact.importers).toHaveLength(1);
+    expect(() => createCardFromWhiteboardImpact(store, input)).toThrow('Accept the Whiteboard draft');
+    expect(store.snapshot(project.id).cards).toEqual([]);
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    expect(createCardFromWhiteboardImpact(store, input).title).toBe('Check UI');
+    store.close();
+  });
   it('traces bounded shortest import chains in a synthetic Git project with exact edge lines', () => {
     const { repo, store, project, file } = fixture();
     file('src/ui/Button.tsx', 'export const Button = 1;');

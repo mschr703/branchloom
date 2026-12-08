@@ -170,10 +170,11 @@ export function cardContextCandidateFromWhiteboardNode(store: StudioStore, input
   if (!input || typeof input.cardId !== 'string' || typeof input.nodeId !== 'string' || !input.nodeId || input.nodeId.length > 200) throw new Error('Whiteboard-Quelle ist ungültig.');
   const card = store.card(input.cardId);
   if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-  const row = store.db.prepare('SELECT project_id, reference_kind, folder_path FROM whiteboard_nodes WHERE id = ?').get(input.nodeId) as
-    { project_id: string; reference_kind: string | null; folder_path: string | null } | undefined;
+  const row = store.db.prepare('SELECT project_id, plan_state, reference_kind, folder_path FROM whiteboard_nodes WHERE id = ?').get(input.nodeId) as
+    { project_id: string; plan_state: string; reference_kind: string | null; folder_path: string | null } | undefined;
   if (!row) throw new Error('Whiteboard-Box wurde entfernt. Quelle neu wählen.');
   if (row.project_id !== card.projectId) throw new Error('Whiteboard-Box gehört zu einem anderen Projekt.');
+  if (row.plan_state !== 'accepted') throw new Error('Accept the Whiteboard draft before attaching it as card context.');
   if ((row.reference_kind !== 'file' && row.reference_kind !== 'folder') || !row.folder_path) throw new Error('Whiteboard-Box hat keine gespeicherte Datei- oder Ordnerverknüpfung.');
   return { kind: row.reference_kind, target: row.reference_kind === 'file'
     ? checkedFile(store, card.projectId, row.folder_path).target

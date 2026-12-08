@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowRight, FileText, Folder, FolderTree, LayoutList, Minus, MousePointer2, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowRight, ExternalLink, FileText, Folder, FolderTree, LayoutList, Link2, Minus, MousePointer2, Plus, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSnapshot } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
 import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/whiteboard-impact';
@@ -10,20 +10,22 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
+import { stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
+import { createWhiteboardSectionNodes, WhiteboardSectionNode } from './WhiteboardSectionLayer';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../../shared/whiteboard-free-line';
 import '@xyflow/react/dist/style.css';
 import './whiteboard.css';
 
-type EditDraft = { title: string; description: string; shape: WhiteboardNodeShape; referenceKind: 'none' | 'card' | 'folder' | 'file'; cardId: string; folderPath: string };
+type EditDraft = { title: string; description: string; shape: WhiteboardNodeShape; materialUrl: string; sectionId: string | null; referenceKind: 'none' | 'card' | 'folder' | 'file' | 'idea'; cardId: string; folderPath: string; ideaId: string };
 type CardDraft = { title: string; description: string; columnId: string };
 type ImpactCardDraft = CardDraft & { site: WhiteboardDirectImporter; nodeId: string; referencePath: string };
 type NewNodeDraft = EditDraft & { projectId: string; x: number; y: number; widthText: string; heightText: string };
 type EdgeAppearanceDraft = Pick<WhiteboardEdge, 'label' | 'lineStyle' | 'endMarker'>;
 type NewEdgeDraft = EdgeAppearanceDraft & { projectId: string; sourceId: string; targetId: string; expectedSourceUpdatedAt: string; expectedTargetUpdatedAt: string };
-type MoveDraft = { projectId: string; id: string; x: number; y: number; expectedUpdatedAt: string };
-const emptyDraft = (): EditDraft => ({ title: '', description: '', shape: 'card', referenceKind: 'none', cardId: '', folderPath: '' });
+type MoveDraft = { projectId: string; id: string; x: number; y: number; sectionId: string | null; expectedUpdatedAt: string };
+const emptyDraft = (): EditDraft => ({ title: '', description: '', shape: 'card', materialUrl: '', sectionId: null, referenceKind: 'none', cardId: '', folderPath: '', ideaId: '' });
 const dimensionText = (value: number | null): string => value === null ? '' : String(value);
 const parsedDimension = (value: string, min: number, max: number): number | null | undefined => {
   if (value.trim() === '') return null;
@@ -37,6 +39,20 @@ const draftSizeStyle = (widthText: string, heightText: string): { width?: number
     ...(height !== null && height !== undefined ? { height } : {}) };
 };
 const shapeDragType = 'application/x-branchloom-whiteboard-shape';
+const whiteboardNodeTypes = { whiteboardSection: WhiteboardSectionNode };
+const noteText = (draft: EditDraft): string => [draft.title, draft.description].filter(Boolean).join('\n');
+const noteFields = (value: string): Pick<EditDraft, 'title' | 'description'> => {
+  const [first = '', ...rest] = value.replace(/\r\n?/g, '\n').split('\n');
+  return { title: first.slice(0, 120), description: [first.slice(120), ...rest].filter(Boolean).join('\n').slice(0, 2000) };
+};
+const materialHost = (value: string): string => {
+  try { return new URL(value).hostname.replace(/^www\./, ''); } catch { return value; }
+};
+const validMaterialUrl = (value: string): boolean => {
+  if (!value.trim()) return true;
+  try { const url = new URL(value.trim()); return value.length <= 2048 && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password; }
+  catch { return false; }
+};
 const validFreeLine = (line: WhiteboardFreeLineDraftView): boolean => {
   const values = [line.x1, line.y1, line.x2, line.y2];
   const length = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
@@ -67,20 +83,23 @@ const referenceSummary = (node: WhiteboardNode | undefined, snapshot: ProjectSna
     const cardId = node.reference.cardId;
     return `Karte: ${snapshot.cards.find((card) => card.id === cardId)?.title ?? cardId}`;
   }
+  if (node.reference?.kind === 'idea') return 'Idee aus dem Ideenraum';
   if (node.reference?.kind === 'folder') return `Ordner: ${node.reference.path}`;
   if (node.reference?.kind === 'file') return `Datei: ${node.reference.path}`;
   return 'Keine Verknüpfung';
 };
 const draftOf = (node: WhiteboardNode): EditDraft => ({ title: node.title, description: node.description, shape: node.shape,
-  referenceKind: node.reference?.kind ?? 'none', cardId: node.reference?.kind === 'card' ? node.reference.cardId : '', folderPath: node.reference?.kind === 'folder' || node.reference?.kind === 'file' ? node.reference.path : '' });
+  materialUrl: node.materialUrl ?? '', sectionId: node.sectionId ?? null, referenceKind: node.reference?.kind ?? 'none', cardId: node.reference?.kind === 'card' ? node.reference.cardId : '',
+  folderPath: node.reference?.kind === 'folder' || node.reference?.kind === 'file' ? node.reference.path : '', ideaId: node.reference?.kind === 'idea' ? node.reference.ideaId : '' });
 
 function referenceOf(draft: EditDraft): WhiteboardReference | null {
   if (draft.referenceKind === 'card') return { kind: 'card', cardId: draft.cardId };
+  if (draft.referenceKind === 'idea') return { kind: 'idea', ideaId: draft.ideaId };
   if (draft.referenceKind === 'folder' || draft.referenceKind === 'file') return { kind: draft.referenceKind, path: draft.folderPath };
   return null;
 }
 
-export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; openNodeId?: string | null }) {
+export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId }: { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null }) {
   const projectId = snapshot.project.id;
   const [board, setBoard] = useState<WhiteboardSnapshot>({ nodes: [], edges: [] });
   const [freeLines, setFreeLines] = useState<WhiteboardFreeLine[]>([]);
@@ -90,8 +109,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   const [freeLineEdit, setFreeLineEdit] = useState<WhiteboardFreeLineDraftView | null>(null);
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+  const [sectionFields, setSectionFields] = useState({ title: '', width: '', height: '' });
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [cardDraft, setCardDraft] = useState<CardDraft | null>(null);
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [promoteColumnId, setPromoteColumnId] = useState('');
   const [draft, setDraft] = useState<EditDraft>(emptyDraft);
   const [newNodeDraft, setNewNodeDraft] = useState<NewNodeDraft | null>(null);
   const [newEdgeDraft, setNewEdgeDraft] = useState<NewEdgeDraft | null>(null);
@@ -105,6 +128,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   const [areaFilter, setAreaFilter] = useState('');
   const [areaQuestion, setAreaQuestion] = useState('Wie hängen diese Boxen zusammen, und was ist noch offen?');
   const [areaReply, setAreaReply] = useState<WhiteboardDiscussionReply | null>(null);
+  const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const [pendingRevision, setPendingRevision] = useState<StagedWhiteboardRevision | null>(null);
+  const [revisionNotice, setRevisionNotice] = useState(false);
   const [areaFocusId, setAreaFocusId] = useState<string | null>(null);
   const [areaBusy, setAreaBusy] = useState(false);
   const [areaError, setAreaError] = useState('');
@@ -140,19 +166,20 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
 
   useEffect(() => { areaRequest.current++; setAreaReply(null); setAreaFocusId(null); setAreaError(''); },
     [areaQuestion, newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
+  useEffect(() => { setAreaHistory([]); }, [newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
 
   const reload = useCallback(async () => {
     const [next, lines] = await Promise.all([window.studio.whiteboard(projectId), window.studio.whiteboardFreeLines(projectId)]);
-    if (latestProjectId.current === projectId) { setBoard(next); setFreeLines(lines); areaRequest.current++; setAreaReply(null); }
+    if (latestProjectId.current === projectId) { setBoard(next); setFreeLines(lines); areaRequest.current++; setAreaReply(null); setAreaHistory([]); }
   }, [projectId]);
 
   useEffect(() => {
     let live = true;
     setLoading(true);
-    setSelected(null);
+    setSelected(null); setSelectedSectionId(null); setAreaHistory([]); setPendingRevision(null); setRevisionNotice(false);
     setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setFreeLineEdit(null); setLineMode(false); linePointer.current = null;
     setSelectedEdge(null);
-    setCardDraft(null);
+    setCardDraft(null); setPromoteOpen(false); setPromoteColumnId('');
     setNewNodeDraft(null); setNewEdgeDraft(null); setMoveDraft(null); setSelectArea(false); setAreaIds([]); setAreaOmitted(0); setAreaFilter(''); setAreaReply(null); setAreaFocusId(null); setAreaError(''); setAreaBusy(false); areaRequest.current++; activeAreaRequest.current = null; areaSelectionKey.current = '';
     setBoard({ nodes: [], edges: [] });
     setMapProposal(null); setMapError(''); setMapResult(null); setMapBusy(false);
@@ -175,6 +202,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
       if (next.nodes.some((item) => item.id === openNodeId)) {
         setCanvasMode('board');
         setSelected(openNodeId);
+        setSelectedSectionId(null);
         setSelectedEdge(null);
         setCardDraft(null);
       }
@@ -183,7 +211,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   }, [projectId, openNodeId]);
 
   useEffect(() => {
-    if (loading || ((board.nodes.length > 0 || freeLines.length > 0) && canvasMode !== 'repository') || automaticProposal || automaticMapBusy || automaticMapError) return;
+    if (canvasMode !== 'repository' || loading || automaticProposal || automaticMapBusy || automaticMapError) return;
     let live = true;
     setAutomaticMapBusy(true);
     void window.studio.previewRepoMap(projectId)
@@ -191,9 +219,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
       .catch((reason: unknown) => { if (live) setAutomaticMapError(message(reason)); })
       .finally(() => { if (live) setAutomaticMapBusy(false); });
     return () => { live = false; };
-  }, [projectId, loading, board.nodes.length, freeLines.length, canvasMode, repoRevision]);
+  }, [projectId, loading, canvasMode, repoRevision]);
 
-  const showRepository = canvasMode === 'repository' || (board.nodes.length === 0 && freeLines.length === 0 && !newNodeDraft && !freeLineDraft && !lineMode);
+  const showRepository = canvasMode === 'repository';
   const hasNodeDraft = Boolean(newNodeDraft);
   const overview = useMemo(() => showRepository && automaticProposalProjectId === projectId && automaticProposal ? repoMapOverview(automaticProposal) : null,
     [showRepository, automaticProposalProjectId, projectId, automaticProposal]);
@@ -206,7 +234,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
       }, className: `wb-node wb-proposal-node wb-node-${item.kind === 'component-candidate' ? 'file' : 'folder'}` })) ?? []);
       return;
     }
-    setFlowNodes(board.nodes.map((item) => {
+    const sectionNodes = createWhiteboardSectionNodes({ sections: board.sections ?? [], nodes: board.nodes, selectedSectionId,
+      onResize: (id, width, height, x, y) => { const section = board.sections?.find((item) => item.id === id); if (!section) return;
+        void run(() => window.studio.updateWhiteboardSection({ projectId, id, width, height, x, y, expectedUpdatedAt: section.updatedAt })); } });
+    setFlowNodes([...sectionNodes, ...board.nodes.map((item) => {
+      const cardId = item.reference?.kind === 'card' ? item.reference.cardId : null;
+      const linkedCard = cardId ? snapshot.cards.find((card) => card.id === cardId) : null;
+      const linkedColumn = linkedCard ? snapshot.columns?.find((column) => column.id === linkedCard.columnId) : null;
       const outgoing = board.edges.filter((edge) => edge.sourceId === item.id).map((edge) => board.nodes.find((node) => node.id === edge.targetId)).filter((node): node is WhiteboardNode => Boolean(node));
       const incoming = board.edges.filter((edge) => edge.targetId === item.id).map((edge) => board.nodes.find((node) => node.id === edge.sourceId)).filter((node): node is WhiteboardNode => Boolean(node));
       const sourceDx = outgoing.reduce((sum, node) => sum + node.x - item.x, 0);
@@ -221,41 +255,49 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
       label: <><NodeResizer nodeId={item.id} isVisible={selected === item.id && !busy && !selectArea} minWidth={WHITEBOARD_MIN_WIDTH} maxWidth={WHITEBOARD_MAX_WIDTH} minHeight={WHITEBOARD_MIN_HEIGHT} maxHeight={WHITEBOARD_MAX_HEIGHT}
         handleClassName="wb-resize-handle" lineClassName="wb-resize-outline" onResizeEnd={(_event, params) => {
           const width = Math.round(params.width); const height = Math.round(params.height);
-          setMoveDraft({ projectId, id: item.id, x: params.x, y: params.y, expectedUpdatedAt: item.updatedAt });
+          setMoveDraft({ projectId, id: item.id, x: params.x, y: params.y, sectionId: item.sectionId ?? null, expectedUpdatedAt: item.updatedAt });
           setSizeFields({ width: String(width), height: String(height) });
           setFlowNodes((nodes) => nodes.map((node) => node.id === item.id ? { ...node, position: { x: params.x, y: params.y }, width, height,
             style: { ...node.style, width, height } } : node));
-        }} /><div className="wb-node-content"><span className="wb-node-kind">{item.reference?.kind === 'card' ? <LayoutList size={13} aria-hidden="true" /> : item.reference?.kind === 'folder' ? <Folder size={13} aria-hidden="true" /> : item.reference?.kind === 'file' ? <FileText size={13} aria-hidden="true" /> : <StickyNote size={13} aria-hidden="true" />}{item.reference?.kind === 'card' ? 'Board-Karte' : item.reference?.kind === 'folder' ? 'Ordner' : item.reference?.kind === 'file' ? 'Datei' : shapeOptions.find((option) => option.shape === item.shape)?.label ?? 'Skizze'}</span><strong>{item.title}</strong>{item.description ? <span className="wb-node-description">{item.description}</span> : null}
-        {item.reference?.kind === 'card' ? <small>{snapshot.cards.find((card) => card.id === (item.reference as { kind: 'card'; cardId: string }).cardId)?.title ?? 'Karte entfernt'}</small> : null}
+        }} /><div className="wb-node-content"><span className="wb-node-kind">{item.materialUrl ? <Link2 size={13} aria-hidden="true" /> : item.reference?.kind === 'card' ? <LayoutList size={13} aria-hidden="true" /> : item.reference?.kind === 'folder' ? <Folder size={13} aria-hidden="true" /> : item.reference?.kind === 'file' ? <FileText size={13} aria-hidden="true" /> : <StickyNote size={13} aria-hidden="true" />}{item.planState === 'draft' ? item.reference?.kind === 'idea' ? 'Ideenraum · Entwurf' : 'Entwurf' : item.reference?.kind === 'idea' ? 'Aus dem Ideenraum' : item.materialUrl ? 'Weblink' : item.reference?.kind === 'card' ? 'Board-Karte' : item.reference?.kind === 'folder' ? 'Ordner' : item.reference?.kind === 'file' ? 'Datei' : item.shape === 'note' ? '' : shapeOptions.find((option) => option.shape === item.shape)?.label ?? 'Skizze'}</span><strong>{linkedCard?.title ?? item.title}</strong>{item.description && !linkedCard ? <span className="wb-node-description">{item.description}</span> : null}
+        {item.reference?.kind === 'card' ? <small>{linkedCard ? `Board · ${linkedColumn?.name ?? 'Spalte unbekannt'}` : 'Karte entfernt'}</small> : null}
+        {item.materialUrl ? <small className="wb-node-material">{materialHost(item.materialUrl)} <ExternalLink size={12} aria-hidden="true" /></small> : null}
         {item.reference?.kind === 'folder' || item.reference?.kind === 'file' ? <small>{item.reference.path}</small> : null}</div></>,
-    }, className: `wb-node wb-node-${item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.reference ? ' wb-node-linked' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}` };
-    }));
-  }, [board.nodes, board.edges, overview, showRepository, snapshot.cards, selected, busy, selectArea, hasNodeDraft, areaIds, areaFocusId]);
+    }, className: `wb-node wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}` };
+    })]);
+  }, [board.nodes, board.edges, board.sections, overview, showRepository, snapshot.cards, selected, selectedSectionId, busy, selectArea, hasNodeDraft, areaIds, areaFocusId]);
 
   useEffect(() => {
     if (!flowNodes.length) { fittedCanvas.current = null; return; }
-    const expected = showRepository ? overview?.nodes ?? [] : board.nodes;
-    if (flowNodes.length !== expected.length || flowNodes.some((node, index) => node.id !== expected[index]?.id)) return;
+    const expectedIds = showRepository ? (overview?.nodes ?? []).map((node) => node.id) : [...(board.sections ?? []).map((section) => `whiteboard-section:${section.id}`), ...board.nodes.map((node) => node.id)];
+    if (flowNodes.length !== expectedIds.length || flowNodes.some((node, index) => node.id !== expectedIds[index])) return;
     const canvas = `${projectId}:${showRepository ? 'repository' : 'board'}`;
     if (fittedCanvas.current === canvas) return;
     fittedCanvas.current = canvas;
     const frame = requestAnimationFrame(() => { void flowApi.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 0 }); });
     return () => cancelAnimationFrame(frame);
-  }, [projectId, showRepository, overview, board.nodes, flowNodes]);
+  }, [projectId, showRepository, overview, board.nodes, board.sections, flowNodes]);
 
   const canvasNodes = useMemo<Node[]>(() => newNodeDraft && !showRepository ? [...flowNodes, { id: 'whiteboard-unsaved-draft', position: { x: newNodeDraft.x, y: newNodeDraft.y },
     style: draftSizeStyle(newNodeDraft.widthText, newNodeDraft.heightText),
-    sourcePosition: Position.Right, targetPosition: Position.Left, data: { label: <div className="wb-node-content"><span className="wb-node-kind"><StickyNote size={13} aria-hidden="true" /> Entwurf</span><strong>{newNodeDraft.title || 'Neue Box'}</strong><small>Nicht gespeichert</small></div> },
+    sourcePosition: Position.Right, targetPosition: Position.Left, data: { label: <div className="wb-node-content"><span className="wb-node-kind"><StickyNote size={13} aria-hidden="true" /> Entwurf</span><strong>{newNodeDraft.title || 'Gedanke festhalten'}</strong>{newNodeDraft.description ? <span className="wb-node-description">{newNodeDraft.description}</span> : null}<small>Nicht gespeichert</small></div> },
     className: `wb-node wb-node-note wb-shape-${newNodeDraft.shape} wb-unsaved-node`, selectable: false }] : flowNodes, [flowNodes, newNodeDraft, showRepository]);
   const flowEdges = useMemo<Edge[]>(() => showRepository ? overview?.edges.map((item) => ({ id: `${item.sourceId}>${item.targetId}`, source: item.sourceId, target: item.targetId,
     type: 'straight', className: 'wb-proposal-edge' })) ?? [] : [...board.edges.map((item) => ({ id: item.id, source: item.sourceId, target: item.targetId, label: item.label || undefined,
     type: 'straight', style: { strokeDasharray: item.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: item.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--muted)' } : undefined,
-    className: `wb-edge${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
+    className: `wb-edge${item.planState === 'draft' ? ' wb-edge-draft' : ''}${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
     label: newEdgeDraft.label || undefined, type: 'straight', style: { strokeDasharray: newEdgeDraft.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: newEdgeDraft.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined,
     className: 'wb-unsaved-edge' }] : [])], [board.edges, overview, showRepository, newEdgeDraft, areaIds]);
   const selectedNode = board.nodes.find((item) => item.id === selected) ?? null;
+  const canPromoteSelectedNode = Boolean(selectedNode && selectedNode.planState !== 'draft' &&
+    (!selectedNode.reference || selectedNode.reference.kind === 'idea') &&
+    (selectedNode.shape === 'card' || selectedNode.shape === 'step' ||
+      (selectedNode.shape === 'note' && selectedNode.reference?.kind === 'idea' && selectedNode.sourceIdeaId)));
+  const sourceIdeaId = selectedNode?.sourceIdeaId ?? (selectedNode?.reference?.kind === 'idea' ? selectedNode.reference.ideaId : null);
+  const selectedSection = board.sections?.find((item) => item.id === selectedSectionId) ?? null;
+  const contentDirty = Boolean(selectedNode && (draft.title !== selectedNode.title || draft.description !== selectedNode.description || draft.shape !== selectedNode.shape || draft.materialUrl !== (selectedNode.materialUrl ?? '') || draft.sectionId !== (selectedNode.sectionId ?? null) || JSON.stringify(referenceOf(draft)) !== JSON.stringify(selectedNode.reference)));
   const widthValue = parsedDimension(sizeFields.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH);
   const heightValue = parsedDimension(sizeFields.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT);
   const sizeDirty = Boolean(selectedNode && (sizeFields.width !== dimensionText(selectedNode.width) || sizeFields.height !== dimensionText(selectedNode.height)));
@@ -265,7 +307,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   useEffect(() => { setFreeLineEdit(selectedFreeLine ? { x1: selectedFreeLine.x1, y1: selectedFreeLine.y1, x2: selectedFreeLine.x2, y2: selectedFreeLine.y2,
     lineStyle: selectedFreeLine.lineStyle, endMarker: selectedFreeLine.endMarker, label: selectedFreeLine.label } : null); }, [selectedFreeLine?.id, selectedFreeLine?.updatedAt]);
   useEffect(() => { setEdgeAppearance(edge ? { label: edge.label, lineStyle: edge.lineStyle, endMarker: edge.endMarker } : { label: '', lineStyle: 'solid', endMarker: 'none' }); }, [edge?.id, edge?.updatedAt]);
-  const inspectorVisible = showRepository || Boolean(newNodeDraft || newEdgeDraft || selectedNode || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine);
+  const inspectorVisible = showRepository || Boolean(newNodeDraft || newEdgeDraft || selectedNode || selectedSection || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine);
+
+  useEffect(() => { setSectionFields({ title: selectedSection?.title ?? '', width: selectedSection ? String(selectedSection.width) : '', height: selectedSection ? String(selectedSection.height) : '' }); }, [selectedSection?.id, selectedSection?.updatedAt]);
 
   function discardMoveDraft() {
     if (!moveDraft && !sizeDirty) return;
@@ -283,7 +327,17 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   useEffect(() => {
     setDraft(selectedNode ? draftOf(selectedNode) : emptyDraft());
     setSizeFields({ width: dimensionText(selectedNode?.width ?? null), height: dimensionText(selectedNode?.height ?? null) });
+    setPromoteOpen(false);
+    setPromoteColumnId(snapshot.columns?.find((column) => !column.autoStart)?.id ?? '');
   }, [selectedNode?.id, selectedNode?.updatedAt]);
+
+  useEffect(() => {
+    if (!pendingRevision || !selectedNode || selectedNode.id !== pendingRevision.id) return;
+    if (selectedNode.updatedAt !== pendingRevision.expectedUpdatedAt) { setError('Der Whiteboard-Vorschlag ist veraltet. Bitte erneut besprechen.'); setPendingRevision(null); return; }
+    setDraft({ ...draftOf(selectedNode), title: pendingRevision.title, description: pendingRevision.description });
+    setRevisionNotice(true);
+    setPendingRevision(null);
+  }, [pendingRevision, selectedNode?.id, selectedNode?.updatedAt]);
 
   function editSize(axis: 'width' | 'height', value: string) {
     const next = { ...sizeFields, [axis]: value };
@@ -357,18 +411,64 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     const canvas = document.querySelector('.wb-canvas');
     const rect = canvas?.getBoundingClientRect();
     const center = flowApi.current?.screenToFlowPosition(dropPoint ?? { x: (rect?.left ?? 0) + (rect?.width ?? 0) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2 });
-    const title = shapeOptions.find((option) => option.shape === shape)?.title ?? 'Neue Box';
-    setNewNodeDraft({ ...emptyDraft(), shape, projectId, title, x: center ? Math.round(center.x - 111) : (index % 3) * 260, y: center ? Math.round(center.y - 50) : Math.floor(index / 3) * 180,
+    const title = shape === 'note' ? '' : shapeOptions.find((option) => option.shape === shape)?.title ?? 'Neue Box';
+    const section = !dropPoint ? board.sections?.find((item) => item.id === selectedSectionId) : undefined;
+    const x = section ? section.x + 18 : center ? Math.round(center.x - 111) : (index % 3) * 260;
+    const y = section ? section.y + 64 : center ? Math.round(center.y - 50) : Math.floor(index / 3) * 180;
+    setNewNodeDraft({ ...emptyDraft(), shape, projectId, title, x, y, sectionId: section?.id ?? sectionAt(x, y),
       widthText: '', heightText: '' });
-    discardMoveDraft(); setCanvasMode('board'); setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false); setCardDraft(null); setSelectArea(false); setAreaReply(null); setAreaError('');
+    discardMoveDraft(); setCanvasMode('board'); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false); setCardDraft(null); setSelectArea(false); setAreaReply(null); setAreaError('');
     setAutomaticProposal(null); setAutomaticProposalProjectId(null); setSelectedProposal(null);
+  }
+
+  function addMaterialNode() {
+    addNode('document');
+    setNewNodeDraft((current) => current ? { ...current, title: '', materialUrl: '' } : null);
+  }
+
+  function dropOnCanvas(event: React.DragEvent<HTMLDivElement>) {
+    if (busy || loading || newNodeDraft || showRepository) return;
+    const shape = event.dataTransfer.getData(shapeDragType);
+    if (shapeOptions.some((option) => option.shape === shape)) { event.preventDefault(); addNode(shape as WhiteboardNodeShape, { x: event.clientX, y: event.clientY }); return; }
+    const url = (event.dataTransfer.getData('text/uri-list').split('\n').find((line) => line && !line.startsWith('#')) || event.dataTransfer.getData('text/plain')).trim();
+    if (!url || !validMaterialUrl(url)) return;
+    event.preventDefault();
+    addNode('document', { x: event.clientX, y: event.clientY });
+    setNewNodeDraft((current) => current ? { ...current, title: materialHost(url).slice(0, 120), materialUrl: url } : null);
+  }
+
+  async function addSection() {
+    if (busy || loading || newNodeDraft || freeLineDraft) return;
+    const canvas = document.querySelector('.wb-canvas .react-flow')?.getBoundingClientRect();
+    const center = flowApi.current?.screenToFlowPosition({ x: (canvas?.left ?? 0) + (canvas?.width ?? 700) / 2, y: (canvas?.top ?? 0) + (canvas?.height ?? 500) / 2 });
+    await run(async () => {
+      const created = await window.studio.createWhiteboardSection({ projectId, title: 'Neuer Bereich', x: Math.round((center?.x ?? 350) - 170), y: Math.round((center?.y ?? 250) - 200) });
+      setSelectedSectionId(created.id); setSelected(null); setSelectedEdge(null); setCanvasMode('board');
+    });
+  }
+
+  function saveSection() {
+    if (!selectedSection || !sectionFields.title.trim()) return;
+    const width = Number(sectionFields.width); const height = Number(sectionFields.height);
+    if (!Number.isInteger(width) || width < 260 || width > 1400 || !Number.isInteger(height) || height < 180 || height > 1800) return;
+    void run(() => window.studio.updateWhiteboardSection({ projectId, id: selectedSection.id, title: sectionFields.title, width, height, expectedUpdatedAt: selectedSection.updatedAt }));
+  }
+
+  function deleteSection() {
+    if (!selectedSection || !window.confirm(`Bereich „${selectedSection.title}“ entfernen? Die enthaltenen Elemente bleiben auf dem Whiteboard.`)) return;
+    void run(async () => { await window.studio.deleteWhiteboardSection({ projectId, id: selectedSection.id }); setSelectedSectionId(null); });
+  }
+
+  function sectionAt(x: number, y: number): string | null {
+    const centerX = x + 110; const centerY = y + 50;
+    return [...(board.sections ?? [])].reverse().find((item) => centerX >= item.x && centerX <= item.x + item.width && centerY >= item.y && centerY <= item.y + item.height)?.id ?? null;
   }
 
   function toggleLineMode() {
     if (busy || newNodeDraft || newEdgeDraft || freeLineDraft) return;
     discardMoveDraft();
     setCanvasMode('board'); setLineMode((value) => !value);
-    setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectArea(false); setCardDraft(null); setError('');
+    setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectArea(false); setCardDraft(null); setError('');
   }
 
   function startKeyboardLine() {
@@ -448,21 +548,21 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     setAreaFocusId(null);
     setFlowNodes((nodes) => nodes.map((node) => ({ ...node, selected: false })));
     areaSelectionKey.current = ''; areaRequest.current++;
-    setAreaReply(null); setAreaError('');
+    setAreaReply(null); setAreaHistory([]); setAreaError('');
   }
 
   function switchCanvasMode() {
     if (freeLineDraft || lineMode) return;
     discardMoveDraft();
     setCanvasMode(canvasMode === 'repository' ? 'board' : 'repository');
-    setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false); setSelectedProposal(null); setSelectArea(false);
+    setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false); setSelectedProposal(null); setSelectArea(false);
     clearAreaSelection();
   }
 
   function toggleAreaMode() {
     discardMoveDraft();
     setSelectArea((value) => !value);
-    setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false);
+    setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false);
     clearAreaSelection();
   }
 
@@ -472,7 +572,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     const source = board.nodes.find((node) => node.id === connection.source)!;
     const target = board.nodes.find((node) => node.id === connection.target)!;
     setNewEdgeDraft({ projectId, sourceId: source.id, targetId: target.id, label: '', lineStyle: 'solid', endMarker: 'none', expectedSourceUpdatedAt: source.updatedAt, expectedTargetUpdatedAt: target.updatedAt });
-    setNewNodeDraft(null); setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setAreaIds([connection.source, connection.target]); setAreaReply(null); setAreaError('');
+    setNewNodeDraft(null); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setAreaIds([connection.source, connection.target]); setAreaReply(null); setAreaError('');
   }
 
   async function saveNewNode() {
@@ -483,7 +583,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     if (width === undefined || height === undefined) return;
     await run(async () => {
       const created = await window.studio.createWhiteboardNode({ projectId, title: pending.title, description: pending.description,
-        x: pending.x, y: pending.y, width, height, shape: pending.shape, reference: referenceOf(pending) });
+        x: pending.x, y: pending.y, width, height, shape: pending.shape, reference: referenceOf(pending), materialUrl: pending.materialUrl.trim() || null, sectionId: pending.sectionId,
+        planState: 'draft' });
       if (latestProjectId.current === projectId) { setNewNodeDraft(null); setSelected(created.id); }
     });
   }
@@ -494,7 +595,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     await run(async () => {
       const created = await window.studio.createWhiteboardEdge({ projectId, sourceId: pending.sourceId, targetId: pending.targetId,
         label: pending.label, lineStyle: pending.lineStyle, endMarker: pending.endMarker,
-        expectedSourceUpdatedAt: pending.expectedSourceUpdatedAt, expectedTargetUpdatedAt: pending.expectedTargetUpdatedAt });
+        expectedSourceUpdatedAt: pending.expectedSourceUpdatedAt, expectedTargetUpdatedAt: pending.expectedTargetUpdatedAt, planState: 'draft' });
       if (latestProjectId.current === projectId) { setNewEdgeDraft(null); setSelectedEdge(created.id); setAreaIds([]); }
     });
   }
@@ -511,8 +612,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     activeAreaRequest.current = request;
     setAreaBusy(true); setAreaError(''); setAreaReply(null); setAreaFocusId(null);
     try {
-      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, draft });
-      if (latestProjectId.current === projectId && request === areaRequest.current) setAreaReply(reply);
+      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, draft, history: areaHistory.slice(-6) });
+      if (latestProjectId.current === projectId && request === areaRequest.current) {
+        setAreaReply(reply);
+        setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500) }, { role: 'assistant' as const, text: reply.answer.slice(0, 1500) }].slice(-6));
+      }
     } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(message(reason)); }
     finally { if (activeAreaRequest.current === request) { activeAreaRequest.current = null; if (latestProjectId.current === projectId) setAreaBusy(false); } }
   }
@@ -521,7 +625,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     const next = checked ? [...areaIds, id] : areaIds.filter((item) => item !== id);
     if (next.length > 12) return;
     areaSelectionKey.current = [...next].sort().join('|'); areaRequest.current++;
-    setAreaIds(next); setAreaOmitted(0); setAreaReply(null); setAreaFocusId(null); setAreaError('');
+    setAreaIds(next); setAreaOmitted(0); setAreaReply(null); setAreaHistory([]); setAreaFocusId(null); setAreaError('');
     setFlowNodes((nodes) => nodes.map((node) => ({ ...node, selected: next.includes(node.id) })));
   }
 
@@ -541,9 +645,43 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     setAreaFocusId(null);
   }
 
+  function stageDiscussionRevision(reply: WhiteboardDiscussionReply) {
+    const revision = stageWhiteboardRevision(reply, board.nodes, areaIds);
+    if (!revision) return;
+    setPendingRevision(revision);
+    setSelectArea(false);
+    setSelected(revision.id);
+    setSelectedEdge(null);
+  }
+
   function saveNode() {
     if (!selectedNode) return;
-    void run(() => window.studio.updateWhiteboardNode({ projectId, id: selectedNode.id, title: draft.title, description: draft.description, shape: draft.shape, reference: referenceOf(draft), expectedUpdatedAt: selectedNode.updatedAt }));
+    void run(async () => { await window.studio.updateWhiteboardNode({ projectId, id: selectedNode.id, title: draft.title, description: draft.description, shape: draft.shape, reference: referenceOf(draft), materialUrl: draft.materialUrl.trim() || null, sectionId: draft.sectionId, expectedUpdatedAt: selectedNode.updatedAt }); setRevisionNotice(false); });
+  }
+
+  function acceptNodeDraft() {
+    if (!selectedNode || selectedNode.planState !== 'draft' || contentDirty || geometryPending) return;
+    void run(() => window.studio.acceptWhiteboardNodeDraft({ projectId, nodeId: selectedNode.id, expectedUpdatedAt: selectedNode.updatedAt }));
+  }
+
+  async function promoteNode() {
+    if (!selectedNode || !canPromoteSelectedNode || !promoteColumnId || busy || contentDirty || geometryPending || snapshot.queue.state === 'running') return;
+    setBusy(true); setError('');
+    try {
+      const card = await mutate(() => window.studio.promoteWhiteboardNodeToCard({ projectId, nodeId: selectedNode.id, columnId: promoteColumnId, expectedUpdatedAt: selectedNode.updatedAt }));
+      if (!card || latestProjectId.current !== projectId) return;
+      setPromoteOpen(false);
+      await reload();
+      onOpenCard(card.id);
+    } catch (reason) { if (latestProjectId.current === projectId) setError(message(reason)); }
+    finally { if (latestProjectId.current === projectId) setBusy(false); }
+  }
+
+  async function openMaterial() {
+    if (!selectedNode?.materialUrl) return;
+    setError('');
+    try { await window.studio.openWhiteboardMaterialUrl({ projectId, nodeId: selectedNode.id }); }
+    catch (reason) { setError(message(reason)); }
   }
 
   function saveGeometry() {
@@ -551,6 +689,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     const pending = moveDraft?.id === selectedNode.id ? moveDraft : null;
     void run(async () => {
       await window.studio.updateWhiteboardNode({ projectId, id: selectedNode.id, x: pending?.x, y: pending?.y,
+        sectionId: pending?.sectionId,
         width: sizeDirty ? widthValue : undefined, height: sizeDirty ? heightValue : undefined,
         expectedUpdatedAt: pending?.expectedUpdatedAt ?? selectedNode.updatedAt });
       setMoveDraft(null);
@@ -567,8 +706,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
     const source = board.nodes.find((item) => item.id === edge.sourceId);
     const target = board.nodes.find((item) => item.id === edge.targetId);
     if (!source || !target) { setError('Die Boxen dieser Verbindung sind nicht mehr vorhanden. Whiteboard neu laden.'); return; }
-    const todo = snapshot.columns.find((item) => item.name.trim().toLocaleLowerCase('de-DE') === 'to do');
-    setCardDraft({ title: `${source.title} → ${target.title}`.slice(0, 200), description: '', columnId: (todo ?? snapshot.columns[0])?.id ?? '' });
+    const manualColumns = snapshot.columns.filter((item) => !item.autoStart);
+    const todo = manualColumns.find((item) => item.name.trim().toLocaleLowerCase('de-DE') === 'to do');
+    setCardDraft({ title: `${source.title} → ${target.title}`.slice(0, 200), description: '', columnId: (todo ?? manualColumns[0])?.id ?? '' });
   }
 
   async function createCard(event: React.FormEvent<HTMLFormElement>) {
@@ -600,58 +740,65 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
     return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
       <h4>Ausgewählte Quellen · {areaIds.length}</h4>
-      {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node?.title ?? 'Nicht mehr vorhanden'}</strong><small>{node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
+      {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node?.title ?? 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
         : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
       {areaOmitted > 0 ? <p className="wb-impact-error" role="alert">{areaOmitted} weitere Boxen im Rechteck. Bitte den Bereich auf höchstens 12 Boxen eingrenzen.</p> : null}
       {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => node.title.toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} disabled={!areaIds.includes(node.id) && areaIds.length >= 12} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{node.title}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
-      <label>Frage an den Projektagenten<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
+      {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{areaHistory.slice(0, areaReply ? -2 : undefined).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
+      <label>{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
       <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim() || areaOmitted > 0}
-        onClick={() => void explainArea(pending)}>{areaBusy ? 'Erklärt…' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
-      <small>Der Agent erhält diese gespeicherten Boxen, ihre Verbindungen, bis zu vier Projektindex-Treffer und den klar als ungespeichert markierten Entwurf.</small>
+        onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
+      <small>Der Agent erhält die ausgewählten gespeicherten Boxen mit ihrem Freigabestatus, ihre Verbindungen, bei verknüpften Ideen einen begrenzten aktuellen Quellausschnitt sowie bis zu vier Projektindex-Treffer. Erst dein Klick startet das Gespräch; keine Änderung wird automatisch übernommen.</small>
       {areaError ? <p className="wb-impact-error" role="alert">{areaError}</p> : null}
       {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => <button key={id} type="button" className={areaFocusId === id ? 'is-focused' : ''} aria-pressed={areaFocusId === id} onClick={() => focusDiscussionSource(id)} title="Box auf der Arbeitsfläche hervorheben">{areaReply.sources.find((item) => item.id === id)?.title ?? id}</button>) : <small>Keine Box zitiert</small>}</div>
         {areaReply.citedProjectSourceIds.length ? <small>{areaReply.citedProjectSourceIds.length} Projektindex-Beleg(e)</small> : null}
         {areaReply.citedProjectSourceIds.length ? <details><summary>Projektindex-Belege ansehen</summary><ol>{areaReply.projectSources.filter((source) => areaReply.citedProjectSourceIds.includes(source.id)).map((source) => <li key={source.id}><strong>{source.title}</strong><small>{source.kind} · {source.updatedAt}</small><span>{source.snippet}</span></li>)}</ol></details> : null}
         {pending?.kind === 'node' && areaReply.suggestedTitle ? <button className="text-button" type="button" onClick={() => setNewNodeDraft((current) => current ? { ...current, title: areaReply.suggestedTitle, description: areaReply.suggestedDescription } : null)}>Vorschlag in Entwurf übernehmen</button> : null}
+        {!pending && stageWhiteboardRevision(areaReply, board.nodes, areaIds) ? <button className="secondary-button" type="button" onClick={() => stageDiscussionRevision(areaReply)}>Änderung an Box vorbereiten</button> : null}
         {!pending && areaReply.suggestedTitle ? <button className="secondary-button" type="button" onClick={() => stageDiscussionNote(areaReply)}>Vorschlag als Notiz entwerfen</button> : null}
       </div> : null}
     </section>;
   }
 
   return <div className="wb-view">
-    <div className="view-header wb-heading"><div><h2>Architektur</h2><p>Skizze bearbeiten, Bereich besprechen, gespeicherte Bezüge in Kartenläufe mitnehmen.</p></div>
+    <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
         {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span></button>)}</div></details> : null}
-        {board.nodes.length > 0 || freeLines.length > 0 ? <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? 'Arbeitsfläche ansehen' : 'Git-Struktur ansehen'}</button> : null}
+        <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? 'Arbeitsfläche ansehen' : 'Git-Struktur ansehen'}</button>
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? 'Auswahl beenden' : 'Bereich wählen'}</button> : null}
       </div></div>
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label="Fehler schließen" onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
-      <div className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}`} aria-label="Architektur-Canvas" onDragOver={(event) => { if (event.dataTransfer.types.includes(shapeDragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={(event) => { const value = event.dataTransfer.getData(shapeDragType); if (!shapeOptions.some((option) => option.shape === value) || busy || loading || newNodeDraft) return; event.preventDefault(); addNode(value as WhiteboardNodeShape, { x: event.clientX, y: event.clientY }); }}>
-        {loading ? <div className="wb-loading">Whiteboard wird geladen…</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} onNodesChange={onNodesChange} onConnect={connect}
+      <div className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche" onDragOver={(event) => { if (!showRepository && (event.dataTransfer.types.includes(shapeDragType) || event.dataTransfer.types.includes('text/uri-list') || event.dataTransfer.types.includes('text/plain'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={dropOnCanvas}>
+        {loading ? <div className="wb-loading">Whiteboard wird geladen…</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={whiteboardNodeTypes} onNodesChange={onNodesChange} onConnect={connect}
           onInit={(instance) => { flowApi.current = instance; }}
-          onNodeDragStop={(_event, node) => { if (node.id === 'whiteboard-unsaved-draft') setNewNodeDraft((current) => current ? { ...current, x: node.position.x, y: node.position.y } : null);
-            else if (!showRepository) { const original = board.nodes.find((item) => item.id === node.id); if (original) { if (moveDraft?.id !== node.id) discardMoveDraft(); setSelected(node.id); setMoveDraft({ projectId, id: node.id, x: node.position.x, y: node.position.y, expectedUpdatedAt: original.updatedAt }); } } }}
-          onNodeClick={(_event, node) => { if (overview) setSelectedProposal(node.id); else if (node.id !== 'whiteboard-unsaved-draft' && !selectArea) { if (moveDraft?.id !== node.id) discardMoveDraft(); setSelected(node.id); } setSelectedEdge(null); setSelectedFreeLineId(null); setCardDraft(null); }}
-          onEdgeClick={(_event, clicked) => { if (overview) return; discardMoveDraft(); setSelectedEdge(clicked.id); setSelected(null); setSelectedFreeLineId(null); setCardDraft(null); }}
-          onPaneClick={() => { if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectedProposal(null); setCardDraft(null); } }}
-          onSelectionChange={({ nodes }) => { if (!selectArea || showRepository) return; const saved = nodes.map((node) => node.id).filter((id) => id !== 'whiteboard-unsaved-draft'); const ids = saved.slice(0, 12); const omitted = saved.length - ids.length; const key = `${[...ids].sort().join('|')}+${omitted}`; if (key === areaSelectionKey.current) return; areaSelectionKey.current = key; areaRequest.current++; setAreaIds(ids); setAreaOmitted(omitted); setAreaReply(null); setAreaError(''); }}
-          nodesConnectable={!busy && !showRepository && !selectArea} nodesDraggable={!busy && !showRepository && !selectArea} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+          onNodeDragStop={(_event, node) => { if (node.id.startsWith('whiteboard-section:')) { const section = board.sections?.find((item) => `whiteboard-section:${item.id}` === node.id); if (section) void run(() => window.studio.updateWhiteboardSection({ projectId, id: section.id, x: Math.round(node.position.x), y: Math.round(node.position.y), expectedUpdatedAt: section.updatedAt })); return; }
+            if (node.id === 'whiteboard-unsaved-draft') setNewNodeDraft((current) => current ? { ...current, x: node.position.x, y: node.position.y } : null);
+            else if (!showRepository) { const original = board.nodes.find((item) => item.id === node.id); if (original) { if (moveDraft?.id !== node.id) discardMoveDraft(); setSelected(node.id); setSelectedSectionId(null); setMoveDraft({ projectId, id: node.id, x: node.position.x, y: node.position.y, sectionId: sectionAt(node.position.x, node.position.y), expectedUpdatedAt: original.updatedAt }); } } }}
+          onNodeClick={(_event, node) => { if (overview) setSelectedProposal(node.id); else if (node.id.startsWith('whiteboard-section:')) { setSelectedSectionId(node.id.slice('whiteboard-section:'.length)); setSelected(null); setRevisionNotice(false); } else if (node.id !== 'whiteboard-unsaved-draft' && !selectArea) { if (moveDraft?.id !== node.id) discardMoveDraft(); setSelected(node.id); setSelectedSectionId(null); setRevisionNotice(false); } setSelectedEdge(null); setSelectedFreeLineId(null); setCardDraft(null); }}
+          onEdgeClick={(_event, clicked) => { if (overview) return; discardMoveDraft(); setSelectedEdge(clicked.id); setSelected(null); setSelectedSectionId(null); setSelectedFreeLineId(null); setCardDraft(null); }}
+          onPaneClick={(event) => { if (event.detail === 2 && !busy && !showRepository && !selectArea && !newNodeDraft && !freeLineDraft && !lineMode) { addNode('note', { x: event.clientX, y: event.clientY }); return; } if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectedProposal(null); setCardDraft(null); } }}
+          onSelectionChange={({ nodes }) => { if (!selectArea || showRepository) return; const saved = nodes.map((node) => node.id).filter((id) => board.nodes.some((item) => item.id === id)); const ids = saved.slice(0, 12); const omitted = saved.length - ids.length; const key = `${[...ids].sort().join('|')}+${omitted}`; if (key === areaSelectionKey.current) return; areaSelectionKey.current = key; areaRequest.current++; setAreaIds(ids); setAreaOmitted(omitted); setAreaReply(null); setAreaHistory([]); setAreaError(''); }}
+          nodesConnectable={!busy && !showRepository && !selectArea} nodesDraggable={!busy && !showRepository && !selectArea} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }} zoomOnDoubleClick={false}
           selectionOnDrag={selectArea} selectionMode={SelectionMode.Partial} panOnDrag={selectArea ? [1, 2] : true}
           deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-left">
-          <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} />{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
+          <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} />{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
         </ReactFlow>}
         {lineMode && !loading ? <div className="wb-line-draw-surface" aria-label="Linie auf der Arbeitsfläche zeichnen" onPointerDown={startLinePointer} onPointerMove={moveLinePointer} onPointerUp={endLinePointer} onPointerCancel={(event) => { if (linePointer.current === event.pointerId) { linePointer.current = null; setFreeLineDraft(null); } }} /> : null}
         {canvasMode !== 'repository' && !selectArea && !loading ? <div className="wb-shape-rail" aria-label="Formenbibliothek">
-          <strong>Formen</strong>
-          {(['Ablauf', 'Inhalt'] as const).map((group) => <div className="wb-shape-rail-group" key={group} role="group" aria-label={group}>
+          <strong>Hinzufügen</strong>
+          <button className="wb-quick-note" type="button" aria-label="Notiz entwerfen" title="Notiz entwerfen" disabled={busy || Boolean(newNodeDraft || freeLineDraft || lineMode)} onClick={() => addNode('note')}><StickyNote size={17} aria-hidden="true" /><span>Notiz</span></button>
+          <button className="wb-quick-link" type="button" aria-label="Weblink entwerfen" title="Weblink entwerfen" disabled={busy || Boolean(newNodeDraft || freeLineDraft || lineMode)} onClick={addMaterialNode}><Link2 size={17} aria-hidden="true" /><span>Weblink</span></button>
+          <button className="wb-quick-section" type="button" aria-label="Bereich hinzufügen" title="Bereich hinzufügen" disabled={busy || Boolean(newNodeDraft || freeLineDraft || lineMode)} onClick={() => void addSection()}><FolderTree size={17} aria-hidden="true" /><span>Bereich</span></button>
+          {(['Inhalt', 'Ablauf'] as const).map((group) => <div className="wb-shape-rail-group" key={group} role="group" aria-label={group}>
             <small>{group}</small>
-            {shapeOptions.filter((option) => option.group === group).map((option) => <button key={option.shape} type="button" aria-label={`${option.label} entwerfen`} draggable={!busy && !loading && !newNodeDraft && !freeLineDraft && !lineMode} disabled={busy || loading || Boolean(newNodeDraft || freeLineDraft || lineMode)} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, option.shape); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode(option.shape)} title={`${option.label} entwerfen oder auf Arbeitsfläche ziehen`}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" /><span>{option.label}</span></button>)}
+            {shapeOptions.filter((option) => option.group === group && option.shape !== 'note').map((option) => <button key={option.shape} type="button" aria-label={`${option.label} entwerfen`} draggable={!busy && !loading && !newNodeDraft && !freeLineDraft && !lineMode} disabled={busy || loading || Boolean(newNodeDraft || freeLineDraft || lineMode)} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, option.shape); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode(option.shape)} title={`${option.label} entwerfen oder auf Arbeitsfläche ziehen`}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" /><span>{option.label}</span></button>)}
           </div>)}
           <div className="wb-shape-rail-group" role="group" aria-label="Zeichnen"><small>Zeichnen</small><button type="button" className={lineMode ? 'is-active' : ''} aria-pressed={lineMode} disabled={busy || Boolean(newNodeDraft || newEdgeDraft || freeLineDraft)} onClick={toggleLineMode} title="Freie gerade Linie auf der Arbeitsfläche ziehen"><Minus size={18} aria-hidden="true" /><span>Linie</span></button></div>
         </div> : null}
         {!loading && overview && overview.nodes.length > 0 ? <div className="wb-source-banner" role="status"><strong>Vorschau aus Git</strong><span>{overview.nodes.length} von {automaticProposal?.nodes.length} Pfaden · nicht gespeichert</span></div> : null}
+        {!loading && !showRepository && !board.nodes.length && !(board.sections?.length ?? 0) && !newNodeDraft && !freeLineDraft ? <div className="wb-welcome"><strong>Hier beginnt der Plan.</strong><p>Eine Notiz reicht. Ordne Gedanken frei an, verbinde sie später oder besprich einen ausgewählten Bereich.</p><div><button type="button" className="primary-button" onClick={() => addNode('note')}><Plus size={16} aria-hidden="true" /> Notiz beginnen</button><button type="button" className="text-button" onClick={switchCanvasMode}>Git-Struktur ansehen</button></div><small>Doppelklick auf die Fläche fügt ebenfalls eine Notiz hinzu.</small></div> : null}
         {!loading && showRepository && !overview?.nodes.length ? <div className="wb-empty"><strong>{automaticMapBusy ? 'Git-Struktur wird gelesen…' : automaticMapError ? 'Git-Struktur nicht verfügbar.' : 'Keine geeigneten Git-Pfade.'}</strong><span>{automaticMapError ? 'Die Arbeitsfläche bleibt erhalten. Du kannst zu ihr zurückkehren oder eigene Boxen anlegen.' : 'Nur versionierte Projektpfade erscheinen in dieser Vorschau. Es wird nichts gespeichert.'}</span></div> : null}
       </div>
       {inspectorVisible ? <aside className="wb-inspector" aria-label="Whiteboard-Details">
@@ -675,17 +822,19 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
           <label>Bezeichnung, optional<input maxLength={120} value={freeLineEdit.label} onChange={(event) => setFreeLineEdit({ ...freeLineEdit, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={freeLineEdit} onChange={(patch) => setFreeLineEdit((current) => current ? { ...current, ...patch } : null)} disabled={busy} />
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !validFreeLine(freeLineEdit)} onClick={() => void updateFreeLine()}>Änderung speichern</button><button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={14} /> Linie entfernen</button></div></>
-        : newNodeDraft ? <><h3>Neue Box · Entwurf</h3><p>Dieser Entwurf ist nur hier sichtbar. Erst „Box übernehmen“ speichert ihn.</p>
+        : newNodeDraft ? <><h3>{newNodeDraft.shape === 'note' ? 'Notiz' : 'Neues Element'} · Entwurf</h3><p>Bis zum Speichern ist dieser Entwurf nur hier sichtbar. Danach kannst du ihn mit dem Projektagenten besprechen und bewusst in den Plan übernehmen.</p>
           <div className="wb-shape-picker" role="group" aria-label="Form wählen">{shapeOptions.map((option) => <button key={option.shape} type="button" aria-pressed={newNodeDraft.shape === option.shape} onClick={() => setNewNodeDraft({ ...newNodeDraft, shape: option.shape })}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" />{option.label}</button>)}</div>
           <div className="wb-size-fields" role="group" aria-label="Größe des Entwurfs"><label>Breite<input type="number" min={WHITEBOARD_MIN_WIDTH} max={WHITEBOARD_MAX_WIDTH} step="1" value={newNodeDraft.widthText} placeholder="Automatisch" onChange={(event) => setNewNodeDraft({ ...newNodeDraft, widthText: event.target.value })} /></label><label>Höhe<input type="number" min={WHITEBOARD_MIN_HEIGHT} max={WHITEBOARD_MAX_HEIGHT} step="1" value={newNodeDraft.heightText} placeholder="Automatisch" onChange={(event) => setNewNodeDraft({ ...newNodeDraft, heightText: event.target.value })} /></label></div>
           <small className="wb-size-hint">Leer lassen für automatische Größe. Breite {WHITEBOARD_MIN_WIDTH}–{WHITEBOARD_MAX_WIDTH} px, Höhe {WHITEBOARD_MIN_HEIGHT}–{WHITEBOARD_MAX_HEIGHT} px.</small>
-          <label>Titel<input maxLength={120} value={newNodeDraft.title} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, title: event.target.value })} /></label>
-          <label>Beschreibung<textarea maxLength={2000} rows={4} value={newNodeDraft.description} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, description: event.target.value })} /></label>
+          {newNodeDraft.shape === 'note' ? <label>Gedanke<textarea autoFocus rows={6} maxLength={2121} value={noteText(newNodeDraft)} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, ...noteFields(event.target.value) })} placeholder="Ein Gedanke genügt. Weitere Zeilen bleiben in derselben Notiz." /></label> : <><label>Titel<input maxLength={120} value={newNodeDraft.title} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, title: event.target.value })} /></label><label>Beschreibung<textarea maxLength={2000} rows={4} value={newNodeDraft.description} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, description: event.target.value })} /></label></>}
+          <label>Weblink, optional<input type="url" maxLength={2048} value={newNodeDraft.materialUrl} onChange={(event) => { const url = event.target.value; setNewNodeDraft({ ...newNodeDraft, materialUrl: url, title: !newNodeDraft.title && url && validMaterialUrl(url) ? materialHost(url).slice(0, 120) : newNodeDraft.title }); }} placeholder="https://…" /></label>
+          {newNodeDraft.materialUrl && !validMaterialUrl(newNodeDraft.materialUrl) ? <small className="wb-impact-error">Nur vollständige HTTP- oder HTTPS-Adressen ohne Zugangsdaten.</small> : null}
+          {(board.sections?.length ?? 0) > 0 ? <label>Bereich<select value={newNodeDraft.sectionId ?? ''} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, sectionId: event.target.value || null })}><option value="">Freie Fläche</option>{board.sections?.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label> : null}
           <label>Verknüpfung<select value={newNodeDraft.referenceKind} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, referenceKind: event.target.value as EditDraft['referenceKind'] })}><option value="none">Keine</option><option value="card">Karte</option><option value="folder">Projektordner</option><option value="file">Projektdatei</option></select></label>
           {newNodeDraft.referenceKind === 'card' ? <label>Karte<select value={newNodeDraft.cardId} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
           {newNodeDraft.referenceKind === 'folder' || newNodeDraft.referenceKind === 'file' ? <label>Relativer Projektpfad<input value={newNodeDraft.folderPath} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, folderPath: event.target.value })} /></label> : null}
           {discussionPanel({ kind: 'node', title: newNodeDraft.title, description: newNodeDraft.description })}
-          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !newNodeDraft.title.trim() || parsedDimension(newNodeDraft.widthText, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH) === undefined || parsedDimension(newNodeDraft.heightText, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT) === undefined} onClick={() => void saveNewNode()}>Box übernehmen</button><button className="text-button" type="button" onClick={() => setNewNodeDraft(null)}>Entwurf verwerfen</button></div></>
+          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !newNodeDraft.title.trim() || !validMaterialUrl(newNodeDraft.materialUrl) || parsedDimension(newNodeDraft.widthText, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH) === undefined || parsedDimension(newNodeDraft.heightText, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT) === undefined} onClick={() => void saveNewNode()}>Entwurf speichern</button><button className="text-button" type="button" onClick={() => setNewNodeDraft(null)}>Verwerfen</button></div></>
         : newEdgeDraft ? <><h3>Verbindung · Entwurf</h3><p>{board.nodes.find((node) => node.id === newEdgeDraft.sourceId)?.title} → {board.nodes.find((node) => node.id === newEdgeDraft.targetId)?.title}. Die Linie ist noch nicht gespeichert.</p>
           <label>Bezeichnung, optional<input maxLength={120} value={newEdgeDraft.label} onChange={(event) => setNewEdgeDraft({ ...newEdgeDraft, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={newEdgeDraft} onChange={(patch) => setNewEdgeDraft((current) => current ? { ...current, ...patch } : current)} disabled={busy} />
@@ -693,19 +842,38 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
           {discussionPanel({ kind: 'edge', sourceId: newEdgeDraft.sourceId, targetId: newEdgeDraft.targetId, label: newEdgeDraft.label })}
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy} onClick={() => void saveNewEdge()}>Verbindung übernehmen</button><button className="text-button" type="button" onClick={() => { setNewEdgeDraft(null); setAreaIds([]); }}>Entwurf verwerfen</button></div></>
         : selectArea ? <><h3>Bereich auswählen</h3><p>Ziehe auf der freien Fläche ein Rechteck um die Boxen. Die Auswahl ist noch keine Freigabe oder Änderung.</p>{discussionPanel(null)}</>
-        : selectedNode ? <><h3>Box bearbeiten</h3>
+        : selectedSection ? <><h3>Bereich</h3><p>Gruppiert Elemente auf der Fläche. Verschieben bewegt zugeordnete Elemente mit; Größe und Name kannst du hier ändern.</p>
+          <label>Name<input maxLength={120} value={sectionFields.title} onChange={(event) => setSectionFields({ ...sectionFields, title: event.target.value })} /></label>
+          <div className="wb-size-fields" role="group" aria-label="Bereichsgröße"><label>Breite<input type="number" min={260} max={1400} step="1" value={sectionFields.width} onChange={(event) => setSectionFields({ ...sectionFields, width: event.target.value })} /></label><label>Höhe<input type="number" min={180} max={1800} step="1" value={sectionFields.height} onChange={(event) => setSectionFields({ ...sectionFields, height: event.target.value })} /></label></div>
+          <small>{board.nodes.filter((item) => item.sectionId === selectedSection.id).length} zugeordnete Elemente</small>
+          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !sectionFields.title.trim() || Number(sectionFields.width) < 260 || Number(sectionFields.width) > 1400 || Number(sectionFields.height) < 180 || Number(sectionFields.height) > 1800} onClick={saveSection}>Bereich speichern</button><button className="secondary-button wb-danger" type="button" disabled={busy} onClick={deleteSection}><Trash2 size={14} /> Bereich entfernen</button></div></>
+        : selectedNode ? <><h3>{selectedNode.planState === 'draft' ? 'Entwurf bearbeiten' : 'Element bearbeiten'}</h3>{selectedNode.planState === 'draft' ? <p className="wb-draft-status">Dieser gespeicherte Entwurf ist noch kein freigegebener Plankontext für Kartenagenten.</p> : null}{revisionNotice ? <p className="wb-draft-status" role="status">AI-Vorschlag als lokale Änderung vorbereitet. Prüfe den Text und speichere ihn erst dann.</p> : null}
           <div className="wb-size-fields" role="group" aria-label="Boxgröße"><label>Breite<input type="number" min={WHITEBOARD_MIN_WIDTH} max={WHITEBOARD_MAX_WIDTH} step="1" value={sizeFields.width} placeholder="Automatisch" onChange={(event) => editSize('width', event.target.value)} /></label><label>Höhe<input type="number" min={WHITEBOARD_MIN_HEIGHT} max={WHITEBOARD_MAX_HEIGHT} step="1" value={sizeFields.height} placeholder="Automatisch" onChange={(event) => editSize('height', event.target.value)} /></label></div>
           <small className="wb-size-hint">Leer = automatische Größe. Ziehe an den Ecken der ausgewählten Form oder nutze diese Felder.</small>
           {geometryPending ? <div className="wb-move-draft" role="status"><p>Position und Größe sind noch ein Entwurf.</p><div className="wb-actions"><button className="secondary-button" type="button" disabled={busy || widthValue === undefined || heightValue === undefined} onClick={saveGeometry}>Größe und Position übernehmen</button><button className="text-button" type="button" onClick={discardMoveDraft}>Verwerfen</button></div></div> : null}
           <div className="wb-shape-picker" role="group" aria-label="Form wählen">{shapeOptions.map((option) => <button key={option.shape} type="button" aria-pressed={draft.shape === option.shape} onClick={() => setDraft({ ...draft, shape: option.shape })}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" />{option.label}</button>)}</div>
-          <label>Titel<input maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
-          <label>Beschreibung<textarea maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-          <label>Verknüpfung<select value={draft.referenceKind} onChange={(event) => setDraft({ ...draft, referenceKind: event.target.value as EditDraft['referenceKind'] })}><option value="none">Keine</option><option value="card">Karte</option><option value="folder">Projektordner</option><option value="file">Projektdatei</option></select></label>
-          {draft.referenceKind === 'card' ? <label>Karte<select value={draft.cardId} onChange={(event) => setDraft({ ...draft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
+          {draft.shape === 'note' ? <label>Gedanke<textarea rows={6} maxLength={2121} value={noteText(draft)} onChange={(event) => setDraft({ ...draft, ...noteFields(event.target.value) })} /></label> : <><label>Titel<input maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Beschreibung<textarea maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label></>}
+          <label>Weblink, optional<input type="url" maxLength={2048} value={draft.materialUrl} onChange={(event) => setDraft({ ...draft, materialUrl: event.target.value })} placeholder="https://…" /></label>
+          {draft.materialUrl && !validMaterialUrl(draft.materialUrl) ? <small className="wb-impact-error">Nur vollständige HTTP- oder HTTPS-Adressen ohne Zugangsdaten.</small> : null}
+          {selectedNode.materialUrl ? <button className="text-button wb-open-material" type="button" onClick={() => void openMaterial()}><ExternalLink size={14} aria-hidden="true" /> Link im Standardbrowser öffnen</button> : null}
+          {(board.sections?.length ?? 0) > 0 ? <label>Bereich<select value={draft.sectionId ?? ''} onChange={(event) => setDraft({ ...draft, sectionId: event.target.value || null })}><option value="">Freie Fläche</option>{board.sections?.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label> : null}
+          {sourceIdeaId ? <div className="wb-source-origin">Ursprung: Idee aus dem Ideenraum · {sourceIdeaId.slice(0, 8)}{selectedNode.reference?.kind === 'card' ? ' · mit Board-Karte verbunden' : ''}</div>
+            : <label>Verknüpfung<select value={draft.referenceKind} onChange={(event) => setDraft({ ...draft, referenceKind: event.target.value as EditDraft['referenceKind'] })}><option value="none">Keine</option><option value="card">Karte</option><option value="folder">Projektordner</option><option value="file">Projektdatei</option></select></label>}
+          {sourceIdeaId && onOpenIdea ? <button className="text-button wb-open-material" type="button" onClick={() => onOpenIdea(sourceIdeaId)}><ExternalLink size={14} aria-hidden="true" /> Ursprung im Ideenraum öffnen</button> : null}
+          {draft.referenceKind === 'card' && !sourceIdeaId ? <label>Karte<select value={draft.cardId} onChange={(event) => setDraft({ ...draft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
           {draft.referenceKind === 'folder' || draft.referenceKind === 'file' ? <label>Relativer {draft.referenceKind === 'file' ? 'Datei' : 'Ordner'}pfad<input value={draft.folderPath} onChange={(event) => setDraft({ ...draft, folderPath: event.target.value })} placeholder={draft.referenceKind === 'file' ? 'src/renderer/App.tsx' : 'src/renderer'} /></label> : null}
-          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !draft.title.trim() || geometryPending} onClick={saveNode}>Speichern</button>
+          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !draft.title.trim() || !validMaterialUrl(draft.materialUrl) || geometryPending} onClick={saveNode}>Änderungen speichern</button>
+            {selectedNode.planState === 'draft' ? <button className="secondary-button" type="button" disabled={busy || contentDirty || geometryPending} onClick={acceptNodeDraft}>In Plan übernehmen</button> : null}
             {selectedNode.reference?.kind === 'card' && snapshot.cards.some((card) => card.id === (selectedNode.reference as { kind: 'card'; cardId: string }).cardId) ? <button className="secondary-button" type="button" onClick={() => onOpenCard((selectedNode.reference as { kind: 'card'; cardId: string }).cardId)}>Karte öffnen</button> : null}
             <button className="secondary-button wb-danger" type="button" disabled={busy} onClick={deleteNode}><Trash2 size={14} /> Entfernen</button></div>
+          {canPromoteSelectedNode ? <div className="wb-promotion">
+            <button type="button" className="text-button" disabled={busy} aria-expanded={promoteOpen} onClick={() => setPromoteOpen((value) => !value)}>Als Aufgabe ins Board <ArrowRight size={14} aria-hidden="true" /></button>
+            {promoteOpen ? <div className="wb-promotion-form"><p>Aus diesem Planelement wird eine Board-Karte mit derselben Verknüpfung. Es startet kein Agent.</p><label>Startspalte<select value={promoteColumnId} onChange={(event) => setPromoteColumnId(event.target.value)}>{snapshot.columns.filter((column) => !column.autoStart).map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
+              {!snapshot.columns.some((column) => !column.autoStart) ? <small>Erstelle zuerst eine Spalte ohne automatischen Agentenstart.</small> : null}
+              {snapshot.queue.state === 'running' ? <small>Warteschlange vor der Übernahme pausieren.</small> : null}
+              {contentDirty || geometryPending ? <small>Änderungen an der Box zuerst speichern.</small> : null}
+              <button type="button" className="secondary-button" disabled={busy || !promoteColumnId || contentDirty || geometryPending || snapshot.queue.state === 'running'} onClick={() => void promoteNode()}>Aufgabe anlegen</button></div> : null}
+          </div> : null}
           <div className="wb-connect-from-node"><label>Mit Box verbinden<select value={connectTargetId} onChange={(event) => setConnectTargetId(event.target.value)}><option value="">Zielbox wählen</option>{board.nodes.filter((item) => item.id !== selectedNode.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
             <button className="secondary-button" type="button" disabled={!connectTargetId || busy} onClick={() => connect({ source: selectedNode.id, target: connectTargetId, sourceHandle: null, targetHandle: null })}>Verbindung entwerfen</button></div>
           {selectedNode.reference?.kind === 'file' || selectedNode.reference?.kind === 'folder' ? <section className="wb-impact" aria-label="Änderungswirkung">
@@ -726,19 +894,21 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: { s
                 <button className="secondary-button" type="button" onClick={() => { setImpactCardDraft(null); impactReturnFocus.current?.focus(); }}>Abbrechen</button></div>
             </form> : null}
           </section> : null}</>
-        : edge ? <><h3>Verbindung</h3><p>{board.nodes.find((item) => item.id === edge.sourceId)?.title} → {board.nodes.find((item) => item.id === edge.targetId)?.title}</p>
+        : edge ? <><h3>Verbindung{edge.planState === 'draft' ? ' · Entwurf' : ''}</h3><p>{board.nodes.find((item) => item.id === edge.sourceId)?.title} → {board.nodes.find((item) => item.id === edge.targetId)?.title}</p>
           <dl className="wb-edge-refs"><div><dt>Von</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.sourceId), snapshot)}</dd></div><div><dt>Nach</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.targetId), snapshot)}</dd></div></dl>
           <label>Bezeichnung, optional<input maxLength={120} value={edgeAppearance.label} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={edgeAppearance} onChange={(patch) => setEdgeAppearance((current) => ({ ...current, ...patch }))} disabled={busy} />
           <p className="wb-edge-style-note">Linienart und Pfeilrichtung sind nur Darstellung und ändern keine Aufgabe.</p>
           <button className="secondary-button" type="button" disabled={busy || edgeAppearance.label === edge.label && edgeAppearance.lineStyle === edge.lineStyle && edgeAppearance.endMarker === edge.endMarker} onClick={saveEdgeAppearance}>Verbindung speichern</button>
+          {edge.planState === 'draft' ? <div className="wb-draft-status"><p>Dieser Pfeil ist noch eine Skizze. Beide verbundenen Elemente müssen zuerst im Plan sein.</p><button className="secondary-button" type="button" disabled={busy || board.nodes.some((node) => (node.id === edge.sourceId || node.id === edge.targetId) && node.planState === 'draft')} onClick={() => void run(() => window.studio.acceptWhiteboardEdgeDraft({ projectId, edgeId: edge.id, expectedUpdatedAt: edge.updatedAt }))}>Verbindung in Plan übernehmen</button></div> : null}
           {edge.cardId ? <><p className="wb-edge-note">Diese Verbindung hat bereits eine Karte. Änderungen an der Karte bleiben im Board.</p><button className="secondary-button" type="button" onClick={() => onOpenCard(edge.cardId!)}>Karte öffnen</button></>
-            : cardDraft ? <form className="wb-card-form" onSubmit={(event) => void createCard(event)}>
+            : edge.planState === 'draft' ? null : cardDraft ? <form className="wb-card-form" onSubmit={(event) => void createCard(event)}>
               <p className="wb-edge-note">Die Verbindung und ihre Boxen werden beim Anlegen geprüft. Ihre Verknüpfungen werden als Whiteboard-Bezug auf der Karte gespeichert. Ein Agent startet dadurch nicht.</p>
               <label>Kartentitel<input required maxLength={200} value={cardDraft.title} onChange={(event) => setCardDraft({ ...cardDraft, title: event.target.value })} /></label>
               <label>Auftrag<textarea rows={5} maxLength={29000} value={cardDraft.description} onChange={(event) => setCardDraft({ ...cardDraft, description: event.target.value })} placeholder="Ziel und prüfbares Ergebnis beschreiben" /></label>
-              <label>Spalte<select value={cardDraft.columnId} onChange={(event) => setCardDraft({ ...cardDraft, columnId: event.target.value })}>{snapshot.columns.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+              <label>Spalte<select value={cardDraft.columnId} onChange={(event) => setCardDraft({ ...cardDraft, columnId: event.target.value })}>{snapshot.columns.filter((item) => !item.autoStart).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
               {snapshot.queue.state === 'running' ? <p className="wb-edge-note" role="status">Pausiere die Warteschlange vor dem Anlegen der Karte.</p> : null}
+              {!snapshot.columns.some((item) => !item.autoStart) ? <p className="wb-edge-note" role="status">Für diese Aufgabe zuerst eine Spalte ohne automatischen Agentenstart anlegen.</p> : null}
               <div className="wb-actions"><button className="primary-button" type="submit" disabled={busy || snapshot.queue.state === 'running' || !cardDraft.title.trim() || !cardDraft.columnId}>Karte anlegen</button><button className="secondary-button" type="button" onClick={() => setCardDraft(null)}>Abbrechen</button></div>
             </form> : <button className="secondary-button" type="button" disabled={busy} onClick={suggestCard}><Plus size={14} /> Kartenentwurf aus Verbindung</button>}
           <button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={14} /> Verbindung entfernen</button></>

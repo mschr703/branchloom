@@ -122,12 +122,16 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
     store.project(input.projectId);
     const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow | undefined;
     if (!row) throw new Error('Idea not found in this project');
-    if (row.card_id) return store.card(row.card_id);
+    if (row.card_id) {
+      linkPlacedIdeaToCard(store, input.projectId, row.id, row.card_id);
+      return store.card(row.card_id);
+    }
     if (store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?").get(input.projectId, row.id)) {
       throw new Error('Diese Idee wurde bereits mit einer anderen Idee verknüpft. Öffne die Hauptidee für die Board-Übernahme.');
     }
     const destination = store.column(input.columnId);
     if (destination.projectId !== input.projectId) throw new Error('Column belongs to another project');
+    if (destination.autoStart) throw new Error('Choose a column without automatic agent start when converting an idea.');
     if (destination.name.trim().toLocaleLowerCase('de-DE') === 'to do' && store.projectQueue(input.projectId).state === 'running') {
       throw new Error('Die laufende To-do-Warteschlange könnte diese Karte sofort starten. Pausiere sie oder wähle eine andere Spalte.');
     }
@@ -135,8 +139,24 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
     const source = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?').get(input.projectId, row.id) as { source_id: string } | undefined;
     if (source) store.db.prepare('INSERT OR IGNORE INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)').run(input.projectId, source.source_id, card.id, stamp());
     store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ?').run(card.id, stamp(), row.id);
+    linkPlacedIdeaToCard(store, input.projectId, row.id, card.id);
     return card;
   })();
+}
+
+/** Keep an already placed Whiteboard idea bound to the same canonical task. Its draft state remains untouched. */
+function linkPlacedIdeaToCard(store: StudioStore, projectId: string, ideaId: string, cardId: string): void {
+  const placed = store.db.prepare('SELECT id, reference_kind, card_id, updated_at FROM whiteboard_nodes WHERE project_id = ? AND idea_id = ?')
+    .get(projectId, ideaId) as { id: string; reference_kind: string | null; card_id: string | null; updated_at: string } | undefined;
+  if (!placed) return;
+  if (placed.reference_kind === 'card') {
+    if (placed.card_id !== cardId) throw new Error('Placed idea is linked to a different card. Review the Whiteboard source.');
+    return;
+  }
+  if (placed.reference_kind !== 'idea') return;
+  const updatedAt = new Date(Math.max(Date.now(), Date.parse(placed.updated_at) + 1)).toISOString();
+  store.db.prepare("UPDATE whiteboard_nodes SET reference_kind = 'card', card_id = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ? AND idea_id = ? AND reference_kind = 'idea'")
+    .run(cardId, updatedAt, placed.id, projectId, ideaId);
 }
 
 export function validateIdeaReply(value: unknown): IdeaReply {

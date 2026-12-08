@@ -58,12 +58,20 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('a');
       await act(async () => { (host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]') as HTMLButtonElement).click(); });
       expect(host.querySelector('[data-node-id="a"]')?.classList.contains('wb-node-discussion-focus')).toBe(true);
+      const question = host.querySelector<HTMLTextAreaElement>('.wb-discussion textarea')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(question, 'What is the next review step?');
+        question.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { button('Nachfrage stellen')!.click(); });
+      expect(discussWhiteboardSelection).toHaveBeenLastCalledWith(expect.objectContaining({ question: 'What is the next review step?',
+        history: [{ role: 'user', text: 'Wie hängen diese Boxen zusammen, und was ist noch offen?' }, { role: 'assistant', text: 'These two boxes need a review note.' }] }));
       await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
-      expect(host.textContent).toContain('Neue Box · Entwurf');
-      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[maxlength="120"]')?.value).toBe('Review the connection');
+      expect(host.textContent).toContain('Notiz · Entwurf');
+      expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')?.value).toBe('Review the connection\nCheck the handoff.');
       expect(createWhiteboardNode).not.toHaveBeenCalled();
-      await act(async () => { button('Box übernehmen')!.click(); });
-      expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', shape: 'note', title: 'Review the connection', description: 'Check the handoff.' }));
+      await act(async () => { button('Entwurf speichern')!.click(); });
+      expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', shape: 'note', title: 'Review the connection', description: 'Check the handoff.', planState: 'draft' }));
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');

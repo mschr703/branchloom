@@ -55,6 +55,10 @@ describe('deliberate board card from whiteboard connection', () => {
     const initial = store.snapshot(project.id).cards.length;
     expect(() => createCardFromWhiteboardEdge(store, { ...input, projectId: other.id })).toThrow('nicht gefunden');
     expect(() => createCardFromWhiteboardEdge(store, { ...input, columnId: otherColumn.id })).toThrow('Zielspalte');
+    const agent = store.snapshot(project.id).agents[0]!;
+    store.updateColumn({ id: column.id, agentId: agent.id, autoStart: true });
+    expect(() => createCardFromWhiteboardEdge(store, input)).toThrow('without automatic agent start');
+    store.updateColumn({ id: column.id, autoStart: false });
     store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
     expect(() => createCardFromWhiteboardEdge(store, input)).toThrow('Warteschlange');
     expect(store.snapshot(project.id).cards).toHaveLength(initial);

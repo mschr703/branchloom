@@ -267,6 +267,7 @@ export function createCardFromWhiteboardImpact(store: StudioStore, input: Create
   }
   const node = whiteboardSnapshot(store, input.projectId).nodes.find((item) => item.id === input.nodeId);
   if (!node) throw new Error('Whiteboard-Box nicht gefunden.');
+  if (node.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a card from its import analysis.');
   const column = store.column(input.columnId);
   if (column.projectId !== input.projectId) throw new Error('Zielspalte gehört nicht zu diesem Projekt.');
   if (column.autoStart) throw new Error('Für diesen Entwurf eine Spalte ohne automatischen Agentenstart wählen.');
@@ -275,6 +276,9 @@ export function createCardFromWhiteboardImpact(store: StudioStore, input: Create
   const body = input.description.trim();
   const origin = `Whiteboard-Importbezug: Box ${node.title.replace(/\s+/g, ' ').trim()} (${node.id}; ${current.referenceKind} ${current.referencePath}) · ${input.site.path}:${input.site.line} importiert ${input.site.targetPath} über ${input.site.specifier}`;
   return store.db.transaction(() => {
+    const state = store.db.prepare('SELECT plan_state FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
+      .get(input.nodeId, input.projectId) as { plan_state: string } | undefined;
+    if (state?.plan_state !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a card from its import analysis.');
     const card = store.createCard({ projectId: input.projectId, columnId: column.id, title: input.title, description: body ? `${body}\n\n${origin}` : origin });
     store.db.prepare(`INSERT INTO whiteboard_import_cards (card_id, project_id, node_id, source_path, target_path, source_line, specifier, source_fingerprint, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(card.id, input.projectId, node.id, input.site.path, input.site.targetPath, input.site.line, input.site.specifier, input.site.sourceFingerprint, new Date().toISOString());
