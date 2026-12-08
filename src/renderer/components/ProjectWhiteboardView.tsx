@@ -9,8 +9,8 @@ type Hosted = { workspaceId: string; memberId: string; canEdit: boolean; canProp
 type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
 
 /** A hosted project must never enter the local-only Whiteboard editor. */
-export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId }: {
-  snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; openNodeId?: string | null;
+export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId }: {
+  snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null;
 }) {
   const projectId = snapshot.project.id;
   const [route, setRoute] = useState<Route>({ kind: 'loading' });
@@ -46,6 +46,6 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, openNodeId
     projectId={projectId} memberId={route.value.memberId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
     onOpenCard={onOpenCard} openNodeId={openNodeId} />;
   return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
-    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} openNodeId={openNodeId} />
+    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} />
   </Suspense>;
 }

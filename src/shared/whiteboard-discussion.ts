@@ -9,6 +9,8 @@ export interface WhiteboardDiscussionInput {
   nodeIds: string[];
   question: string;
   draft?: WhiteboardDiscussionDraft | null;
+  /** Optional recent turns for a follow-up. Untrusted conversation text, never evidence. */
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }
 
 export interface WhiteboardDiscussionSource {
@@ -18,6 +20,7 @@ export interface WhiteboardDiscussionSource {
   description: string;
   reference: string | null;
   cardStatus: string | null;
+  ideaSource: { title: string; body: string; updatedAt: string } | null;
   updatedAt: string;
   planState: 'draft' | 'accepted';
 }
@@ -32,4 +35,6 @@ export interface WhiteboardDiscussionReply {
   connections: Array<{ sourceId: string; targetId: string; label: string }>;
   suggestedTitle: string;
   suggestedDescription: string;
+  /** Selected source node to revise, or empty when the suggestion is a new note. */
+  suggestedNodeId: string;
 }

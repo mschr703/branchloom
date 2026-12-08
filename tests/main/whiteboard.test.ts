@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { convertIdeaToCard, saveIdea } from '../../src/main/ideas';
+import { savedWhiteboardCardContext } from '../../src/main/whiteboard-card-context';
+import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -22,6 +24,230 @@ function fixture() {
 }
 
 describe('project whiteboard', () => {
+  it('stores safe material links without loading them and rejects unsafe schemes or credentials', () => {
+    const { store, file, project } = fixture();
+    const saved = createWhiteboardNode(store, { projectId: project.id, title: 'Reference', x: 0, y: 0, shape: 'document', materialUrl: 'https://example.test/guide?q=1' });
+    expect(saved.materialUrl).toBe('https://example.test/guide?q=1');
+    expect(whiteboardMaterialUrl(store, { projectId: project.id, nodeId: saved.id })).toBe('https://example.test/guide?q=1');
+    for (const bad of ['javascript:alert(1)', 'data:text/html,test', 'https://user:pass@example.test/private', 'not-a-url'])
+      expect(() => createWhiteboardNode(store, { projectId: project.id, title: 'Unsafe', x: 0, y: 0, materialUrl: bad })).toThrow('Material URL');
+    expect(() => createWhiteboardNode(store, { projectId: project.id, title: 'Too long', x: 0, y: 0, materialUrl: `https://example.test/${'a'.repeat(2048)}` })).toThrow('Material URL');
+    const cleared = updateWhiteboardNode(store, { projectId: project.id, id: saved.id, materialUrl: null, expectedUpdatedAt: saved.updatedAt });
+    expect(cleared.materialUrl).toBeNull();
+    expect(() => whiteboardMaterialUrl(store, { projectId: project.id, nodeId: saved.id })).toThrow('no material URL');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes[0]?.materialUrl).toBeNull();
+    reopened.close();
+  });
+
+  it('keeps idea placements source-bound, draft, and idempotent until explicit acceptance', () => {
+    const { store, file, project } = fixture();
+    const idea = saveIdea(store, { projectId: project.id, title: 'A new flow', body: 'Sketch the path', category: 'idea', turns: [] });
+    const first = createWhiteboardNode(store, { projectId: project.id, title: idea.title, description: idea.body, shape: 'note', x: 10, y: 20,
+      reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    expect(first).toMatchObject({ reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    const same = createWhiteboardNode(store, { projectId: project.id, title: 'Duplicate click', x: 500, y: 500,
+      reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    expect(same.id).toBe(first.id);
+    expect(whiteboardSnapshot(store, project.id).nodes).toHaveLength(1);
+    const otherRoot = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-other-idea-'));
+    roots.push(otherRoot);
+    const other = store.createProject({ name: 'Other project', path: otherRoot });
+    expect(() => createWhiteboardNode(store, { projectId: other.id, title: 'Foreign', x: 0, y: 0,
+      reference: { kind: 'idea', ideaId: idea.id } })).toThrow('does not belong');
+    expect(() => acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: first.id, expectedUpdatedAt: 'stale' })).toThrow('changed');
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: first.id, expectedUpdatedAt: first.updatedAt });
+    expect(accepted.planState).toBe('accepted');
+    expect(() => acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: first.id, expectedUpdatedAt: first.updatedAt })).toThrow('already accepted');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes[0]).toMatchObject({ id: first.id, planState: 'accepted', reference: { kind: 'idea', ideaId: idea.id } });
+    reopened.close();
+  });
+
+  it('persists spatial sections and keeps node membership within its project', () => {
+    const { store, file, project } = fixture();
+    const section = createWhiteboardSection(store, { projectId: project.id, title: 'Research', x: 20, y: 30, width: 400, height: 500 });
+    const node = createWhiteboardNode(store, { projectId: project.id, title: 'Question', x: 30, y: 60, shape: 'note', sectionId: section.id });
+    expect(whiteboardSnapshot(store, project.id).sections).toMatchObject([{ id: section.id, title: 'Research', width: 400 }]);
+    expect(node.sectionId).toBe(section.id);
+    const otherRoot = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-other-section-'));
+    roots.push(otherRoot);
+    const other = store.createProject({ name: 'Other project', path: otherRoot });
+    expect(() => createWhiteboardNode(store, { projectId: other.id, title: 'Wrong section', x: 0, y: 0, sectionId: section.id })).toThrow('does not belong');
+    expect(() => updateWhiteboardSection(store, { projectId: project.id, id: section.id, title: 'Updated', expectedUpdatedAt: 'stale' })).toThrow('changed');
+    const renamed = updateWhiteboardSection(store, { projectId: project.id, id: section.id, title: 'Updated', expectedUpdatedAt: section.updatedAt });
+    expect(renamed.title).toBe('Updated');
+    const moved = updateWhiteboardSection(store, { projectId: project.id, id: section.id, x: 45, y: 55, expectedUpdatedAt: renamed.updatedAt });
+    expect(moved).toMatchObject({ x: 45, y: 55 });
+    expect(whiteboardSnapshot(store, project.id).nodes[0]).toMatchObject({ x: 55, y: 85, sectionId: section.id });
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes[0]).toMatchObject({ x: 55, y: 85, sectionId: section.id });
+    const beforeRelease = whiteboardSnapshot(reopened, project.id).nodes[0]!;
+    const beforeRevision = reopened.db.prepare('SELECT content_revision FROM whiteboard_nodes WHERE id = ?').get(node.id) as { content_revision: number };
+    deleteWhiteboardSection(reopened, { projectId: project.id, id: section.id });
+    const released = whiteboardSnapshot(reopened, project.id).nodes[0]!;
+    expect(released.sectionId).toBeNull();
+    expect(released.updatedAt).not.toBe(beforeRelease.updatedAt);
+    expect(reopened.db.prepare('SELECT content_revision FROM whiteboard_nodes WHERE id = ?').get(node.id))
+      .toEqual({ content_revision: beforeRevision.content_revision + 1 });
+    expect(() => updateWhiteboardNode(reopened, { projectId: project.id, id: node.id, title: 'Stale editor', expectedUpdatedAt: beforeRelease.updatedAt })).toThrow('seit dem Entwurf');
+    reopened.close();
+  });
+
+  it('does not partially move a section when one member would leave the canvas bounds', () => {
+    const { store, project } = fixture();
+    const section = createWhiteboardSection(store, { projectId: project.id, title: 'Boundary', x: 0, y: 0 });
+    const member = createWhiteboardNode(store, { projectId: project.id, title: 'Far edge', x: 99_999, y: 0, sectionId: section.id });
+    expect(() => updateWhiteboardSection(store, { projectId: project.id, id: section.id, x: 10, expectedUpdatedAt: section.updatedAt })).toThrow('Position');
+    expect(whiteboardSnapshot(store, project.id).sections?.[0]).toMatchObject({ x: 0, y: 0 });
+    expect(whiteboardSnapshot(store, project.id).nodes[0]).toMatchObject({ id: member.id, x: 99_999 });
+    store.close();
+  });
+
+  it('promotes one reviewed visual task to one real board card and preserves its node link', () => {
+    const { store, file, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Build navigation', description: 'An explicit task',
+      x: 20, y: 30, shape: 'step', planState: 'draft' });
+    const draftCard = createWhiteboardNode(store, { projectId: project.id, title: 'Draft task', x: 120, y: 30, shape: 'card', planState: 'draft' });
+    const note = createWhiteboardNode(store, { projectId: project.id, title: 'Context only', x: 220, y: 30, shape: 'note', planState: 'draft' });
+    for (const candidate of [draft, draftCard, note])
+      expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: candidate.id, columnId, expectedUpdatedAt: candidate.updatedAt })).toThrow('Accept the Whiteboard draft');
+    const acceptedDraft = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: draft.id, columnId, expectedUpdatedAt: 'stale' })).toThrow('changed');
+    const before = store.snapshot(project.id).cards.length;
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: draft.id, columnId, expectedUpdatedAt: acceptedDraft.updatedAt });
+    expect(card).toMatchObject({ title: draft.title, description: draft.description, columnId });
+    expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === draft.id))
+      .toMatchObject({ planState: 'accepted', reference: { kind: 'card', cardId: card.id } });
+    expect(promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: draft.id, columnId, expectedUpdatedAt: draft.updatedAt }).id).toBe(card.id);
+    expect(store.snapshot(project.id).cards).toHaveLength(before + 1);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === draft.id)?.reference)
+      .toEqual({ kind: 'card', cardId: card.id });
+    reopened.close();
+  });
+
+  it('retains the source idea when a deliberate sketch becomes a task', () => {
+    const { store, file, project, card: unrelatedCard } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const idea = saveIdea(store, { projectId: project.id, title: 'Rough thought', body: 'Explore a route', category: 'idea', turns: [] });
+    expect(() => createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
+      reference: { kind: 'idea', ideaId: idea.id } })).toThrow('must begin as a draft');
+    const note = createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
+      shape: 'note', reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: note.id,
+      reference: null, expectedUpdatedAt: note.updatedAt })).toThrow('Promote the idea-sourced');
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: note.id,
+      reference: { kind: 'card', cardId: unrelatedCard.id }, expectedUpdatedAt: note.updatedAt })).toThrow('Promote the idea-sourced');
+    expect(store.db.prepare('SELECT card_id FROM ideas WHERE id = ?').get(idea.id)).toEqual({ card_id: null });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: note.id, columnId, expectedUpdatedAt: note.updatedAt })).toThrow('Accept the Whiteboard draft');
+    const task = updateWhiteboardNode(store, { projectId: project.id, id: note.id, title: 'Implement route', shape: 'step', expectedUpdatedAt: note.updatedAt });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: task.id, columnId, expectedUpdatedAt: task.updatedAt })).toThrow('Accept the Whiteboard draft');
+    const acceptedTask = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: task.id, expectedUpdatedAt: task.updatedAt });
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: task.id, columnId, expectedUpdatedAt: acceptedTask.updatedAt });
+    const linked = whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === task.id);
+    expect(linked).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'accepted' });
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: task.id,
+      reference: null, expectedUpdatedAt: linked!.updatedAt })).toThrow('Promote the idea-sourced');
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: task.id,
+      reference: { kind: 'card', cardId: unrelatedCard.id }, expectedUpdatedAt: linked!.updatedAt })).toThrow('Promote the idea-sourced');
+    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    expect(createWhiteboardNode(store, { projectId: project.id, title: 'Retry placement', x: 700, y: 700,
+      reference: { kind: 'idea', ideaId: idea.id } }).id).toBe(task.id);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === task.id))
+      .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id });
+    reopened.close();
+  });
+
+  it('promotes only an accepted idea-origin note and keeps manual start gates', () => {
+    const { store, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const idea = saveIdea(store, { projectId: project.id, title: 'Plan onboarding', body: 'Discuss first', category: 'idea', turns: [] });
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: idea.title, description: idea.body,
+      x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    const ordinary = createWhiteboardNode(store, { projectId: project.id, title: 'Context only',
+      x: 200, y: 0, shape: 'note' });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: draft.id, columnId, expectedUpdatedAt: draft.updatedAt })).toThrow('Accept the Whiteboard draft');
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: ordinary.id, columnId, expectedUpdatedAt: ordinary.updatedAt })).toThrow('accepted idea note');
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId, expectedUpdatedAt: accepted.updatedAt })).toThrow('Pause the project queue');
+    store.saveProjectQueue({ projectId: project.id, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    const agent = store.snapshot(project.id).agents[0]!;
+    store.updateColumn({ id: columnId, agentId: agent.id, autoStart: true });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId, expectedUpdatedAt: accepted.updatedAt })).toThrow('without automatic agent start');
+    store.updateColumn({ id: columnId, autoStart: false });
+    const before = store.snapshot(project.id).cards.length;
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId, expectedUpdatedAt: accepted.updatedAt });
+    expect(card).toMatchObject({ title: idea.title, description: idea.body });
+    expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === accepted.id))
+      .toMatchObject({ sourceIdeaId: idea.id, reference: { kind: 'card', cardId: card.id }, planState: 'accepted' });
+    expect(store.db.prepare('SELECT card_id FROM ideas WHERE id = ?').get(idea.id)).toEqual({ card_id: card.id });
+    expect(store.snapshot(project.id).cards).toHaveLength(before + 1);
+    expect(promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId, expectedUpdatedAt: accepted.updatedAt }).id).toBe(card.id);
+    store.close();
+  });
+
+  it('links Ideenraum conversion to a placed Whiteboard node without approving its draft', () => {
+    const { store, file, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const idea = saveIdea(store, { projectId: project.id, title: 'Collect feedback', body: 'Ask the team', category: 'idea', turns: [] });
+    const placed = createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
+      shape: 'note', reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
+    const linked = whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id)!;
+    expect(linked).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
+    expect(savedWhiteboardCardContext(store, card.id)).toBe('');
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: placed.id, expectedUpdatedAt: linked.updatedAt });
+    expect(accepted.planState).toBe('accepted');
+    expect(savedWhiteboardCardContext(store, card.id)).toContain(`[whiteboard:${placed.id}]`);
+    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === placed.id))
+      .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'accepted' });
+    reopened.close();
+  });
+
+  it('links a later Whiteboard placement when its idea was converted earlier', () => {
+    const { store, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const idea = saveIdea(store, { projectId: project.id, title: 'Existing task', body: 'Keep one card', category: 'idea', turns: [] });
+    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
+    const placed = createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
+      reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    expect(placed).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
+    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id))
+      .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
+    store.close();
+  });
+
+  it('accepts a draft connection only after both endpoint boxes are accepted', () => {
+    const { store, file, project } = fixture();
+    const one = createWhiteboardNode(store, { projectId: project.id, title: 'Start', x: 0, y: 0, planState: 'draft' });
+    const two = createWhiteboardNode(store, { projectId: project.id, title: 'End', x: 250, y: 0, planState: 'draft' });
+    expect(() => createWhiteboardEdge(store, { projectId: project.id, sourceId: one.id, targetId: two.id })).toThrow('accepted Whiteboard boxes');
+    const connection = createWhiteboardEdge(store, { projectId: project.id, sourceId: one.id, targetId: two.id, planState: 'draft' });
+    expect(connection.planState).toBe('draft');
+    expect(() => acceptWhiteboardEdgeDraft(store, { projectId: project.id, edgeId: connection.id, expectedUpdatedAt: connection.updatedAt })).toThrow('Accept both');
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: one.id, expectedUpdatedAt: one.updatedAt });
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: two.id, expectedUpdatedAt: two.updatedAt });
+    expect(() => acceptWhiteboardEdgeDraft(store, { projectId: project.id, edgeId: connection.id, expectedUpdatedAt: 'stale' })).toThrow('changed');
+    const accepted = acceptWhiteboardEdgeDraft(store, { projectId: project.id, edgeId: connection.id, expectedUpdatedAt: connection.updatedAt });
+    expect(accepted.planState).toBe('accepted');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).edges[0]?.planState).toBe('accepted');
+    reopened.close();
+  });
   it('migrates saved legacy connections to neutral line styles without changing their links', () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-old-edge-'));
     roots.push(root);
@@ -52,9 +278,14 @@ describe('project whiteboard', () => {
     expect(whiteboardSnapshot(store, 'project').edges[0]).toMatchObject({ id: 'link', sourceId: 'one', targetId: 'two', lineStyle: 'solid', endMarker: 'none', updatedAt: stamp });
     const changed = updateWhiteboardEdge(store, { projectId: 'project', id: 'link', lineStyle: 'dashed', endMarker: 'arrow', expectedUpdatedAt: stamp });
     expect(changed).toMatchObject({ label: 'old link', lineStyle: 'dashed', endMarker: 'arrow' });
+    const migratedIdea = saveIdea(store, { projectId: 'project', title: 'Legacy thought', body: 'Context', category: 'idea', turns: [] });
+    const ideaNode = createWhiteboardNode(store, { projectId: 'project', title: migratedIdea.title, x: 500, y: 0,
+      reference: { kind: 'idea', ideaId: migratedIdea.id }, planState: 'draft' });
+    expect(ideaNode).toMatchObject({ sourceIdeaId: migratedIdea.id, reference: { kind: 'idea', ideaId: migratedIdea.id } });
     store.close();
     const reopened = new StudioStore(file);
     expect(whiteboardSnapshot(reopened, 'project').edges[0]).toMatchObject({ id: 'link', lineStyle: 'dashed', endMarker: 'arrow' });
+    expect(whiteboardSnapshot(reopened, 'project').nodes.find((item) => item.id === ideaNode.id)?.sourceIdeaId).toBe(migratedIdea.id);
     reopened.close();
   });
 

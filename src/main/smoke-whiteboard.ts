@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import type { StudioStore } from './store';
-import { createWhiteboardEdge, createWhiteboardNode, whiteboardSnapshot } from './whiteboard';
+import { listIdeas } from './ideas';
+import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 
 function git(cwd: string, args: string[]): void {
@@ -21,14 +22,19 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   git(repo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic source structure']);
   const libraryCapturePath = process.env.BRANCHLOOM_WHITEBOARD_LIBRARY_CAPTURE;
   const capturePath = libraryCapturePath ?? process.env.BRANCHLOOM_WHITEBOARD_CAPTURE;
+  const planningCapture = Boolean(capturePath && !libraryCapturePath);
   const projectName = capturePath ? 'Atlas map' : 'Whiteboard Smoke';
   const project = store.createProject({ name: projectName, path: repo });
-  const saved = createWhiteboardNode(store, { projectId: project.id, title: 'My saved architecture', x: 24, y: 32 });
+  const saved = createWhiteboardNode(store, { projectId: project.id, title: 'My saved architecture', x: 24, y: planningCapture ? 112 : 32 });
   if (capturePath) {
-    const service = createWhiteboardNode(store, { projectId: project.id, title: 'Preview service', description: 'Synthetic preview data', x: 350, y: 32, shape: 'step' });
-    const checks = createWhiteboardNode(store, { projectId: project.id, title: 'UI checks', description: 'Keyboard and responsive layout', x: 350, y: 245, shape: 'decision' });
+    const section = planningCapture ? createWhiteboardSection(store, { projectId: project.id, title: 'Preview planning', x: 315, y: 80, width: 410, height: 465 }) : null;
+    const service = createWhiteboardNode(store, { projectId: project.id, title: 'Preview service', description: 'Synthetic preview data', x: 350, y: planningCapture ? 112 : 32, shape: 'step',
+      sectionId: section?.id ?? null, materialUrl: 'https://example.com/preview-reference' });
+    const checks = createWhiteboardNode(store, { projectId: project.id, title: 'UI checks', description: 'Keyboard and responsive layout', x: 350, y: planningCapture ? 325 : 245, shape: section ? 'note' : 'decision',
+      sectionId: section?.id ?? null, planState: section ? 'draft' : 'accepted' });
     createWhiteboardEdge(store, { projectId: project.id, sourceId: saved.id, targetId: service.id, label: 'renders' });
-    createWhiteboardEdge(store, { projectId: project.id, sourceId: service.id, targetId: checks.id, label: 'verify', lineStyle: 'dashed', endMarker: 'arrow' });
+    createWhiteboardEdge(store, { projectId: project.id, sourceId: service.id, targetId: checks.id, label: 'verify', lineStyle: 'dashed', endMarker: 'arrow',
+      planState: section ? 'draft' : 'accepted' });
     if (libraryCapturePath) {
       createWhiteboardNode(store, { projectId: project.id, title: 'Start / Finish', x: 24, y: 245, shape: 'terminator' });
       createWhiteboardNode(store, { projectId: project.id, title: 'Design brief', x: 680, y: 32, shape: 'document' });
@@ -93,6 +99,15 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     })()`);
     if (libraryCapturePath) {
       window.setSize(1440, 900);
+    }
+    const captureWidth = Number(process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_WIDTH ?? (libraryCapturePath ? 1440 : 1600));
+    if (Number.isInteger(captureWidth) && captureWidth >= 900 && captureWidth <= 2200) {
+      window.setSize(captureWidth, 900);
+      await window.webContents.executeJavaScript(`(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        document.querySelector('.react-flow__controls-fitview')?.click();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      })()`);
     }
     if (process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_DARK === '1') {
       await window.webContents.executeJavaScript(`(async () => {
@@ -203,7 +218,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     for (let attempt = 0; attempt < 100 && !findButton('Entscheidung'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
     findButton('Entscheidung')?.click();
     for (let attempt = 0; attempt < 100; attempt++) {
-      if (document.querySelector('.wb-unsaved-node') && findButton('Box übernehmen')) return true;
+      if (document.querySelector('.wb-unsaved-node') && findButton('Entwurf speichern')) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Unsaved node draft is not visible.');
@@ -225,7 +240,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     return zoom;
   })()`);
   await window.webContents.executeJavaScript(`(async () => {
-    const button = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Box übernehmen'));
+    const button = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Entwurf speichern'));
     button?.click();
     for (let attempt = 0; attempt < 100; attempt++) {
       if (!document.querySelector('.wb-unsaved-node') && [...document.querySelectorAll('.wb-node')].some((node) => node.textContent?.includes('Neue Entscheidung'))) return true;
@@ -349,7 +364,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount) throw new Error('Shape library draft wrote before acceptance.');
   await window.webContents.executeJavaScript(`(() => {
-    const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Box übernehmen'));
+    const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Entwurf speichern'));
     if (!save) throw new Error('Shape draft cannot be saved.');
     save.click();
   })()`);
@@ -423,7 +438,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       throw new Error('Whiteboard resize timeout: ' + label);
     };
-    [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Entwurf verwerfen'))?.click();
+    [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.trim() === 'Verwerfen')?.click();
     const savedNode = await wait(() => document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]'), 'saved document');
     savedNode.click();
     await wait(() => document.querySelectorAll('.wb-resize-handle').length >= 4, 'direct resize handles');
@@ -766,4 +781,152 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       rail: Boolean(document.querySelector('.wb-shape-rail')),
       repo: Boolean(document.querySelector('.wb-proposal-node')) }));
   })()`);
+
+  // Exercise the new free-planning path against the real preload and IPC using
+  // a separate synthetic repository. No existing project data is touched.
+  const planningRepo = join(root, 'free-planning-repo');
+  mkdirSync(planningRepo, { recursive: true });
+  writeFileSync(join(planningRepo, 'README.md'), '# Synthetic free planning project\n');
+  git(planningRepo, ['init', '-q']);
+  git(planningRepo, ['add', '--', 'README.md']);
+  git(planningRepo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic planning source']);
+  const planningProject = store.createProject({ name: 'Free planning smoke', path: planningRepo });
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Free-planning UI timeout: ' + label);
+    };
+    const picker = await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)'), 'project picker');
+    picker.click();
+    const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
+      .find((button) => button.getAttribute('aria-label') === 'Free planning smoke auswählen'), 'project choice');
+    choice.click();
+    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'whiteboard navigation');
+    nav.click();
+    await wait(() => document.querySelector('.wb-welcome')?.textContent?.includes('Hier beginnt der Plan'), 'empty planning canvas');
+    if (document.querySelector('.wb-proposal-node, .wb-source-inspector') || !document.querySelector('.wb-shape-rail'))
+      throw new Error('An empty Whiteboard opened in repository mode instead of free planning.');
+    const note = [...document.querySelectorAll('.wb-welcome button')].find((button) => button.textContent?.includes('Notiz beginnen'));
+    if (!note) throw new Error('Free-planning note action is missing.');
+    note.click();
+    const editor = await wait(() => document.querySelector('.wb-inspector textarea[maxlength="2121"]'), 'note editor');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    setter.call(editor, 'Smoke planning note\\nA concrete next step');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(() => [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Entwurf speichern') && !button.disabled), 'draft save');
+    return true;
+  })()`);
+  if (whiteboardSnapshot(store, planningProject.id).nodes.length) throw new Error('Unsaved free-planning note wrote to the database.');
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Free-planning UI timeout: ' + label);
+    };
+    const button = (label) => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes(label));
+    button('Entwurf speichern')?.click();
+    await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Smoke planning note') && button('In Plan übernehmen'), 'persisted planning draft');
+    if (button('Als Aufgabe ins Board')) throw new Error('An unaccepted planning draft became promotable.');
+    return true;
+  })()`);
+  const planningDraft = whiteboardSnapshot(store, planningProject.id).nodes;
+  if (planningDraft.length !== 1 || planningDraft[0]?.planState !== 'draft' || planningDraft[0]?.title !== 'Smoke planning note')
+    throw new Error('Free-planning note was not persisted as a draft.');
+  await window.webContents.executeJavaScript(`(async () => {
+    const button = (label) => [...document.querySelectorAll('.wb-inspector button, .wb-shape-rail button')].find((item) => item.textContent?.trim() === label);
+    button('In Plan übernehmen')?.click();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (!document.querySelector('.wb-node-draft') && document.querySelector('.wb-node')?.textContent?.includes('Smoke planning note')) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (document.querySelector('.wb-node-draft')) throw new Error('Planning note remained a draft after explicit approval.');
+    button('Bereich')?.click();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (document.querySelector('.react-flow__node[data-id^="whiteboard-section:"]') && document.querySelector('.wb-inspector h3')?.textContent === 'Bereich') return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Planning section was not created or shown through the UI.');
+  })()`);
+  const planningResult = whiteboardSnapshot(store, planningProject.id);
+  if (planningResult.nodes.length !== 1 || planningResult.nodes[0]?.planState !== 'accepted' || planningResult.sections?.length !== 1)
+    throw new Error('Free-planning note approval or section creation did not persist.');
+
+  // Follow one idea through the actual renderer, preload, and IPC. The note
+  // remains a sketch until the user accepts it and explicitly creates a card.
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Idea-to-Whiteboard UI timeout: ' + label);
+    };
+    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'ideas navigation');
+    nav.click();
+    const input = await wait(() => document.querySelector('.ideas-note-field textarea'), 'idea editor');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    setter.call(input, 'Smoke idea: reviewed onboarding');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const save = await wait(() => [...document.querySelectorAll('.ideas-editor-foot button')]
+      .find((button) => button.textContent?.includes('Notiz festhalten') && !button.disabled), 'idea save');
+    save.click();
+    const placed = await wait(() => [...document.querySelectorAll('.ideas-note')]
+      .find((note) => note.textContent?.includes('Smoke idea: reviewed onboarding')), 'saved idea');
+    const place = [...placed.querySelectorAll('button')].find((button) => button.textContent?.includes('Auf Whiteboard'));
+    if (!place) throw new Error('Saved idea has no Whiteboard action.');
+    place.click();
+    await wait(() => document.querySelector('.wb-inspector')?.textContent?.includes('Ursprung: Idee aus dem Ideenraum')
+      && document.querySelector('.wb-node-draft')?.textContent?.includes('Smoke idea: reviewed onboarding'), 'linked draft');
+    return true;
+  })()`);
+  const [idea] = listIdeas(store, planningProject.id);
+  const ideaDraft = whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.sourceIdeaId === idea?.id);
+  if (!idea || !ideaDraft || ideaDraft.planState !== 'draft' || ideaDraft.reference?.kind !== 'idea'
+    || store.snapshot(planningProject.id).cards.length || store.snapshot(planningProject.id).sessions.length)
+    throw new Error('An idea draft created a task or agent run before acceptance.');
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Idea promotion UI timeout: ' + label);
+    };
+    const inspectorButton = (label) => [...document.querySelectorAll('.wb-inspector button')]
+      .find((button) => button.textContent?.trim() === label);
+    if (inspectorButton('Als Aufgabe ins Board')) throw new Error('Unaccepted idea is already promotable.');
+    inspectorButton('In Plan übernehmen')?.click();
+    const promote = await wait(() => inspectorButton('Als Aufgabe ins Board'), 'accepted idea promotion');
+    promote.click();
+    const create = await wait(() => inspectorButton('Aufgabe anlegen'), 'task confirmation');
+    if (create.disabled) throw new Error('Accepted idea has no manual destination.');
+    create.click();
+    let cardSaved = false;
+    for (let attempt = 0; attempt < 160; attempt++) {
+      cardSaved = (await window.studio.snapshot(${JSON.stringify(planningProject.id)})).cards.length === 1;
+      if (cardSaved) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (!cardSaved) throw new Error('Idea card was not saved through the UI.');
+    return true;
+  })()`);
+  const promotedIdea = listIdeas(store, planningProject.id).find((item) => item.id === idea.id);
+  const promotedNode = whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.id === ideaDraft.id);
+  const cards = store.snapshot(planningProject.id).cards;
+  if (cards.length !== 1 || !promotedIdea || promotedIdea.cardId !== cards[0]?.id ||
+    promotedNode?.reference?.kind !== 'card' || promotedNode.reference.cardId !== cards[0].id ||
+    promotedNode.planState !== 'accepted' || store.snapshot(planningProject.id).sessions.length)
+    throw new Error('The idea and Whiteboard did not converge on one manually created card.');
 }

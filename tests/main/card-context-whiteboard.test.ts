@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { addCardContextReferenceFromWhiteboardNode, cardContextCandidateFromWhiteboardNode, cardContextReferences, previewCardContextReference } from '../../src/main/card-context';
-import { createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -23,6 +23,22 @@ function fixture() {
 }
 
 describe('Whiteboard file to card context', () => {
+  it('rejects draft file and folder sources until explicit plan acceptance', () => {
+    const { store, project, card } = fixture();
+    for (const reference of [{ kind: 'file', path: 'docs/guide.md' }, { kind: 'folder', path: 'docs' }] as const) {
+      const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Unapproved source', x: 0, y: 0,
+        reference, planState: 'draft' });
+      expect(() => cardContextCandidateFromWhiteboardNode(store, { cardId: card.id, nodeId: draft.id })).toThrow('Accept the Whiteboard draft');
+      expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: draft.id,
+        expectedKind: reference.kind, expectedTarget: reference.path })).toThrow('Accept the Whiteboard draft');
+      expect(cardContextReferences(store, card.id)).toEqual([]);
+      const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+      expect(accepted.planState).toBe('accepted');
+      expect(cardContextCandidateFromWhiteboardNode(store, { cardId: card.id, nodeId: draft.id }))
+        .toEqual({ kind: reference.kind, target: reference.path });
+    }
+    store.close();
+  });
   it('prepares only a draft, then explicitly stores a project file across restart', () => {
     const { store, file, card, node } = fixture();
     const target = cardContextCandidateFromWhiteboardNode(store, { cardId: card.id, nodeId: node.id });
