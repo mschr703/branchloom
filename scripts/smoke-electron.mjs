@@ -91,7 +91,7 @@ child.on('exit', (code) => {
       : queueAutoQa ? `${packaged ? 'Package' : 'Source build'}: approved queue npm test, managed local preview, real Electron browser QA and screenshot, saved receipt, stopped server, and reviewed automatic fast-forward passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`
       : changelog ? `${packaged ? 'Paket' : 'Quellbuild'}: Changelog integration receipt, Git ancestry, review/test snapshot, card link and saved-session link passed.`
-      : whiteboard ? `${packaged ? 'Paket' : 'Quellbuild'}: saved Whiteboard, tracked-source preview, keyboard evidence, free note draft, explicit acceptance, section creation and idea-to-card flow passed.`
+      : whiteboard ? `${packaged ? 'Package' : 'Source build'}: saved Whiteboard, tracked-source preview, keyboard evidence, free note and checklist drafts, explicit acceptance, section creation and idea-to-card flow passed.`
       : cardLifecycle ? `${packaged ? 'Package' : 'Source build'}: card deletion cancel/confirm, history rejection, archive and reload persistence passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: project chat history after reload, explicit canvas save and persisted Whiteboard node passed.`
       : memoryLink ? `${packaged ? 'Package' : 'Source build'}: saved run, same-project Memory note, graph edge, provenance inspector and note navigation passed.`

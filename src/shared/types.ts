@@ -45,7 +45,8 @@ export type ProjectSort = 'name' | 'newest';
 export interface ProjectOrganization { groups: ProjectGroup[]; assignments: Record<string, string>; sort: ProjectSort }
 export type WhiteboardReference = { kind: 'card'; cardId: string } | { kind: 'idea'; ideaId: string } | { kind: 'folder' | 'file'; path: string };
 export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 'document' | 'data' | 'note' | 'text';
-export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; sourceIdeaId?: string | null; materialUrl?: string | null; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
+export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
+export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
 export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; createdAt: string; updatedAt: string }
 export type WhiteboardLineStyle = 'solid' | 'dashed';
 export type WhiteboardEndMarker = 'none' | 'arrow';
@@ -385,8 +386,11 @@ export interface StudioAPI {
   createCardFromWhiteboardImpact(input: { projectId: string; nodeId: string; referencePath: string; site: WhiteboardDirectImporter; columnId: string; title: string; description: string }): Promise<Card>;
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
-  createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
-  updateWhiteboardNode(input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; sectionId?: string | null; expectedUpdatedAt?: string }): Promise<WhiteboardNode>;
+  createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
+  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null }): Promise<WhiteboardNode | null>;
+  whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;
+  replaceWhiteboardImage(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode | null>;
+  updateWhiteboardNode(input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): Promise<WhiteboardNode>;
   createWhiteboardSection(input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number }): Promise<WhiteboardSection>;
   updateWhiteboardSection(input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string }): Promise<WhiteboardSection>;
   deleteWhiteboardSection(input: { projectId: string; id: string }): Promise<void>;

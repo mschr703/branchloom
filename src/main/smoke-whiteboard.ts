@@ -13,6 +13,12 @@ function git(cwd: string, args: string[]): void {
 
 /** A saved board can inspect current tracked paths without modifying its layout. */
 export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
+  let rendererStep = 0;
+  const runRenderer = async (script: string): Promise<any> => {
+    const step = ++rendererStep;
+    try { return await window.webContents.executeJavaScript(script); }
+    catch (error) { throw new Error(`Whiteboard renderer step ${step} failed: ${String(error)}`); }
+  };
   const repo = join(root, 'whiteboard-repo');
   mkdirSync(join(repo, 'src', 'ui'), { recursive: true });
   writeFileSync(join(repo, 'README.md'), '# Synthetic project\n');
@@ -46,7 +52,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (!before.nodes.some((node) => node.id === saved.id) || before.nodes.length !== (libraryCapturePath ? 6 : capturePath ? 3 : 1)) throw new Error('Saved board fixture is missing.');
 
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  const initialUiResult = await runRenderer(`(async () => { try {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 160; attempt++) {
         const value = predicate();
@@ -88,9 +94,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (document.querySelector('.wb-proposal-node')) throw new Error('Source preview remained in the saved board.');
     if (![...document.querySelectorAll('.wb-heading-actions button')].some((button) => button.textContent?.includes('Bereich wählen'))) throw new Error('Area selection control is missing.');
     return true;
-  })()`);
+  } catch (error) { return 'INITIAL_UI_ERROR: ' + String(error); } })()`);
+  if (typeof initialUiResult === 'string') throw new Error(initialUiResult);
   if (capturePath) {
-    await window.webContents.executeJavaScript(`(async () => {
+    await runRenderer(`(async () => {
       for (let attempt = 0; attempt < 100; attempt++) {
         if (document.querySelectorAll('.wb-node').length === ${libraryCapturePath ? 6 : 3} && !document.querySelector('.wb-loading')) return true;
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -103,14 +110,14 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const captureWidth = Number(process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_WIDTH ?? (libraryCapturePath ? 1440 : 1600));
     if (Number.isInteger(captureWidth) && captureWidth >= 900 && captureWidth <= 2200) {
       window.setSize(captureWidth, 900);
-      await window.webContents.executeJavaScript(`(async () => {
+      await runRenderer(`(async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         document.querySelector('.react-flow__controls-fitview')?.click();
         await new Promise((resolve) => setTimeout(resolve, 600));
       })()`);
     }
     if (process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_DARK === '1') {
-      await window.webContents.executeJavaScript(`(async () => {
+      await runRenderer(`(async () => {
         const toggle = document.querySelector('.theme-toggle');
         if (!toggle) throw new Error('Theme toggle is missing from the Whiteboard capture.');
         if (document.documentElement.dataset.theme !== 'dark') toggle.click();
@@ -131,7 +138,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const after = whiteboardSnapshot(store, project.id);
   if (after.nodes.length !== before.nodes.length || !after.nodes.some((node) => node.id === saved.id) || after.edges.length !== before.edges.length || store.snapshot(project.id).sessions.length)
     throw new Error('Inspecting tracked sources changed saved architecture or started an agent.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const findButton = (label) => [...document.querySelectorAll('.wb-heading-actions button, .wb-shape-rail button, .wb-inspector button')].find((item) => item.textContent?.includes(label));
     findButton('Bereich wählen')?.click();
     for (let attempt = 0; attempt < 100 && (!document.querySelector('.wb-discussion') || !findButton('Auswahl beenden')); attempt++)
@@ -139,7 +146,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!document.querySelector('.wb-discussion') || !findButton('Auswahl beenden')) throw new Error('Area discussion is not reachable.');
     return true;
   })()`);
-  const rectangle = await window.webContents.executeJavaScript(`(async () => {
+  const rectangle = await runRenderer(`(async () => {
     document.querySelector('.react-flow__controls-fitview')?.click();
     const started = Date.now();
     let previous = '';
@@ -183,7 +190,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     await pause(40);
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: rectangle.x2, y: rectangle.y2, clickCount: 1 });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 100; attempt++) {
       if (/Ausgewählte Quellen · [1-9]/.test(document.querySelector('.wb-discussion h4')?.textContent ?? '')) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -198,7 +205,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       count: document.querySelector('.wb-discussion h4')?.textContent, viewport: document.querySelector('.react-flow__viewport')?.getAttribute('style'),
       size: [innerWidth, innerHeight] }));
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     document.querySelector('.wb-area-list summary')?.click();
     const box = document.querySelector('.wb-area-list input[type=checkbox]');
     if (!box?.checked) throw new Error('Keyboard selection list does not reflect the drag selection.');
@@ -212,7 +219,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!document.querySelector('.wb-discussion h4')?.textContent?.endsWith('1')) throw new Error('Keyboard list did not restore selection.');
     return true;
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const findButton = (label) => [...document.querySelectorAll('.wb-heading-actions button, .wb-shape-rail button, .wb-inspector button')].find((item) => item.textContent?.includes(label));
     findButton('Auswahl beenden')?.click();
     for (let attempt = 0; attempt < 100 && !findButton('Entscheidung'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -224,7 +231,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Unsaved node draft is not visible.');
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.length !== before.nodes.length) throw new Error('A node draft wrote before explicit acceptance.');
-  const draftZoom = await window.webContents.executeJavaScript(`(async () => {
+  const draftZoom = await runRenderer(`(async () => {
     const zoomOut = document.querySelector('.react-flow__controls-zoomout');
     if (!zoomOut) throw new Error('Whiteboard zoom control is missing.');
     const viewport = document.querySelector('.react-flow__viewport');
@@ -239,7 +246,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!Number.isFinite(zoom) || zoom >= 0.9) throw new Error('Whiteboard did not zoom out before accepting the draft: ' + zoom);
     return zoom;
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const button = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Entwurf speichern'));
     button?.click();
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -248,7 +255,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Accepted node did not appear on the canvas.');
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     const viewport = document.querySelector('.react-flow__viewport');
     const zoom = viewport ? new DOMMatrix(getComputedStyle(viewport).transform).a : NaN;
@@ -261,7 +268,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const newNode = accepted.nodes.find((node) => !before.nodes.some((earlier) => earlier.id === node.id));
   if (!newNode) throw new Error('Accepted node cannot be identified.');
   if (newNode.shape !== 'decision') throw new Error('The chosen node shape was not persisted.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-connect-from-node select'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const select = document.querySelector('.wb-connect-from-node select');
@@ -272,7 +279,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 100; attempt++) {
       const button = [...document.querySelectorAll('.wb-connect-from-node button')].find((item) => item.textContent?.includes('Verbindung entwerfen'));
       if (button && !button.disabled) { button.click(); break; }
@@ -286,7 +293,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       + ' / target=' + document.querySelector('.wb-connect-from-node select')?.value + ' / disabled=' + document.querySelector('.wb-connect-from-node button')?.disabled);
   })()`);
   if (whiteboardSnapshot(store, project.id).edges.length !== before.edges.length) throw new Error('A connection draft wrote before explicit acceptance.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const group = (name) => document.querySelector('.wb-inspector [role="group"][aria-label="' + name + '"]');
     [...group('Linienstil').querySelectorAll('button')].find((item) => item.textContent?.includes('Gestrichelt'))?.click();
     [...group('Pfeilende').querySelectorAll('button')].find((item) => item.textContent?.includes('Mit Pfeil'))?.click();
@@ -309,7 +316,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const styled = whiteboardSnapshot(store, project.id);
   if (styled.edges.length !== before.edges.length + 1 || styled.edges.find((item) => item.sourceId === newNode.id)?.lineStyle !== 'dashed'
     || styled.edges.find((item) => item.sourceId === newNode.id)?.endMarker !== 'arrow') throw new Error('Accepted dashed arrow connection was not persisted.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-inspector [role="group"][aria-label="Linienstil"]'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const group = (name) => document.querySelector('.wb-inspector [role="group"][aria-label="' + name + '"]');
@@ -336,7 +343,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Saved connection appearance did not survive the UI update.');
   window.setSize(860, 780);
   await new Promise((resolve) => setTimeout(resolve, 120));
-  const narrow = await window.webContents.executeJavaScript(`(() => {
+  const narrow = await runRenderer(`(() => {
     const view = document.querySelector('.wb-view');
     const canvas = document.querySelector('.wb-canvas');
     const inspector = document.querySelector('.wb-inspector');
@@ -346,7 +353,11 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (narrow.overflow > 2 || narrow.inspectorTop < narrow.canvasBottom - 2) throw new Error('Whiteboard does not fit the narrow desktop layout.');
   const libraryCount = whiteboardSnapshot(store, project.id).nodes.length;
-  await window.webContents.executeJavaScript(`(() => {
+  await runRenderer(`(async () => {
+    window.confirm = () => true;
+    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
     if (!library) throw new Error('Shape library is missing.');
     const documentButton = [...library.querySelectorAll('button')].find((button) => button.textContent?.includes('Dokument'));
@@ -355,7 +366,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (document.activeElement !== documentButton) throw new Error('Document shape cannot receive keyboard focus.');
     documentButton.click();
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 60; attempt++) {
       if (document.querySelector('.wb-unsaved-node.wb-shape-document')) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -363,12 +374,12 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Keyboard activation did not create the document draft.');
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount) throw new Error('Shape library draft wrote before acceptance.');
-  await window.webContents.executeJavaScript(`(() => {
+  await runRenderer(`(() => {
     const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Entwurf speichern'));
     if (!save) throw new Error('Shape draft cannot be saved.');
     save.click();
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 60; attempt++) {
       if (!document.querySelector('.wb-unsaved-node')) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -377,7 +388,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   const savedDocument = whiteboardSnapshot(store, project.id).nodes.find((item) => item.title === 'Neues Dokument');
   if (savedDocument?.shape !== 'document') throw new Error('Document shape did not survive the UI save.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     // Saving a node schedules fitView on the next frame. Wait for the resulting
     // viewport before converting the synthetic drop's screen coordinates.
     let previous = '';
@@ -395,7 +406,11 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Drag-to-place viewport did not settle after saving a node.');
   })()`);
-  await window.webContents.executeJavaScript(`(() => {
+  await runRenderer(`(async () => {
+    window.confirm = () => true;
+    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
     const dataButton = [...library.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Daten');
     const canvas = document.querySelector('.wb-canvas');
@@ -408,14 +423,14 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     canvas.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + 120, clientY: rect.top + 120 }));
     canvas.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + 120, clientY: rect.top + 120 }));
   })()`);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 60; attempt++) {
       if (document.querySelector('.wb-unsaved-node.wb-shape-data')) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Drag-to-place did not create the data draft.');
   })()`);
-  const dropped = await window.webContents.executeJavaScript(`(async () => {
+  const dropped = await runRenderer(`(async () => {
     let distance = { x: Infinity, y: Infinity };
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const canvas = document.querySelector('.wb-canvas .react-flow__pane').getBoundingClientRect();
@@ -429,7 +444,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (dropped.x > 40 || dropped.y > 40) throw new Error('Dragged shape did not appear near its drop point after layout settled: ' + JSON.stringify(dropped));
   if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount + 1) throw new Error('Dragged data draft wrote before acceptance.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         const value = predicate();
@@ -456,7 +471,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== null)
     throw new Error('Editing geometry wrote before explicit acceptance.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
     if (!save || save.disabled) throw new Error('Geometry draft cannot be accepted.');
     save.click();
@@ -469,7 +484,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const resized = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   if (resized?.width !== 320 || resized.height !== 160) throw new Error('Accepted geometry was not persisted.');
   window.setSize(1280, 900);
-  const resizeHandle = await window.webContents.executeJavaScript(`(async () => {
+  const resizeHandle = await runRenderer(`(async () => {
     document.querySelector('.react-flow__controls-fitview')?.click();
     let previous = '';
     let stableSince = Date.now();
@@ -517,7 +532,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: resizeHandle.x - 48, y: resizeHandle.y + 32, clickCount: 1 });
   await pause(250);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
       const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
@@ -558,12 +573,21 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== 320)
     throw new Error('Direct resize persisted before acceptance.');
-  const secondHandle = await window.webContents.executeJavaScript(`(() => {
-    const corner = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle.bottom.left')?.getBoundingClientRect();
-    if (!corner || document.elementFromPoint(corner.left + corner.width / 2, corner.top + corner.height / 2)?.classList.contains('wb-resize-handle') !== true)
-      throw new Error('Saved box has no reachable direct resize handle.');
-    return { x: Math.round(corner.left + corner.width / 2), y: Math.round(corner.top + corner.height / 2) };
+  const secondHandle = await runRenderer(`(async () => {
+    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+    node?.click();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const handle = node?.querySelector('.wb-resize-handle.bottom.left');
+      const corner = handle?.getBoundingClientRect();
+      if (corner && handle && getComputedStyle(handle).visibility === 'visible') {
+        const x = Math.round(corner.left + corner.width / 2), y = Math.round(corner.top + corner.height / 2);
+        if (document.elementFromPoint(x, y)?.closest('.wb-resize-handle')) return { x, y, hit: 'wb-resize-handle' };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return { x: 0, y: 0, hit: 'missing or unreachable' };
   })()`);
+  if (!String(secondHandle.hit).includes('wb-resize-handle')) throw new Error(`Saved box has no reachable direct resize handle: ${JSON.stringify(secondHandle)}`);
   window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: secondHandle.x, y: secondHandle.y, clickCount: 1 });
   await pause(60);
   for (let step = 1; step <= 5; step++) {
@@ -574,7 +598,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: secondHandle.x - 40, y: secondHandle.y + 25, clickCount: 1 });
   await pause(180);
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
       const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
@@ -596,7 +620,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (!handleSaved || !handleSaved.width || !handleSaved.height || (handleSaved.width === 320 && handleSaved.height === 160))
     throw new Error('Direct resize was not persisted after acceptance.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 100; attempt++) {
         const value = predicate();
@@ -620,7 +644,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
 
   // Draw a free annotation on the real Flow canvas. It must remain local until accepted.
-  const freeLineDrag = await window.webContents.executeJavaScript(`(async () => {
+  const freeLineDrag = await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         const value = predicate();
@@ -654,7 +678,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     await pause(35);
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: freeLineDrag.x2, y: freeLineDrag.y2, clickCount: 1 });
-  const draftBounds = await window.webContents.executeJavaScript(`(async () => {
+  const draftBounds = await runRenderer(`(async () => {
     let lastBounds = null;
     for (let attempt = 0; attempt < 80; attempt++) {
       const draft = document.querySelector('.wb-free-line.is-draft .wb-free-line-stroke');
@@ -676,7 +700,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     || Math.abs(draftBounds.right - freeLineDrag.x2) > 18 || Math.abs(draftBounds.bottom - freeLineDrag.y2) > 18)
     throw new Error('Free-line draft is not aligned with the pointer path: ' + JSON.stringify({ draftBounds, freeLineDrag }));
   if (whiteboardFreeLines(store, project.id).length) throw new Error('Free-line drag wrote before acceptance.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const group = (name) => document.querySelector('.wb-inspector [role="group"][aria-label="' + name + '"]');
     [...group('Linienstil').querySelectorAll('button')].find((button) => button.textContent?.includes('Gestrichelt'))?.click();
     [...group('Pfeilende').querySelectorAll('button')].find((button) => button.textContent?.includes('Mit Pfeil'))?.click();
@@ -698,7 +722,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (savedFreeLines.length !== 1 || savedFreeLines[0]?.lineStyle !== 'dashed' || savedFreeLines[0]?.endMarker !== 'arrow')
     throw new Error('Free line style did not persist.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 100; attempt++) {
         const value = predicate();
@@ -728,7 +752,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   for (let attempt = 0; attempt < 80 && whiteboardFreeLines(store, project.id)[0]?.lineStyle !== 'solid'; attempt++) await pause(50);
   if (whiteboardFreeLines(store, project.id)[0]?.lineStyle !== 'solid') throw new Error('Free-line update did not persist.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     window.confirm = () => true;
     const remove = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Linie entfernen'));
     if (!remove) throw new Error('Free-line deletion action missing.');
@@ -747,7 +771,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const standaloneProject = store.createProject({ name: 'Standalone line board', path: standaloneRepo });
   createWhiteboardFreeLine(store, { projectId: standaloneProject.id, x1: 20, y1: 30, x2: 200, y2: 30 });
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     let picker;
     for (let attempt = 0; attempt < 80; attempt++) {
       picker = document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)');
@@ -790,9 +814,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   git(planningRepo, ['init', '-q']);
   git(planningRepo, ['add', '--', 'README.md']);
   git(planningRepo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic planning source']);
-  const planningProject = store.createProject({ name: 'Free planning smoke', path: planningRepo });
+  const planningProject = store.createProject({ name: 'Atlas planning', path: planningRepo });
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         const value = predicate();
@@ -804,7 +828,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const picker = await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)'), 'project picker');
     picker.click();
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
-      .find((button) => button.getAttribute('aria-label') === 'Free planning smoke auswählen'), 'project choice');
+      .find((button) => button.getAttribute('aria-label') === 'Atlas planning auswählen'), 'project choice');
     choice.click();
     const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'whiteboard navigation');
@@ -817,13 +841,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     note.click();
     const editor = await wait(() => document.querySelector('.wb-inspector textarea[maxlength="2121"]'), 'note editor');
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    setter.call(editor, 'Smoke planning note\\nA concrete next step');
+    setter.call(editor, 'Release outline\\nReview visual changes before shipping');
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     await wait(() => [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Entwurf speichern') && !button.disabled), 'draft save');
     return true;
   })()`);
   if (whiteboardSnapshot(store, planningProject.id).nodes.length) throw new Error('Unsaved free-planning note wrote to the database.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         const value = predicate();
@@ -834,21 +858,25 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     };
     const button = (label) => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes(label));
     button('Entwurf speichern')?.click();
-    await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Smoke planning note') && button('In Plan übernehmen'), 'persisted planning draft');
+    await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Release outline') && button('In Plan übernehmen'), 'persisted planning draft');
     if (button('Als Aufgabe ins Board')) throw new Error('An unaccepted planning draft became promotable.');
     return true;
   })()`);
   const planningDraft = whiteboardSnapshot(store, planningProject.id).nodes;
-  if (planningDraft.length !== 1 || planningDraft[0]?.planState !== 'draft' || planningDraft[0]?.title !== 'Smoke planning note')
+  if (planningDraft.length !== 1 || planningDraft[0]?.planState !== 'draft' || planningDraft[0]?.title !== 'Release outline')
     throw new Error('Free-planning note was not persisted as a draft.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const button = (label) => [...document.querySelectorAll('.wb-inspector button, .wb-shape-rail button')].find((item) => item.textContent?.trim() === label);
     button('In Plan übernehmen')?.click();
     for (let attempt = 0; attempt < 80; attempt++) {
-      if (!document.querySelector('.wb-node-draft') && document.querySelector('.wb-node')?.textContent?.includes('Smoke planning note')) break;
+      if (!document.querySelector('.wb-node-draft') && document.querySelector('.wb-node')?.textContent?.includes('Release outline')) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (document.querySelector('.wb-node-draft')) throw new Error('Planning note remained a draft after explicit approval.');
+    window.confirm = () => true;
+    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     button('Bereich')?.click();
     for (let attempt = 0; attempt < 80; attempt++) {
       if (document.querySelector('.react-flow__node[data-id^="whiteboard-section:"]') && document.querySelector('.wb-inspector h3')?.textContent === 'Bereich') return true;
@@ -860,9 +888,85 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (planningResult.nodes.length !== 1 || planningResult.nodes[0]?.planState !== 'accepted' || planningResult.sections?.length !== 1)
     throw new Error('Free-planning note approval or section creation did not persist.');
 
+  // A checklist is edited on the canvas while its contextual tools replace
+  // the generic shape library. It remains a draft until explicitly accepted.
+  const checklistUiResult = await runRenderer(`(async () => { try {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Checklist UI timeout: ' + label);
+    };
+    const rail = await wait(() => document.querySelector('.wb-context-rail'), 'section tools');
+    const list = [...rail.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Liste');
+    if (!list) throw new Error('Selected section has no checklist action.');
+    list.click();
+    const title = await wait(() => document.querySelector('.wb-unsaved-node .wb-checklist-title'), 'inline checklist title');
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    inputSetter.call(title, 'Release checklist');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    const add = [...document.querySelectorAll('.wb-context-rail button')].find((item) => item.textContent?.trim() === 'Aufgabe');
+    add?.click();
+    const task = await wait(() => document.querySelector('.wb-unsaved-node input[aria-label="Aufgabe 1"]'), 'first checklist task');
+    inputSetter.call(task, 'Review the draft with the team');
+    task.dispatchEvent(new Event('input', { bubbles: true }));
+    const save = await wait(() => [...document.querySelectorAll('.wb-unsaved-node button')].find((item) => item.textContent?.includes('Entwurf speichern') && !item.disabled), 'inline checklist save');
+    save.click();
+    await wait(() => document.querySelector('.wb-node-checklist:not(.wb-unsaved-node) .wb-checklist-title')?.value === 'Release checklist', 'saved checklist');
+    return true;
+  } catch (error) { return 'CHECKLIST_UI_ERROR: ' + String(error) + ' / ' + JSON.stringify({
+    inspector: document.querySelector('.wb-inspector')?.textContent?.slice(0, 400),
+    node: document.querySelector('.wb-node-checklist')?.textContent?.slice(0, 250),
+    unsaved: Boolean(document.querySelector('.wb-unsaved-node')),
+    alert: document.querySelector('[role="alert"]')?.textContent?.slice(0, 200) }); } })()`);
+  if (typeof checklistUiResult === 'string') throw new Error(checklistUiResult);
+  const checklistDraft = whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.contentKind === 'checklist');
+  if (!checklistDraft || checklistDraft.planState !== 'draft' || checklistDraft.checklistItems?.[0]?.text !== 'Review the draft with the team')
+    throw new Error('Inline checklist did not persist as a planning draft.');
+  const checklistCapturePath = process.env.BRANCHLOOM_WHITEBOARD_CHECKLIST_CAPTURE;
+  if (checklistCapturePath) {
+    window.setSize(1440, 900);
+    await runRenderer(`(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      document.querySelector('.react-flow__controls-fitview')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      document.querySelector('.wb-node-checklist')?.click();
+      for (let attempt = 0; attempt < 60 && !document.querySelector('.wb-context-rail'); attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!document.querySelector('.wb-context-rail')) throw new Error('Checklist contextual tools are missing from the capture.');
+    })()`);
+    if (process.env.BRANCHLOOM_WHITEBOARD_CHECKLIST_CAPTURE_DARK === '1') {
+      await runRenderer(`(async () => {
+        const toggle = document.querySelector('.theme-toggle');
+        if (!toggle) throw new Error('Checklist theme toggle is missing.');
+        if (document.documentElement.dataset.theme !== 'dark') toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== 'dark'; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        if (document.documentElement.dataset.theme !== 'dark') throw new Error('Checklist dark theme did not activate.');
+      })()`);
+    }
+    window.showInactive();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    writeFileSync(checklistCapturePath, (await window.webContents.capturePage()).toPNG());
+    window.hide();
+  }
+  await runRenderer(`(async () => {
+    const button = () => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('In Plan übernehmen'));
+    for (let attempt = 0; attempt < 120 && !button(); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!button()) throw new Error('Saved checklist has no explicit plan action.');
+    button().click();
+    return true;
+  })()`);
+  for (let attempt = 0; attempt < 120 && whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.id === checklistDraft.id)?.planState !== 'accepted'; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  if (whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.id === checklistDraft.id)?.planState !== 'accepted')
+    throw new Error('Checklist approval did not persist.');
+
   // Follow one idea through the actual renderer, preload, and IPC. The note
   // remains a sketch until the user accepts it and explicitly creates a card.
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 160; attempt++) {
         const value = predicate();
@@ -895,20 +999,20 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (!idea || !ideaDraft || ideaDraft.planState !== 'draft' || ideaDraft.reference?.kind !== 'idea'
     || store.snapshot(planningProject.id).cards.length || store.snapshot(planningProject.id).sessions.length)
     throw new Error('An idea draft created a task or agent run before acceptance.');
-  await window.webContents.executeJavaScript(`(async () => {
+  await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 160; attempt++) {
         const value = predicate();
         if (value) return value;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      throw new Error('Idea promotion UI timeout: ' + label);
+      throw new Error('Idea promotion UI timeout: ' + label + ' / ' + document.querySelector('.wb-inspector')?.textContent?.slice(-700));
     };
     const inspectorButton = (label) => [...document.querySelectorAll('.wb-inspector button')]
       .find((button) => button.textContent?.trim() === label);
     if (inspectorButton('Als Aufgabe ins Board')) throw new Error('Unaccepted idea is already promotable.');
     inspectorButton('In Plan übernehmen')?.click();
-    const promote = await wait(() => inspectorButton('Als Aufgabe ins Board'), 'accepted idea promotion');
+    const promote = await wait(() => { const action = inspectorButton('Als Aufgabe ins Board'); return action && !action.disabled ? action : null; }, 'accepted idea promotion');
     promote.click();
     const create = await wait(() => inspectorButton('Aufgabe anlegen'), 'task confirmation');
     if (create.disabled) throw new Error('Accepted idea has no manual destination.');

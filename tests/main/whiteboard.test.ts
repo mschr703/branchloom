@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { convertIdeaToCard, saveIdea } from '../../src/main/ideas';
-import { savedWhiteboardCardContext } from '../../src/main/whiteboard-card-context';
+import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
@@ -24,6 +24,83 @@ function fixture() {
 }
 
 describe('project whiteboard', () => {
+  it('keeps a bounded checklist as a local draft through edits, approval, and restart', () => {
+    const { store, file, project } = fixture();
+    const initialCards = store.snapshot(project.id).cards.length;
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Review release', x: 12, y: 24,
+      shape: 'note', contentKind: 'checklist', checklistItems: [{ id: 'check-one', text: 'Inspect the preview', done: false }], planState: 'draft' });
+    expect(draft).toMatchObject({ shape: 'note', contentKind: 'checklist', planState: 'draft',
+      checklistItems: [{ id: 'check-one', text: 'Inspect the preview', done: false }] });
+    expect(savedWhiteboardProjectContext(store, project.id)).not.toContain('Inspect the preview');
+    expect(store.snapshot(project.id).cards).toHaveLength(initialCards);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: draft.id,
+      checklistItems: [{ id: 'check-one', text: 'Changed', done: true }], expectedUpdatedAt: 'stale' })).toThrow('seit dem Entwurf');
+    const changed = updateWhiteboardNode(store, { projectId: project.id, id: draft.id,
+      checklistItems: [{ id: 'check-one', text: 'Inspect the preview', done: true },
+        { id: 'check-two', text: 'Review the result', done: false }], expectedUpdatedAt: draft.updatedAt });
+    expect(() => acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt }))
+      .toThrow('changed since review');
+    expect(acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: changed.updatedAt }).planState).toBe('accepted');
+    expect(savedWhiteboardProjectContext(store, project.id)).toContain('[x] Inspect the preview');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === draft.id))
+      .toMatchObject({ contentKind: 'checklist', planState: 'accepted', checklistItems: [
+        { id: 'check-one', text: 'Inspect the preview', done: true },
+        { id: 'check-two', text: 'Review the result', done: false },
+      ] });
+    reopened.close();
+  });
+
+  it('requires renewed plan acceptance after checklist content edits but not after moving it', () => {
+    const { store, project } = fixture();
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Release checklist', x: 0, y: 0,
+      shape: 'note', contentKind: 'checklist', checklistItems: [{ id: 'check-one', text: 'Inspect the preview', done: false }], planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    expect(savedWhiteboardProjectContext(store, project.id)).toContain('[ ] Inspect the preview');
+    const moved = updateWhiteboardNode(store, { projectId: project.id, id: draft.id, x: 50, expectedUpdatedAt: accepted.updatedAt });
+    expect(moved.planState).toBe('accepted');
+    expect(savedWhiteboardProjectContext(store, project.id)).toContain('[ ] Inspect the preview');
+    const renamed = updateWhiteboardNode(store, { projectId: project.id, id: draft.id,
+      title: 'Revised release checklist', expectedUpdatedAt: moved.updatedAt });
+    expect(renamed.planState).toBe('draft');
+    expect(savedWhiteboardProjectContext(store, project.id)).toBe('');
+    const reaccepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: renamed.updatedAt });
+    expect(savedWhiteboardProjectContext(store, project.id)).toContain('Revised release checklist');
+    const checked = updateWhiteboardNode(store, { projectId: project.id, id: draft.id,
+      checklistItems: [{ id: 'check-one', text: 'Inspect the preview', done: true }], expectedUpdatedAt: reaccepted.updatedAt });
+    expect(checked.planState).toBe('draft');
+    expect(savedWhiteboardProjectContext(store, project.id)).toBe('');
+    store.close();
+  });
+
+  it('rejects invalid checklists without creating or changing Whiteboard data', () => {
+    const { store, project } = fixture();
+    const input = { projectId: project.id, title: 'Tasks', x: 0, y: 0, shape: 'note' as const,
+      contentKind: 'checklist' as const, planState: 'draft' as const };
+    const count = whiteboardSnapshot(store, project.id).nodes.length;
+    expect(() => createWhiteboardNode(store, { ...input, checklistItems: Array.from({ length: 51 }, (_, index) =>
+      ({ id: `item-${index}`, text: 'Valid', done: false })) })).toThrow('at most 50');
+    expect(() => createWhiteboardNode(store, { ...input, checklistItems: [{ id: 'one', text: ' ', done: false }] })).toThrow('item text');
+    expect(() => createWhiteboardNode(store, { ...input, checklistItems: [
+      { id: 'one', text: 'One', done: false }, { id: 'one', text: 'Two', done: false },
+    ] })).toThrow('duplicated');
+    expect(() => createWhiteboardNode(store, { ...input, planState: 'accepted' })).toThrow('draft note');
+    expect(() => createWhiteboardNode(store, { ...input, shape: 'card' })).toThrow('draft note');
+    expect(whiteboardSnapshot(store, project.id).nodes).toHaveLength(count);
+    const saved = createWhiteboardNode(store, input);
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: saved.id,
+      checklistItems: [{ id: 'bad space', text: 'Invalid', done: false }], expectedUpdatedAt: saved.updatedAt })).toThrow('ID is invalid');
+    expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === saved.id)?.checklistItems).toEqual([]);
+    store.db.prepare('UPDATE whiteboard_nodes SET checklist_json = ? WHERE id = ?').run('{broken', saved.id);
+    const degraded = whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === saved.id)!;
+    expect(degraded).toMatchObject({ checklistError: true, checklistItems: [] });
+    updateWhiteboardNode(store, { projectId: project.id, id: saved.id, title: 'Repositioned plan', expectedUpdatedAt: degraded.updatedAt });
+    expect(store.db.prepare('SELECT checklist_json FROM whiteboard_nodes WHERE id = ?').get(saved.id)).toEqual({ checklist_json: '{broken' });
+    store.close();
+  });
+
   it('stores safe material links without loading them and rejects unsafe schemes or credentials', () => {
     const { store, file, project } = fixture();
     const saved = createWhiteboardNode(store, { projectId: project.id, title: 'Reference', x: 0, y: 0, shape: 'document', materialUrl: 'https://example.test/guide?q=1' });
@@ -273,6 +350,8 @@ describe('project whiteboard', () => {
     const store = new StudioStore(file);
     expect(store.db.prepare('SELECT plan_state AS planState FROM whiteboard_nodes WHERE id = ?').get('one'))
       .toEqual({ planState: 'accepted' });
+    expect(store.db.prepare('SELECT content_kind AS contentKind, checklist_json AS checklistJson FROM whiteboard_nodes WHERE id = ?').get('one'))
+      .toEqual({ contentKind: 'plain', checklistJson: '[]' });
     expect(store.db.prepare('SELECT plan_state AS planState FROM whiteboard_edges WHERE id = ?').get('link'))
       .toEqual({ planState: 'accepted' });
     expect(whiteboardSnapshot(store, 'project').edges[0]).toMatchObject({ id: 'link', sourceId: 'one', targetId: 'two', lineStyle: 'solid', endMarker: 'none', updatedAt: stamp });

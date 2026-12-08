@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -93,6 +93,7 @@ import { apiContractOverview, bindCardApiContract, checkApiContractResponse, pre
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
+import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -723,6 +724,60 @@ function installIpc(): void {
   bind('previewRepoMap', (projectId: string) => previewRepoMap(db, projectId));
   bind('acceptRepoMap', (input: Parameters<StudioAPI['acceptRepoMap']>[0]) => acceptRepoMap(db, input));
   bind('createWhiteboardNode', (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => createWhiteboardNode(db, input));
+  const chooseWhiteboardPng = async (): Promise<{ png: Buffer; title: string } | null> => {
+    if (!window || window.isDestroyed()) throw new Error('The image picker is not available.');
+    const choice = await dialog.showOpenDialog(window, { title: 'Bild für das Whiteboard auswählen', properties: ['openFile'],
+      filters: [{ name: 'PNG image', extensions: ['png'] }] });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    const path = choice.filePaths[0];
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size < 33 || info.size > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES)
+      throw new Error('Choose a regular PNG file no larger than 4 MiB.');
+    // Read through a bounded descriptor: the file may change between the dialog and this check.
+    const descriptor = openSync(path, 'r');
+    let bytes: Buffer;
+    try {
+      const current = fstatSync(descriptor);
+      if (!current.isFile() || current.size < 33 || current.size > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES)
+        throw new Error('Choose a regular PNG file no larger than 4 MiB.');
+      bytes = Buffer.alloc(current.size);
+      for (let offset = 0; offset < bytes.length;) {
+        const read = readSync(descriptor, bytes, offset, bytes.length - offset, offset);
+        if (read < 1) throw new Error('The selected PNG changed while it was being read.');
+        offset += read;
+      }
+    } finally { closeSync(descriptor); }
+    const dimensions = checkedWhiteboardPng(bytes);
+    const decoded = nativeImage.createFromBuffer(bytes);
+    if (decoded.isEmpty()) throw new Error('The selected PNG could not be decoded.');
+    const decodedSize = decoded.getSize();
+    if (decodedSize.width !== dimensions.width || decodedSize.height !== dimensions.height)
+      throw new Error('The selected PNG dimensions are inconsistent.');
+    let longestSide = Math.min(1400, Math.max(dimensions.width, dimensions.height));
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const scale = longestSide / Math.max(dimensions.width, dimensions.height);
+      const image = scale < 1 ? decoded.resize({ width: Math.max(1, Math.round(dimensions.width * scale)),
+        height: Math.max(1, Math.round(dimensions.height * scale)) }) : decoded;
+      const png = image.toPNG();
+      if (png.length <= MAX_WHITEBOARD_IMAGE_BYTES) {
+        checkedWhiteboardPng(png, MAX_WHITEBOARD_IMAGE_BYTES);
+        return { png, title: basename(path).replace(/\.png$/i, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Bild' };
+      }
+      longestSide = Math.max(100, Math.floor(longestSide * 0.72));
+    }
+    throw new Error('The image remains too large after resizing. Choose a smaller PNG.');
+  };
+  bind('chooseWhiteboardImage', async (input: Parameters<StudioAPI['chooseWhiteboardImage']>[0]) => {
+    db.project(input.projectId);
+    const picked = await chooseWhiteboardPng();
+    return picked ? createWhiteboardImage(db, { ...input, ...picked }) : null;
+  });
+  bind('whiteboardImage', (input: Parameters<StudioAPI['whiteboardImage']>[0]) => whiteboardImageDataUrl(db, input));
+  bind('replaceWhiteboardImage', async (input: Parameters<StudioAPI['replaceWhiteboardImage']>[0]) => {
+    whiteboardImageDataUrl(db, input);
+    const picked = await chooseWhiteboardPng();
+    return picked ? replaceWhiteboardImage(db, { ...input, png: picked.png }) : null;
+  });
   bind('updateWhiteboardNode', (input: Parameters<StudioAPI['updateWhiteboardNode']>[0]) => updateWhiteboardNode(db, input));
   bind('acceptWhiteboardNodeDraft', (input: Parameters<StudioAPI['acceptWhiteboardNodeDraft']>[0]) => acceptWhiteboardNodeDraft(db, input));
   bind('promoteWhiteboardNodeToCard', (input: Parameters<StudioAPI['promoteWhiteboardNodeToCard']>[0]) => promoteWhiteboardNodeToCard(db, input));

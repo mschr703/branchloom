@@ -6,7 +6,7 @@ import { resolveAgentLauncher } from './cli';
 import { projectChatSources } from './project-chat';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
-import { whiteboardSnapshot } from './whiteboard';
+import { whiteboardNodePlanningText, whiteboardSnapshot } from './whiteboard';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 
 const schema = { type: 'object', additionalProperties: false,
@@ -37,7 +37,7 @@ function selectedSources(store: StudioStore, input: WhiteboardDiscussionInput) {
     const sourceIdeaId = node.sourceIdeaId ?? (node.reference?.kind === 'idea' ? node.reference.ideaId : null);
     const idea = sourceIdeaId ? store.db.prepare('SELECT title, body, updated_at FROM ideas WHERE id = ? AND project_id = ?')
       .get(sourceIdeaId, input.projectId) as { title: string; body: string; updated_at: string } | undefined : undefined;
-    return { id: node.id, shape: node.shape, title: card?.title ?? node.title, description: node.description.slice(0, 600), updatedAt: node.updatedAt,
+    return { id: node.id, shape: node.shape, title: card?.title ?? node.title, description: whiteboardNodePlanningText(node, 600), updatedAt: node.updatedAt,
       planState: states.get(node.id) ?? 'accepted',
       reference: node.reference?.kind === 'card' ? `card:${node.reference.cardId}`
         : node.reference?.kind === 'idea' ? `idea:${node.reference.ideaId}`

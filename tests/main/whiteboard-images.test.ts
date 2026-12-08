@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { StudioStore } from '../../src/main/store';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
+import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES,
+  MAX_WHITEBOARD_IMAGES_PER_PROJECT, replaceWhiteboardImage, whiteboardImageDataUrl } from '../../src/main/whiteboard-images';
+
+const roots: string[] = [];
+const stores: StudioStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+// Small, synthetic one-pixel PNG. No user image or source path is stored in this test.
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r3sAAAAASUVORK5CYII=', 'base64');
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-image-'));
+  roots.push(root);
+  const file = join(root, 'studio.sqlite');
+  const store = new StudioStore(file);
+  stores.push(store);
+  const project = store.createProject({ name: 'Synthetic image board', path: root });
+  const otherRoot = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-image-other-'));
+  roots.push(otherRoot);
+  const other = store.createProject({ name: 'Other project', path: otherRoot });
+  return { root, file, store, project, other };
+}
+
+describe('local Whiteboard images', () => {
+  it('stores one bounded image draft in SQLite and retrieves it only by project and node', () => {
+    const { file, store, project, other } = fixture();
+    const saved = createWhiteboardImage(store, { projectId: project.id, title: 'Sketch screenshot', x: 10, y: 20, png });
+    expect(saved).toMatchObject({ contentKind: 'image', planState: 'draft', title: 'Sketch screenshot' });
+    expect(whiteboardImageDataUrl(store, { projectId: project.id, nodeId: saved.id }))
+      .toBe(`data:image/png;base64,${png.toString('base64')}`);
+    expect(() => whiteboardImageDataUrl(store, { projectId: other.id, nodeId: saved.id })).toThrow('not available');
+    store.close();
+    stores.splice(stores.indexOf(store), 1);
+    const reopened = new StudioStore(file);
+    stores.push(reopened);
+    expect(whiteboardImageDataUrl(reopened, { projectId: project.id, nodeId: saved.id })).toContain('data:image/png;base64,');
+    deleteWhiteboardNode(reopened, { projectId: project.id, id: saved.id });
+    expect(reopened.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images').get()).toEqual({ count: 0 });
+    expect(() => whiteboardImageDataUrl(reopened, { projectId: project.id, nodeId: saved.id })).toThrow('not available');
+  });
+
+  it('rejects invalid and oversized images and stale or cross-project replacement', () => {
+    const { store, project, other } = fixture();
+    expect(() => checkedWhiteboardPng(Buffer.from('not an image'))).toThrow('valid PNG');
+    const hugeDimensions = Buffer.from(png);
+    hugeDimensions.writeUInt32BE(5000, 16);
+    expect(() => checkedWhiteboardPng(hugeDimensions)).toThrow('dimensions');
+    expect(() => createWhiteboardImage(store, { projectId: project.id, title: 'Oversized', x: 0, y: 0,
+      png: Buffer.concat([png, Buffer.alloc(MAX_WHITEBOARD_IMAGE_BYTES)]) })).toThrow('size limit');
+    const saved = createWhiteboardImage(store, { projectId: project.id, title: 'Plan', x: 0, y: 0, png });
+    expect(() => replaceWhiteboardImage(store, { projectId: other.id, nodeId: saved.id, expectedUpdatedAt: saved.updatedAt, png }))
+      .toThrow('not available');
+    expect(() => replaceWhiteboardImage(store, { projectId: project.id, nodeId: saved.id, expectedUpdatedAt: 'stale', png }))
+      .toThrow('changed since review');
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: saved.id, expectedUpdatedAt: saved.updatedAt });
+    const updated = replaceWhiteboardImage(store, { projectId: project.id, nodeId: saved.id, expectedUpdatedAt: accepted.updatedAt, png });
+    expect(updated.updatedAt).not.toBe(saved.updatedAt);
+    expect(updated.planState).toBe('draft');
+  });
+
+  it('caps saved images per project', () => {
+    const { store, project } = fixture();
+    for (let index = 0; index < MAX_WHITEBOARD_IMAGES_PER_PROJECT; index++)
+      createWhiteboardImage(store, { projectId: project.id, title: `Image ${index}`, x: index * 10, y: 0, png });
+    expect(() => createWhiteboardImage(store, { projectId: project.id, title: 'One too many', x: 0, y: 0, png }))
+      .toThrow('limit of 20');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images').get())
+      .toEqual({ count: MAX_WHITEBOARD_IMAGES_PER_PROJECT });
+  });
+
+  it('keeps an image in draft until explicit acceptance and returns content edits to draft', () => {
+    const { store, project } = fixture();
+    expect(() => createWhiteboardNode(store, { projectId: project.id, title: 'No chooser', x: 0, y: 0,
+      shape: 'note', contentKind: 'image', planState: 'draft' })).toThrow('explicit local PNG selection');
+    const saved = createWhiteboardImage(store, { projectId: project.id, title: 'First caption', x: 0, y: 0, png });
+    expect(() => updateWhiteboardNode(store, { projectId: project.id, id: saved.id,
+      contentKind: 'plain', expectedUpdatedAt: saved.updatedAt })).toThrow('image picker');
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: saved.id,
+      expectedUpdatedAt: saved.updatedAt });
+    const edited = updateWhiteboardNode(store, { projectId: project.id, id: saved.id,
+      title: 'New caption', expectedUpdatedAt: accepted.updatedAt });
+    expect(edited).toMatchObject({ contentKind: 'image', planState: 'draft', title: 'New caption' });
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+  });
+});
