@@ -5,15 +5,34 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Branch protection requires this check on every change. The full Windows
+  # suite runs through Full CI on demand and again before publishing a release.
   verify:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
+      - name: Determine change scope
+        id: scope
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci-change-scope.mjs $env:BASE_SHA
+      - name: Check changed lines
+        if: steps.scope.outputs.base_sha != ''
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ steps.scope.outputs.base_sha }}
+        run: git diff --check $env:BASE_SHA HEAD
+      - name: Check public repository contents
+        run: node scripts/check-public.mjs
       - name: Install dependencies with bounded retry
+        if: steps.scope.outputs.code_changed == 'true'
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
@@ -23,115 +42,45 @@ jobs:
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
-      - name: Install iPhone client dependencies
+      - name: Audit critical vulnerabilities
+        if: steps.scope.outputs.code_changed == 'true'
+        run: npm audit --audit-level=critical
+      - name: Check local prerequisites
+        if: steps.scope.outputs.code_changed == 'true'
+        run: npm run doctor
+      - name: Typecheck
+        if: steps.scope.outputs.code_changed == 'true'
+        run: npm run typecheck
+      - name: Build
+        if: steps.scope.outputs.code_changed == 'true'
+        run: npm run build
+      - name: Install iPhone test dependencies
+        if: steps.scope.outputs.code_changed == 'true'
         run: npm ci --prefix mobile
-      - run: npm audit --audit-level=critical
-      - run: npm audit --prefix mobile --audit-level=critical
-      - run: npm run doctor
-      - run: npm run typecheck
-      - run: npm run lint --prefix mobile
-      - run: npm run typecheck --prefix mobile
-      - run: npm test
-      - run: npm run build
-      - run: node scripts/smoke-board-actual.mjs
-      - run: npm run bundle:ios --prefix mobile
-      - run: npm run smoke:f17
-      - run: npm run smoke:team-review
-      - run: npm run smoke:team-workspace
-      - run: npm run smoke:team-secret-migration
-      - run: npm run smoke:team-two-process
-      - run: node scripts/smoke-team-chat-planning-source.mjs
-      - run: node scripts/smoke-team-two-process.mjs --crash-owner
-      - run: node scripts/smoke-team-two-process.mjs --crash-owner --restart-member-before-reconnect
-      - run: npm run smoke:dev-accounts
-      - run: node scripts/smoke-electron.mjs --f01 --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --f03 --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --g02 --timeout-ms 240000
-      - run: node scripts/smoke-electron.mjs --g02-staged --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --g02-auto --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --queue-auto-qa --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --usage --timeout-ms 120000
-      - run: node scripts/smoke-electron.mjs --changelog --timeout-ms 120000
-      - run: node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000
-      - run: node scripts/smoke-electron.mjs --card-lifecycle --timeout-ms 120000
-      - run: node scripts/smoke-electron.mjs --chat-canvas --timeout-ms 120000
-      - run: node scripts/check-public.mjs
-
-  portable-windows:
-    needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: windows-latest
-    env:
-      BRANCHLOOM_TRELLO_PUBLIC_KEY: ${{ vars.BRANCHLOOM_TRELLO_PUBLIC_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - name: Install dependencies with bounded retry
+      - name: Run tests affected by this change
+        if: steps.scope.outputs.code_changed == 'true'
         shell: pwsh
+        env:
+          BASE_SHA: ${{ steps.scope.outputs.base_sha }}
         run: |
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
-            $result = $LASTEXITCODE
-            if ($result -eq 0) { exit 0 }
-            if ($attempt -eq 3) { exit $result }
-            Start-Sleep -Seconds (5 * $attempt)
+          if ($env:BASE_SHA) {
+            npx vitest run --changed=$env:BASE_SHA --passWithNoTests
+          } else {
+            npm test
           }
-      - run: npm run make:win
-      - run: npm run smoke:package
-      - run: node scripts/check-package.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: branchloom-windows-portable
-          path: out/make/zip/win32/x64/*.zip
-          if-no-files-found: error
-
-  installer-windows:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: windows-latest
-    env:
-      BRANCHLOOM_TRELLO_PUBLIC_KEY: ${{ vars.BRANCHLOOM_TRELLO_PUBLIC_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - name: Install dependencies with bounded retry
-        shell: pwsh
-        run: |
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
-            $result = $LASTEXITCODE
-            if ($result -eq 0) { exit 0 }
-            if ($attempt -eq 3) { exit $result }
-            Start-Sleep -Seconds (5 * $attempt)
-          }
-      - run: npm run make:installer
-      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
-      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
-      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
-      - name: Verify packaged shared planning and member approval
-        shell: pwsh
-        run: node scripts/smoke-team-two-process.mjs --planning-only --executable (Resolve-Path 'out/installer/win-unpacked/Branchloom.exe').Path
-      - run: node scripts/check-package.mjs out/installer/win-unpacked/resources/app
-      - run: node scripts/check-installer.mjs
-      - name: Capture visible setup on a clean Windows runner
-        shell: pwsh
-        run: |
-          $setup = @(Get-ChildItem out/installer -Filter 'Branchloom-Setup-*.exe' -File)
-          if ($setup.Count -ne 1) { throw 'Expected one installer.' }
-          ./scripts/smoke-installer-window.ps1 -InstallerPath $setup[0].FullName
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: branchloom-setup-window
-          path: out/installer/setup-window.png
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        with:
-          name: branchloom-windows-installer
-          path: out/installer/Branchloom-Setup-*.exe
-          if-no-files-found: error
+          exit $LASTEXITCODE
+      - name: Exercise the visible board
+        if: steps.scope.outputs.code_changed == 'true'
+        run: node scripts/smoke-board-actual.mjs
+      - name: Audit iPhone client
+        if: steps.scope.outputs.mobile_changed == 'true'
+        run: npm audit --prefix mobile --audit-level=critical
+      - name: Lint iPhone client
+        if: steps.scope.outputs.mobile_changed == 'true'
+        run: npm run lint --prefix mobile
+      - name: Typecheck iPhone client
+        if: steps.scope.outputs.mobile_changed == 'true'
+        run: npm run typecheck --prefix mobile
+      - name: Bundle iPhone client
+        if: steps.scope.outputs.mobile_changed == 'true'
+        run: npm run bundle:ios --prefix mobile
