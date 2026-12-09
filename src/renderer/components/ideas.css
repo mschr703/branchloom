@@ -26,6 +26,13 @@
 .ideas-dirty { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 10px; }
 .ideas-editor-foot .primary-button { min-height: 39px; white-space: nowrap; }
 
+.ideas-stage-filter { display: flex; flex-wrap: wrap; gap: 5px; padding: 14px 0 0; }
+.ideas-stage-filter button { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 11px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.ideas-stage-filter button:hover { background: var(--surface-2); color: var(--text); }
+.ideas-stage-filter button.active { border-color: var(--border); background: var(--surface-2); color: var(--text); font-weight: 650; }
+.ideas-stage-filter button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ideas-stage-filter span { font-variant-numeric: tabular-nums; opacity: .8; }
+
 .ideas-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 340px); gap: clamp(28px, 4vw, 56px); padding-top: 20px; align-items: start; }
 .ideas-shelf { min-width: 0; }
 .ideas-shelf-head { margin-bottom: 16px; }

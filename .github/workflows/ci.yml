@@ -55,7 +55,7 @@ jobs:
         if: steps.scope.outputs.code_changed == 'true'
         run: npm run build
       - name: Install iPhone test dependencies
-        if: steps.scope.outputs.code_changed == 'true'
+        if: steps.scope.outputs.mobile_changed == 'true'
         run: npm ci --prefix mobile
       - name: Run tests affected by this change
         if: steps.scope.outputs.code_changed == 'true'

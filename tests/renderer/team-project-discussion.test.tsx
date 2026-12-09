@@ -29,6 +29,7 @@ function mount(api: Record<string, unknown>, canPost = true,
     setTeamTopicMute: vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input),
     teamManagerSettings: vi.fn().mockResolvedValue({ initiative: 'attentive' }),
     teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [] }),
+    teamCardRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false, observedAt: new Date().toISOString() }),
     ...api,
   } });
   const host = document.createElement('div'); document.body.append(host);
@@ -212,15 +213,16 @@ it('lets a non-owner read a saved manager reply without showing a paid request a
 it('shows only source-backed run notices for the selected card topic', async () => {
   const cardId = 'card-run';
   const now = new Date().toISOString();
-  const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [
+  const teamMemberRunEvents = vi.fn();
+  const teamCardRunEvents = vi.fn().mockResolvedValueOnce({ events: [
     { sequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
       actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now },
-    { sequence: 18, projectId, runId: 'run-18', cardId: 'another-card', cardTitle: 'Other work',
-      actorId: 'member-b', actorName: 'Ben', kind: 'succeeded', occurredAt: now },
-    { sequence: 19, projectId: 'other-project', runId: 'run-19', cardId, cardTitle: 'Review setup',
+  ], hasMore: true, observedAt: now }).mockResolvedValueOnce({ events: [
+    { sequence: 7, projectId, runId: 'run-7', cardId, cardTitle: 'Review setup',
       actorId: 'member-c', actorName: 'Carl', kind: 'succeeded', occurredAt: now },
-  ] });
-  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamMemberRunEvents },
+  ], hasMore: false, observedAt: now }).mockRejectedValueOnce(new Error('Access revoked'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]),
+    teamMemberRunEvents, teamCardRunEvents },
     false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
@@ -232,13 +234,93 @@ it('shows only source-backed run notices for the selected card topic', async () 
     });
     expect(view.host.textContent).toContain('Fehler gemeldet');
     expect(view.host.textContent).toContain('Quelle #17');
-    expect(view.host.textContent).not.toContain('Ben');
-    expect(view.host.textContent).not.toContain('Carl');
-    expect(teamMemberRunEvents).toHaveBeenCalledWith({ workspaceId, projectId });
-    teamMemberRunEvents.mockRejectedValueOnce(new Error('Access revoked'));
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).toContain('Zuletzt abgerufen');
+    expect(view.host.textContent).toContain('kein Live-Prozessbeleg');
+    expect(view.host.textContent).toContain('Weitere ältere Kartenereignisse sind abrufbar.');
+    expect(view.host.querySelector<HTMLTimeElement>('.team-discussion-run-updates > p time')?.dateTime).toBe(now);
+    expect(teamMemberRunEvents).not.toHaveBeenCalled();
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, cardId });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-more')!.click(); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, beforeSequence: 17 });
+    expect(view.host.textContent).toContain('Quelle #7');
+    expect(view.host.textContent).toContain('Carl');
+    expect(view.host.textContent).not.toContain('Weitere ältere Kartenereignisse sind abrufbar.');
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-run-more')]
+      .find((button) => button.textContent === 'Neueste Meldungen laden')!.click(); });
     expect(view.host.textContent).not.toContain('Quelle #17');
+    expect(view.host.textContent).not.toContain('Quelle #7');
     expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
+  } finally { await view.unmount(); }
+});
+
+it('hides previous card facts while a newly visible tab rechecks access', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const event = { sequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now };
+  let resolveRead!: (page: { events: typeof event[]; hasMore: boolean; observedAt: string }) => void;
+  const delayed = new Promise<{ events: typeof event[]; hasMore: boolean; observedAt: string }>((resolve) => {
+    resolveRead = resolve;
+  });
+  const teamCardRunEvents = vi.fn().mockResolvedValueOnce({ events: [event], hasMore: false, observedAt: now })
+    .mockReturnValueOnce(delayed);
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.textContent).toContain('Quelle #17');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamCardRunEvents).toHaveBeenCalledTimes(2);
+    expect(view.host.textContent).not.toContain('Quelle #17');
+    await act(async () => { resolveRead({ events: [{ ...event, sequence: 18 }], hasMore: false,
+      observedAt: new Date().toISOString() }); });
+    expect(view.host.textContent).toContain('Quelle #18');
+  } finally { await view.unmount(); }
+});
+
+it('ignores a delayed older page after visibility requires a fresh authorized read', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const event = { sequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now };
+  type Page = { events: typeof event[]; hasMore: boolean; observedAt: string };
+  let resolveOlder!: (page: Page) => void;
+  let resolveFresh!: (page: Page) => void;
+  const older = new Promise<Page>((resolve) => { resolveOlder = resolve; });
+  const fresh = new Promise<Page>((resolve) => { resolveFresh = resolve; });
+  const teamCardRunEvents = vi.fn().mockResolvedValueOnce({ events: [event], hasMore: true, observedAt: now })
+    .mockReturnValueOnce(older).mockReturnValueOnce(fresh);
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.textContent).toContain('Quelle #17');
+    act(() => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-more')!.click(); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+      beforeSequence: 17 });
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamCardRunEvents).toHaveBeenCalledTimes(3);
+    expect(view.host.textContent).not.toContain('Quelle #17');
+    await act(async () => { resolveOlder({ events: [{ ...event, sequence: 7 }], hasMore: false,
+      observedAt: now }); });
+    expect(view.host.textContent).not.toContain('Quelle #7');
+    expect(view.host.textContent).not.toContain('Quelle #17');
+    const freshAt = new Date(Date.parse(now) + 1_000).toISOString();
+    await act(async () => { resolveFresh({ events: [{ ...event, sequence: 18 }], hasMore: false,
+      observedAt: freshAt }); });
+    expect(view.host.textContent).toContain('Quelle #18');
+    expect(view.host.textContent).not.toContain('Quelle #7');
+    expect(view.host.querySelector<HTMLTimeElement>('.team-discussion-run-updates > p time')?.dateTime).toBe(freshAt);
   } finally { await view.unmount(); }
 });
 

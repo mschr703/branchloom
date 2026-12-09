@@ -3,6 +3,31 @@ on:
   workflow_dispatch:
 
 jobs:
+  full-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install dependencies with bounded retry
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            npm ci
+            $result = $LASTEXITCODE
+            if ($result -eq 0) { exit 0 }
+            if ($attempt -eq 3) { exit $result }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+      - name: Run complete test suite (shard ${{ matrix.shard }}/2)
+        run: npm test -- --shard=${{ matrix.shard }}/2
+
   full-verify:
     runs-on: windows-latest
     steps:
@@ -29,7 +54,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint --prefix mobile
       - run: npm run typecheck --prefix mobile
-      - run: npm test
       - run: npm run build
       - run: node scripts/smoke-board-actual.mjs
       - run: npm run bundle:ios --prefix mobile
@@ -56,7 +80,7 @@ jobs:
       - run: node scripts/check-public.mjs
 
   full-portable-windows:
-    needs: full-verify
+    needs: [full-verify, full-tests]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-latest
     env:

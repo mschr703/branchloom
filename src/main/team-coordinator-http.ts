@@ -9,7 +9,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
-  listTeamMemberRunEvents,
+  listTeamMemberRunEvents, listTeamCardRunEvents,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
@@ -641,6 +641,7 @@ export class TeamCoordinatorHttp {
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
+      const cardRunEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-run-events$/.exec(path);
       const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);
       if (managerBrief && request.method === 'POST') {
         const projectId = managerBrief[1]!;
@@ -662,6 +663,13 @@ export class TeamCoordinatorHttp {
           return reply(response, 400, { error: 'Invalid event cursor' });
         return reply(response, 200, listTeamMemberRunEvents(this.store.db, actorCredential,
           memberEvents[1]!, Number(after)));
+      }
+      if (cardRunEvents && request.method === 'GET') {
+        const before = requestUrl.searchParams.get('before') ?? '0';
+        if (!/^(?:0|[1-9][0-9]{0,15})$/.test(before) || !Number.isSafeInteger(Number(before)))
+          return reply(response, 400, { error: 'Invalid card event cursor' });
+        return reply(response, 200, listTeamCardRunEvents(this.store.db, actorCredential,
+          cardRunEvents[1]!, cardRunEvents[2]!, Number(before)));
       }
       const memberRunCollisions = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/collisions$/.exec(path);
       if (memberRunCollisions && request.method === 'GET') {

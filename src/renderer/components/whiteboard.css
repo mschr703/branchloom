@@ -332,6 +332,19 @@
 .wb-promotion-form { display: grid; justify-items: start; gap: 9px; }
 .wb-promotion-form label { width: 100%; }
 .wb-promotion-form small { color: var(--muted); font-size: 11px; }
+.wb-promotion-preview { display: grid; width: 100%; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.wb-promotion-preview > strong { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.wb-promotion-preview p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-promotion-preview dl { display: grid; gap: 5px; margin: 0; font-size: 12px; }
+.wb-promotion-preview dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.wb-promotion-preview dt { color: var(--muted); }
+.wb-promotion-preview dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.wb-promotion-preview > button { justify-self: start; }
+.wb-promotion-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.4; }
+.wb-linked-task { display: grid; gap: 5px; }
+.wb-linked-task > strong { font-size: 14px; overflow-wrap: anywhere; }
+.wb-linked-task > small { color: var(--muted); font-size: 12px; }
+.wb-linked-task label { margin-top: 6px; }
 @media (max-width: 900px) { .wb-workspace { height: auto; min-height: 0; } .wb-canvas { height: 510px; } }
 @media (min-width: 601px) and (max-width: 900px) {
   .wb-shape-rail { gap: 4px; padding: 8px 6px; }

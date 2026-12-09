@@ -92,7 +92,15 @@ it('authenticates two separate HTTP clients, rejects stale writes, and survives 
     expect(recoveredInvite.status).toBe(201);
     expect((await recoveredInvite.json() as { member: TeamMember }).member.id).toBe(editor.member.id);
     expect((await getBoard(editor.credential)).status).toBe(200);
-    expect((await setPriority(editor.credential, 'urgent', 1, randomUUID())).status).toBe(200);
+    const editorPriorityMutation = randomUUID();
+    expect((await setPriority(editor.credential, 'urgent', 1, editorPriorityMutation)).status).toBe(200);
+    await coordinator.close();
+    coordinator = new TeamCoordinatorHttp(store);
+    base = await coordinator.start();
+    const editorPriorityRetry = await setPriority(editor.credential, 'urgent', 1, editorPriorityMutation);
+    expect(editorPriorityRetry.status).toBe(200);
+    expect(await editorPriorityRetry.json()).toMatchObject({ cardId: card.id, priority: 'urgent', revision: 2, repeated: true });
+    expect((await (await getBoard(owner.credential)).json()).cards[0]).toMatchObject({ priority: 'urgent', revision: 2 });
     expect(store.card(card.id).priority).toBe('urgent');
     const nextColumn = store.snapshot(project.id).columns[1]!;
     const move = (key: string, columnId: string, expectedRevision: number, mutationId: string) =>

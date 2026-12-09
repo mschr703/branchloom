@@ -19,6 +19,8 @@ const signature = (value: Draft): string => JSON.stringify(value);
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const IDEA_DRAG_TYPE = 'application/x-branchloom-idea';
 const NOTES_PER_PAGE = 24;
+type IdeaStage = 'open' | 'board' | 'merged' | 'all';
+const stageOf = (item: Idea): Exclude<IdeaStage, 'all'> => item.cardId ? 'board' : item.mergedIntoIdeaId ? 'merged' : 'open';
 
 /** A note can be captured in one field while the existing titled idea format stays intact. */
 export function titleFromNote(body: string): string {
@@ -43,6 +45,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [baseline, setBaseline] = useState(signature(emptyDraft()));
   const [filter, setFilter] = useState<IdeaCategory | 'all'>('all');
+  const [stage, setStage] = useState<IdeaStage>('open');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [message, setMessage] = useState('');
@@ -67,11 +70,17 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const manualColumns = snapshot.columns.filter((column) => !column.autoStart);
   const selectedColumnId = manualColumns.some((column) => column.id === columnId) ? columnId : manualColumns[0]?.id ?? '';
   const mergedIntoIdeaId = ideas.find((item) => item.id === draft.id)?.mergedIntoIdeaId ?? null;
+  const stageCounts = useMemo(() => ({
+    open: ideas.filter((item) => stageOf(item) === 'open').length,
+    board: ideas.filter((item) => stageOf(item) === 'board').length,
+    merged: ideas.filter((item) => stageOf(item) === 'merged').length,
+  }), [ideas]);
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase('de-DE');
-    return ideas.filter((item) => (filter === 'all' || item.category === filter)
+    return ideas.filter((item) => (stage === 'all' || stageOf(item) === stage)
+      && (filter === 'all' || item.category === filter)
       && (!term || `${item.title} ${item.body}`.toLocaleLowerCase('de-DE').includes(term)));
-  }, [ideas, filter, query]);
+  }, [ideas, stage, filter, query]);
   const totalPages = Math.max(1, Math.ceil(visible.length / NOTES_PER_PAGE));
   const currentPage = Math.min(page, totalPages);
   const shown = visible.slice((currentPage - 1) * NOTES_PER_PAGE, currentPage * NOTES_PER_PAGE);
@@ -81,6 +90,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     activeProject.current = true;
     const blank = emptyDraft();
     setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false);
+    setStage('open'); setFilter('all'); setQuery(''); setPage(1);
     window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(messageOf(reason)); } })
       .finally(() => { if (active) setLoading(false); });
@@ -105,7 +115,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     }
     const next = { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId };
     setDraft(next); setBaseline(signature(next)); setSuggestion(null); setMessage(''); setDiscussionIdeaId(null);
-    setError(''); setNotice(''); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
+    setError(''); setNotice(''); setStage('all'); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
     onIdeaOpened?.();
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
   }, [openIdeaId, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened]);
@@ -190,6 +200,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
         setDraft(next); setBaseline(signature(next));
       }
       setNotice('Karte angelegt. Ein Agent wurde dadurch nicht gestartet.');
+      setStage('board'); setPage(1);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
@@ -215,6 +226,11 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       <div className="ideas-editor-foot"><details className="ideas-title-option"><summary>Kurztitel optional</summary><label>Kurztitel<input maxLength={160} value={draft.title} disabled={busy} onChange={(event) => setDraft((old) => ({ ...old, title: event.target.value }))} placeholder="Sonst nehmen wir die erste Zeile" /></label></details><span className="ideas-dirty">{dirty ? 'Noch nicht gespeichert' : draft.id ? 'Gespeichert' : ''}</span><button className="primary-button" type="submit" disabled={busy || !draft.title.trim() && !draft.body.trim()}>{draft.id ? 'Änderungen speichern' : 'Notiz festhalten'}</button></div>
       {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>Vorschlag des Agenten</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); setSuggestion(null); }}>Vorschlag übernehmen</button></div> : null}
     </form>
+    <nav className="ideas-stage-filter" aria-label="Notizstatus">
+      {([['open', 'Offen', stageCounts.open], ['board', 'Im Board', stageCounts.board], ['merged', 'Verbunden', stageCounts.merged], ['all', 'Alle', ideas.length]] as const).map(([value, name, count]) =>
+        <button key={value} type="button" className={stage === value ? 'active' : ''} aria-current={stage === value ? 'true' : undefined}
+          onClick={() => { setStage(value); setPage(1); }}>{name} <span>{count}</span></button>)}
+    </nav>
     <div className="ideas-flow">
       <section className="ideas-shelf" aria-label="Gespeicherte Notizen"><div className="ideas-shelf-head"><h3>Notizen <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">Notizen suchen</span><input type="search" aria-label="Notizen suchen" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Notizen suchen" /></label><label>Zeigen <select value={filter} onChange={(event) => { setFilter(event.target.value as IdeaCategory | 'all'); setPage(1); }}><option value="all">Alle</option>{categories.map((category) => <option key={category} value={category}>{labels[category]}</option>)}</select></label></div></div>
         {loading ? <p className="ideas-muted">Notizen werden geladen…</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? 'Keine Notizen für diese Suche.' : 'Hier erscheinen deine gespeicherten Notizen.'}</p> : <><p className="ideas-result-count">{visible.length} Treffer · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} sichtbar</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''}`} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); }} key={item.id}><span className="ideas-note-marker" aria-hidden="true" /><div className="ideas-note-top"><span>{labels[item.category]}</span><GripVertical size={15} aria-hidden="true" /></div><button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined} onClick={() => switchTo(item)}><strong>{item.title}</strong>{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button><div className="ideas-note-foot"><small>{item.cardId ? 'Im Board' : item.mergedIntoIdeaId ? 'Verbunden' : new Date(item.updatedAt).toLocaleDateString('de-DE')}</small><button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>Weiterdenken <ArrowRight size={14} /></button>{onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? "Speichere die Änderungen zuerst." : undefined} aria-label={`Notiz ${item.title} auf Whiteboard platzieren`} onClick={() => void placeOnWhiteboard(item)}>Auf Whiteboard <ArrowRight size={14} /></button> : null}</div></article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label="Notizseiten"><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Zurück</button><span>Seite {currentPage} von {totalPages}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Weiter</button></nav> : null}</>}

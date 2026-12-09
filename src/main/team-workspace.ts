@@ -59,6 +59,7 @@ export interface TeamMemberRunEvent {
   sequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
   actorId: string; actorName: string; kind: TeamMemberRunEventKind; occurredAt: string;
 }
+export interface TeamCardRunEventPage { events: TeamMemberRunEvent[]; hasMore: boolean; observedAt: string }
 
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
 type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; expires_at: string;
@@ -182,6 +183,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
   );
   CREATE INDEX IF NOT EXISTS idx_team_member_run_events_project
     ON team_member_run_events(project_id, sequence);
+  CREATE INDEX IF NOT EXISTS idx_team_member_run_events_card
+    ON team_member_run_events(project_id, card_id, sequence);
   CREATE TABLE IF NOT EXISTS team_card_drafts (
     card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -302,6 +305,27 @@ export function listTeamMemberRunEvents(db: Database.Database, credential: strin
     .all(projectId, afterSequence) as TeamMemberRunEvent[];
   const events = rows.slice(0, 100);
   return { events: afterSequence === 0 ? events.reverse() : events, hasMore: rows.length > 100 };
+}
+
+/** A card-scoped, read-only source page; the global sequence remains stable across reconnects. */
+export function listTeamCardRunEvents(db: Database.Database, credential: string,
+  projectId: string, cardId: string, beforeSequence = 0): TeamCardRunEventPage {
+  if (typeof cardId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cardId) ||
+    !Number.isSafeInteger(beforeSequence) || beforeSequence < 0) throw new Error('Invalid card event cursor.');
+  requireTeamProjectCapability(db, credential, projectId, 'read');
+  const card = db.prepare('SELECT project_id FROM cards WHERE id = ?').get(cardId) as { project_id: string } | undefined;
+  if (!card || card.project_id !== projectId) throw new Error('Team card is unavailable.');
+  const rows = db.prepare(`SELECT event.sequence, event.project_id AS projectId,
+      event.card_id AS cardId, card.title AS cardTitle, event.run_id AS runId,
+      event.actor_id AS actorId, member.display_name AS actorName, event.kind,
+      event.occurred_at AS occurredAt
+    FROM team_member_run_events event JOIN team_members member ON member.id = event.actor_id
+    JOIN cards card ON card.id = event.card_id
+    WHERE event.project_id = ? AND event.card_id = ? AND (? = 0 OR event.sequence < ?)
+    ORDER BY event.sequence DESC LIMIT 101`)
+    .all(projectId, cardId, beforeSequence, beforeSequence) as TeamMemberRunEvent[];
+  return { events: rows.slice(0, 100).reverse(), hasMore: rows.length > 100,
+    observedAt: new Date().toISOString() };
 }
 
 function expireMemberReservations(db: Database.Database, now: string): void {

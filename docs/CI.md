@@ -5,10 +5,14 @@ Branchloom uses three GitHub Actions workflows:
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `CI` | Every push and pull request | Required `verify` check. Documentation-only changes run changed-line and public-content checks. Code changes also run the audit, typecheck, build, affected Vitest tests, and a visible Board smoke. Mobile checks run when the mobile client, shared types, or root package manifests change. |
-| `Full CI` | Manual **Run workflow** | The complete Vitest suite, team and Electron smokes, Windows installer, portable package, and package scans. Run this before a milestone or when a quick check leaves uncertainty. |
+| `Full CI` | Manual **Run workflow** | The complete Vitest suite on two parallel Windows shards, team and Electron smokes, Windows installer, portable package, and package scans. Run this before a milestone or when a quick check leaves uncertainty. |
 | `Windows release` | Version tag `v*` | Repeats full release verification, builds and checks the installer, then publishes it with update metadata. |
 
 The fast check is a feedback gate, not a claim that every interaction passed. Vitest selects tests related to changed files; a missing comparison commit falls back to the full test suite. A documentation-only change does not install dependencies or build Windows packages. The `verify` job remains present because branch protection requires it.
+
+For code changes outside `mobile/`, shared types and the root package manifests, the fast check also skips installing iPhone dependencies. The mobile install and its audit, lint, typecheck and bundle checks run together when any of those inputs change. On the first code run after the CI split, the unconditional mobile install took 28 seconds despite all mobile checks being skipped; this condition removes that work without changing the mobile gate.
+
+In `Full CI`, the two Vitest shards and the Electron verification run on separate Windows runners. The portable package waits for both test shards and the verification job; the installer keeps its separate package checks. This changes wall time and uses more runners, so check the first manual run after this change before relying on its timing.
 
 To run the full workflow without publishing a release, open **Actions → Full CI → Run workflow** on `main`, or use:
 
