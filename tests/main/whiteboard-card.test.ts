@@ -31,7 +31,7 @@ describe('deliberate board card from whiteboard connection', () => {
     const created = createCardFromWhiteboardEdge(store, input);
     expect(created).toMatchObject({ projectId: project.id, columnId: column.id, title: input.title });
     expect(created.description).toContain('Implement a testable change.');
-    expect(created.description).toContain(`Whiteboard-Bezug: Renderer (Ordner ${join('src', 'renderer')}) → Task (Karte ${existing.id}) · requires`);
+    expect(created.description).toContain(`Whiteboard-Bezug: Renderer (Ordner ${join('src', 'renderer')}) → Existing card (Karte ${existing.id}) · requires`);
     expect(whiteboardSnapshot(store, project.id).edges[0]?.cardId).toBe(created.id);
     store.close();
 

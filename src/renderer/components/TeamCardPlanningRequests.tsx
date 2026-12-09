@@ -16,6 +16,8 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   focusProposal?: boolean; focusRequestId?: string | null;
 }) {
   const [requests, setRequests] = useState<TeamCardPlanningRequest[]>([]);
+  const [listState, setListState] = useState<'loading' | 'current' | 'stale'>('loading');
+  const [hasConfirmedList, setHasConfirmedList] = useState(false);
   const [area, setArea] = useState(card.planningArea ?? '');
   const [step, setStep] = useState(card.nextStep ?? '');
   const [date, setDate] = useState(card.plannedDueDate ?? '');
@@ -32,6 +34,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const decisionMutations = useRef(new Map<string, { id: string; reason: string }>());
   const protectedText = card.planningArea === hidden || card.nextStep === hidden;
   const staleDraft = card.revision !== baseRevision;
+  useEffect(() => { setRequests([]); setHasConfirmedList(false); setSourceReview(null); }, [workspaceId, projectId, card.id]);
   useEffect(() => {
     if (focusProposal && canPropose && !canDecide) {
       document.getElementById(`team-proposal-area-${card.id}`)?.focus();
@@ -45,22 +48,37 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   useEffect(() => {
     let active = true;
     let pending = false;
+    let generation = 0;
+    let rerunWhenIdle = false;
+    setListState(offline ? 'stale' : 'loading');
     const load = async (initial = false) => {
-      if (pending || !active || (!initial && document.hidden) || offline) return;
+      if (!active || (!initial && document.hidden) || offline) return;
+      if (pending) { if (initial) rerunWhenIdle = true; return; }
       pending = true;
+      const currentGeneration = generation;
       try {
         const next = await window.studio.teamCardPlanningRequests({ workspaceId, projectId, cardId: card.id });
-        if (active) { setRequests(next); setError('');
+        if (active && generation === currentGeneration) { setRequests(next); setHasConfirmedList(true); setListState('current'); setError('');
           setSourceReview((current) => current && next.some((request) => request.id === current.requestId) ? current : null); }
       } catch (reason) {
-        if (active) { setRequests([]); setSourceReview(null); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
-      } finally { pending = false; }
+        if (active && generation === currentGeneration) { setRequests([]); setHasConfirmedList(false); setListState('stale'); setSourceReview(null); setError(`Anträge nicht verfügbar: ${message(reason)}`); }
+      } finally {
+        pending = false;
+        if (active && rerunWhenIdle && !offline && !document.hidden) { rerunWhenIdle = false; void load(true); }
+      }
     };
     // A card opened from a backgrounded window still needs its first review
     // read; only periodic refreshes should pause while the window is hidden.
     void load(true);
+    const onVisibilityChange = () => {
+      generation++;
+      if (document.hidden || offline) { setListState('stale'); return; }
+      setListState('loading');
+      void load(true);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     const timer = setInterval(() => { void load(); }, 5_000);
-    return () => { active = false; clearInterval(timer); };
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibilityChange); };
   }, [workspaceId, projectId, card.id, refresh, offline]);
 
   async function submit(event: React.FormEvent) {
@@ -99,7 +117,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   }
 
   async function decide(request: TeamCardPlanningRequest, decision: 'accept' | 'reject') {
-    if (!canDecide || offline || busy || request.status !== 'pending') return;
+    if (!canDecide || offline || listState !== 'current' || busy || request.status !== 'pending') return;
     const reason = (decisionReason[request.id] ?? '').trim();
     if (decision === 'reject' && !reason) { setError('Für eine Ablehnung ist eine Begründung nötig.'); return; }
     const key = `${request.id}:${decision}`;
@@ -129,7 +147,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
 
   const pending = requests.filter((request) => request.status === 'pending');
   return <section className="team-planning-requests" aria-label="Planungsvorschläge">
-    <div className="team-card-planning-heading"><strong>Vorschläge</strong><span>{pending.length} offen</span></div>
+    <div className="team-card-planning-heading"><strong>Vorschläge</strong><span role="status">{listState === 'current' ? `${pending.length} offen` : listState === 'loading' ? 'Host-Stand wird geprüft…' : hasConfirmedList ? `${pending.length} offen · letzter bestätigter Stand` : 'Host-Stand nicht verfügbar'}</span></div>
     {canPropose && !canDecide && !protectedText ? <form onSubmit={(event) => void submit(event)}>
       <p>Schlag eine Änderung vor. Owner oder Projekt-Admin prüft sie vor der Übernahme.</p>
       <div className="team-card-planning-fields">
@@ -160,7 +178,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         Quelle: {request.sourceManagerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} · Nachricht #{request.sourceMessageId.slice(0, 8)}
         {request.sourceManagerReplyId ? ` · Antwort #${request.sourceManagerReplyId.slice(0, 8)}` : ''}
       </p> : null}
-      {request.sourceMessageId ? <button type="button" className="text-button" disabled={offline || Boolean(sourceLoadingId)}
+      {request.sourceMessageId ? <button type="button" className="text-button" disabled={offline || listState !== 'current' || Boolean(sourceLoadingId)}
         onClick={() => void openSource(request)}>{sourceLoadingId === request.id ? 'Lade Quelle…' : 'Quelle prüfen'}</button> : null}
       {sourceReview?.requestId === request.id ? <div className="team-planning-source" aria-label="Gespeicherte Planungsquelle">
         {sourceReview.available ? <>
@@ -173,16 +191,16 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         </> : <p role="alert">Die verknüpfte Nachricht oder Manager-Antwort ist nicht mehr verfügbar. Nicht übernehmen; bei Bedarf mit Grund ablehnen.</p>}
       </div> : null}
       {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}
-      {canDecide && !offline ? <div className="team-planning-request-actions">
+      {canDecide ? <div className="team-planning-request-actions">
         <input aria-label={`Entscheidungsgrund für ${request.authorName}`} placeholder="Grund für Ablehnung" maxLength={500}
-          value={decisionReason[request.id] ?? ''} disabled={busy}
+          value={decisionReason[request.id] ?? ''} disabled={busy || offline || listState !== 'current'}
           onChange={(event) => { const reason = event.currentTarget.value;
             setDecisionReason((current) => ({ ...current, [request.id]: reason }));
             decisionMutations.current.delete(`${request.id}:reject`); }} />
-        <button type="button" className="secondary-button small" disabled={busy || request.baseRevision !== card.revision ||
+        <button type="button" className="secondary-button small" disabled={busy || offline || listState !== 'current' || request.baseRevision !== card.revision ||
           Boolean(request.sourceMessageId && (sourceReview?.requestId !== request.id || !sourceReview.available))}
           onClick={() => void decide(request, 'accept')}>Übernehmen</button>
-        <button type="button" className="text-button" disabled={busy}
+        <button type="button" className="text-button" disabled={busy || offline || listState !== 'current'}
           onClick={() => void decide(request, 'reject')}>Ablehnen</button>
       </div> : null}
     </article>)}

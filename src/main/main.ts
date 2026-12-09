@@ -92,7 +92,7 @@ import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
-import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
+import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
@@ -397,6 +397,8 @@ function installIpc(): void {
     teamRemoteClient.saveTeamManagerSettings(input));
   bind('teamMemberRunEvents', (input: Parameters<StudioAPI['teamMemberRunEvents']>[0]) =>
     teamRemoteClient.memberRunEvents(input));
+  bind('teamCardRunEvents', (input: Parameters<StudioAPI['teamCardRunEvents']>[0]) =>
+    teamRemoteClient.cardRunEvents(input));
   bind('teamManagerBrief', (input: Parameters<StudioAPI['teamManagerBrief']>[0]) =>
     teamRemoteClient.teamManagerBrief(input));
   bind('listTeamManagerReplies', (input: Parameters<StudioAPI['listTeamManagerReplies']>[0]) =>
@@ -780,6 +782,7 @@ function installIpc(): void {
   });
   bind('updateWhiteboardNode', (input: Parameters<StudioAPI['updateWhiteboardNode']>[0]) => updateWhiteboardNode(db, input));
   bind('acceptWhiteboardNodeDraft', (input: Parameters<StudioAPI['acceptWhiteboardNodeDraft']>[0]) => acceptWhiteboardNodeDraft(db, input));
+  bind('previewWhiteboardTaskPromotion', (input: Parameters<StudioAPI['previewWhiteboardTaskPromotion']>[0]) => previewWhiteboardTaskPromotion(db, input));
   bind('promoteWhiteboardNodeToCard', (input: Parameters<StudioAPI['promoteWhiteboardNodeToCard']>[0]) => promoteWhiteboardNodeToCard(db, input));
   bind('openWhiteboardMaterialUrl', (input: Parameters<StudioAPI['openWhiteboardMaterialUrl']>[0]) => shell.openExternal(whiteboardMaterialUrl(db, input)));
   bind('createWhiteboardSection', (input: Parameters<StudioAPI['createWhiteboardSection']>[0]) => createWhiteboardSection(db, input));

@@ -4,7 +4,7 @@ import { TeamConnectionStore, teamCoordinatorTransport } from './team-connection
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { TeamMember, TeamRole, TeamMemberRunEvent } from './team-workspace';
+import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
@@ -443,6 +443,20 @@ export function checkedMemberRunEvents(value: unknown, afterSequence: number, pr
     return event as unknown as TeamMemberRunEvent;
   });
   return { events, hasMore: item.hasMore };
+}
+
+export function checkedTeamCardRunEvents(value: unknown, projectId: string, cardId: string,
+  beforeSequence = 0): TeamCardRunEventPage {
+  const page = record(value);
+  const checked = checkedMemberRunEvents(value, 0, projectId);
+  if (!page || typeof page.observedAt !== 'string' || !Number.isFinite(Date.parse(page.observedAt)) ||
+    new Date(page.observedAt).toISOString() !== page.observedAt ||
+    checked.events.some((event) => event.cardId !== cardId ||
+      new Date(event.occurredAt).toISOString() !== event.occurredAt ||
+      (beforeSequence !== 0 && event.sequence >= beforeSequence)) ||
+    (checked.hasMore && checked.events.length === 0))
+    throw new Error('Coordinator returned invalid card run events.');
+  return { ...checked, observedAt: page.observedAt };
 }
 
 export function checkedTeamManagerSettings(value: unknown, workspaceId: string): TeamManagerSettings {
@@ -1006,6 +1020,16 @@ export class TeamRemoteClient {
       throw new Error('Invalid member event cursor.');
     return checkedMemberRunEvents(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/events?after=${after}`), after, input.projectId);
+  }
+
+  async cardRunEvents(input: { workspaceId: string; projectId: string; cardId: string;
+    beforeSequence?: number }): Promise<TeamCardRunEventPage> {
+    const before = input.beforeSequence ?? 0;
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !Number.isSafeInteger(before) || before < 0)
+      throw new Error('Invalid card event cursor.');
+    return checkedTeamCardRunEvents(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-run-events?before=${before}`),
+    input.projectId, input.cardId, before);
   }
 
   async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {

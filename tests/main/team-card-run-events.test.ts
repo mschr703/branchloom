@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { TeamRemoteClient, checkedTeamCardRunEvents } from '../../src/main/team-remote-client';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
+  listTeamCardRunEvents, listTeamMemberRunEvents, revokeTeamMember } from '../../src/main/team-workspace';
+
+it('keeps older card facts available when unrelated project events fill the global feed, with bounded cursor pages', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-card-run-events-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const repo = join(root, 'repo'); mkdirSync(repo);
+  const project = store.createProject({ name: 'Synthetic project', path: repo });
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const target = store.createCard({ projectId: project.id, columnId, title: 'Target card' });
+  const noise = store.createCard({ projectId: project.id, columnId, title: 'Other card' });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id,
+    ownerName: 'Owner' });
+  const viewer = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
+  const stamp = '2026-12-10T00:00:00.000Z';
+  const insertRun = store.db.prepare(`INSERT INTO team_member_runs
+    (id, workspace_id, project_id, card_id, actor_id, device_id, mutation_id, card_revision,
+      base_commit, card_title, card_brief, state, created_at, expires_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', 'succeeded', ?, ?, ?)`);
+  const insertEvent = store.db.prepare(`INSERT INTO team_member_run_events
+    (project_id, card_id, run_id, actor_id, kind, occurred_at)
+    VALUES (?, ?, ?, ?, 'succeeded', ?)`);
+  const addEvent = (cardId: string, title: string) => {
+    const id = randomUUID();
+    insertRun.run(id, owner.workspaceId, project.id, cardId, viewer.member.id, randomUUID(),
+      randomUUID(), '0'.repeat(40), title, stamp, stamp, stamp);
+    insertEvent.run(project.id, cardId, id, viewer.member.id, stamp);
+  };
+  const coordinator = new TeamCoordinatorHttp(store);
+  try {
+    store.db.transaction(() => {
+      addEvent(target.id, target.title);
+      for (let index = 0; index < 101; index++) addEvent(noise.id, noise.title);
+    })();
+    const global = listTeamMemberRunEvents(store.db, viewer.credential, project.id);
+    expect(global).toMatchObject({ hasMore: true });
+    expect(global.events).toHaveLength(100);
+    expect(global.events.some((event) => event.cardId === target.id)).toBe(false);
+    expect(listTeamCardRunEvents(store.db, viewer.credential, project.id, target.id).events)
+      .toMatchObject([{ cardId: target.id, kind: 'succeeded' }]);
+
+    store.db.transaction(() => {
+      for (let index = 0; index < 101; index++) addEvent(target.id, target.title);
+    })();
+    const base = await coordinator.start();
+    const connection = { get: async () => ({ coordinatorUrl: base, credential: viewer.credential,
+      memberId: viewer.member.id }) } as unknown as TeamConnectionStore;
+    const remote = new TeamRemoteClient(connection, {} as TeamJoinAttemptStore);
+    const input = { workspaceId: owner.workspaceId, projectId: project.id, cardId: target.id };
+    const latest = await remote.cardRunEvents(input);
+    expect(latest).toMatchObject({ hasMore: true });
+    expect(latest.events).toHaveLength(100);
+    expect(latest.events.every((event) => event.cardId === target.id)).toBe(true);
+    expect(new Date(latest.observedAt).toISOString()).toBe(latest.observedAt);
+    const older = await remote.cardRunEvents({ ...input, beforeSequence: latest.events[0]!.sequence });
+    expect(older).toMatchObject({ hasMore: false });
+    expect(older.events).toHaveLength(2);
+    expect(older.events.every((event) => event.sequence < latest.events[0]!.sequence)).toBe(true);
+    expect(new Set([...latest.events, ...older.events].map((event) => event.sequence)).size).toBe(102);
+    expect(JSON.stringify(latest)).not.toContain('base_commit');
+    expect(JSON.stringify(latest)).not.toContain('changedPaths');
+
+    const route = `/v1/projects/${project.id}/cards/${target.id}/member-run-events`;
+    const request = (path: string) => fetch(`${base}${path}`, {
+      headers: { Authorization: `Bearer ${viewer.credential}` },
+    });
+    expect((await request(`${route}?before=oops`)).status).toBe(400);
+    expect((await request(`${route}?before=-1`)).status).toBe(400);
+    const otherProject = store.createProject({ name: 'Other', path: root });
+    const otherCard = store.createCard({ projectId: otherProject.id,
+      columnId: store.snapshot(otherProject.id).columns[0]!.id, title: 'Private card' });
+    expect((await request(`/v1/projects/${project.id}/cards/${otherCard.id}/member-run-events`)).ok).toBe(false);
+    revokeTeamMember(store.db, owner.credential, viewer.member.id);
+    expect((await request(route)).status).toBe(401);
+    await expect(remote.cardRunEvents(input)).rejects.toThrow();
+  } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('rejects mismatched card IDs, malformed times and cursor overlap at the client boundary', () => {
+  const projectId = randomUUID();
+  const cardId = randomUUID();
+  const event = { sequence: 12, projectId, cardId, cardTitle: 'Synthetic task', runId: randomUUID(),
+    actorId: randomUUID(), actorName: 'Member', kind: 'succeeded', occurredAt: '2026-12-10T00:00:00.000Z' };
+  const page = { events: [event], hasMore: false, observedAt: '2026-12-10T00:00:01.000Z' };
+  expect(checkedTeamCardRunEvents(page, projectId, cardId)).toEqual(page);
+  for (const invalid of [
+    { ...page, events: [{ ...event, cardId: randomUUID() }] },
+    { ...page, events: [{ ...event, sequence: 13 }] },
+    { ...page, observedAt: 'yesterday' },
+    { ...page, observedAt: '2026-12-10T00:00:01Z' },
+    { ...page, events: [{ ...event, occurredAt: '2026-12-10T00:00:00Z' }] },
+    { ...page, events: [{ ...event, kind: 'thinking' }] },
+  ]) expect(() => checkedTeamCardRunEvents(invalid, projectId, cardId, 13)).toThrow();
+  expect(() => checkedTeamCardRunEvents(page, projectId, cardId, 13)).not.toThrow();
+});

@@ -1028,7 +1028,43 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     inspectorButton('In Plan übernehmen')?.click();
     const promote = await wait(() => { const action = inspectorButton('Als Aufgabe ins Board'); return action && !action.disabled ? action : null; }, 'accepted idea promotion');
     promote.click();
-    const create = await wait(() => inspectorButton('Aufgabe anlegen'), 'task confirmation');
+    const previewAction = await wait(() => inspectorButton('Übernahmevorschau prüfen'), 'task preview action');
+    previewAction.click();
+    const preview = await wait(() => document.querySelector('.wb-promotion-preview[aria-label="Übernahmevorschau"]'), 'task preview');
+    if (!preview.textContent?.includes('Smoke idea: reviewed onboarding') ||
+        !preview.textContent?.includes('Neue Aufgabe') || !preview.textContent?.includes('Ideenraum') ||
+        (await window.studio.snapshot(${JSON.stringify(planningProject.id)})).cards.length !== 0)
+      throw new Error('Task preview did not describe the idea, action, and unchanged Board before confirmation.');
+    return true;
+  })()`);
+  const promotionCapturePath = process.env.BRANCHLOOM_WHITEBOARD_PROMOTION_CAPTURE;
+  if (promotionCapturePath) {
+    const captureWidth = Number(process.env.BRANCHLOOM_WHITEBOARD_PROMOTION_WIDTH ?? 1440);
+    const captureHeight = Number(process.env.BRANCHLOOM_WHITEBOARD_PROMOTION_HEIGHT ?? 900);
+    window.setSize(captureWidth, captureHeight);
+    window.showInactive();
+    await runRenderer(`(async () => {
+      if (${JSON.stringify(process.env.BRANCHLOOM_WHITEBOARD_PROMOTION_DARK === '1')} && document.documentElement.dataset.theme !== 'dark')
+        document.querySelector('.theme-toggle')?.click();
+      document.querySelector('.wb-promotion-preview')?.scrollIntoView({ block: 'center' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return true;
+    })()`);
+    writeFileSync(promotionCapturePath, (await window.webContents.capturePage()).toPNG());
+    window.hide();
+    window.setSize(1440, 900);
+  }
+  await runRenderer(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Idea promotion UI timeout: ' + label);
+    };
+    const create = await wait(() => [...document.querySelectorAll('.wb-inspector button')]
+      .find((button) => button.textContent?.trim() === 'Aufgabe anlegen'), 'task confirmation');
     if (create.disabled) throw new Error('Accepted idea has no manual destination.');
     create.click();
     let cardSaved = false;
@@ -1047,4 +1083,21 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     promotedNode?.reference?.kind !== 'card' || promotedNode.reference.cardId !== cards[0].id ||
     promotedNode.planState !== 'accepted' || store.snapshot(planningProject.id).sessions.length)
     throw new Error('The idea and Whiteboard did not converge on one manually created card.');
+  await runRenderer(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Shared task UI timeout: ' + label);
+    };
+    const cardId = ${JSON.stringify(cards[0]!.id)};
+    await wait(() => document.querySelector('.board-card-wrap[data-card-id="' + cardId + '"]'), 'Kanban card');
+    const table = await wait(() => [...document.querySelectorAll('.board-layout-switch button')]
+      .find((button) => button.textContent?.trim() === 'Tabelle'), 'Table switch');
+    table.click();
+    await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]'), 'same task in Table');
+    return true;
+  })()`);
 }

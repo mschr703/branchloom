@@ -313,10 +313,13 @@ describe('Whiteboard planning surface', () => {
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const box = makeNode({ shape: 'step', title: 'Build login view', planState: 'accepted' });
     const board: WhiteboardSnapshot = { nodes: [box], edges: [], sections: [] };
+    const previewWhiteboardTaskPromotion = vi.fn(async () => ({ projectId: 'p', nodeId: box.id, nodeUpdatedAt: box.updatedAt,
+      mode: 'create' as const, title: box.title, description: box.description, cardId: null, sourceIdeaId: null,
+      columnId: 'todo', columnName: 'To Do', previewToken: 'reviewed-create' }));
     const promoteWhiteboardNodeToCard = vi.fn(async () => ({ id: 'card-1', title: box.title }));
     const onOpenCard = vi.fn();
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
-      promoteWhiteboardNodeToCard } });
+      previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
@@ -325,8 +328,12 @@ describe('Whiteboard planning surface', () => {
       expect(button('Als Aufgabe ins Board')).toBeDefined();
       await act(async () => { button('Als Aufgabe ins Board')!.click(); });
       expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      expect(previewWhiteboardTaskPromotion).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo' });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('Neue Aufgabe');
+      expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
       await act(async () => { button('Aufgabe anlegen')!.click(); });
-      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: box.updatedAt });
+      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: box.updatedAt, previewToken: 'reviewed-create' });
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
     } finally {
       await act(async () => { root.unmount(); });
@@ -349,10 +356,13 @@ describe('Whiteboard planning surface', () => {
       board = { ...board, nodes: [accepted] };
       return accepted;
     });
+    const previewWhiteboardTaskPromotion = vi.fn(async () => ({ projectId: 'p', nodeId: ideaNote.id, nodeUpdatedAt: '2026-01-01T00:00:01.000Z',
+      mode: 'create' as const, title: ideaNote.title, description: ideaNote.description, cardId: null, sourceIdeaId: 'idea-1',
+      columnId: 'todo', columnName: 'To Do', previewToken: 'reviewed-idea' }));
     const promoteWhiteboardNodeToCard = vi.fn(async () => ({ id: 'card-1', title: ideaNote.title }));
     const onOpenCard = vi.fn();
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
-      whiteboardFreeLines: vi.fn(async () => []), acceptWhiteboardNodeDraft, promoteWhiteboardNodeToCard } });
+      whiteboardFreeLines: vi.fn(async () => []), acceptWhiteboardNodeDraft, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
@@ -367,8 +377,10 @@ describe('Whiteboard planning surface', () => {
       expect(button('Als Aufgabe ins Board')).toBeDefined();
       await act(async () => { button('Als Aufgabe ins Board')!.click(); });
       expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('UrsprungIdeenraum');
       await act(async () => { button('Aufgabe anlegen')!.click(); });
-      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: '2026-01-01T00:00:01.000Z' });
+      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: '2026-01-01T00:00:01.000Z', previewToken: 'reviewed-idea' });
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
     } finally {
       await act(async () => { root.unmount(); });
@@ -396,6 +408,79 @@ describe('Whiteboard planning surface', () => {
       expect(source).toBeDefined();
       await act(async () => { source!.click(); });
       expect(onOpenIdea).toHaveBeenCalledWith('idea-1');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('previews linking an already promoted idea to its existing card and actual column', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const ideaNote = makeNode({ shape: 'note', title: 'Review onboarding', reference: { kind: 'idea', ideaId: 'idea-1' },
+      sourceIdeaId: 'idea-1', planState: 'accepted' });
+    const previewWhiteboardTaskPromotion = vi.fn(async () => ({ projectId: 'p', nodeId: 'n1', nodeUpdatedAt: ideaNote.updatedAt,
+      mode: 'link' as const, title: 'Current Board title', description: 'Existing task', cardId: 'card-1', sourceIdeaId: 'idea-1',
+      columnId: 'review', columnName: 'Review', previewToken: 'reviewed-link' }));
+    const promoteWhiteboardNodeToCard = vi.fn(async () => ({ id: 'card-1', title: 'Current Board title' }));
+    const onOpenCard = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => ({ nodes: [ideaNote], edges: [], sections: [] })),
+      whiteboardFreeLines: vi.fn(async () => []), previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={onOpenCard} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      await act(async () => { button('Als Aufgabe ins Board')!.click(); });
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      const preview = host.querySelector('[aria-label="Übernahmevorschau"]')!;
+      expect(preview.textContent).toContain('Bestehende Aufgabe');
+      expect(preview.textContent).toContain('#card-1');
+      expect(preview.textContent).toContain('Review');
+      expect(preview.textContent).not.toContain('Neue Aufgabe');
+      expect(button('Aufgabe anlegen')).toBeUndefined();
+      await act(async () => { button('Mit Karte verbinden')!.click(); });
+      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo',
+        expectedUpdatedAt: ideaNote.updatedAt, previewToken: 'reviewed-link' });
+      expect(onOpenCard).toHaveBeenCalledWith('card-1');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('shows the canonical card title and status while keeping the Whiteboard description editable', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const linked = makeNode({ shape: 'card', title: 'Old title', description: 'Planning context',
+      reference: { kind: 'card', cardId: 'card-1' }, planState: 'accepted' });
+    const renamedSnapshot = { ...snapshot, cards: [{ id: 'card-1', title: 'Current Board title', description: 'Board detail', columnId: 'todo' }] } as ProjectSnapshot;
+    const updateWhiteboardNode = vi.fn(async () => linked);
+    const onOpenCard = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => ({ nodes: [linked], edges: [], sections: [] })),
+      whiteboardFreeLines: vi.fn(async () => []), updateWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={renamedSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={onOpenCard} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      expect(host.querySelector('.wb-node-content')?.textContent).toContain('Current Board title');
+      expect(host.querySelector('.wb-node-content')?.textContent).toContain('Planning context');
+      expect(host.querySelector('.wb-linked-task')?.textContent).toContain('Current Board title');
+      expect(host.querySelector('.wb-linked-task')?.textContent).toContain('To Do');
+      expect(host.querySelector('.wb-inspector label input[maxlength="120"]')).toBeNull();
+      await act(async () => { setText(host.querySelector<HTMLTextAreaElement>('.wb-linked-task textarea')!, 'Updated planning context'); });
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Änderungen speichern'))!.click(); });
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: undefined, description: 'Updated planning context' }));
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Karte öffnen'))!.click(); });
+      expect(onOpenCard).toHaveBeenCalledWith('card-1');
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');

@@ -23,11 +23,13 @@ export interface TeamManagerUpdate {
 
 /** A deterministic read model: the same coordinator facts produce the same IDs after reconnect. */
 export function teamManagerUpdates(events: TeamMemberRunEvent[], initiative: TeamManagerInitiative,
-  now = Date.now()): TeamManagerUpdate[] {
+  now = Date.now(), options: { maxAgeMs?: number; limit?: number } = {}): TeamManagerUpdate[] {
   if (!Number.isFinite(now)) return [];
+  const maxAgeMs = options.maxAgeMs ?? MAX_AGE_MS;
+  const limit = options.limit ?? 20;
   const recent = events.filter((event) => {
     const time = Date.parse(event.occurredAt);
-    return Number.isFinite(time) && time >= now - MAX_AGE_MS && time <= now;
+    return Number.isFinite(time) && time >= now - maxAgeMs && time <= now;
   }).sort((left, right) => left.sequence - right.sequence);
   const byRun = new Map<string, TeamMemberRunEvent[]>();
   for (const event of recent) byRun.set(event.runId, [...(byRun.get(event.runId) ?? []), event]);
@@ -63,5 +65,5 @@ export function teamManagerUpdates(events: TeamMemberRunEvent[], initiative: Tea
     }
   }
   return updates.sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt) ||
-    right.id.localeCompare(left.id)).slice(0, 20);
+    right.id.localeCompare(left.id)).slice(0, limit);
 }
