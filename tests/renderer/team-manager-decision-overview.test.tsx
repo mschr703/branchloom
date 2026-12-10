@@ -315,3 +315,57 @@ it('ignores a late response from an older decision click', async () => {
     expect(firstScroll).not.toHaveBeenCalled();
   } finally { await act(async () => { root.unmount(); }); host.remove(); firstRow.remove(); secondRow.remove(); }
 });
+
+it('does not open a stale click after a newer poll removes its request', async () => {
+  let releaseClick: ((rows: typeof task[]) => void) | undefined;
+  const delayedClick = new Promise<typeof task[]>((resolve) => { releaseClick = resolve; });
+  let reads = 0;
+  const listTeamPlanRequests = vi.fn(() => {
+    reads += 1;
+    return reads === 1 ? Promise.resolve([task]) : reads === 2 ? delayedClick : Promise.resolve([]);
+  });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests, listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const row = document.createElement('div'); row.id = 'team-plan-request-request'; document.body.append(row);
+  const scroll = vi.fn(); row.scrollIntoView = scroll;
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('li button')!.click(); await Promise.resolve(); });
+    expect(listTeamPlanRequests).toHaveBeenCalledTimes(2);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(listTeamPlanRequests).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('li')).toBeNull();
+    await act(async () => { releaseClick!([task]); });
+    expect(scroll).not.toHaveBeenCalled();
+    expect(host.querySelector('li')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); row.remove(); }
+});
+
+it('shows an opening error if the checked card navigation throws', async () => {
+  const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: false };
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [proposal], truncated: false }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => { throw new Error('Navigation unavailable'); }} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('li button')!.click(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Navigation unavailable');
+    expect(host.textContent).not.toContain('Prüfe den aktuellen Antrag');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

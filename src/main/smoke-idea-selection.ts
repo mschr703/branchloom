@@ -279,7 +279,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.textContent?.includes(${JSON.stringify(placementIdea.title)})), 'placement idea');
     note.click();
     const savedDraft = await wait(() => document.querySelector('.ideas-placement-draft'), 'saved placement draft');
-    if (!savedDraft.textContent?.includes('Platzierungsentwurf aus gespeichertem Gespräch')
+    if (!savedDraft.textContent?.includes('Gespeicherter Platzierungsentwurf')
       || !savedDraft.textContent.includes(${JSON.stringify(before.title)}))
       throw new Error('Saved placement explanation was not restored after reload.');
     if (document.querySelector('.ideas-conversion-preview')) throw new Error('Saved placement opened a preview automatically.');

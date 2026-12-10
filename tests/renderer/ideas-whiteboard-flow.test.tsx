@@ -210,7 +210,7 @@ it('shows a saved placement after reopening and waits for an explicit choice and
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
     const position = flow.host.querySelector<HTMLSelectElement>('select[aria-label="Position der neuen Karte"]')!;
     expect(position.value).toBe('end');
-    expect(flow.host.querySelector('.ideas-placement-draft')?.textContent).toContain('aus gespeichertem Gespräch');
+    expect(flow.host.querySelector('.ideas-placement-draft')?.textContent).toContain('Gespeicherter Platzierungsentwurf');
     expect(window.studio.previewIdeaCardConversion).not.toHaveBeenCalled();
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-placement-draft button')!.click(); });
     expect(position.value).toBe(`after:${predecessor.id}`);
