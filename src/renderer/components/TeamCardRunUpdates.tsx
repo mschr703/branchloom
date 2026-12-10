@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TeamMemberRunEvent, TeamRunSystemMessage } from '../../main/team-workspace';
+import type { TeamMemberRunCheckpoint, TeamMemberRunEvent, TeamRunSystemMessage } from '../../main/team-workspace';
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { teamManagerUpdates } from '../team-manager-updates';
 
@@ -21,6 +21,8 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
 }) {
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [systemMessages, setSystemMessages] = useState<TeamRunSystemMessage[]>([]);
+  const [checkpoints, setCheckpoints] = useState<TeamMemberRunCheckpoint[]>([]);
+  const [checkpointsTruncated, setCheckpointsTruncated] = useState(false);
   const [initiative, setInitiative] = useState<TeamManagerInitiative>('attentive');
   const [error, setError] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -44,7 +46,8 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
     let requestToken = 0;
     pendingRef.current = false;
     historicalRef.current = false;
-    setEvents([]); setSystemMessages([]); setError(false); setHasMore(false); setObservedAt(null);
+    setEvents([]); setSystemMessages([]); setCheckpoints([]); setCheckpointsTruncated(false);
+    setError(false); setHasMore(false); setObservedAt(null);
     setVisibleCount(3); setLoadingMore(false); setHistorical(false);
     const load = async () => {
       if (scope !== scopeRef.current || !active || pendingRef.current || historicalRef.current || document.hidden) return;
@@ -60,12 +63,14 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
           setInitiative(settings.initiative); setEvents(page.events);
           setLoadedRunId(selectedRunId);
           setSystemMessages(page.systemMessages ?? []); setHasMore(page.hasMore);
+          setCheckpoints(page.checkpoints ?? []); setCheckpointsTruncated(page.checkpointsTruncated ?? false);
           setObservedAt(page.observedAt); setError(false);
         }
       } catch {
         // A revoked member must never keep seeing previously fetched run facts.
         if (scope === scopeRef.current && token === requestToken) {
-          setEvents([]); setSystemMessages([]); setHasMore(false); setObservedAt(null); setError(true);
+          setEvents([]); setSystemMessages([]); setCheckpoints([]); setCheckpointsTruncated(false);
+          setHasMore(false); setObservedAt(null); setError(true);
         }
       } finally { if (scope === scopeRef.current && token === requestToken) pendingRef.current = false; }
     };
@@ -75,7 +80,8 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
       if (document.hidden) return;
       // Recheck access before showing a feed fetched while the view was away.
       ++requestToken; ++readEpochRef.current; pendingRef.current = false; historicalRef.current = false;
-      setEvents([]); setSystemMessages([]); setHasMore(false); setObservedAt(null); setHistorical(false); setVisibleCount(3);
+      setEvents([]); setSystemMessages([]); setCheckpoints([]); setCheckpointsTruncated(false);
+      setHasMore(false); setObservedAt(null); setHistorical(false); setVisibleCount(3);
       setLoadingMore(false);
       void load();
     };
@@ -88,6 +94,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
 
   const displayEvents = loadedRunId === selectedRunId ? events : [];
   const displayMessages = loadedRunId === selectedRunId ? systemMessages : [];
+  const displayCheckpoints = selectedRunId && loadedRunId === selectedRunId ? checkpoints : [];
   const displayHasMore = loadedRunId === selectedRunId && hasMore;
   const postedSequences = new Set(displayMessages.map((message) => message.sourceSequence));
   const allUpdates = teamManagerUpdates(displayEvents, initiative, Date.now(),
@@ -113,7 +120,8 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
       setHistorical(true); setVisibleCount((count) => count + 3);
     } catch {
       if (scope === scopeRef.current && readEpoch === readEpochRef.current) {
-        setEvents([]); setSystemMessages([]); setHasMore(false); setObservedAt(null); setError(true);
+        setEvents([]); setSystemMessages([]); setCheckpoints([]); setCheckpointsTruncated(false);
+        setHasMore(false); setObservedAt(null); setError(true);
       }
     } finally {
       if (scope === scopeRef.current && readEpoch === readEpochRef.current) {
@@ -143,6 +151,18 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
         { dateStyle: 'short', timeStyle: 'short' })}</time>
       <small>Quelle #{event.sequence} · {event.kind}</small>
     </li>)}</ol> : null}
+    {selectedRunId && displayCheckpoints.length ? <details className="team-discussion-run-checkpoints">
+      <summary>Gespeicherte Gerätemeldungen dieses Laufs ({displayCheckpoints.length}{checkpointsTruncated ? '+' : ''})</summary>
+      <p>Nur empfangene Geräteberichte aus höchstens 30 Tagen. Keine unabhängige Prüfung des Prozesses oder seines Fortschritts.</p>
+      <ol aria-label="Gerätequellen dieses Laufs">{displayCheckpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
+        <span className="team-discussion-run-mark" aria-hidden="true" />
+        <span><strong>Gerät meldete lokalen Lauf</strong> · {checkpoint.actorName}</span>
+        <time dateTime={checkpoint.reportedAt}>{new Date(checkpoint.reportedAt).toLocaleString('de-DE',
+          { dateStyle: 'short', timeStyle: 'short' })}</time>
+        <small>Quelle G#{checkpoint.sourceId}</small>
+      </li>)}</ol>
+      {checkpointsTruncated ? <p>Weitere ältere Gerätemeldungen dieses Laufs sind in diesem Ausschnitt nicht enthalten.</p> : null}
+    </details> : null}
     {!selectedRunId && visibleMessages.length ? <ol aria-label="Gespeicherte Systemmeldungen">{visibleMessages.map((message) => <li
       key={`system:${message.sourceSequence}`}>
       <span className="team-discussion-run-mark" data-kind="attention" aria-hidden="true" />

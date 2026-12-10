@@ -503,7 +503,12 @@ export function checkedTeamCardRunEvents(value: unknown, projectId: string, card
       (beforeSequence !== 0 && event.sequence >= beforeSequence)) ||
     (checked.hasMore && checked.events.length === 0))
     throw new Error('Coordinator returned invalid card run events.');
-  if (page.systemMessages === undefined) return { ...checked, observedAt: page.observedAt };
+  if ((runId === undefined || beforeSequence > 0) &&
+    (page.checkpoints !== undefined || page.checkpointsTruncated !== undefined))
+    throw new Error('Coordinator returned unexpected card run checkpoints.');
+  const checkpointPage = checkedMemberCheckpoints(page, page.observedAt, 30 * 24 * 60 * 60_000,
+    projectId, cardId, runId);
+  if (page.systemMessages === undefined) return { ...checked, observedAt: page.observedAt, ...checkpointPage };
   if (!Array.isArray(page.systemMessages) || page.systemMessages.length > checked.events.length)
     throw new Error('Coordinator returned invalid card run system messages.');
   const sources = new Map(checked.events.map((event) => [event.sequence, event]));
@@ -524,7 +529,37 @@ export function checkedTeamCardRunEvents(value: unknown, projectId: string, card
     previous = item.sourceSequence as number;
     return item as unknown as NonNullable<TeamCardRunEventPage['systemMessages']>[number];
   });
-  return { ...checked, observedAt: page.observedAt, systemMessages };
+  return { ...checked, observedAt: page.observedAt, systemMessages, ...checkpointPage };
+}
+
+function checkedMemberCheckpoints(page: Record<string, unknown>, observedAt: string, maxAgeMs: number,
+  projectId?: string, cardId?: string, runId?: string): Pick<TeamCardRunEventPage, 'checkpoints' | 'checkpointsTruncated'> {
+  if (page.checkpoints === undefined && page.checkpointsTruncated === undefined) return {};
+  if (!Array.isArray(page.checkpoints) || page.checkpoints.length > 100 ||
+    typeof page.checkpointsTruncated !== 'boolean')
+    throw new Error('Coordinator returned invalid member checkpoints.');
+  const validTime = (time: unknown): time is string => typeof time === 'string' &&
+    Number.isFinite(Date.parse(time)) && new Date(time).toISOString() === time;
+  const seenSources = new Set<number>();
+  let last: { reportedAt: string; sourceId: number } | null = null;
+  const checkpoints = page.checkpoints.map((raw) => {
+    const item = record(raw);
+    if (!item || typeof item.sourceId !== 'number' || !Number.isSafeInteger(item.sourceId) || item.sourceId <= 0 ||
+      (projectId !== undefined && item.projectId !== projectId) ||
+      (cardId !== undefined && item.cardId !== cardId) || (runId !== undefined && item.runId !== runId) ||
+      ![item.projectId, item.cardId, item.runId, item.actorId].every((id) => typeof id === 'string' && UUID.test(id)) ||
+      typeof item.cardTitle !== 'string' || !item.cardTitle.trim() || item.cardTitle.length > 200 ||
+      typeof item.actorName !== 'string' || !item.actorName.trim() || item.actorName.length > 80 ||
+      !validTime(item.reportedAt) || item.reportedAt > observedAt ||
+      Date.parse(observedAt) - Date.parse(item.reportedAt as string) > maxAgeMs || seenSources.has(item.sourceId) ||
+      (last !== null && (last.reportedAt < item.reportedAt ||
+        (last.reportedAt === item.reportedAt && last.sourceId <= item.sourceId))))
+      throw new Error('Coordinator returned invalid member checkpoints.');
+    seenSources.add(item.sourceId);
+    last = { reportedAt: item.reportedAt as string, sourceId: item.sourceId };
+    return item as unknown as TeamMemberRunCheckpoint;
+  });
+  return { checkpoints, checkpointsTruncated: page.checkpointsTruncated as boolean };
 }
 
 export function checkedTeamActiveMemberRunPage(value: unknown, projectId?: string): TeamActiveMemberRunPage {
@@ -553,31 +588,8 @@ export function checkedTeamActiveMemberRunPage(value: unknown, projectId?: strin
     previous = { updatedAt: run.updatedAt, runId: run.runId as string };
     return run as unknown as TeamActiveMemberRunReport;
   });
-  if (page.checkpoints === undefined && page.checkpointsTruncated === undefined)
-    return { runs, truncated: page.truncated, observedAt: page.observedAt };
-  if (!Array.isArray(page.checkpoints) || page.checkpoints.length > 100 ||
-    typeof page.checkpointsTruncated !== 'boolean')
-    throw new Error('Coordinator returned invalid member checkpoints.');
-  const observedAt = page.observedAt as string;
-  const seenSources = new Set<number>();
-  let last: { reportedAt: string; sourceId: number } | null = null;
-  const checkpoints = page.checkpoints.map((raw) => {
-    const item = record(raw);
-    if (!item || typeof item.sourceId !== 'number' || !Number.isSafeInteger(item.sourceId) || item.sourceId <= 0 ||
-      (projectId !== undefined && item.projectId !== projectId) ||
-      ![item.projectId, item.cardId, item.runId, item.actorId].every((id) => typeof id === 'string' && UUID.test(id)) ||
-      typeof item.cardTitle !== 'string' || !item.cardTitle.trim() || item.cardTitle.length > 200 ||
-      typeof item.actorName !== 'string' || !item.actorName.trim() || item.actorName.length > 80 ||
-      !validTime(item.reportedAt) || item.reportedAt > observedAt || seenSources.has(item.sourceId) ||
-      (last !== null && (last.reportedAt < item.reportedAt ||
-        (last.reportedAt === item.reportedAt && last.sourceId <= item.sourceId))))
-      throw new Error('Coordinator returned invalid member checkpoints.');
-    seenSources.add(item.sourceId);
-    last = { reportedAt: item.reportedAt as string, sourceId: item.sourceId };
-    return item as unknown as TeamMemberRunCheckpoint;
-  });
-  return { runs, truncated: page.truncated, observedAt,
-    checkpoints, checkpointsTruncated: page.checkpointsTruncated };
+  return { runs, truncated: page.truncated, observedAt: page.observedAt,
+    ...checkedMemberCheckpoints(page, page.observedAt, 24 * 60 * 60_000, projectId) };
 }
 
 export function checkedTeamManagerSettings(value: unknown, workspaceId: string): TeamManagerSettings {

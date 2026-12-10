@@ -10,7 +10,7 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   installTeamWorkspaces, listTeamActiveMemberRunReports, reportTeamMemberRun,
-  revokeTeamMember } from '../../src/main/team-workspace';
+  listTeamCardRunEvents, revokeTeamMember } from '../../src/main/team-workspace';
 
 it('stores only received quarter-hour device reports, without backfilling gaps or reporting after stop', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-run-checkpoints-'));
@@ -53,6 +53,12 @@ it('stores only received quarter-hour device reports, without backfilling gaps o
     expect(page.checkpoints?.every((checkpoint) => checkpoint.cardTitle === '[Sensitive title hidden]')).toBe(true);
     expect(page.checkpointsTruncated).toBe(false);
     expect(JSON.stringify(page)).not.toContain('sk-');
+    const runPage = listTeamCardRunEvents(store.db, viewer.credential, project.id, card.id, 0, runId);
+    expect(runPage.checkpoints?.map((checkpoint) => checkpoint.sourceId))
+      .toEqual(page.checkpoints?.map((checkpoint) => checkpoint.sourceId));
+    expect(runPage.checkpointsTruncated).toBe(false);
+    expect(listTeamCardRunEvents(store.db, viewer.credential, project.id, card.id).checkpoints).toBeUndefined();
+    expect(JSON.stringify(runPage)).not.toContain('sk-');
     store.db.prepare('UPDATE team_member_runs SET stop_requested_at = ? WHERE id = ?')
       .run(at(61).toISOString(), runId);
     reportTeamMemberRun(store, input, at(75));
@@ -70,8 +76,27 @@ it('stores only received quarter-hour device reports, without backfilling gaps o
     const remote = new TeamRemoteClient(connection, {} as TeamJoinAttemptStore);
     page = await remote.activeMemberRuns({ workspaceId: owner.workspaceId, projectId: project.id });
     expect(page.checkpoints).toHaveLength(3);
+    const remoteRunPage = await remote.cardRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id, cardId: card.id, runId });
+    expect(remoteRunPage.checkpoints?.map((checkpoint) => checkpoint.sourceId))
+      .toEqual(page.checkpoints?.map((checkpoint) => checkpoint.sourceId));
+    expect(remoteRunPage.checkpoints?.every((checkpoint) => checkpoint.cardTitle === '[Sensitive title hidden]')).toBe(true);
+    expect((await remote.cardRunEvents({ workspaceId: owner.workspaceId, projectId: project.id,
+      cardId: card.id, runId, beforeSequence: remoteRunPage.events.at(-1)!.sequence })).checkpoints).toBeUndefined();
+    // Synthetic rows here exercise only the bounded read contract, not report generation.
+    const insertCheckpoint = store.db.prepare(`INSERT INTO team_member_run_checkpoints
+      (run_id, project_id, card_id, actor_id, window_index, reported_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    const readTime = Date.now() - 2_000;
+    for (let index = 0; index < 101; index++) insertCheckpoint.run(runId, project.id, card.id,
+      owner.owner.id, index + 100, new Date(readTime - index * 1_000).toISOString());
+    const bounded = await remote.cardRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id, cardId: card.id, runId });
+    expect(bounded.checkpoints).toHaveLength(100);
+    expect(bounded.checkpointsTruncated).toBe(true);
     revokeTeamMember(store.db, owner.credential, viewer.member.id);
     await expect(remote.activeMemberRuns({ workspaceId: owner.workspaceId, projectId: project.id })).rejects.toThrow();
+    await expect(remote.cardRunEvents({ workspaceId: owner.workspaceId, projectId: project.id,
+      cardId: card.id, runId })).rejects.toThrow();
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
