@@ -44,6 +44,17 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const documentScope = `${workspaceId}:${projectId}:${cardId}:${retryToken}`;
   const visibleScopeRef = useRef(documentScope);
 
+  const holdConflict = (value: string, rightsChanged = false) => {
+    conflictRef.current = true;
+    setConflictText(value);
+    setText(value);
+    setStatus(rightsChanged ? 'Lokale Eingabe · nicht gesendet' : 'Konflikt · nicht synchronisiert');
+    setError(rightsChanged
+      ? 'Die Eingabe war beim Rechtewechsel noch nicht abgeschlossen. Sie wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.'
+      : 'Eine gleichzeitige Änderung betrifft dieselbe Textstelle. Deine Eingabe wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.');
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+  };
+
   useLayoutEffect(() => {
     if (visibleDraftRef.current && ready && textareaRef.current?.value === text &&
       documentRef.current?.getText('body').toString() === text) {
@@ -64,9 +75,14 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
 
   useLayoutEffect(() => {
     if (canEdit) return;
-    if (compositionRef.current) { compositionRef.current.doc.destroy(); compositionRef.current = null; }
+    if (compositionRef.current) {
+      const localValue = textareaRef.current?.value ?? text;
+      const localChanged = localValue !== compositionRef.current.original;
+      compositionRef.current.doc.destroy(); compositionRef.current = null;
+      if (localChanged) holdConflict(localValue, true);
+    }
     selectionRestoreRef.current = null;
-    // Keep an unsent overlap available for copying even when edit rights disappear.
+    // Keep any unsent overlap or IME text available for copying without sending it.
     if (!conflictRef.current) setText(documentRef.current?.getText('body').toString() ?? '');
   }, [canEdit]);
 
@@ -248,15 +264,6 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       retrySyncRef.current = () => undefined;
     };
   }, [workspaceId, projectId, cardId, retryToken]);
-
-  const holdConflict = (value: string) => {
-    conflictRef.current = true;
-    setConflictText(value);
-    setText(value);
-    setStatus('Konflikt · nicht synchronisiert');
-    setError('Eine gleichzeitige Änderung betrifft dieselbe Textstelle. Deine Eingabe wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.');
-    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
-  };
 
   const edit = (value: string) => {
     const document = documentRef.current;
