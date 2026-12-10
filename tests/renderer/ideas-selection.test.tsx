@@ -9,7 +9,7 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 const snapshot = {
   project: { id: 'project-one', name: 'Synthetic project', path: 'C:\\synthetic', createdAt: '' },
   columns: [{ id: 'todo', projectId: 'project-one', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
-  cards: [], agents: [], sessions: [], workflows: [], notes: [],
+  cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }], sessions: [], workflows: [], notes: [],
   queue: { projectId: 'project-one', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 } satisfies ProjectSnapshot;
 const idea = (id: string, title: string, cardId: string | null = null): Idea => ({
@@ -42,6 +42,7 @@ it('reviews two sources and saves an edited synthesis only after a second previe
   const convertIdeaToCard = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     ideas: vi.fn(async () => savedIdeas), previewIdeaSelection, discussIdeaSelection,
+    workflowAgentSettings: vi.fn(async () => ({ agentId: 'codex', model: null, effort: null })),
     previewIdeaSynthesis, saveIdeaSynthesis, saveIdea, convertIdeaToCard,
   } });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });

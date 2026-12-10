@@ -99,6 +99,7 @@ it('previews the actual existing card identity and column before a separate conf
     expect(previewIdeaCardConversion).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id, columnId: 'todo' });
     expect(convertIdeaToCard).not.toHaveBeenCalled();
     const review = flow.host.querySelector<HTMLElement>('.ideas-conversion-preview')!;
+    expect(document.activeElement).toBe(review);
     expect(review.textContent).toContain('Bereits als Karte übernommen');
     expect(review.textContent).toContain(card.id);
     expect(review.textContent).toContain('Spalte: Review');
