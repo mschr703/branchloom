@@ -39,6 +39,14 @@
 .team-manager-reply-evidence { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .team-manager-reply-evidence button, .team-manager-ask-link { border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; font-size: 11px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .team-manager-reply-evidence button:hover, .team-manager-ask-link:hover { color: var(--focus); }
+.team-manager-reply-evidence button:focus-visible, .team-manager-source-review button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.team-manager-source-state { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.team-manager-source-review { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); background: var(--surface-2); }
+.team-manager-source-review > div { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.team-manager-source-review time, .team-manager-source-review small { color: var(--muted); }
+.team-manager-source-review button { margin-left: auto; border: 0; background: transparent; color: var(--text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.team-manager-source-review p { max-height: 160px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.team-manager-source-review p:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-manager-ask-link { display: inline-block; margin-top: 9px; }
 .team-manager-ask-link:disabled { opacity: .5; cursor: wait; }
 .team-manager-ask { display: grid; gap: 8px; border-top: 1px solid var(--border); padding: 14px 0 4px; }

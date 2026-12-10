@@ -7,6 +7,7 @@ import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
+import type { TeamProjectMessage } from '../shared/team-project-discussion';
 import { readTeamManagerSettings } from './team-manager-settings';
 import { authenticateTeamMember, requireTeamProjectCapability } from './team-workspace';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -39,6 +40,7 @@ export interface TeamManagerReply {
 }
 
 export interface TeamManagerReplyResult { reply: TeamManagerReply; repeated: boolean }
+export interface TeamManagerReplySource { replyId: string; message: TeamProjectMessage }
 
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'citedMessageIds'],
   properties: { answer: { type: 'string' }, citedMessageIds: { type: 'array', items: { type: 'string' } } } };
@@ -87,6 +89,30 @@ export function listTeamManagerReplies(store: StudioStore, input: { credential: 
     ORDER BY created_at DESC, id DESC LIMIT ?`).all(input.projectId, input.topicCardId,
       MAX_VISIBLE_REPLIES) as ReplyRow[];
   return rows.reverse().map(fromRow);
+}
+
+/** Resolve only a message actually cited by this saved reply, after checking current project access. */
+export function teamManagerReplySource(store: StudioStore, input: { credential: string; projectId: string;
+  replyId: string; messageId: string; topicCardId: string | null }): TeamManagerReplySource {
+  if (!UUID.test(input.projectId) || !UUID.test(input.replyId) || !UUID.test(input.messageId) ||
+    (input.topicCardId !== null && !UUID.test(input.topicCardId)))
+    throw new Error('Invalid manager reply source request.');
+  const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+  const saved = store.db.prepare(`SELECT workspace_id AS workspaceId, topic_card_id AS topicCardId,
+    cited_message_ids AS citedMessageIds FROM team_manager_replies WHERE id = ? AND project_id = ?`)
+    .get(input.replyId, input.projectId) as { workspaceId: string; topicCardId: string | null;
+      citedMessageIds: string } | undefined;
+  if (!saved || saved.workspaceId !== actor.workspaceId || saved.topicCardId !== input.topicCardId ||
+    !(JSON.parse(saved.citedMessageIds) as string[]).includes(input.messageId))
+    throw new Error('Manager reply source is unavailable.');
+  const row = store.db.prepare(`SELECT id, project_id AS projectId, mutation_id AS mutationId,
+    author_id AS authorId, author_name AS authorName, body, topic_card_id AS topicCardId,
+    created_at AS createdAt FROM team_project_messages
+    WHERE id = ? AND project_id = ? AND workspace_id = ? AND topic_card_id IS ?`)
+    .get(input.messageId, input.projectId, actor.workspaceId, input.topicCardId) as TeamProjectMessage | undefined;
+  if (!row || row.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))
+    throw new Error('Manager reply source is unavailable.');
+  return { replyId: input.replyId, message: row };
 }
 
 function oldReply(store: StudioStore, workspaceId: string, mutationId: string): ReplyRow | undefined {

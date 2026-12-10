@@ -25,7 +25,7 @@ import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
-import { listTeamManagerReplies, requestTeamManagerReply } from './team-manager-replies';
+import { listTeamManagerReplies, requestTeamManagerReply, teamManagerReplySource } from './team-manager-replies';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
@@ -378,6 +378,7 @@ export class TeamCoordinatorHttp {
       const planBundleDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/([0-9a-f-]{36})\/decision$/.exec(path);
       const projectMessages = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/messages$/.exec(path);
       const managerReplies = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/manager-replies$/.exec(path);
+      const managerReplySource = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/manager-replies\/([0-9a-f-]{36})\/sources\/([0-9a-f-]{36})$/.exec(path);
       const topicMutes = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/mutes$/.exec(path);
       const calendar = /^\/v1\/projects\/([0-9a-f-]{36})\/calendar\/events$/.exec(path);
       if (calendar && request.method === 'GET') {
@@ -433,6 +434,13 @@ export class TeamCoordinatorHttp {
           sourceMessageId: value.sourceMessageId as string, question: value.question as string,
           mutationId: value.mutationId as string,
         }, this.managerExecutor));
+      }
+      if (managerReplySource && request.method === 'GET') {
+        const topic = requestUrl.searchParams.get('topic');
+        const topicCardId = topic === 'general' ? null : topic?.startsWith('card:') ? topic.slice(5) : '';
+        return reply(response, 200, teamManagerReplySource(this.store, { credential: actorCredential,
+          projectId: managerReplySource[1]!, replyId: managerReplySource[2]!,
+          messageId: managerReplySource[3]!, topicCardId }));
       }
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,

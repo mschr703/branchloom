@@ -154,6 +154,42 @@ it('shows a cited manager reply as AI, not a human post, and clears it after a f
   } finally { await view.unmount(); }
 });
 
+it('opens an older cited team message and discards a late source after access loss', async () => {
+  const older = sample({ id: 'older-message', body: 'Original decision context.' });
+  const newer = sample({ id: 'newer-message', body: 'A later team message.' });
+  const reply = { id: 'manager-reply', projectId, mutationId: 'reply-mutation', sourceMessageId: older.id,
+    sourceCreatedAt: older.createdAt, topicCardId: null, question: 'What next?',
+    body: 'Review the original context.', citedMessageIds: [older.id], agentId: 'codex',
+    agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' };
+  let resolveLate!: (value: { replyId: string; message: TeamProjectMessage }) => void;
+  const late = new Promise<{ replyId: string; message: TeamProjectMessage }>((resolve) => { resolveLate = resolve; });
+  const teamManagerReplySource = vi.fn().mockResolvedValueOnce({ replyId: reply.id, message: older })
+    .mockImplementationOnce(() => late);
+  const listTeamManagerReplies = vi.fn().mockResolvedValueOnce([reply])
+    .mockRejectedValueOnce(new Error('Access revoked'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([newer]),
+    listTeamManagerReplies, teamManagerReplySource }, false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const sourceButton = view.host.querySelector<HTMLButtonElement>('[aria-label^="Ältere Quellnachricht"]')!;
+    expect(sourceButton).toBeTruthy();
+    expect(view.host.textContent).not.toContain(older.body);
+    await act(async () => { sourceButton.click(); });
+    expect(teamManagerReplySource).toHaveBeenCalledWith({ workspaceId, projectId,
+      replyId: reply.id, messageId: older.id, topicCardId: null });
+    expect(view.host.querySelector('.team-manager-source-review')?.textContent).toContain(older.body);
+    expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
+
+    await act(async () => { sourceButton.click(); });
+    expect(view.host.querySelector('.team-manager-source-review')).toBeNull();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
+    expect(view.host.textContent).toContain('Teamgespräch nicht erreichbar');
+    await act(async () => { resolveLate({ replyId: reply.id, message: older }); });
+    expect(view.host.textContent).not.toContain(older.body);
+    expect(view.host.querySelector('.team-manager-source-review')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
 it('keeps human team chat available on an older host without the manager route, but fails closed on denial', async () => {
   const listTeamManagerReplies = vi.fn().mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 404).'))
     .mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 403).'));
