@@ -38,24 +38,34 @@ describe('Whiteboard selected-area discussion', () => {
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const createWhiteboardNode = vi.fn().mockResolvedValue(node('created', 800));
     const discussWhiteboardSelection = vi.fn().mockResolvedValue({ answer: 'These two boxes need a review note.', citedNodeIds: ['a'], citedProjectSourceIds: [],
-      sources: [{ id: 'a', title: 'a' }, { id: 'b', title: 'b' }], projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
+      sources: [{ id: 'a', title: 'Current board title' }, { id: 'b', title: 'b' }], projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
     Object.defineProperty(window, 'studio', { configurable: true, value: {
-      whiteboard: vi.fn().mockResolvedValue({ nodes: [node('a', 100), node('b', 420)], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, node('b', 420)], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
       whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      expect(host.querySelector('.wb-connection-index button')?.textContent).toContain('Current board title → b');
       await act(async () => { button('Bereich wählen')!.click(); });
       await act(async () => { button('Rechteck um zwei Boxen')!.click(); });
       expect(host.textContent).toContain('Ausgewählte Quellen · 2');
+      expect(host.querySelector('.wb-discussion ol')?.textContent).toContain('Current board title');
+      expect(host.querySelector('.wb-discussion ol')?.textContent).not.toContain('Old board title');
+      const areaFilter = host.querySelector<HTMLInputElement>('.wb-area-list input:not([type="checkbox"])')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(areaFilter, 'Current board');
+        areaFilter.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(host.querySelector('.wb-area-list [role="group"]')?.textContent).toContain('Current board title');
+      expect(host.querySelector('.wb-area-list [role="group"]')?.textContent).not.toContain('Old board title');
       expect(host.querySelector('[data-node-id="a"]')?.getAttribute('data-selected')).toBe('true');
       expect(host.querySelector('[data-node-id="b"]')?.getAttribute('data-selected')).toBe('true');
       expect(host.querySelector('[data-edge-id="a-b"]')?.classList.contains('wb-edge-selection')).toBe(true);
       await act(async () => { button('Diesen Bereich erklären')!.click(); });
       expect(discussWhiteboardSelection).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', nodeIds: ['a', 'b'], draft: null }));
-      expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('a');
+      expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('Current board title');
       await act(async () => { (host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]') as HTMLButtonElement).click(); });
       expect(host.querySelector('[data-node-id="a"]')?.classList.contains('wb-node-discussion-focus')).toBe(true);
       const question = host.querySelector<HTMLTextAreaElement>('.wb-discussion textarea')!;
