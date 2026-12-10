@@ -42,6 +42,10 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     const source = host.querySelector('.team-manager-brief .text-button') as HTMLButtonElement;
     await act(async () => { source.click(); });
     expect(onOpenCard).toHaveBeenCalledWith('card');
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={onOpenCard} />); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.querySelector('.team-manager-brief-action')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -87,6 +91,74 @@ it('shows bounded per-member run outcomes to a reader and clears them after acce
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(host.querySelector('.team-member-run-counts')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('drops an owner brief on return and ignores an older read after access is revoked', async () => {
+  let resolveOldRead!: (value: { events: Array<typeof event>; hasMore: boolean }) => void;
+  const oldRead = new Promise<{ events: Array<typeof event>; hasMore: boolean }>((resolve) => { resolveOldRead = resolve; });
+  const teamMemberRunEvents = vi.fn()
+    .mockResolvedValueOnce({ events: [event], hasMore: false })
+    .mockImplementationOnce(() => oldRead)
+    .mockRejectedValueOnce(new Error('Team access was revoked'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents,
+    teamManagerBrief: vi.fn().mockResolvedValue({ projectId: 'project', generated: true,
+      summary: 'Cited owner brief.', sources: [event], observedAt: event.occurredAt }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Cited owner brief.');
+    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
+
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamMemberRunEvents).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.querySelector('.team-manager-update-list')).toBeNull();
+    expect(host.textContent).toContain('Lade Aktivität');
+
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamMemberRunEvents).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+
+    await act(async () => { resolveOldRead({ events: [event], hasMore: false }); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.querySelector('.team-manager-update-list')).toBeNull();
+    expect(host.querySelector('.team-manager-event-details')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not show a late owner brief after a fresh access check fails', async () => {
+  let resolveBrief!: (value: { projectId: string; generated: boolean; summary: string;
+    sources: Array<typeof event>; observedAt: string }) => void;
+  const pendingBrief = new Promise<{ projectId: string; generated: boolean; summary: string;
+    sources: Array<typeof event>; observedAt: string }>((resolve) => { resolveBrief = resolve; });
+  const teamMemberRunEvents = vi.fn().mockResolvedValueOnce({ events: [event], hasMore: false })
+    .mockRejectedValueOnce(new Error('Team access was revoked'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents,
+    teamManagerBrief: vi.fn(() => pendingBrief),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+    await act(async () => { resolveBrief({ projectId: 'project', generated: true,
+      summary: 'Late private brief.', sources: [event], observedAt: event.occurredAt }); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.textContent).not.toContain('Late private brief.');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 

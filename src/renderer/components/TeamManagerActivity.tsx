@@ -39,58 +39,84 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const [calendarError, setCalendarError] = useState('');
   const [calendarBusy, setCalendarBusy] = useState(false);
   const calendarRequest = useRef(0);
+  const briefRequest = useRef(0);
   const settingsRevision = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
     let pending = false;
+    let readGeneration = 0;
     calendarRequest.current += 1;
+    briefRequest.current += 1;
     settingsRevision.current = null;
     setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
-    setCalendar(null); setCalendarError('');
+    setBrief(null); setBriefError(''); setBriefBusy(false);
+    setCalendar(null); setCalendarError(''); setCalendarBusy(false);
+    const clearReviewedFacts = () => {
+      ++readGeneration;
+      pending = false;
+      briefRequest.current += 1;
+      calendarRequest.current += 1;
+      setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
+      setBrief(null); setBriefError(''); setBriefBusy(false);
+      setCalendar(null); setCalendarError(''); setCalendarBusy(false);
+    };
     const load = async () => {
       if (!active || pending || document.hidden) return;
       pending = true;
+      const current = ++readGeneration;
       try {
         const [nextSettings, page] = await Promise.all([
           window.studio.teamManagerSettings(workspaceId),
           window.studio.teamMemberRunEvents({ workspaceId, projectId }),
         ]);
-        if (active) {
+        if (active && current === readGeneration) {
           if (settingsRevision.current !== null && settingsRevision.current !== nextSettings.revision) {
             calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
+            briefRequest.current += 1; setBrief(null); setBriefBusy(false);
           }
           settingsRevision.current = nextSettings.revision;
           setSettings(nextSettings); setEvents(page.events); setHasMoreEvents(page.hasMore); setError(''); setLoaded(true);
         }
       } catch (reason) {
-        if (active) { calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
-          setSettings(null); setEvents([]); setHasMoreEvents(false); setError(messageOf(reason)); setLoaded(true); }
-      } finally { pending = false; }
+        if (active && current === readGeneration) {
+          calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
+          briefRequest.current += 1; setBrief(null); setBriefError(''); setBriefBusy(false);
+          setSettings(null); setEvents([]); setHasMoreEvents(false); setError(messageOf(reason)); setLoaded(true);
+        }
+      } finally { if (active && current === readGeneration) pending = false; }
     };
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) {
-        calendarRequest.current += 1;
-        setBrief(null); setCalendar(null); setCalendarBusy(false); void load();
+        clearReviewedFacts(); void load();
       }
     };
+    const onVisibilityChange = () => { clearReviewedFacts(); if (!document.hidden) void load(); };
     void load();
     const timer = setInterval(() => { void load(); }, 5_000);
-    document.addEventListener('visibilitychange', load);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('branchloom:team-manager-settings-changed', changed);
-    return () => { active = false; calendarRequest.current += 1; clearInterval(timer); document.removeEventListener('visibilitychange', load);
+    return () => { active = false; briefRequest.current += 1; calendarRequest.current += 1; clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
   }, [workspaceId, projectId]);
+
+  useEffect(() => {
+    if (!isOwner) { briefRequest.current += 1; setBrief(null); setBriefError(''); setBriefBusy(false); }
+  }, [isOwner]);
 
   const shown = visibleTeamManagerActivity(events, settings?.initiative ?? 'attentive');
   const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
   const recentRuns = recentMemberRunCounts(events);
   const cardIds = new Set(visibleCards);
   const requestBrief = async () => {
+    if (!isOwner || !settings || error || briefBusy) return;
+    const request = ++briefRequest.current;
     setBriefBusy(true); setBriefError(''); setBrief(null);
-    try { setBrief(await window.studio.teamManagerBrief({ workspaceId, projectId })); }
-    catch (reason) { setBriefError(messageOf(reason)); }
-    finally { setBriefBusy(false); }
+    try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId });
+      if (request === briefRequest.current && result.projectId === projectId) setBrief(result); }
+    catch (reason) { if (request === briefRequest.current) setBriefError(messageOf(reason)); }
+    finally { if (request === briefRequest.current) setBriefBusy(false); }
   };
   const requestCalendar = async () => {
     if (!isOwner || !settings) return;
@@ -142,8 +168,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
       {briefBusy ? 'Manager fasst zusammen …' : 'Aktivität zusammenfassen'}
     </button> : null}
-    {briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
-    {brief ? <div className="team-manager-brief" role="status">
+    {isOwner && settings && !error && briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
+    {isOwner && settings && !error && brief ? <div className="team-manager-brief" role="status">
       <div className="team-manager-brief-heading"><strong>{brief.generated ? 'Manager-Zusammenfassung' : 'Keine neuen Laufereignisse'}</strong>
         <time dateTime={brief.observedAt}>{new Date(brief.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
       <p>{brief.summary}</p>
