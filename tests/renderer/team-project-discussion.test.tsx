@@ -278,6 +278,29 @@ it('keeps a chat proposal editable when the card changes and requires an explici
   } finally { await view.unmount(); }
 });
 
+it('shows member manager questions only while the owner grant remains available', async () => {
+  let allowed = true;
+  const teamManagerSettings = vi.fn(async () => ({ agentId: 'codex',
+    memberQuestionsEnabled: allowed }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    teamManagerSettings }, true, [], false);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.textContent).toContain('Manager zu dieser Nachricht fragen');
+    allowed = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed',
+      { detail: { workspaceId } })); });
+    expect(view.host.textContent).not.toContain('Manager zu dieser Nachricht fragen');
+    allowed = true;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).toContain('Manager zu dieser Nachricht fragen');
+    teamManagerSettings.mockRejectedValueOnce(new Error('Access revoked'));
+    await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed',
+      { detail: { workspaceId } })); });
+    expect(view.host.textContent).not.toContain('Manager zu dieser Nachricht fragen');
+  } finally { await view.unmount(); }
+});
+
 it('shows a cited manager reply as AI, not a human post, and clears it after a failed authorized refresh', async () => {
   const source = sample();
   const replies: Array<Record<string, unknown>> = [];

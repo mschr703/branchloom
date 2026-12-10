@@ -446,6 +446,33 @@ try {
       item.nextStep === ${JSON.stringify(tableStep)} && item.plannedDueDate === ${JSON.stringify(proposedDate)}))`),
     'admin accepted exact table proposal');
   if (tableAfter.memberRun || tableAfter.runningSince) throw new Error('Table planning acceptance started an agent.');
+  const memberGrant = await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 1,
+    agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null,
+    initiative: 'balanced', memberQuestionsEnabled: true })`);
+  if (!memberGrant.memberQuestionsEnabled || memberGrant.revision !== 2)
+    throw new Error('Owner member-question grant was not saved on the coordinator.');
+  const memberReply = await member.page.evaluate(`window.studio.requestTeamManagerReply({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    sourceMessageId: ${JSON.stringify(source.id)}, question: 'What should the team check next?',
+    mutationId: crypto.randomUUID() })`);
+  if (memberReply.reply.sourceMessageId !== source.id ||
+    !memberReply.reply.citedMessageIds.includes(source.id))
+    throw new Error('Member question lost its selected human source.');
+  const ownerSeesMemberReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
+      items.some((item) => item.id === ${JSON.stringify(memberReply.reply.id)}))`);
+  if (!ownerSeesMemberReply) throw new Error('Owner cannot read the member-triggered manager answer.');
+  await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 2,
+    agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null,
+    initiative: 'balanced', memberQuestionsEnabled: false })`);
+  const denied = await member.page.evaluate(`window.studio.requestTeamManagerReply({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    sourceMessageId: ${JSON.stringify(source.id)}, question: 'Can I still ask?',
+    mutationId: crypto.randomUUID() }).then(() => false, () => true)`);
+  if (!denied) throw new Error('Member retained manager access after owner revocation.');
   process.stdout.write('TEAM_CHAT_SOURCE_SMOKE_OK\n');
 } catch (error) {
   process.stderr.write(`TEAM_CHAT_SOURCE_SMOKE_FAILED: ${error.stack ?? error}\n`);
