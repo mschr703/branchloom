@@ -36,10 +36,61 @@ it('shows only authenticated pending requests and opens their saved source or re
     expect(listTeamPlanBundles).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(host.textContent).toContain('Review onboarding');
     const buttons = [...host.querySelectorAll('li button')];
-    await act(async () => { buttons[0]!.click(); buttons[1]!.click(); });
+    await act(async () => { buttons[0]!.click(); });
+    await act(async () => { buttons[1]!.click(); });
     expect(scroll).toHaveBeenCalledOnce();
     expect(onOpenNode).toHaveBeenCalledWith('source-node');
+    expect(listTeamPlanRequests).toHaveBeenCalledTimes(3);
   } finally { await act(async () => { root.unmount(); }); host.remove(); row.remove(); }
+});
+
+it.each([
+  ['resolved', []],
+  ['linked to another source', [{ ...task, nodeId: 'other-node' }]],
+])('does not open a Whiteboard source after its exact proposal was %s', async (_case, currentRequests) => {
+  const listTeamPlanRequests = vi.fn().mockResolvedValueOnce([task]).mockResolvedValueOnce(currentRequests);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests, listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host); const onOpenNode = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={onOpenNode} onOpenCard={() => true} />); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('li button')]
+      .find((button) => button.textContent === 'Quelle öffnen')!.click(); });
+    expect(onOpenNode).not.toHaveBeenCalled();
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.textContent).toContain('nicht mehr offen');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not open a Whiteboard source after approval rights were revoked', async () => {
+  const allowed = { member: { role: 'admin' }, projects: [{ id: projectId,
+    canAcceptPlan: true, canManageTask: true }] };
+  const teamWorkspace = vi.fn().mockResolvedValueOnce(allowed).mockResolvedValueOnce(allowed)
+    .mockResolvedValue({ member: { role: 'developer' }, projects: [] });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace, listTeamPlanRequests: vi.fn().mockResolvedValue([task]),
+    listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host); const onOpenNode = vi.fn();
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={onOpenNode} onOpenCard={() => true} />); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('li button')]
+      .find((button) => button.textContent === 'Quelle öffnen')!.click(); });
+    expect(onOpenNode).not.toHaveBeenCalled();
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('approval rights');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
 it('opens a pending card proposal and re-reads its exact saved source without approving it', async () => {
