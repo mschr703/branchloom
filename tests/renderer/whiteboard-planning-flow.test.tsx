@@ -12,16 +12,18 @@ vi.mock('@xyflow/react', async () => {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
     useNodesState: (initial: unknown[]) => { const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, () => undefined]; },
-    ReactFlow: ({ children, nodes, onInit, onNodeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
+    ReactFlow: ({ children, nodes, edges, onInit, onNodeClick, onEdgeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
       children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; style?: { width?: number; height?: number }; data?: { label?: React.ReactNode } }>;
-      onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
+      edges?: Array<{ id: string }>; onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
+      onEdgeClick?: (event: unknown, edge: { id: string }) => void;
       onNodeDragStop?: (event: unknown, node: { id: string; position: { x: number; y: number } }) => void;
       onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
     }) => {
       React.useEffect(() => { onInit({ fitView: mockFitView, screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
       return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
-        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}{children}</div>;
+        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}
+        {edges?.map((edge) => <button key={edge.id} type="button" data-edge-id={edge.id} onClick={(event) => onEdgeClick?.(event, edge)} />)}{children}</div>;
     },
     NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null,
     ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
