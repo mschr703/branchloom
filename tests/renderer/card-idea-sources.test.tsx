@@ -13,9 +13,10 @@ const source = (id: string, projectId: string, cardId: string | null): Idea => (
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-it('shows only accepted sources for the exact project and card, and opens their saved IDs', async () => {
+it('shows every accepted source for the exact project and card, and opens each saved ID', async () => {
   const previous = Object.getOwnPropertyDescriptor(window, 'studio');
-  const ideas = vi.fn(async () => [source('first', 'project', 'card'), source('second', 'project', 'other-card'),
+  const ideas = vi.fn(async () => [source('first', 'project', 'card'), source('synthesis', 'project', 'card'),
+    source('second', 'project', 'other-card'),
     source('foreign', 'other-project', 'card'), source('open', 'project', null)]);
   Object.defineProperty(window, 'studio', { configurable: true, value: { ideas } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,11 +27,14 @@ it('shows only accepted sources for the exact project and card, and opens their 
     await act(async () => { root.render(<CardIdeaSources projectId="project" cardId="card" onOpenIdea={onOpenIdea} />); });
     expect(ideas).toHaveBeenCalledWith('project');
     expect(host.textContent).toContain('Source first');
+    expect(host.textContent).toContain('Source synthesis');
     expect(host.textContent).not.toContain('Source second');
     expect(host.textContent).not.toContain('Source foreign');
     expect(host.textContent).not.toContain('Source open');
-    await act(async () => { host.querySelector<HTMLButtonElement>('.card-overview-whiteboard-link button')!.click(); });
-    expect(onOpenIdea).toHaveBeenCalledExactlyOnceWith('first');
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.card-overview-whiteboard-link button');
+    expect(buttons).toHaveLength(2);
+    await act(async () => { buttons[0]!.click(); buttons[1]!.click(); });
+    expect(onOpenIdea.mock.calls).toEqual([['first'], ['synthesis']]);
   } finally {
     await act(async () => { root.unmount(); });
     if (previous) Object.defineProperty(window, 'studio', previous);

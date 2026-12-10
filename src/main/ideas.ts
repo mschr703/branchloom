@@ -365,9 +365,16 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
   const placementLabel = card ? undefined : input.afterCardId === null ? 'Am Anfang der Spalte'
     : predecessor ? `Nach „${predecessor.title}“` : 'Am Ende der Spalte';
   const synthesisSources = (JSON.parse(row.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>).map((source) => {
-    const current = store.db.prepare('SELECT updated_at FROM ideas WHERE id = ? AND project_id = ?')
-      .get(source.id, input.projectId) as { updated_at: string } | undefined;
-    return { ...source, currentUpdatedAt: current?.updated_at ?? null };
+    const current = store.db.prepare(`SELECT i.updated_at, i.card_id,
+      EXISTS (SELECT 1 FROM whiteboard_nodes n WHERE n.project_id = i.project_id AND n.idea_id = i.id
+        AND n.reference_kind = 'idea' AND n.plan_state = 'accepted') AS accepted_plan,
+      EXISTS (SELECT 1 FROM idea_match_links m WHERE m.project_id = i.project_id
+        AND m.source_kind = 'idea' AND m.source_id = i.id) AS merged
+      FROM ideas i WHERE i.id = ? AND i.project_id = ?`)
+      .get(source.id, input.projectId) as { updated_at: string; card_id: string | null; accepted_plan: number; merged: number } | undefined;
+    const currentDisposition = !current ? 'missing' as const : current.card_id || current.accepted_plan ? 'processed' as const
+      : current.merged ? 'merged' as const : 'open' as const;
+    return { ...source, currentUpdatedAt: current?.updated_at ?? null, currentDisposition };
   });
   const details = { projectId: input.projectId, ideaId: row.id, ideaUpdatedAt: row.updated_at,
     requestedColumnId: input.columnId, mode: card ? 'link' as const : 'create' as const,
@@ -393,6 +400,7 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
       throw new Error('Idea or card changed since preview. Reload and review it again.');
     const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow;
     if (row.card_id) {
+      linkSynthesisSourcesToCard(store, input.projectId, preview, row.card_id);
       linkPlacedIdeaToCard(store, input.projectId, row.id, row.card_id);
       return store.card(row.card_id);
     }
@@ -412,9 +420,25 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
     const source = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?').get(input.projectId, row.id) as { source_id: string } | undefined;
     if (source) store.db.prepare('INSERT OR IGNORE INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)').run(input.projectId, source.source_id, card.id, stamp());
     store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ?').run(card.id, stamp(), row.id);
+    linkSynthesisSourcesToCard(store, input.projectId, preview, card.id);
     linkPlacedIdeaToCard(store, input.projectId, row.id, card.id);
     return store.card(card.id);
   }).immediate();
+}
+
+/** An unchanged, still-open source joins the one reviewed task without rewriting its content revision. */
+function linkSynthesisSourcesToCard(store: StudioStore, projectId: string, preview: IdeaCardConversionPreview, cardId: string): void {
+  if (!preview.synthesisSources?.length) return;
+  const attach = store.db.prepare(`UPDATE ideas SET card_id = ?
+    WHERE id = ? AND project_id = ? AND card_id IS NULL AND updated_at = ?
+      AND NOT EXISTS (SELECT 1 FROM whiteboard_nodes n WHERE n.project_id = ideas.project_id AND n.idea_id = ideas.id
+        AND n.reference_kind = 'idea' AND n.plan_state = 'accepted')
+      AND NOT EXISTS (SELECT 1 FROM idea_match_links m WHERE m.project_id = ideas.project_id
+        AND m.source_kind = 'idea' AND m.source_id = ideas.id)`);
+  for (const source of preview.synthesisSources) {
+    if (source.currentDisposition === 'open' && source.currentUpdatedAt === source.reviewedUpdatedAt)
+      attach.run(cardId, source.id, projectId, source.reviewedUpdatedAt);
+  }
 }
 
 /** Keep an already placed Whiteboard idea bound to the same canonical task. Its draft state remains untouched. */
