@@ -42,6 +42,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
+  const [memberManagerQuestions, setMemberManagerQuestions] = useState(false);
   const generation = useRef(0);
   const fetchSequence = useRef(0);
   const pendingRef = useRef<PendingSend | null>(null);
@@ -62,6 +63,39 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     setPlanningSource(null);
     setTopicCardId(focusTopic.cardId);
   }, [focusTopic?.token, focusTopic?.cardId, pending]);
+
+  useEffect(() => {
+    if (canAskManager || !active) { setMemberManagerQuestions(false); return; }
+    let alive = true;
+    let sequence = 0;
+    const loadPermission = async () => {
+      const current = ++sequence;
+      try {
+        const settings = await window.studio.teamManagerSettings(workspaceId);
+        if (!alive || current !== sequence) return;
+        const allowed = settings.memberQuestionsEnabled === true && Boolean(settings.agentId);
+        setMemberManagerQuestions(allowed);
+        if (!allowed) setManagerSelected(null);
+      } catch {
+        if (!alive || current !== sequence) return;
+        setMemberManagerQuestions(false); setManagerSelected(null);
+      }
+    };
+    void loadPermission();
+    const timer = setInterval(() => { if (!document.hidden) void loadPermission(); }, 10_000);
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId?: string }>).detail;
+      if (detail?.workspaceId === workspaceId) void loadPermission();
+    };
+    const onVisible = () => { if (!document.hidden) void loadPermission(); };
+    window.addEventListener('branchloom:team-manager-settings-changed', onChanged);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { alive = false; clearInterval(timer);
+      window.removeEventListener('branchloom:team-manager-settings-changed', onChanged);
+      document.removeEventListener('visibilitychange', onVisible); };
+  }, [workspaceId, canAskManager, active]);
+
+  const mayAskManager = canAskManager || memberManagerQuestions;
 
   const load = useCallback(async () => {
     const scope = generation.current;
@@ -201,7 +235,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     finally { setMuteBusy(false); }
   };
   const askManager = async () => {
-    if (!canAskManager || !managerSelected || managerBusy || loading || readError) return;
+    if (!mayAskManager || !managerSelected || managerBusy || loading || readError) return;
     const question = managerQuestion.trim();
     if (!question || question.length > 600) return;
     const attempt = managerAttempt.current ?? {
@@ -272,7 +306,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
         <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{entry.message.authorId === memberId ? 'Du' : entry.message.authorName}</strong>
           <time dateTime={entry.message.createdAt}>{new Date(entry.message.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
           <p>{entry.message.body}</p>
-          {canAskManager && !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) ?
+          {mayAskManager && !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) ?
             <button type="button" className="team-manager-ask-link" disabled={managerBusy || Boolean(readError)}
               onClick={() => { const attempt = managerAttempt.current;
                 if (!attempt || attempt.sourceMessageId !== entry.message.id || attempt.topicCardId !== topicCardId) {
@@ -288,7 +322,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
           </div></li>)}</ol> : null}
     {planningSource && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} source={planningSource} onClose={() => setPlanningSource(null)} /> : null}
-    {canAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label="Manager zu einer Teamnachricht fragen">
+    {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label="Manager zu einer Teamnachricht fragen">
       <div><strong>Manager fragen</strong><span>Quelle: {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
       <p>{managerSelected.body}</p>
       <label htmlFor="team-manager-question">Deine Frage an den ausgewählten Team-Manager</label>

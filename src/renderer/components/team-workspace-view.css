@@ -49,3 +49,4 @@
 .team-work-area-switch button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted, #74747d); padding: 10px 2px; font: inherit; font-size: 13px; cursor: pointer; }
 .team-work-area-switch button[aria-current="page"] { border-bottom-color: #7565a5; color: var(--text, #292a30); font-weight: 650; }
 .team-work-area-switch button:focus-visible { outline: 2px solid #7565a5; outline-offset: 2px; }
+.team-manager-member-questions{display:flex;align-items:flex-start;gap:8px;max-width:62ch;margin:0 0 12px;color:var(--text);font-size:12px;line-height:1.45}.team-manager-member-questions input{margin:2px 0 0;accent-color:var(--accent)}.team-manager-member-questions input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

@@ -21,17 +21,22 @@ it('keeps one owner-selected manager profile per team across restart without gra
     const member = acceptTeamMemberInvite(store.db, invite.secret, 'Colleague');
     const initial = readTeamManagerSettings(store, owner.credential);
     expect(initial).toMatchObject({ workspaceId: owner.workspaceId, agentId: null,
-      initiative: 'attentive', revision: 0 });
+      initiative: 'attentive', memberQuestionsEnabled: false, revision: 0 });
     const agent = store.agents().find((item) => item.enabled)!;
     expect(() => saveTeamManagerSettings(store, { credential: member.credential,
       expectedRevision: 0, agentId: agent.id, model: null, effort: null,
       initiative: 'balanced' })).toThrow('Only the team owner');
     const saved = saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 0, agentId: agent.id, model: 'sample-model', effort: 'high',
-      initiative: 'quiet' });
+      initiative: 'quiet', memberQuestionsEnabled: true });
     expect(saved).toMatchObject({ agentId: agent.id, agentName: agent.name,
-      model: 'sample-model', effort: 'high', initiative: 'quiet', revision: 1 });
+      model: 'sample-model', effort: 'high', initiative: 'quiet',
+      memberQuestionsEnabled: true, revision: 1 });
     expect(readTeamManagerSettings(store, member.credential)).toEqual(saved);
+    const legacySave = saveTeamManagerSettings(store, { credential: owner.credential,
+      expectedRevision: 1, agentId: agent.id, model: 'legacy-model', effort: 'high',
+      initiative: 'quiet' });
+    expect(legacySave).toMatchObject({ model: 'legacy-model', memberQuestionsEnabled: true, revision: 2 });
     expect(() => saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 0, agentId: agent.id, model: null, effort: null,
       initiative: 'attentive' })).toThrow('changed');
@@ -39,7 +44,7 @@ it('keeps one owner-selected manager profile per team across restart without gra
       .toThrow(/invalid team manager settings/i);
     store.close();
     store = new StudioStore(database);
-    expect(readTeamManagerSettings(store, owner.credential)).toEqual(saved);
+    expect(readTeamManagerSettings(store, owner.credential)).toEqual(legacySave);
     revokeTeamMember(store.db, owner.credential, member.member.id);
     expect(() => readTeamManagerSettings(store, member.credential)).toThrow();
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
@@ -56,8 +61,40 @@ it('rejects unusable selections and rejects model settings without an agent', ()
       expectedRevision: 0, agentId: null, model: 'orphan-model', effort: null,
       initiative: 'attentive' })).toThrow('Invalid');
     expect(() => saveTeamManagerSettings(store, { credential: owner.credential,
+      expectedRevision: 0, agentId: null, model: null, effort: null,
+      initiative: 'attentive', memberQuestionsEnabled: true })).toThrow('Invalid');
+    expect(() => saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 0, agentId: store.agents()[0]!.id, model: null, effort: null,
       initiative: 'very-noisy' as 'attentive' })).toThrow('Invalid');
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('migrates an existing manager selection with member questions disabled', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-migration-'));
+  const database = join(root, 'studio.sqlite');
+  let store = new StudioStore(database);
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team',
+      projectId: project.id, ownerName: 'Owner' });
+    const agent = store.agents().find((item) => item.enabled)!;
+    store.db.exec(`DROP TABLE team_manager_settings;
+      CREATE TABLE team_manager_settings (
+        workspace_id TEXT PRIMARY KEY REFERENCES team_workspaces(id) ON DELETE CASCADE,
+        agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+        model TEXT, effort TEXT, initiative TEXT NOT NULL DEFAULT 'attentive'
+          CHECK(initiative IN ('attentive','balanced','quiet')),
+        revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+      );`);
+    store.db.prepare(`INSERT INTO team_manager_settings
+      (workspace_id, agent_id, model, effort, initiative, revision, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(owner.workspaceId, agent.id, null, null,
+      'balanced', 7, '2026-12-01T00:00:00.000Z');
+    store.close();
+    store = new StudioStore(database);
+    expect(readTeamManagerSettings(store, owner.credential)).toMatchObject({
+      agentId: agent.id, initiative: 'balanced', revision: 7, memberQuestionsEnabled: false,
+    });
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -79,7 +116,7 @@ it('serves the same checked setting to members but only accepts owner updates ov
     expect(checkedTeamManagerSettings(await read.json(), owner.workspaceId))
       .toMatchObject({ agentId: null, initiative: 'attentive', revision: 0 });
     const payload = { expectedRevision: 0, agentId: store.agents()[0]!.id,
-      model: null, effort: null, initiative: 'balanced' };
+      model: null, effort: null, initiative: 'balanced', memberQuestionsEnabled: true };
     const post = (credential: string) => fetch(`${base}/v1/workspace/manager`, {
       method: 'POST', headers: { Authorization: `Bearer ${credential}`,
         'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -87,7 +124,8 @@ it('serves the same checked setting to members but only accepts owner updates ov
     const saved = await post(owner.credential);
     expect(saved.status).toBe(200);
     expect(checkedTeamManagerSettings(await saved.json(), owner.workspaceId))
-      .toMatchObject({ agentId: payload.agentId, initiative: 'balanced', revision: 1 });
+      .toMatchObject({ agentId: payload.agentId, initiative: 'balanced',
+        memberQuestionsEnabled: true, revision: 1 });
     expect((await post(owner.credential)).status).toBe(409);
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });

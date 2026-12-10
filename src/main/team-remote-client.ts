@@ -602,11 +602,12 @@ export function checkedTeamManagerSettings(value: unknown, workspaceId: string):
     (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
     (item.effort !== null && !['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(String(item.effort))) ||
     !['attentive', 'balanced', 'quiet'].includes(String(item.initiative)) ||
+    (item.memberQuestionsEnabled !== undefined && typeof item.memberQuestionsEnabled !== 'boolean') ||
     !Number.isSafeInteger(item.revision) || typeof item.revision !== 'number' || item.revision < 0 ||
     (item.updatedAt !== null && (typeof item.updatedAt !== 'string' ||
       !Number.isFinite(Date.parse(item.updatedAt)))))
     throw new Error('Coordinator returned invalid team manager settings.');
-  return item as unknown as TeamManagerSettings;
+  return { ...item, memberQuestionsEnabled: item.memberQuestionsEnabled === true } as unknown as TeamManagerSettings;
 }
 
 function checkedPresence(value: unknown): TeamPresenceMember[] {
@@ -1270,12 +1271,13 @@ export class TeamRemoteClient {
 
   async saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
-    initiative: TeamManagerInitiative }): Promise<TeamManagerSettings> {
+    initiative: TeamManagerInitiative; memberQuestionsEnabled?: boolean }): Promise<TeamManagerSettings> {
     if (!UUID.test(input.workspaceId) || !Number.isSafeInteger(input.expectedRevision) ||
       input.expectedRevision < 0) throw new Error('Invalid team manager settings.');
     return checkedTeamManagerSettings(await this.authenticated(input.workspaceId,
       '/v1/workspace/manager', { expectedRevision: input.expectedRevision, agentId: input.agentId,
-        model: input.model, effort: input.effort, initiative: input.initiative }), input.workspaceId);
+        model: input.model, effort: input.effort, initiative: input.initiative,
+        memberQuestionsEnabled: input.memberQuestionsEnabled }), input.workspaceId);
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string;

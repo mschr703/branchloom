@@ -177,7 +177,8 @@ export interface StudioAPI {
   teamManagerSettings(workspaceId: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
-    initiative: import('../main/team-manager-settings').TeamManagerInitiative }):
+    initiative: import('../main/team-manager-settings').TeamManagerInitiative;
+    memberQuestionsEnabled?: boolean }):
     Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number;
     beforeSequence?: number }):

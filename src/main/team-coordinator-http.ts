@@ -252,6 +252,7 @@ export class TeamCoordinatorHttp {
           agentId: value.agentId as string | null, model: value.model as string | null,
           effort: value.effort as import('../shared/types').ColumnEffort | null,
           initiative: value.initiative as import('./team-manager-settings').TeamManagerInitiative,
+          memberQuestionsEnabled: value.memberQuestionsEnabled as boolean | undefined,
         }));
       }
       const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);

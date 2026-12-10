@@ -44,3 +44,31 @@ it('marks a saved non-Codex manager as unavailable and only allows an executable
       expectedRevision: 1, agentId: 'codex' }));
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('keeps member questions off until the owner explicitly saves the grant', async () => {
+  const saved = { workspaceId: 'workspace', agentId: 'codex', agentName: 'Codex', model: null,
+    effort: null, initiative: 'attentive', memberQuestionsEnabled: false, revision: 3, updatedAt: null };
+  const saveTeamManagerSettings = vi.fn().mockResolvedValue({ ...saved, memberQuestionsEnabled: true, revision: 4 });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(saved), saveTeamManagerSettings,
+    agents: vi.fn().mockResolvedValue([
+      { id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
+    ]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="workspace" isOwner />); });
+    const checkbox = host.querySelector<HTMLInputElement>('.team-manager-member-questions input')!;
+    expect(checkbox.checked).toBe(false);
+    await act(async () => { checkbox.click(); });
+    expect(checkbox.checked).toBe(true);
+    expect(saveTeamManagerSettings).not.toHaveBeenCalled();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent === 'Auswahl speichern')!.click(); });
+    expect(saveTeamManagerSettings).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'workspace', expectedRevision: 3, agentId: 'codex', memberQuestionsEnabled: true,
+    }));
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
