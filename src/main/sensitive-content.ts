@@ -41,3 +41,10 @@ export function redactSensitiveText(text: string): { text: string; redacted: boo
   }
   return { text: safe, redacted };
 }
+
+/** Use the same bounded, fail-closed title projection for every shared team view. */
+export function sharedTeamTitle(value: string): string {
+  const bounded = value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160);
+  const checked = redactSensitiveText(bounded);
+  return checked.redacted ? '[Sensitive title hidden]' : checked.text;
+}

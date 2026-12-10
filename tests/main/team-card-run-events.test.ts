@@ -17,7 +17,8 @@ it('keeps older card facts available when unrelated project events fill the glob
   const repo = join(root, 'repo'); mkdirSync(repo);
   const project = store.createProject({ name: 'Synthetic project', path: repo });
   const columnId = store.snapshot(project.id).columns[0]!.id;
-  const target = store.createCard({ projectId: project.id, columnId, title: 'Target card' });
+  const secretToken = 'sk-' + 'A'.repeat(36);
+  const target = store.createCard({ projectId: project.id, columnId, title: `Token ${secretToken}` });
   const noise = store.createCard({ projectId: project.id, columnId, title: 'Other card' });
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id,
     ownerName: 'Owner' });
@@ -65,6 +66,8 @@ it('keeps older card facts available when unrelated project events fill the glob
     const latestGlobal = await remote.memberRunEvents({ workspaceId: owner.workspaceId,
       projectId: project.id });
     expect(latestGlobal).toMatchObject({ hasMore: true });
+    expect(latestGlobal.events.find((item) => item.cardId === target.id)?.cardTitle)
+      .toBe('[Sensitive title hidden]');
     const historyGlobal = await remote.memberRunEvents({ workspaceId: owner.workspaceId,
       projectId: project.id, beforeSequence: latestGlobal.events[0]!.sequence });
     expect(historyGlobal).toMatchObject({ hasMore: true });
@@ -79,6 +82,7 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect(latest).toMatchObject({ hasMore: true });
     expect(latest.events).toHaveLength(100);
     expect(latest.events.every((event) => event.cardId === target.id)).toBe(true);
+    expect(latest.events[0]!.cardTitle).toBe('[Sensitive title hidden]');
     expect(new Date(latest.observedAt).toISOString()).toBe(latest.observedAt);
     const older = await remote.cardRunEvents({ ...input, beforeSequence: latest.events[0]!.sequence });
     expect(older).toMatchObject({ hasMore: false });
@@ -95,6 +99,8 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect((await request(`${route}?before=oops`)).status).toBe(400);
     expect((await request(`${route}?before=-1`)).status).toBe(400);
     const projectRoute = `/v1/projects/${project.id}/member-runs/events`;
+    expect(await (await request(route)).text()).not.toContain(secretToken);
+    expect(await (await request(projectRoute)).text()).not.toContain(secretToken);
     expect((await request(`${projectRoute}?before=-1`)).status).toBe(400);
     expect((await request(`${projectRoute}?after=1&before=2`)).status).toBe(400);
     const otherProject = store.createProject({ name: 'Other', path: root });

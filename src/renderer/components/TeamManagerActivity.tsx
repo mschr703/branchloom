@@ -81,6 +81,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
           if (settingsRevision.current !== null && settingsRevision.current !== nextSettings.revision) {
             calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
             briefRequest.current += 1; setBrief(null); setBriefBusy(false);
+            olderRequest.current += 1; setOlderEvents([]); setOlderHasMore(null); setOlderBusy(false); setOlderError('');
           }
           settingsRevision.current = nextSettings.revision;
           setSettings(nextSettings); setEvents(page.events); setHasMoreEvents(page.hasMore); setError(''); setLoaded(true);
