@@ -216,10 +216,6 @@
 .wb-shape-glyph-note { clip-path: polygon(0 0, 75% 0, 100% 30%, 100% 100%, 0 100%); }
 .wb-shape-glyph-text { width: 17px; height: 15px; border: 0; font-size: 15px; font-weight: 700; line-height: 15px; text-align: center; }
 .wb-shape-glyph-text::before { content: 'T'; }
-.wb-shape-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; }
-.wb-shape-picker button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 54px; padding: 7px 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
-.wb-shape-picker button:hover { background: var(--surface-2); color: var(--text); }
-.wb-shape-picker button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); color: var(--text); }
 .wb-view .react-flow__node-default.wb-node-linked { border-left-width: 1px !important; }
 .wb-view .react-flow__node-default.wb-unsaved-node,
 .wb-view .react-flow__node-default.wb-proposal-node { border-style: dashed !important; box-shadow: 0 2px 6px rgb(20 20 22 / 4%) !important; }
