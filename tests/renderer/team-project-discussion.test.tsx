@@ -92,12 +92,72 @@ function mount(api: Record<string, unknown>, canPost = true,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number }) =>
+  const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number; runId?: string | null }) =>
     <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
       memberId={actorId} canPost={canPost} canAskManager={canAskManager} canPropose={canPropose}
       topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('opens an externally focused manager run and replaces it with the next exact source', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const teamCardRunEvents = vi.fn(async (input: { runId?: string }) => ({
+    events: input.runId ? [{ sequence: input.runId === 'run-a' ? 11 : 12, projectId, cardId,
+      runId: input.runId, cardTitle: 'Source card', actorId: 'member-a', actorName: 'Ada',
+      kind: 'running', occurredAt: now }] : [],
+    checkpoints: input.runId ? [{ sourceId: input.runId === 'run-a' ? 31 : 32, projectId, cardId,
+      runId: input.runId, cardTitle: 'Source card', actorId: 'member-a', actorName: 'Ada',
+      reportedAt: now }] : [],
+    systemMessages: [], hasMore: false, observedAt: now,
+  }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Source card' }]);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId, runId: 'run-a', token: 1 })); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-a' });
+    expect(view.host.textContent).toContain('Quelle G#31');
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId, runId: 'run-b', token: 2 })); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-b' });
+    expect(view.host.textContent).toContain('Quelle G#32');
+    expect(view.host.textContent).not.toContain('Quelle G#31');
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId, token: 3 })); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId });
+    expect(view.host.textContent).not.toContain('Quelle G#32');
+  } finally { await view.unmount(); }
+});
+
+it('does not restore an older run source after a newer manager run was selected', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  let releaseOld!: (page: { events: unknown[]; checkpoints: unknown[]; systemMessages: unknown[];
+    hasMore: boolean; observedAt: string }) => void;
+  const old = new Promise<{ events: unknown[]; checkpoints: unknown[]; systemMessages: unknown[];
+    hasMore: boolean; observedAt: string }>((resolve) => { releaseOld = resolve; });
+  const page = (runId: string, sourceId: number) => ({ events: [{ sequence: sourceId, projectId, cardId,
+    runId, cardTitle: 'Source card', actorId: 'member-a', actorName: 'Ada', kind: 'running', occurredAt: now }],
+    checkpoints: [{ sourceId, projectId, cardId, runId, cardTitle: 'Source card',
+      actorId: 'member-a', actorName: 'Ada', reportedAt: now }],
+    systemMessages: [], hasMore: false, observedAt: now });
+  const teamCardRunEvents = vi.fn((input: { runId?: string }) => input.runId === 'run-a'
+    ? old : Promise.resolve(input.runId === 'run-b' ? page('run-b', 32) : page('other', 0)));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Source card' }]);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId, runId: 'run-a', token: 1 })); });
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId: 'run-a' });
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId, runId: 'run-b', token: 2 })); });
+    expect(view.host.textContent).toContain('Quelle G#32');
+    await act(async () => { releaseOld(page('run-a', 31)); });
+    expect(view.host.textContent).toContain('Quelle G#32');
+    expect(view.host.textContent).not.toContain('Quelle G#31');
+  } finally { await view.unmount(); }
+});
 
 it('makes a sourced, editable proposal for a current card and leaves acceptance to an admin', async () => {
   const source = sample();

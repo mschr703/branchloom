@@ -19,8 +19,9 @@ function reportLabel(run: TeamActiveMemberRunReport, observedAt: string, current
 }
 
 /** Host-received member reports; never an independent view of a remote process. */
-export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard, initiative = 'attentive' }: {
+export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard, onOpenRun, initiative = 'attentive' }: {
   workspaceId: string; projectId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
+  onOpenRun?: (cardId: string, runId: string) => void;
   initiative?: TeamManagerInitiative;
 }) {
   const [page, setPage] = useState<ReceivedPage | null>(null);
@@ -66,7 +67,9 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
   const renderRun = (run: TeamActiveMemberRunReport) => <li key={run.runId}>
     <span className="team-active-run-identity"><strong>{run.actorName}</strong>
       {visible.has(run.cardId) ? <button type="button" className="text-button"
-        onClick={() => onOpenCard(run.cardId)}>{run.cardTitle}</button> : <span>{run.cardTitle}</span>}</span>
+        onClick={() => onOpenCard(run.cardId)}>{run.cardTitle}</button> : <span>{run.cardTitle}</span>}
+      {onOpenRun ? <button type="button" className="text-button"
+        onClick={() => onOpenRun(run.cardId, run.runId)}>Lauf {run.runId.slice(0, 8)} öffnen</button> : null}</span>
     <span className="team-active-run-state" data-fresh={currentRead && run.state === 'running' &&
       memberRunFreshness('running', run.updatedAt, page!.value.observedAt) === 'fresh' && !run.stopRequestedAt}>
       {reportLabel(run, page!.value.observedAt, currentRead)}</span>
@@ -89,7 +92,9 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
       <ol>{checkpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
         <span className="team-active-run-identity"><strong>{checkpoint.actorName}</strong>
           {visible.has(checkpoint.cardId) ? <button type="button" className="text-button"
-            onClick={() => onOpenCard(checkpoint.cardId)}>{checkpoint.cardTitle}</button> : <span>{checkpoint.cardTitle}</span>}</span>
+            onClick={() => onOpenCard(checkpoint.cardId)}>{checkpoint.cardTitle}</button> : <span>{checkpoint.cardTitle}</span>}
+          {onOpenRun ? <button type="button" className="text-button"
+            onClick={() => onOpenRun(checkpoint.cardId, checkpoint.runId)}>Lauf {checkpoint.runId.slice(0, 8)} öffnen</button> : null}</span>
         <span className="team-active-run-state">Gerät meldete lokalen Lauf · Quelle G#{checkpoint.sourceId}</span>
         <time dateTime={checkpoint.reportedAt}>{new Date(checkpoint.reportedAt).toLocaleString('de-DE',
           { dateStyle: 'short', timeStyle: 'short' })}</time>

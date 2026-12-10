@@ -20,10 +20,11 @@ function mount(teamActiveMemberRuns: ReturnType<typeof vi.fn>, initiative: 'atte
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const onOpenCard = vi.fn();
+  const onOpenRun = vi.fn();
   return { host, root, onOpenCard, render: async () => act(async () => {
     root.render(<TeamActiveMemberRuns workspaceId="workspace" projectId="project"
-      visibleCards={['card-1']} onOpenCard={onOpenCard} initiative={initiative} />);
-  }), unmount: async () => act(async () => { root.unmount(); }) };
+      visibleCards={['card-1']} onOpenCard={onOpenCard} onOpenRun={onOpenRun} initiative={initiative} />);
+  }), onOpenRun, unmount: async () => act(async () => { root.unmount(); }) };
 }
 
 it('distinguishes fresh member reports, uncertain starts and an unconfirmed stop request', async () => {
@@ -52,7 +53,13 @@ it('distinguishes fresh member reports, uncertain starts and an unconfirmed stop
     expect(teamActiveMemberRuns).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-active-run-identity button')!.click(); });
     expect(view.onOpenCard).toHaveBeenCalledWith('card-1');
-    expect(view.host.querySelectorAll('.team-active-run-identity button')).toHaveLength(1);
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-active-run-identity button')]
+      .find((button) => button.textContent === 'Lauf run-1 öffnen')!.click(); });
+    expect(view.onOpenRun).toHaveBeenCalledWith('card-1', 'run-1');
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-active-run-identity button')]
+      .find((button) => button.textContent === 'Lauf run-2 öffnen')!.click(); });
+    expect(view.onOpenRun).toHaveBeenCalledWith('card-2', 'run-2');
+    expect(view.host.querySelectorAll('.team-active-run-identity button')).toHaveLength(7);
   } finally { await view.unmount(); }
 });
 
@@ -101,6 +108,9 @@ it('shows only received checkpoint sources and removes them while access is rech
     expect(summary.querySelector('time')?.dateTime).toBe(checkpoint.reportedAt);
     await act(async () => { summary.querySelector<HTMLButtonElement>('button')!.click(); });
     expect(view.onOpenCard).toHaveBeenCalledWith('card-1');
+    await act(async () => { [...summary.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Lauf run-1 öffnen')!.click(); });
+    expect(view.onOpenRun).toHaveBeenCalledWith('card-1', 'run-1');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.querySelectorAll('.team-active-run-checkpoints li')).toHaveLength(1);
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });

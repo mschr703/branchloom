@@ -16,8 +16,9 @@ const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
 };
 
 /** Read-only coordinator facts in the selected card topic; no agent log or synthetic chat message. */
-export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
+export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, focusRun }: {
   workspaceId: string; projectId: string; cardId: string; active: boolean;
+  focusRun?: { runId: string; token: number } | null;
 }) {
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [systemMessages, setSystemMessages] = useState<TeamRunSystemMessage[]>([]);
@@ -39,6 +40,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
   const historicalRef = useRef(false);
 
   useEffect(() => { setSelectedRunId(null); }, [workspaceId, projectId, cardId]);
+  useEffect(() => { setSelectedRunId(focusRun?.runId ?? null); setVisibleCount(3); }, [focusRun?.token, focusRun?.runId]);
 
   useEffect(() => {
     const scope = ++scopeRef.current;

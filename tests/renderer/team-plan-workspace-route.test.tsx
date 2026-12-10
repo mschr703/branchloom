@@ -7,7 +7,12 @@ import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceVi
 vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWorkspaceSettings: () => null }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
-vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
+vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: ({ onOpenRun }: {
+  onOpenRun: (cardId: string, runId: string) => void;
+}) => <button type="button" data-testid="open-manager-run" onClick={() => onOpenRun('card', 'run-source')}>Open sourced run</button> }));
+vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: ({ focusTopic }: {
+  focusTopic?: { cardId: string | null; runId?: string | null } | null;
+}) => <div data-testid="focused-run" data-card={focusTopic?.cardId ?? ''} data-run={focusTopic?.runId ?? ''} /> }));
 vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: () => <section aria-label="Teamkalender" /> }));
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: ({ onCardChanged }: { onCardChanged?: () => void }) =>
   <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
@@ -44,6 +49,34 @@ it('opens a plan request in its linked workspace when another saved workspace is
     const selectors = [...host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')];
     expect(selectors[0]?.value).toBe('second');
     expect(selectors[1]?.value).toBe('project-2');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it('opens an exact manager run source in the matching card discussion', async () => {
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
+      role: 'owner', memberId: 'owner' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
+      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
+        canProposePlan: true, canAcceptPlan: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
+      columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
+      cards: [{ id: 'card', title: 'Source card', columnId: 'todo', priority: 'none',
+        runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
+      observedAt: '2026-12-10T00:00:00.000Z', truncated: false }),
+    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-run"]')!.click());
+    expect(host.querySelector<HTMLElement>('[data-testid="focused-run"]')?.dataset)
+      .toMatchObject({ card: 'card', run: 'run-source' });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
+      .toBe('Teamgespräch');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

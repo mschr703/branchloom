@@ -22,7 +22,7 @@ type PendingSend = { mutationId: string; body: string; topicCardId: string | nul
 export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, active, topicCards = [], focusTopic }: {
   workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; active: boolean;
   topicCards?: Array<{ id: string; title: string }>;
-  focusTopic?: { cardId: string | null; token: number } | null;
+  focusTopic?: { cardId: string | null; token: number; runId?: string | null } | null;
 }) {
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
   const [managerReplies, setManagerReplies] = useState<TeamManagerReply[]>([]);
@@ -61,7 +61,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     setManagerSelected(null);
     setPlanningSource(null);
     setTopicCardId(focusTopic.cardId);
-  }, [focusTopic?.token]);
+  }, [focusTopic?.token, focusTopic?.cardId]);
 
   const load = useCallback(async () => {
     const scope = generation.current;
@@ -250,7 +250,9 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       <button type="button" className="team-discussion-mute" aria-pressed={muted} disabled={muteBusy || loading || Boolean(readError)}
         onClick={() => void toggleMute()}>{muteBusy ? 'Speichert…' : muted ? 'Hinweise einschalten' : 'Hinweise stummschalten'}</button></div>
     {topicCardId && !readError ? <TeamCardRunUpdates workspaceId={workspaceId} projectId={projectId}
-      cardId={topicCardId} active={active} /> : null}
+      cardId={topicCardId} active={active}
+      focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId
+        ? { runId: focusTopic.runId, token: focusTopic.token } : null} /> : null}
     {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">Nachrichten werden geladen…</p>
       : !readError && entries.length === 0 ? <p className="team-discussion-empty">Noch kein Gespräch. Beginne mit einer Frage zum gemeinsamen Projekt.</p> : null}
