@@ -105,6 +105,31 @@ function mount(api: Record<string, unknown>, canPost = true,
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('shows one sourced reservation-end notice in the card topic without a second manager projection', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const event = { sequence: 24, projectId, runId: 'run-expired', cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'expired', occurredAt: now };
+  const post = { sourceSequence: event.sequence, projectId, runId: event.runId, cardId,
+    cardTitle: event.cardTitle, actorId: event.actorId, actorName: event.actorName, kind: event.kind,
+    body: 'Die Reservierung wurde beendet. Ein Agentenstart ist dadurch nicht belegt.', createdAt: now };
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]),
+    teamCardRunEvents: vi.fn().mockResolvedValue({ events: [event], systemMessages: [post],
+      hasMore: false, observedAt: now }) }, false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
+    expect(view.host.querySelectorAll('.team-discussion-run-updates > ol')).toHaveLength(1);
+    expect(view.host.textContent).toContain('Quelle #24');
+    expect(view.host.textContent).toContain('Ein Agentenstart ist dadurch nicht belegt.');
+  } finally { await view.unmount(); }
+});
+
 it('opens an externally focused manager run and replaces it with the next exact source', async () => {
   const cardId = 'card-run';
   const now = new Date().toISOString();

@@ -185,6 +185,15 @@ it('expires an unclaimed member reservation when the owner safely pauses the pro
     const reserved = reserveTeamMemberRun(f.store, f.request).run;
     const pause = setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
     expect(pause.state).toBe('paused');
+    const firstNotice = listTeamCardRunEvents(f.store.db, f.owner.credential, f.project.id, f.card.id);
+    expect(firstNotice.systemMessages).toMatchObject([{ kind: 'expired', runId: reserved.id,
+      body: 'Die Reservierung wurde beendet. Ein Agentenstart ist dadurch nicht belegt.' }]);
+    expect(firstNotice.systemMessages?.[0]?.sourceSequence).toBe(firstNotice.events.find((event) =>
+      event.kind === 'expired')?.sequence);
+    setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+    expect(listTeamCardRunEvents(f.store.db, f.owner.credential, f.project.id, f.card.id)
+      .systemMessages?.map((message) => message.sourceSequence))
+      .toEqual(firstNotice.systemMessages?.map((message) => message.sourceSequence));
     expect(claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       runId: reserved.id, deviceId: f.request.deviceId })).toMatchObject({ claimed: false,
       run: { id: reserved.id, state: 'expired' } });
@@ -256,6 +265,10 @@ it('expires only an unclaimed reservation and releases its host/card slot', () =
     expect(second.run.id).not.toBe(first.run.id);
     expect((f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').get(first.run.id) as { state: string }).state)
       .toBe('expired');
+    const source = listTeamCardRunEvents(f.store.db, f.owner.credential, f.project.id, f.card.id);
+    expect(source.systemMessages).toMatchObject([{ kind: 'expired', runId: first.run.id }]);
+    expect(source.systemMessages?.[0]?.sourceSequence).toBe(source.events.find((event) =>
+      event.kind === 'expired')?.sequence);
   } finally { f.store.close(); }
 });
 
