@@ -613,6 +613,13 @@ try {
   'owner-created shared draft box', 20_000);
   if (sharedDraftBox.planState !== 'draft' || sharedDraftBox.reference !== null)
     throw new Error('The new shared box was implicitly accepted as a task.');
+  // The host can expose the saved node before the owner's async submit has
+  // cleared its local draft. Selection is blocked until that UI receipt lands.
+  await waitFor(() => owner.page.evaluate(`Boolean(
+    document.querySelector('.team-wb-notice')?.textContent.includes('Host hat die Änderung bestätigt.') &&
+    !document.querySelector('.team-wb-unsaved') &&
+    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)})
+  )`), 'owner draft box save receipt', 20_000);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}))`),
     'member sees same draft box without manual reload', 20_000);
   for (const profile of [owner, member]) {
