@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CornerDownLeft, Send } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
-import type { IdeaCategory, IdeaReply } from '../../shared/ideas';
+import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
 import type { ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
@@ -45,6 +45,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   const [pendingSuggestion, setPendingSuggestion] = useState<{ draft: ProjectChatSuggestion; reply: ProjectChatReply } | null>(null);
   const [ideaDraft, setIdeaDraft] = useState<ChatIdeaDraft | null>(null);
   const [savedIdeaId, setSavedIdeaId] = useState<string | null>(null);
+  const [placementSaveNotice, setPlacementSaveNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -73,7 +74,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     savingIdea.current = null;
     setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
-    setIdeaDraft(null); setSavedIdeaId(null);
+    setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
     if (historyAvailable) {
       setBusy(true);
@@ -97,7 +98,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     projectEpoch.current++;
     setThreadId(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
-    setIdeaDraft(null); setSavedIdeaId(null);
+    setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     savingIdea.current = null;
     setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('Neues Gespräch · nach der ersten Antwort lokal gespeichert');
   }
@@ -118,7 +119,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
       if (epoch !== projectEpoch.current) return;
       setThreadId(loaded.id); setTurns(loaded.turns.map((turn) => ({ ...turn, restored: true }))); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
       setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote('Gespeicherter Verlauf');
-      setIdeaDraft(null); setSavedIdeaId(null);
+      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -135,7 +136,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
       setThreads(available); setThreadId(latest?.id ?? null); setTurns(latest?.turns.map((turn) => ({ ...turn, restored: true })) ?? []);
       setMessage(''); setReply(null); setDraft(null); setDraftReply(null); setDraftEdited(false);
       setPendingSuggestion(null); setSaved(false); setConfirmDelete(false); setPendingNavigation(null);
-      setIdeaDraft(null); setSavedIdeaId(null);
+      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
       setHistoryNote(latest ? 'Gespeicherter Verlauf' : 'Kein gespeicherter Verlauf');
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
@@ -217,6 +218,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
       setIdeaDraft({ answer, title, body: answer.suggestedBody.trim() || input,
         category: answer.suggestedCategory ?? 'idea', turns: [...turns, { role: 'assistant', text: answer.reply }],
         createToken: crypto.randomUUID(), saveAttempted: false });
+      setPlacementSaveNotice('');
       setConfirmDelete(false);
       setSavedIdeaId(null); setMessage('');
     } catch (reason) { if (epoch === projectEpoch.current) setError(chatError(reason)); }
@@ -230,12 +232,23 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     setIdeaDraft({ ...ideaDraft, saveAttempted: true });
     setBusy(true); setError('');
     try {
+      const placement = ideaDraft.answer.suggestedPlacement;
+      const placementDraft = placement && Array.isArray(placement.reviewedOrder) && placement.reviewedAnchorUpdatedAt
+        && Array.isArray(placement.reviewedBoard)
+        ? { columnId: placement.columnId, afterCardId: placement.afterCardId,
+          reviewedOrder: placement.reviewedOrder, reviewedAnchorUpdatedAt: placement.reviewedAnchorUpdatedAt,
+          reviewedBoard: placement.reviewedBoard }
+        : null;
       const savedIdea = await window.studio.saveIdea({ projectId, title: ideaDraft.title.trim(),
         body: ideaDraft.body.trim(), category: ideaDraft.category, turns: ideaDraft.turns,
-        createToken: ideaDraft.createToken });
+        createToken: ideaDraft.createToken, placementDraft });
       if (epoch !== projectEpoch.current) return;
       if (savedIdea.projectId !== projectId || savedIdea.cardId || !savedIdea.id)
         throw new Error('Der lokale Speicher bestätigte keine offene Idee in diesem Projekt.');
+      setIdeaDraft((current) => current && current.createToken === ideaDraft.createToken
+        ? { ...current, answer: { ...current.answer, suggestedPlacement: savedIdea.placementDraft ?? null } } : current);
+      setPlacementSaveNotice(placementDraft && !savedIdea.placementDraft
+        ? 'Notiz gespeichert. Der Platzierungsentwurf war beim Speichern veraltet und wurde nicht übernommen. Wähle die Position im Ideenraum neu.' : '');
       setSavedIdeaId(savedIdea.id);
     } catch (reason) { if (epoch === projectEpoch.current) setError(
       `${reason instanceof Error ? reason.message : String(reason)} Speicherstand unklar; mit denselben Daten erneut prüfen.`); }
@@ -271,9 +284,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   const proposedAnchor = proposedPlacement ? snapshot.cards.find((card) => card.id === proposedPlacement.afterCardId
     && card.columnId === proposedPlacement.columnId && !card.archivedAt) : null;
   const proposedColumn = proposedPlacement ? snapshot.columns.find((column) => column.id === proposedPlacement.columnId && !column.autoStart) : null;
-  const proposedOrderCurrent = proposedPlacement && Array.isArray(proposedPlacement.reviewedOrder)
-    && snapshot.cards.filter((card) => card.columnId === proposedPlacement.columnId && !card.archivedAt)
-      .map((card) => card.id).join('|') === proposedPlacement.reviewedOrder.join('|');
+  const proposedOrderCurrent = currentIdeaPlacement(proposedPlacement, snapshot);
   return <section className="project-chat" aria-label="Projektgespräch">
     <header className="project-chat-heading">
       <div><h2>Projektgespräch</h2><p>Fragen und Entwürfe aus gespeicherten Projektquellen.</p></div>
@@ -337,6 +348,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
           {proposedPlacement ? <p className="project-chat-idea-placement">{proposedAnchor && proposedColumn && proposedOrderCurrent
             ? `Platzierungsentwurf des Agenten: nach „${proposedAnchor.title}“ in „${proposedColumn.name}“. Im Ideenraum zuerst die aktuelle Übernahmevorschau prüfen.`
             : 'Der Platzierungsentwurf des Agenten passt nicht mehr zum aktuellen Board. Wähle die Position im Ideenraum neu.'}</p> : null}
+          {placementSaveNotice ? <p className="project-chat-idea-placement" role="status">{placementSaveNotice}</p> : null}
           <small>Dein Text, begrenzter README-Kontext und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position gehen an den gewählten Codex-Anbieter. Bei mehr Karten ist die Übersicht unvollständig. Die Antwort hat keinen geprüften Quellenverweis; prüfe die genannte Karten-ID und Position vor einer späteren Übernahme im Ideenraum. Deine aktuelle Nachricht und diese Antwort werden mit der Notiz gespeichert, ältere Projektgesprächsbeiträge nicht. Der Entwurf bleibt lokal und ist nicht im Team geteilt.</small>
           <label>Titel<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
           <label>Notiz<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>

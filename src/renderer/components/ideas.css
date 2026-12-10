@@ -130,6 +130,8 @@
 .ideas-convert-controls label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .ideas-convert-controls select { min-height: 38px; min-width: 150px; max-width: min(320px, 100%); }
 .ideas-convert-controls small { color: var(--muted); font-size: 11px; }
+.ideas-placement-draft { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: -10px 0 16px; color: var(--muted); font-size: 12px; }
+.ideas-placement-draft span { max-width: 76ch; }
 .ideas-conversion-preview { display: flex; justify-content: space-between; gap: 20px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .ideas-conversion-preview > div:first-child { display: grid; gap: 7px; min-width: 0; }
 .ideas-conversion-preview strong { font-size: 13px; }

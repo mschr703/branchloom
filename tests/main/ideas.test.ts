@@ -46,9 +46,10 @@ describe('ideas room', () => {
         'idea', '[]', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');`);
       installIdeas(db);
       installIdeas(db);
-      expect(db.prepare('SELECT title, body, synthesis_sources_json, synthesis_review_token, create_token, create_payload_hash FROM ideas WHERE id = ?')
+      expect(db.prepare('SELECT title, body, synthesis_sources_json, synthesis_review_token, create_token, create_payload_hash, placement_draft_json FROM ideas WHERE id = ?')
         .get('old-idea')).toEqual({ title: 'Saved note', body: 'Keep this text',
-          synthesis_sources_json: '[]', synthesis_review_token: null, create_token: null, create_payload_hash: null });
+          synthesis_sources_json: '[]', synthesis_review_token: null, create_token: null, create_payload_hash: null,
+          placement_draft_json: null });
     } finally { db.close(); }
   });
 
@@ -310,18 +311,83 @@ describe('ideas room', () => {
     const foreign = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Other task' });
     const input = { projectId: project.id, title: '', body: '', category: 'idea' as const,
       turns: [{ role: 'user' as const, text: 'Where should the new idea go?' }] };
+    let promptText = '';
     const answerFor = (columnId: string, afterCardId: string, mutate?: () => void) => discussIdea(store, input, async (call) => {
+      promptText = call.stdin;
       mutate?.();
       writeFileSync(call.outputPath, JSON.stringify({ reply: 'Review this position.', suggestedTitle: 'New idea',
         suggestedBody: '', suggestedCategory: 'idea', suggestedPlacement: { columnId, afterCardId } }));
     });
     expect((await answerFor(columns[0]!.id, first.id)).suggestedPlacement)
-      .toEqual({ columnId: columns[0]!.id, afterCardId: first.id, reviewedOrder: [first.id, second.id] });
+      .toEqual({ columnId: columns[0]!.id, afterCardId: first.id, reviewedOrder: [first.id, second.id],
+        reviewedAnchorUpdatedAt: first.updatedAt, reviewedBoard: [first, second].map((card) => ({
+          id: card.id, title: card.title, updatedAt: card.updatedAt, columnId: card.columnId,
+          columnName: columns[0]!.name, position: card.position })) });
+    expect(promptText).not.toContain(first.updatedAt);
     expect((await answerFor(columns[0]!.id, foreign.id)).suggestedPlacement).toBeNull();
     expect((await answerFor(columns[0]!.id, first.id, () => store.reorderCard({ id: second.id, direction: 'up' }))).suggestedPlacement)
       .toBeNull();
     expect(store.snapshot(project.id).cards).toHaveLength(2);
     expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+  });
+
+  it('stores a reviewed placement as an inert idea draft across restart and clears it after an idea edit', () => {
+    const { file, store, project, columns } = fixture();
+    const first = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'First task' });
+    const second = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Second task' });
+    const placementDraft = { columnId: columns[0]!.id, afterCardId: first.id,
+      reviewedOrder: [first.id, second.id], reviewedAnchorUpdatedAt: first.updatedAt,
+      reviewedBoard: [first, second].map((card) => ({ id: card.id, title: card.title,
+        updatedAt: card.updatedAt, columnId: card.columnId, columnName: columns[0]!.name,
+        position: card.position })) };
+    const request = { projectId: project.id, title: 'New idea', body: 'Still only a note', category: 'idea' as const,
+      turns: [{ role: 'user' as const, text: 'Place this after the first task' }],
+      placementDraft, createToken: randomUUID() };
+    const saved = saveIdea(store, request);
+    expect(saved.placementDraft).toEqual(placementDraft);
+    expect(store.snapshot(project.id).cards.map((card) => card.id)).toEqual([first.id, second.id]);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(file);
+    try {
+      expect(listIdeas(reopened, project.id)[0]?.placementDraft).toEqual(placementDraft);
+      expect(saveIdea(reopened, request).id).toBe(saved.id);
+      expect(() => saveIdea(reopened, { ...request, placementDraft: { ...placementDraft,
+        afterCardId: second.id, reviewedAnchorUpdatedAt: second.updatedAt } })).toThrow('another request');
+      const edited = saveIdea(reopened, { projectId: project.id, id: saved.id, title: 'Edited idea',
+        body: request.body, category: request.category, turns: request.turns });
+      expect(edited.placementDraft).toBeNull();
+      expect(listIdeas(reopened, project.id)[0]?.placementDraft).toBeNull();
+      expect(reopened.snapshot(project.id).cards).toHaveLength(2);
+    } finally { reopened.close(); }
+  });
+
+  it('saves the idea but drops a placement when any reviewed card revision or order changed', () => {
+    const { store, project, columns } = fixture();
+    const first = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'First task' });
+    const second = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Second task' });
+    const placementDraft = { columnId: columns[0]!.id, afterCardId: first.id,
+      reviewedOrder: [first.id, second.id], reviewedAnchorUpdatedAt: first.updatedAt,
+      reviewedBoard: [first, second].map((card) => ({ id: card.id, title: card.title,
+        updatedAt: card.updatedAt, columnId: card.columnId, columnName: columns[0]!.name,
+        position: card.position })) };
+    store.db.prepare('UPDATE cards SET title = ?, updated_at = ? WHERE id = ?')
+      .run('Changed non-anchor', '2026-12-31T00:00:00.000Z', second.id);
+    const changedOther = saveIdea(store, { projectId: project.id, title: 'After other card change', body: '',
+      category: 'idea', turns: [], placementDraft });
+    expect(changedOther.placementDraft).toBeNull();
+    store.db.prepare('UPDATE cards SET title = ?, updated_at = ? WHERE id = ?')
+      .run('Renamed anchor', '2027-01-01T00:00:00.000Z', first.id);
+    const renamed = saveIdea(store, { projectId: project.id, title: 'After rename', body: '',
+      category: 'idea', turns: [], placementDraft });
+    expect(renamed.placementDraft).toBeNull();
+    expect(listIdeas(store, project.id).find((item) => item.id === renamed.id)?.placementDraft).toBeNull();
+    store.reorderCard({ id: second.id, direction: 'up' });
+    const reordered = saveIdea(store, { projectId: project.id, title: 'After reorder', body: '',
+      category: 'idea', turns: [], placementDraft });
+    expect(reordered.placementDraft).toBeNull();
+    expect(store.snapshot(project.id).cards).toHaveLength(2);
     store.close();
   });
 

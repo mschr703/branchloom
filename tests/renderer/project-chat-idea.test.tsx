@@ -114,15 +114,20 @@ it('re-reads a workflow agent chosen in the Ideas room when the mounted chat bec
 
 it('discusses the current text as a private editable idea and saves only after a separate click', async () => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
-  const placement = { columnId: 'manual-column', afterCardId: 'existing-card', reviewedOrder: ['existing-card'] };
+  const placement = { columnId: 'manual-column', afterCardId: 'existing-card', reviewedOrder: ['existing-card'],
+    reviewedAnchorUpdatedAt: '2026-12-10T18:00:00.000Z',
+    reviewedBoard: [{ id: 'existing-card', title: 'Existing task', updatedAt: '2026-12-10T18:00:00.000Z',
+      columnId: 'manual-column', columnName: 'Planning', position: 0 }] };
   const projectSnapshot = { ...snapshot, columns: [{ id: 'manual-column', name: 'Planning', autoStart: false }],
-    cards: [{ id: 'existing-card', columnId: 'manual-column', title: 'Existing task', archivedAt: null }] } as ProjectSnapshot;
+    cards: [{ id: 'existing-card', columnId: 'manual-column', title: 'Existing task', archivedAt: null,
+      updatedAt: placement.reviewedAnchorUpdatedAt, createdAt: placement.reviewedAnchorUpdatedAt, position: 0 }] } as ProjectSnapshot;
   const discussIdea = vi.fn().mockResolvedValue({ reply: 'Which view should own this?',
     suggestedTitle: 'Review planning', suggestedBody: 'Compare the current planning views.', suggestedCategory: 'backlog',
     suggestedPlacement: placement });
-  const saveIdea = vi.fn().mockImplementation(async (input: { title: string; body: string; category: string }) => ({
+  const saveIdea = vi.fn().mockImplementation(async (input: { title: string; body: string; category: string; placementDraft: typeof placement }) => ({
     id: 'saved-idea-42', projectId: snapshot.project.id, title: input.title, body: input.body,
     category: input.category, turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
+    placementDraft: input.placementDraft,
   }));
   const createCard = vi.fn();
   const discussProject = vi.fn();
@@ -173,12 +178,47 @@ it('discusses the current text as a private editable idea and saves only after a
       body: 'Edited note', category: 'roadmap', turns: [
         { role: 'user', text: 'Ich habe Idee X, adde die' },
         { role: 'assistant', text: 'Which view should own this?' },
-      ], createToken: expect.any(String) });
+      ], createToken: expect.any(String), placementDraft: placement });
     expect(createCard).not.toHaveBeenCalled();
     expect(preview.textContent).toContain('Als offene Eingangsnotiz gespeichert');
     await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Gespeicherte Idee öffnen'))!.click(); });
     expect(onOpenIdea).toHaveBeenCalledWith('saved-idea-42', placement);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('keeps the saved note but refuses to forward a placement rejected as stale at save time', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const placement = { columnId: 'manual-column', afterCardId: 'existing-card', reviewedOrder: ['existing-card'],
+    reviewedAnchorUpdatedAt: '2026-12-10T18:00:00.000Z',
+    reviewedBoard: [{ id: 'existing-card', title: 'Existing task', updatedAt: '2026-12-10T18:00:00.000Z',
+      columnId: 'manual-column', columnName: 'Planning', position: 0 }] };
+  const projectSnapshot = { ...snapshot, columns: [{ id: 'manual-column', name: 'Planning', autoStart: false }],
+    cards: [{ id: 'existing-card', columnId: 'manual-column', title: 'Existing task', archivedAt: null,
+      updatedAt: placement.reviewedAnchorUpdatedAt, createdAt: placement.reviewedAnchorUpdatedAt, position: 0 }] } as ProjectSnapshot;
+  const saveIdea = vi.fn(async () => ({ id: 'saved-idea', projectId: snapshot.project.id,
+    cardId: null, placementDraft: null }));
+  const onOpenIdea = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings, saveIdea,
+    discussIdea: vi.fn(async () => ({ reply: 'Place after the current task.', suggestedTitle: 'New idea',
+      suggestedBody: 'Draft only', suggestedCategory: 'idea', suggestedPlacement: placement })),
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={projectSnapshot} onOpenIdea={onOpenIdea} />); });
+    await act(async () => { typeIn(host.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'Add idea'); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')!.click(); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Im Eingang speichern')!.click(); });
+    expect(saveIdea).toHaveBeenCalledWith(expect.objectContaining({ placementDraft: placement }));
+    expect(host.querySelector('[aria-label="Ideenvorschau"]')?.textContent).toContain('Notiz gespeichert');
+    expect(host.querySelector('[aria-label="Ideenvorschau"]')?.textContent).toContain('war beim Speichern veraltet');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Gespeicherte Idee öffnen'))!.click(); });
+    expect(onOpenIdea).toHaveBeenCalledWith('saved-idea');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
