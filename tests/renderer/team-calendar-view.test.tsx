@@ -209,6 +209,36 @@ it.each([
   expect(mount?.textContent).not.toContain('Verknüpften Termin geöffnet');
 });
 
+it('does not restore an older calendar response after a focused source was deleted', async () => {
+  const { teamCalendarEvents } = setup(false);
+  let resolveInitial!: (value: TeamCalendarSnapshot) => void;
+  teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
+    .mockResolvedValueOnce({ ...snapshot, events: [] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:race' }} />); });
+  expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
+  expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
+  expect(mount?.textContent).not.toContain(event.title);
+  await act(async () => { resolveInitial(snapshot); });
+  expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
+  expect(mount?.textContent).not.toContain(event.title);
+});
+
+it('does not restore an older calendar response after focused access was revoked', async () => {
+  const { teamCalendarEvents } = setup(false);
+  let resolveInitial!: (value: TeamCalendarSnapshot) => void;
+  teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
+    .mockRejectedValueOnce(new Error('Access was revoked'));
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:revoked-race' }} />); });
+  expect(mount?.textContent).toContain('Access was revoked');
+  await act(async () => { resolveInitial(snapshot); });
+  expect(mount?.textContent).toContain('Kalender derzeit nicht zugänglich');
+  expect(mount?.textContent).not.toContain(event.title);
+});
+
 it('clears calendar data when a manager source refresh loses access', async () => {
   const { teamCalendarEvents } = setup(false);
   teamCalendarEvents.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new Error('Access was revoked'));
