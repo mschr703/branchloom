@@ -14,9 +14,11 @@ The first broad code push after the CI split selected 203 of 425 test files. Its
 
 The public guard reads staged Git blobs in bounded `git cat-file --batch` groups while retaining the reachable-history scan. On the same clean `56bd9a4a` index, its old per-file `git show` path took 325.75 seconds and the batched path took 30.78 seconds. Both produced the exact same success output for 1,195 tracked files and 13,053 reachable objects; six synthetic allowed/forbidden cases had identical exit codes and byte-for-byte output. The new path also checks for an index change during a successful scan and rejects an overlarge staged blob instead of silently omitting it. This measures the public guard only, not the whole CI workflow.
 
+On `c84c9c66`, the public scan took 6.89 seconds in the GitHub scope job and the full fast workflow passed in 12m56s, selecting 190 of 427 test files. The preceding broad run took 13m23s with 196 files; these are different changes, so the 27-second difference is not a controlled performance result. The public scan timing is a direct remote observation.
+
 For code changes outside `mobile/`, shared types and the root package manifests, the fast check also skips installing iPhone dependencies. The mobile install and its audit, lint, typecheck and bundle checks run together when any of those inputs change. On the first code run after the CI split, the unconditional mobile install took 28 seconds despite all mobile checks being skipped; this condition removes that work without changing the mobile gate.
 
-In `Full CI`, the two Vitest shards and the Electron verification run on separate Windows runners. The portable package waits for both test shards and the verification job; the installer keeps its separate package checks. This changes wall time and uses more runners, so check the first manual run after this change before relying on its timing.
+In `Full CI`, the two Vitest shards and the Electron verification run on separate Windows runners. The portable package waits for both test shards and the verification job; the installer keeps its separate package checks. On `c84c9c66`, both complete shards (427 files, 1,895 passing tests), the installer and the team workspace smoke passed. The verification job failed later in the Whiteboard pointer smoke, so Portable was skipped and there is no green end-to-end Full CI timing yet.
 
 To run the full workflow without publishing a release, open **Actions → Full CI → Run workflow** on `main`, or use:
 
