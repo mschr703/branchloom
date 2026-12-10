@@ -90,6 +90,9 @@ it('routes a manager decision to the exact card proposal review, including repea
 });
 
 it('opens an exact manager run source in the matching card discussion', async () => {
+  const scroll = vi.fn();
+  const previousScroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scroll;
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
       role: 'owner', memberId: 'owner' }]),
@@ -109,12 +112,21 @@ it('opens an exact manager run source in the matching card discussion', async ()
   const root = createRoot(host);
   try {
     await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('.team-workspace-header-actions .text-button')!.click());
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
+      .toBe('Karten');
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-run"]')!.click());
+    expect(scroll).toHaveBeenCalledTimes(2);
     expect(host.querySelector<HTMLElement>('[data-testid="focused-run"]')?.dataset)
       .toMatchObject({ card: 'card', run: 'run-source' });
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
       .toBe('Teamgespräch');
-  } finally { await act(async () => root.unmount()); host.remove(); }
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+    if (previousScroll) Element.prototype.scrollIntoView = previousScroll;
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  }
 });
 
 it('scrolls a linked project calendar request to the actual team calendar', async () => {
