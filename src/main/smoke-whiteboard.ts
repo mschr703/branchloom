@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import type { StudioStore } from './store';
 import { listIdeas } from './ideas';
+import { cardRunGate } from './parallel-runs';
 import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 
@@ -1132,4 +1133,80 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]'), 'same task in Table');
     return true;
   })()`);
+
+  // A saved line is explanatory until the user previews and confirms a real
+  // predecessor. Exercise the renderer and IPC against two actual card IDs.
+  const successorCard = store.createCard({ projectId: planningProject.id,
+    columnId: store.snapshot(planningProject.id).columns[0]!.id, title: 'Synthetic follow-up task' });
+  const successorNode = createWhiteboardNode(store, { projectId: planningProject.id,
+    title: 'Follow-up plan box', x: 1180, y: 440, planState: 'accepted',
+    reference: { kind: 'card', cardId: successorCard.id } });
+  const dependencyEdge = createWhiteboardEdge(store, { projectId: planningProject.id,
+    sourceId: promotedNode.id, targetId: successorNode.id, label: 'planning order', planState: 'accepted' });
+  if (cardRunGate(store, successorCard.id).dependencies.length !== 0 || store.snapshot(planningProject.id).sessions.length)
+    throw new Error('An explanatory Whiteboard line changed the run gate before confirmation.');
+  await runRenderer(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Whiteboard dependency UI timeout: ' + label + ' / ' + document.querySelector('.wb-inspector')?.textContent?.slice(-500));
+    };
+    const navigation = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard');
+    if (!navigation) throw new Error('Whiteboard navigation is missing.');
+    navigation.click();
+    await wait(() => document.querySelector('.wb-inspector')?.textContent?.includes('Smoke idea: reviewed onboarding'), 'returned idea focus');
+    const pane = await wait(() => document.querySelector('.wb-canvas .react-flow__pane'), 'planning canvas');
+    pane.click();
+    const index = await wait(() => document.querySelector('.wb-connection-index'), 'connection list');
+    index.querySelector('summary').click();
+    const choice = await wait(() => [...index.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes(${JSON.stringify(successorCard.title)})), 'exact planning connection');
+    choice.click();
+    const review = await wait(() => [...document.querySelectorAll('.wb-inspector button')]
+      .find((button) => button.textContent?.trim() === 'Startabhängigkeit prüfen'), 'review action');
+    review.click();
+    const preview = await wait(() => document.querySelector('[aria-label="Startabhängigkeit übernehmen"]'), 'dependency preview');
+    if (!preview.textContent?.includes(${JSON.stringify(cards[0]!.title)}) ||
+        !preview.textContent?.includes(${JSON.stringify(successorCard.title)}) ||
+        !preview.textContent?.includes('startet erst nach') ||
+        (await window.studio.cardRunGate(${JSON.stringify(successorCard.id)})).dependencies.length !== 0)
+      throw new Error('Dependency preview omitted canonical cards or changed the gate before confirmation.');
+    return true;
+  })()`);
+  const dependencyCapturePath = process.env.BRANCHLOOM_WHITEBOARD_DEPENDENCY_CAPTURE;
+  if (dependencyCapturePath) {
+    window.setSize(1440, 900);
+    window.showInactive();
+    await runRenderer(`(async () => {
+      if (${JSON.stringify(process.env.BRANCHLOOM_WHITEBOARD_DEPENDENCY_DARK === '1')} && document.documentElement.dataset.theme !== 'dark')
+        document.querySelector('.theme-toggle')?.click();
+      document.querySelector('[aria-label="Startabhängigkeit übernehmen"]')?.scrollIntoView({ block: 'center' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return true;
+    })()`);
+    writeFileSync(dependencyCapturePath, (await window.webContents.capturePage()).toPNG());
+    window.hide();
+  }
+  await runRenderer(`(async () => {
+    const action = [...document.querySelectorAll('[aria-label="Startabhängigkeit übernehmen"] button')]
+      .find((button) => button.textContent?.trim() === 'Startabhängigkeit bestätigen');
+    if (!action || action.disabled) throw new Error('Dependency confirmation is not available after the preview.');
+    action.click();
+    for (let attempt = 0; attempt < 160; attempt++) {
+      if (document.querySelector('.wb-inspector')?.textContent?.includes('Bestätigte Startabhängigkeit')) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Confirmed dependency did not return to the Whiteboard inspector.');
+  })()`);
+  const confirmedEdge = whiteboardSnapshot(store, planningProject.id).edges.find((item) => item.id === dependencyEdge.id);
+  const dependencyGate = cardRunGate(store, successorCard.id);
+  if (confirmedEdge?.runDependency?.childCardId !== successorCard.id ||
+    confirmedEdge.runDependency.prerequisiteCardId !== cards[0]!.id ||
+    !dependencyGate.dependencies.some((item) => item.prerequisiteCardId === cards[0]!.id && item.source === 'whiteboard') ||
+    dependencyGate.canStart || store.snapshot(planningProject.id).sessions.length)
+    throw new Error('The confirmed Whiteboard line did not block the exact follow-up task without an agent start.');
 }
