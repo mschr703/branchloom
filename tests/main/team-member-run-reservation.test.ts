@@ -178,10 +178,12 @@ it('keeps two members on separate cards when both bring their own agent', () => 
   } finally { f.store.close(); }
 });
 
-it('expires an unclaimed member reservation when the owner safely pauses the project', () => {
+it('expires an unclaimed member reservation with one sourced topic notice and current viewer access', async () => {
   const f = fixture();
   try {
     setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const viewer = acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'viewer').secret, 'Viewer');
     const reserved = reserveTeamMemberRun(f.store, f.request).run;
     const pause = setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
     expect(pause.state).toBe('paused');
@@ -194,6 +196,19 @@ it('expires an unclaimed member reservation when the owner safely pauses the pro
     expect(listTeamCardRunEvents(f.store.db, f.owner.credential, f.project.id, f.card.id)
       .systemMessages?.map((message) => message.sourceSequence))
       .toEqual(firstNotice.systemMessages?.map((message) => message.sourceSequence));
+    const coordinator = new TeamCoordinatorHttp(f.store);
+    try {
+      const base = await coordinator.start();
+      const sourceUrl = `${base}/v1/projects/${f.project.id}/cards/${f.card.id}/member-run-events?run=${reserved.id}`;
+      const read = () => fetch(sourceUrl, { headers: { Authorization: `Bearer ${viewer.credential}` } });
+      const response = await read();
+      expect(response.status).toBe(200);
+      const page = await response.json() as { systemMessages: Array<{ sourceSequence: number; kind: string; runId: string }> };
+      expect(page.systemMessages).toMatchObject([{ sourceSequence: firstNotice.systemMessages?.[0]?.sourceSequence,
+        kind: 'expired', runId: reserved.id }]);
+      revokeTeamMember(f.store.db, f.owner.credential, viewer.member.id);
+      expect((await read()).status).toBe(401);
+    } finally { await coordinator.close(); }
     expect(claimTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       runId: reserved.id, deviceId: f.request.deviceId })).toMatchObject({ claimed: false,
       run: { id: reserved.id, state: 'expired' } });
