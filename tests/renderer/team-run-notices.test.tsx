@@ -21,12 +21,15 @@ afterEach(() => { window.localStorage.clear(); document.body.replaceChildren(); 
 describe('team run notices', () => {
   it('uses authenticated coordinator facts, exact card mutes and stable sequence fingerprints', async () => {
     const previous = Object.getOwnPropertyDescriptor(window, 'studio');
+    let initiative: 'attentive' | 'balanced' | 'quiet' = 'attentive';
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
       teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId }, projects: [{ id: projectId }] }),
       teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [event(1, 'running'), event(2, 'succeeded'),
+        event(2, 'succeeded'),
         event(3, 'failed', mutedCardId)], hasMore: false }),
       listTeamTopicMutes: vi.fn().mockResolvedValue([mutedCardId]),
+      teamManagerSettings: vi.fn().mockImplementation(async () => ({ workspaceId, initiative })),
     } });
     try {
       const result = await loadTeamRunNotices(projectId);
@@ -36,6 +39,13 @@ describe('team run notices', () => {
       expect(result.limited).toBe(false);
       expect(result.truncated).toBe(false);
       expect(teamRunNoticeFingerprint(result.items[0])).toBe(`${workspaceId}:${memberId}:${projectId}:2`);
+      initiative = 'quiet';
+      const quiet = await loadTeamRunNotices(projectId);
+      expect(quiet.items).toEqual([]);
+      expect(quiet.mutedIds).toEqual([`${workspaceId}:${memberId}:${projectId}:2`,
+        `${workspaceId}:${memberId}:${projectId}:3`]);
+      initiative = 'balanced';
+      expect((await loadTeamRunNotices(projectId)).items.map((item) => item.event.sequence)).toEqual([2]);
       vi.mocked(window.studio.teamWorkspace).mockRejectedValueOnce(new Error('Access revoked'));
       const revoked = await loadTeamRunNotices(projectId);
       expect(revoked.items).toEqual([]);
@@ -52,6 +62,7 @@ describe('team run notices', () => {
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     let events = [event(1, 'succeeded')];
     let mutes: string[] = [];
+    let initiative: 'attentive' | 'balanced' | 'quiet' = 'attentive';
     const open = vi.fn();
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       globalInboxItems: vi.fn().mockResolvedValue({ items: [], hasMore: false, limitReached: false }),
@@ -63,6 +74,7 @@ describe('team run notices', () => {
       teamMemberRunEvents: vi.fn().mockImplementation(async () => ({ events, hasMore: false })),
       teamCardRunEvents: vi.fn().mockImplementation(async () => ({ events, hasMore: false, observedAt: new Date().toISOString() })),
       listTeamTopicMutes: vi.fn().mockImplementation(async () => mutes),
+      teamManagerSettings: vi.fn().mockImplementation(async () => ({ workspaceId, initiative })),
       listTeamProjectMessages: vi.fn().mockResolvedValue([]),
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,6 +90,25 @@ describe('team run notices', () => {
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
       expect(host.querySelector('.notification-count')).toBeNull();
       events = [...events, event(3, 'failed')];
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      events = [...events, event(4, 'succeeded')];
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('2');
+      initiative = 'quiet';
+      await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed',
+        { detail: { workspaceId } })); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      initiative = 'balanced';
+      await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed',
+        { detail: { workspaceId } })); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      vi.mocked(window.studio.teamManagerSettings).mockRejectedValue(new Error('Settings unavailable'));
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(host.querySelector('.notification-count')).toBeNull();
+      vi.mocked(window.studio.teamManagerSettings).mockImplementation(async () => ({ workspaceId, initiative }));
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');
       vi.mocked(window.studio.teamConnections).mockRejectedValue(new Error('Access revoked'));
