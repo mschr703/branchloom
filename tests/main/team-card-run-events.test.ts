@@ -185,6 +185,22 @@ it('rejects mismatched card IDs, malformed times and cursor overlap at the clien
     { ...post, createdAt: '2026-12-10T00:00:02.000Z' },
   ]) expect(() => checkedTeamCardRunEvents({ ...page, systemMessages: [invalid] }, projectId, cardId)).toThrow();
   expect(() => checkedTeamCardRunEvents({ ...page, systemMessages: [post, post] }, projectId, cardId)).toThrow();
+  const checkpoint = { sourceId: 7, projectId, cardId, cardTitle: event.cardTitle, runId: event.runId,
+    actorId: event.actorId, actorName: event.actorName, reportedAt: event.occurredAt };
+  const withCheckpoints = { ...page, checkpoints: [checkpoint], checkpointsTruncated: false };
+  expect(checkedTeamCardRunEvents(withCheckpoints, projectId, cardId, 0, event.runId).checkpoints)
+    .toEqual([checkpoint]);
+  expect(() => checkedTeamCardRunEvents(withCheckpoints, projectId, cardId)).toThrow();
+  expect(() => checkedTeamCardRunEvents(withCheckpoints, projectId, cardId, 13, event.runId)).toThrow();
+  for (const invalid of [
+    { ...checkpoint, cardId: randomUUID() }, { ...checkpoint, runId: randomUUID() },
+    { ...checkpoint, reportedAt: '2026-12-10T00:00:02.000Z' },
+    { ...checkpoint, reportedAt: '2026-10-01T00:00:00.000Z' },
+    { ...checkpoint, sourceId: -1 },
+  ]) expect(() => checkedTeamCardRunEvents({ ...withCheckpoints, checkpoints: [invalid] },
+    projectId, cardId, 0, event.runId)).toThrow();
+  expect(() => checkedTeamCardRunEvents({ ...withCheckpoints, checkpoints: [checkpoint, checkpoint] },
+    projectId, cardId, 0, event.runId)).toThrow();
 });
 
 it('backfills historical terminal facts once when an existing coordinator database opens', () => {

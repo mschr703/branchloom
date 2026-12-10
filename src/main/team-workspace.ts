@@ -73,7 +73,8 @@ export const TEAM_RUN_SYSTEM_MESSAGE_BODY: Record<TeamRunSystemMessage['kind'], 
   owner_resolved: 'Der Team-Owner hat den ungewissen Lauf nach eigener Prüfung aufgelöst.',
 };
 export interface TeamCardRunEventPage { events: TeamMemberRunEvent[]; hasMore: boolean; observedAt: string;
-  systemMessages?: TeamRunSystemMessage[] }
+  systemMessages?: TeamRunSystemMessage[]; checkpoints?: TeamMemberRunCheckpoint[];
+  checkpointsTruncated?: boolean }
 export interface TeamActiveMemberRunReport {
   runId: string; cardId: string; cardTitle: string; actorId: string; actorName: string;
   state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null;
@@ -398,6 +399,7 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
   if (!card || card.project_id !== projectId) throw new Error('Team card is unavailable.');
   if (runId && !db.prepare('SELECT 1 FROM team_member_runs WHERE id = ? AND project_id = ? AND card_id = ?')
     .get(runId, projectId, cardId)) throw new Error('Team run is unavailable.');
+  const observedAt = new Date().toISOString();
   const runPredicate = runId ? ' AND event.run_id = ?' : '';
   const rows = db.prepare(`SELECT event.sequence, event.project_id AS projectId,
       event.card_id AS cardId, card.title AS cardTitle, event.run_id AS runId,
@@ -423,9 +425,27 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
       AND post.event_sequence IN (${events.map(() => '?').join(', ')})
     ORDER BY post.event_sequence ASC`).all(projectId, cardId,
       ...events.map((event) => event.sequence)) as Array<Omit<TeamRunSystemMessage, 'body'>> : [];
-  return { events, hasMore: rows.length > 100, observedAt: new Date().toISOString(),
+  // The chosen run gets its own bounded device-source window. These are stored
+  // member reports, not a live process assertion and not synthetic chat posts.
+  const checkpointRows = runId && beforeSequence === 0 ? db.prepare(`SELECT checkpoint.source_id AS sourceId,
+      checkpoint.project_id AS projectId, checkpoint.card_id AS cardId,
+      card.title AS cardTitle, checkpoint.run_id AS runId,
+      checkpoint.actor_id AS actorId, member.display_name AS actorName,
+      checkpoint.reported_at AS reportedAt
+    FROM team_member_run_checkpoints checkpoint
+    JOIN cards card ON card.id = checkpoint.card_id AND card.project_id = checkpoint.project_id
+    JOIN team_members member ON member.id = checkpoint.actor_id
+    WHERE checkpoint.project_id = ? AND checkpoint.card_id = ? AND checkpoint.run_id = ?
+      AND checkpoint.reported_at >= ? AND checkpoint.reported_at <= ?
+    ORDER BY checkpoint.reported_at DESC, checkpoint.source_id DESC LIMIT 101`)
+    .all(projectId, cardId, runId,
+      new Date(Date.parse(observedAt) - 30 * 24 * 60 * 60_000).toISOString(), observedAt) as TeamMemberRunCheckpoint[] : [];
+  return { events, hasMore: rows.length > 100, observedAt,
     systemMessages: systemMessages.map((post) => ({ ...post,
-      cardTitle: sharedTeamTitle(post.cardTitle), body: TEAM_RUN_SYSTEM_MESSAGE_BODY[post.kind] })) };
+      cardTitle: sharedTeamTitle(post.cardTitle), body: TEAM_RUN_SYSTEM_MESSAGE_BODY[post.kind] })),
+    ...(runId && beforeSequence === 0 ? { checkpoints: checkpointRows.slice(0, 100).map((checkpoint) => ({
+      ...checkpoint, cardTitle: sharedTeamTitle(checkpoint.cardTitle) })),
+      checkpointsTruncated: checkpointRows.length > 100 } : {}) };
 }
 
 function expireMemberReservations(db: Database.Database, now: string): void {

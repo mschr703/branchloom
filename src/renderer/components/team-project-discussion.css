@@ -18,6 +18,10 @@
 .team-discussion-run-link { border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .team-discussion-run-link:hover { color: var(--accent, var(--text)); }
 .team-discussion-run-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+.team-discussion-run-checkpoints { margin: 8px 0; color: var(--muted); font-size: 12px; }
+.team-discussion-run-checkpoints summary { width: fit-content; color: var(--text); cursor: pointer; }
+.team-discussion-run-checkpoints summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.team-discussion-run-checkpoints p { margin: 6px 0; }
 @media (pointer: coarse) { .team-discussion-run-link { min-height: 44px; padding: 8px; } }
 .team-discussion-topic{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:0 0 15px;color:var(--muted);font-size:12px}.team-discussion-topic label{display:flex;align-items:center;gap:10px}.team-discussion-topic select{min-width:0;max-width:min(410px,80vw);min-height:34px;padding:5px 8px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text);font:inherit;font-size:12px}.team-discussion-topic select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.team-discussion-mute{border:0;background:transparent;color:var(--muted);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}.team-discussion-mute:hover{color:var(--text)}.team-discussion-mute:disabled{opacity:.55;cursor:wait}
 .team-discussion-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; padding: 0 0 14px; }

@@ -29,7 +29,9 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     actorId: 'member-a', actorName: 'Ada', kind: 'failed',
     body: 'Das Mitglied hat den Agentenlauf als fehlgeschlagen gemeldet.', createdAt: now };
   const cardPage = { events: [event], systemMessages: [post], hasMore: false, observedAt: now };
-  const runPage = { ...cardPage, hasMore: true };
+  const checkpoint = { sourceId: 25, projectId, runId, cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', reportedAt: now };
+  const runPage = { ...cardPage, hasMore: true, checkpoints: [checkpoint], checkpointsTruncated: true };
   const olderPage = { ...cardPage, events: [{ ...event, sequence: 7, kind: 'running' }],
     systemMessages: [], hasMore: false };
   const teamCardRunEvents = vi.fn().mockResolvedValueOnce(cardPage).mockResolvedValueOnce(runPage)
@@ -49,6 +51,10 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle #17');
+    expect(view.host.querySelectorAll('[aria-label="Gerätequellen dieses Laufs"] li')).toHaveLength(1);
+    expect(view.host.textContent).toContain('Quelle G#25');
+    expect(view.host.textContent).toContain('Keine unabhängige Prüfung des Prozesses');
+    expect(view.host.textContent).toContain('Weitere ältere Gerätemeldungen dieses Laufs');
     await act(async () => {
       [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-run-more')]
         .find((button) => button.textContent === 'Ältere Meldungen anzeigen')!.click();
@@ -57,6 +63,7 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
       runId, beforeSequence: 17 });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(2);
     expect(view.host.textContent).toContain('Quelle #7');
+    expect(view.host.querySelectorAll('[aria-label="Gerätequellen dieses Laufs"] li')).toHaveLength(1);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
@@ -65,6 +72,7 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.textContent).not.toContain('Quelle #17');
     expect(view.host.textContent).not.toContain('Quelle #7');
+    expect(view.host.textContent).not.toContain('Quelle G#25');
     expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
   } finally { await view.unmount(); }
 });
