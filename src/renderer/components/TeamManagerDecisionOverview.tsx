@@ -88,7 +88,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       document.removeEventListener('visibilitychange', visible); };
   }, [workspaceId, projectId]);
 
-  const openRequest = async (item: TeamManagerDecisionItem) => {
+  const openRequest = async (item: TeamManagerDecisionItem, destination: 'request' | 'source' = 'request') => {
     const generation = sequence.current;
     let request = ++requestReadSequence.current;
     sourceReadSequence.current += 1;
@@ -126,6 +126,11 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       }
       if (item.kind === 'card') {
         setNotice(onOpenCard(item.cardId, item.id) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
+        return;
+      }
+      if (destination === 'source') {
+        onOpenNode(item.sourceNodeId);
+        setNotice('');
         return;
       }
       const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
@@ -188,7 +193,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
           <strong>{item.title}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
         <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>Antrag prüfen</button>
           {item.kind === 'card' ? item.hasSource ? <button type="button" onClick={() => void inspectCardSource(item)}>Quelle prüfen</button> : null
-            : <button type="button" onClick={() => onOpenNode(item.sourceNodeId)}>Quelle öffnen</button>}</div>
+            : <button type="button" onClick={() => void openRequest(item, 'source')}>Quelle öffnen</button>}</div>
         {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
           <strong>Gespeicherte Teamnachricht</strong><p>{sourceReview.message?.body}</p>
           {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
