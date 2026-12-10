@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
@@ -66,11 +66,14 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>('area');
   const [tableSort, setTableSort] = useState<BoardTableSort>('board');
   const [assigneeFilter, setAssigneeFilter] = useState<TeamBoardAssigneeFilter>('all');
+  const pendingViewChoices = useRef<{ layout?: BoardLayout; grouping?: 'area' | 'stage';
+    sort?: BoardTableSort; assignee?: TeamBoardAssigneeFilter }>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    pendingViewChoices.current = {};
     setSelectedId(null); setProposalFocusCardId(null); setReviewFocus(null); setPendingPlanning([]);
     setPendingPlanningCoverage('loading');
     setSelectedAgentId(''); setAgents([]); setBoard(null); setRights(null); setCanRequestStop(false); setOwnMemberId(null); setError('');
@@ -85,26 +88,38 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   // The host's board data is shared; each member's view choice stays on their own device.
   const viewPreferenceId = ownMemberId ? `team:${workspaceId}:${projectId}:${ownMemberId}` : null;
   useEffect(() => {
-    setBoardLayout(viewPreferenceId ? readBoardLayout(boardPreferenceStorage(), viewPreferenceId) : 'kanban');
-    setGroupBy(viewPreferenceId ? readBoardGrouping(boardPreferenceStorage(), viewPreferenceId) : 'area');
-    setTableSort(viewPreferenceId ? readBoardTableSort(boardPreferenceStorage(), viewPreferenceId) : 'board');
-    setAssigneeFilter(viewPreferenceId ? readTeamBoardAssigneeFilter(boardPreferenceStorage(), viewPreferenceId) : 'all');
+    if (!viewPreferenceId) return;
+    const storage = boardPreferenceStorage();
+    const pending = pendingViewChoices.current;
+    setBoardLayout(pending.layout ?? readBoardLayout(storage, viewPreferenceId));
+    setGroupBy(pending.grouping ?? readBoardGrouping(storage, viewPreferenceId));
+    setTableSort(pending.sort ?? readBoardTableSort(storage, viewPreferenceId));
+    setAssigneeFilter(pending.assignee ?? readTeamBoardAssigneeFilter(storage, viewPreferenceId));
+    if (pending.layout) saveBoardLayout(storage, viewPreferenceId, pending.layout);
+    if (pending.grouping) saveBoardGrouping(storage, viewPreferenceId, pending.grouping);
+    if (pending.sort) saveBoardTableSort(storage, viewPreferenceId, pending.sort);
+    if (pending.assignee) saveTeamBoardAssigneeFilter(storage, viewPreferenceId, pending.assignee);
+    pendingViewChoices.current = {};
   }, [viewPreferenceId]);
   const chooseBoardLayout = (next: BoardLayout) => {
     setBoardLayout(next);
     if (viewPreferenceId) saveBoardLayout(boardPreferenceStorage(), viewPreferenceId, next);
+    else pendingViewChoices.current.layout = next;
   };
   const chooseGrouping = (next: 'area' | 'stage') => {
     setGroupBy(next);
     if (viewPreferenceId) saveBoardGrouping(boardPreferenceStorage(), viewPreferenceId, next);
+    else pendingViewChoices.current.grouping = next;
   };
   const chooseTableSort = (next: BoardTableSort) => {
     setTableSort(next);
     if (viewPreferenceId) saveBoardTableSort(boardPreferenceStorage(), viewPreferenceId, next);
+    else pendingViewChoices.current.sort = next;
   };
   const chooseAssigneeFilter = (next: TeamBoardAssigneeFilter) => {
     setAssigneeFilter(next);
     if (viewPreferenceId) saveTeamBoardAssigneeFilter(boardPreferenceStorage(), viewPreferenceId, next);
+    else pendingViewChoices.current.assignee = next;
   };
 
   useEffect(() => {
