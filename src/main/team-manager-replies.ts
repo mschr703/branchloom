@@ -238,6 +238,7 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
     const supplied = new Set(context.map((message) => message.id));
     if (!citations.includes(source.id) || citations.some((id) => !supplied.has(id)))
       throw new Error('Team manager cited a message outside its supplied context.');
+    assertSafeModelContext([{ field: 'Manager answer', text: body }]);
     return store.db.transaction(() => {
       const current = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
       const currentSettings = readTeamManagerSettings(store, input.credential);
