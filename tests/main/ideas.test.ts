@@ -110,6 +110,8 @@ describe('ideas room', () => {
     const { store, project, columns } = fixture();
     const first = create(store, project.id);
     const second = saveIdea(store, { projectId: project.id, title: 'Second thought', body: 'Original wording', category: 'idea', turns: [] });
+    store.db.prepare('INSERT INTO trello_idea_imports (project_id, source_id, idea_id, imported_at) VALUES (?, ?, ?, ?)')
+      .run(project.id, 'changed-source', first.id, '2026-01-01T00:00:00.000Z');
     const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
     const request = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
       title: 'Reviewed synthesis', body: 'One proposed task', category: 'idea' as const };
@@ -135,6 +137,8 @@ describe('ideas room', () => {
     const card = convertIdeaToCard(store, { ...conversion, previewToken: missing.previewToken });
     expect(listIdeas(store, project.id).find((item) => item.id === synthesis.id)?.cardId).toBe(card.id);
     expect(listIdeas(store, project.id).find((item) => item.id === first.id)).toMatchObject({ cardId: null, title: revised.title });
+    expect(store.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?')
+      .get(project.id, 'changed-source')).toBeUndefined();
     expect(store.snapshot(project.id).sessions).toHaveLength(0);
     store.close();
   });
@@ -182,6 +186,63 @@ describe('ideas room', () => {
     expect(listIdeas(reopened, project.id).filter((item) => item.cardId === card.id).map((item) => item.id).sort())
       .toEqual([first.id, second.id, synthesis.id].sort());
     reopened.close();
+  });
+
+  it('keeps Trello provenance for only the original sources actually linked to the synthesis card', () => {
+    const { store, project, other, columns } = fixture();
+    const first = create(store, project.id);
+    const second = saveIdea(store, { projectId: project.id, title: 'Second source', body: 'Keep this wording', category: 'idea', turns: [] });
+    const processed = saveIdea(store, { projectId: project.id, title: 'Already processed', body: 'Earlier task', category: 'idea', turns: [] });
+    const sources = [first, second, processed];
+    const importedAt = '2026-01-01T00:00:00.000Z';
+    for (const [index, source] of sources.entries())
+      store.db.prepare('INSERT INTO trello_idea_imports (project_id, source_id, idea_id, imported_at) VALUES (?, ?, ?, ?)')
+        .run(project.id, `trello-${index}`, source.id, importedAt);
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: sources.map((source) => source.id) });
+    const request = { projectId: project.id, ideaIds: sources.map((source) => source.id), selectionPreviewToken: selection.previewToken,
+      title: 'Joint task', body: 'One reviewed task', category: 'idea' as const };
+    const review = previewIdeaSynthesis(store, request);
+    const synthesis = saveIdeaSynthesis(store, { ...request, previewToken: review.previewToken });
+    const prior = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: processed.id, columnId: columns[0]!.id });
+    const foreign = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Other project task' });
+    store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)')
+      .run(other.id, 'trello-0', foreign.id, importedAt);
+    const conversion = { projectId: project.id, ideaId: synthesis.id, columnId: columns[0]!.id };
+    const preview = previewIdeaCardConversion(store, conversion);
+    expect(preview.synthesisSources?.map((source) => source.currentDisposition)).toEqual(['open', 'open', 'processed']);
+    const card = convertIdeaToCard(store, { ...conversion, previewToken: preview.previewToken });
+    const mappings = store.db.prepare('SELECT source_id, card_id FROM trello_imports WHERE project_id = ? ORDER BY source_id')
+      .all(project.id) as Array<{ source_id: string; card_id: string }>;
+    expect(mappings).toEqual([{ source_id: 'trello-0', card_id: card.id }, { source_id: 'trello-1', card_id: card.id },
+      { source_id: 'trello-2', card_id: prior.id }]);
+    expect(store.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?')
+      .get(other.id, 'trello-0')).toEqual({ card_id: foreign.id });
+    expect(listIdeas(store, project.id).find((item) => item.id === processed.id)?.cardId).toBe(prior.id);
+    store.close();
+  });
+
+  it('rolls back synthesis acceptance if an imported source already belongs to a different Trello card', () => {
+    const { store, project, columns } = fixture();
+    const first = create(store, project.id);
+    const second = saveIdea(store, { projectId: project.id, title: 'Second source', body: 'Keep this wording', category: 'idea', turns: [] });
+    store.db.prepare('INSERT INTO trello_idea_imports (project_id, source_id, idea_id, imported_at) VALUES (?, ?, ?, ?)')
+      .run(project.id, 'conflicting-source', first.id, '2026-01-01T00:00:00.000Z');
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const request = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+      title: 'Joint task', body: 'One reviewed task', category: 'idea' as const };
+    const review = previewIdeaSynthesis(store, request);
+    const synthesis = saveIdeaSynthesis(store, { ...request, previewToken: review.previewToken });
+    const prior = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Existing Trello card' });
+    store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)')
+      .run(project.id, 'conflicting-source', prior.id, '2026-01-01T00:00:00.000Z');
+    const conversion = { projectId: project.id, ideaId: synthesis.id, columnId: columns[0]!.id };
+    const preview = previewIdeaCardConversion(store, conversion);
+    expect(() => convertIdeaToCard(store, { ...conversion, previewToken: preview.previewToken })).toThrow('another card');
+    expect(store.snapshot(project.id).cards.map((card) => card.id)).toEqual([prior.id]);
+    expect(listIdeas(store, project.id).filter((item) => item.cardId)).toEqual([]);
+    expect(store.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?')
+      .get(project.id, 'conflicting-source')).toEqual({ card_id: prior.id });
+    store.close();
   });
 
   it('keeps a linked source note intact until its idea link is removed', () => {
