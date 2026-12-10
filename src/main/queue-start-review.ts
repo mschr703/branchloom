@@ -20,6 +20,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const snapshot = store.snapshot(input.projectId);
   if (snapshot.queue.autoResumeAfterRestart && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
+  if (snapshot.queue.autoResumeIdle && input.durationHours === 0 && !input.endAt)
+    throw new Error('Für die automatische Wiederaufnahme nach Netzrückkehr zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoIntegrateUnreviewed && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die unbeaufsichtigte Integration zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoApproveRouteSteps && input.durationHours === 0 && !input.endAt)

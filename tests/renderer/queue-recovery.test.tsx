@@ -43,6 +43,7 @@ describe('queue recovery view', () => {
   it('makes idle reconnect an explicit setting and locks it during a run', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, autoResumeIdle: true } }, mutate }));
     expect(paused).toContain('Ruhende Queue nach Netzrückkehr fortsetzen');
+    expect(paused).toContain('Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig');
     expect(paused).toContain('Begonnene Schritte und Nutzer-Pausen brauchen weiter eine bewusste Prüfung');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running', autoResumeIdle: true } }, mutate }));
     const control = running.match(/<input[^>]*type="checkbox"[^>]*><span>Ruhende Queue nach Netzrückkehr fortsetzen/u)?.[0];
@@ -52,7 +53,7 @@ describe('queue recovery view', () => {
   it('shows idle restart as a separate opt-in that is locked during a run', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, autoResumeAfterRestart: true } }, mutate }));
     expect(paused).toContain('Ruhende Queue nach App-Neustart fortsetzen');
-    expect(paused).toContain('Für Neustarts ist eine Endzeit nötig');
+    expect(paused).toContain('Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running', autoResumeAfterRestart: true } }, mutate }));
     const control = running.match(/<input[^>]*type="checkbox"[^>]*><span>Ruhende Queue nach App-Neustart fortsetzen/u)?.[0];
     expect(control).toContain('checked=""');

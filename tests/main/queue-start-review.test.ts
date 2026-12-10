@@ -84,6 +84,22 @@ describe('reviewed project queue start', () => {
     store.close();
   });
 
+  it('requires a deadline and a fresh review for idle reconnect permission', () => {
+    const { store, project, template, engine, setState } = fixture();
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 0 as const };
+    const before = queueStartPreview(store, input);
+    store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
+    expect(() => queueStartPreview(store, input)).toThrow('Netzrückkehr zuerst eine Endzeit wählen');
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('Endzeit');
+    const timed = queueStartPreview(store, { ...input, durationHours: 1 });
+    expect(timed.autoResumeIdle).toBe(true);
+    const endAt = new Date(Date.now() + 60_000).toISOString();
+    expect(queueStartPreview(store, { ...input, endAt }).autoResumeIdle).toBe(true);
+    startReviewedProjectQueue(store, engine, { ...input, endAt, reviewToken: queueStartPreview(store, { ...input, endAt }).token });
+    expect(setState).toHaveBeenCalledWith(expect.objectContaining({ runUntil: endAt }));
+    store.close();
+  });
+
   it('rejects a stale browser QA profile and requires another reviewed start', () => {
     const { store, project, template, engine, setState } = fixture();
     const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };

@@ -138,7 +138,8 @@ describe('session recovery after a device network signal changes', () => {
   it('preserves the in-flight PTY, pauses automatic work, and never starts twice on reconnect', () => {
     const f = fixture();
     f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
-    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
+    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString() });
     expect(f.launches).toHaveLength(1);
     const first = f.launches[0]!;
     expect(f.monitor.state(first.id)).toMatchObject({ signal: 'online', process: 'attached', events: [{ signal: 'online' }] });
@@ -171,7 +172,8 @@ describe('session recovery after a device network signal changes', () => {
     f.store.setCardArchived({ id: f.card.id, archived: true });
     f.store.setCardArchived({ id: f.second.id, archived: true });
     expect(f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true }).autoResumeIdle).toBe(true);
-    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
+    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString() });
     expect(f.store.projectQueue(f.project.id).activeWorkflowId).toBeNull();
     expect(f.launches).toHaveLength(0);
     const activationCount = () => (f.store.db.prepare('SELECT count(*) AS count FROM queue_activations WHERE project_id = ?')
@@ -207,12 +209,30 @@ describe('session recovery after a device network signal changes', () => {
     f.monitor.dispose(); f.queue.dispose(); f.store.close();
   });
 
+  it.each([null, 'not-a-date'])('keeps a legacy idle reconnect queue without a valid deadline paused (%s)', (storedDeadline) => {
+    const f = fixture();
+    f.store.setCardArchived({ id: f.card.id, archived: true });
+    f.store.setCardArchived({ id: f.second.id, archived: true });
+    f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
+    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: null });
+    f.queue.pauseForConnectionLoss(f.project.id);
+    if (storedDeadline) f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+      .run(storedDeadline, f.project.id);
+    f.queue.resumeIdleAfterReconnect();
+    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
+    expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Gültige Queue-Endzeit');
+    expect(f.launches).toHaveLength(0);
+    f.monitor.dispose(); f.queue.dispose(); f.store.close();
+  });
+
   it('does not override a deliberate pause made during the outage', () => {
     const f = fixture();
     f.store.setCardArchived({ id: f.card.id, archived: true });
     f.store.setCardArchived({ id: f.second.id, archived: true });
     f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
-    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
+    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString() });
     f.monitor.poll();
     f.setOnline(false); f.monitor.poll();
     f.queue.setState({ projectId: f.project.id, state: 'paused' });

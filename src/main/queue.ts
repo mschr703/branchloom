@@ -88,6 +88,8 @@ export class ProjectQueueEngine {
       const runUntil = input.runUntil === undefined ? current.runUntil ?? null : input.runUntil;
       if (current.autoResumeAfterRestart && runUntil === null)
         throw new Error('Für die Wiederaufnahme nach App-Neustart ist eine Queue-Endzeit nötig.');
+      if (current.autoResumeIdle && runUntil === null)
+        throw new Error('Für die automatische Wiederaufnahme nach Netzrückkehr ist eine Queue-Endzeit nötig.');
       if (current.autoIntegrateUnreviewed && runUntil === null)
         throw new Error('Für die unbeaufsichtigte Integration ist eine Queue-Endzeit nötig.');
       if (current.autoApproveRouteSteps && runUntil === null)
@@ -189,9 +191,11 @@ export class ProjectQueueEngine {
     for (const { project_id: projectId } of rows) {
       const current = this.store.projectQueue(projectId);
       if (this.store.activeSessionForProject(projectId) || projectPauseRequested(this.store, projectId)) continue;
-      if (current.runUntil && Date.parse(current.runUntil) - Date.now() < 1_000) {
+      const deadline = current.runUntil ? Date.parse(current.runUntil) : NaN;
+      if (!Number.isFinite(deadline) || new Date(deadline).toISOString() !== current.runUntil
+        || deadline - Date.now() < 1_000 || deadline - Date.now() > 24 * 60 * 60 * 1_000) {
         this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
-          activeWorkflowId: null, pauseReason: 'Queue-Endzeit während der Netzunterbrechung erreicht. Ergebnisse prüfen und bewusst neu starten.' });
+          activeWorkflowId: null, pauseReason: 'Gültige Queue-Endzeit für automatische Netzrückkehr fehlt oder ist erreicht. Ergebnisse prüfen und bewusst neu starten.' });
         continue;
       }
       try {
