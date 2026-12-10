@@ -65,6 +65,7 @@ import { runG02AutoSmoke } from './smoke-g02-auto';
 import { runQueueAutoQaSmoke } from './smoke-queue-auto-qa';
 import { runUsageSmoke } from './smoke-usage';
 import { runChatCanvasSmoke } from './smoke-chat-canvas';
+import { runChatIdeaSmoke } from './smoke-chat-idea';
 import { runMemoryLinkSmoke } from './smoke-memory-link';
 import { runChangelogVisibleSmoke } from './smoke-changelog';
 import { runWhiteboardVisibleSmoke } from './smoke-whiteboard';
@@ -186,6 +187,7 @@ const smokeWhiteboard = process.argv.includes('--studio-smoke-whiteboard');
 const smokeIdeaSelection = process.argv.includes('--studio-smoke-idea-selection');
 const smokeCardLifecycle = process.argv.includes('--studio-smoke-card-lifecycle');
 const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
+const smokeChatIdea = process.argv.includes('--studio-smoke-chat-idea');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
 const smokeTeamWorkspace = process.argv.includes('--studio-smoke-team-workspace');
 const smokeTeamExternal = process.argv.includes('--studio-smoke-team-external');
@@ -193,7 +195,7 @@ const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview'
 const boardDesignPreviewSmoke = process.argv.includes('--studio-smoke-board-design-preview');
 const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeIdeaSelection || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeIdeaSelection || smokeCardLifecycle || smokeChatCanvas || smokeChatIdea || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
 const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
@@ -713,7 +715,22 @@ function installIpc(): void {
   bind('linkIdeaMatch', (input: Parameters<StudioAPI['linkIdeaMatch']>[0]) => linkIdeaMatch(db, input));
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
-  bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => discussIdea(db, input));
+  bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => {
+    if (smokeChatIdea) {
+      if (input.turns.length !== 1 || input.turns[0]?.role !== 'user' ||
+        input.turns[0].text !== 'Ich habe Idee X, adde die · BRANCHLOOM_CHAT_IDEA_SMOKE')
+        throw new Error('Unexpected idea discussion in the synthetic smoke.');
+      return discussIdea(db, input, async (invocation) => {
+        if (!invocation.args.includes('read-only') || !invocation.stdin?.includes('BRANCHLOOM_CHAT_IDEA_SMOKE'))
+          throw new Error('Synthetic idea executor did not receive the bounded read-only request.');
+        writeFileSync(join(smokeDataDirectory!, 'chat-idea-executor-called'), 'synthetic response');
+        writeFileSync(invocation.outputPath, JSON.stringify({ reply: 'Welche Ansicht soll die Idee zuerst zeigen?',
+          suggestedTitle: 'Idee X im Projektplan', suggestedBody: 'Planung für Idee X klären.',
+          suggestedCategory: 'backlog' }));
+      });
+    }
+    return discussIdea(db, input);
+  });
   bind('previewIdeaSelection', (input: Parameters<StudioAPI['previewIdeaSelection']>[0]) => previewIdeaSelection(db, input));
   bind('discussIdeaSelection', (input: Parameters<StudioAPI['discussIdeaSelection']>[0]) => discussIdeaSelection(db, input));
   bind('previewIdeaSynthesis', (input: Parameters<StudioAPI['previewIdeaSynthesis']>[0]) => previewIdeaSynthesis(db, input));
@@ -2027,6 +2044,13 @@ function createWindow(): void {
         process.stdout.write('STUDIO_SMOKE_CHAT_CANVAS_OK\n');
         app.quit();
       }).catch((error: unknown) => { console.error('STUDIO_SMOKE_CHAT_CANVAS_FAILED', error); app.exit(1); });
+    });
+  } else if (smokeChatIdea) {
+    window.webContents.once('did-finish-load', () => {
+      void runChatIdeaSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write('STUDIO_SMOKE_CHAT_IDEA_OK\n');
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_CHAT_IDEA_FAILED', error); app.exit(1); });
     });
   } else if (smokeMemoryLink) {
     window.webContents.once('did-finish-load', () => {

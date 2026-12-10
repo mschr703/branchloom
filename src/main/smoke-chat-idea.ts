@@ -1,0 +1,102 @@
+import type { BrowserWindow } from 'electron';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { listIdeas } from './ideas';
+import type { StudioStore } from './store';
+
+/** Visible renderer and real IPC/SQLite flow with one explicitly synthetic planner response. */
+export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
+  const projectPath = join(root, 'chat-idea-project');
+  mkdirSync(projectPath);
+  writeFileSync(join(projectPath, 'README.md'), 'Synthetic project for a private idea smoke.\n');
+  const project = store.createProject({ name: 'Chat idea smoke', path: projectPath });
+  const agent = store.saveAgent({ name: 'Synthetic idea executor', kind: 'codex',
+    command: process.execPath, args: [], model: null, enabled: true });
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
+  if (listIdeas(store, project.id).length !== 0 || existsSync(join(root, 'chat-idea-executor-called')))
+    throw new Error('The synthetic idea smoke was not empty before its visible click.');
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  const savedId = await window.webContents.executeJavaScript(`(async () => {
+    const projectId = ${JSON.stringify(project.id)};
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 240; attempt++) {
+        const value = await predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Chat idea UI timeout: ' + label);
+    };
+    const picker = await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)'), 'project picker');
+    picker.click();
+    const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
+      .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
+    choice.click();
+    await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger')?.getAttribute('aria-label') === 'Projekt auswählen: Chat idea smoke', 'selected project');
+    const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
+    chatNav.click();
+    const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
+    const field = chat.querySelector('#project-chat-message');
+    const setText = (element, value) => {
+      const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    if (!field) throw new Error('The private Project Chat editor is missing.');
+    setText(field, 'Ich habe Idee X, adde die · BRANCHLOOM_CHAT_IDEA_SMOKE');
+    const discuss = await wait(() => [...chat.querySelectorAll('.project-chat-compose-actions button')]
+      .find((button) => button.textContent?.trim() === 'Als Idee besprechen' && !button.disabled), 'explicit idea discussion action');
+    if ((await window.studio.ideas(projectId)).length !== 0) throw new Error('Typing an idea already saved it.');
+    discuss.click();
+    const preview = await wait(() => chat.querySelector('[aria-label="Ideenvorschau"]'), 'editable idea preview');
+    await wait(() => preview.querySelector('input')?.value === 'Idee X im Projektplan', 'synthetic suggestion');
+    if (!preview.textContent.includes('Welche Ansicht soll die Idee zuerst zeigen?') ||
+      !preview.textContent.includes('nicht im Team geteilt') ||
+      !preview.textContent.includes('Keine Karte, Arbeitsreihenfolge oder Queue'))
+      throw new Error('The preview lost its synthetic answer or nonbinding scope.');
+    if (preview.querySelector('select')?.value !== 'backlog') throw new Error('The suggested idea area is missing.');
+    if ((await window.studio.ideas(projectId)).length !== 0) throw new Error('Discussion saved an idea without review.');
+    let snapshot = await window.studio.snapshot(projectId);
+    if (snapshot.cards.length || snapshot.sessions.length || snapshot.queue.state !== 'off')
+      throw new Error('Discussion changed a card, queue or agent session.');
+    setText(preview.querySelector('input'), 'Überarbeitete Idee X');
+    setText(preview.querySelector('textarea'), 'Synthetische Notiz für den Eingang.');
+    const category = preview.querySelector('select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(category, 'idea');
+    category.dispatchEvent(new Event('change', { bubbles: true }));
+    const save = await wait(() => [...preview.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === 'Im Eingang speichern' && !button.disabled), 'separate idea save action');
+    save.click();
+    await wait(() => preview.textContent.includes('Als offene Eingangsnotiz gespeichert'), 'saved idea receipt');
+    const ideas = await window.studio.ideas(projectId);
+    if (ideas.length !== 1 || ideas[0].title !== 'Überarbeitete Idee X' ||
+      ideas[0].body !== 'Synthetische Notiz für den Eingang.' || ideas[0].category !== 'idea' ||
+      ideas[0].cardId !== null || ideas[0].acceptedPlanNodeId !== null ||
+      ideas[0].turns.length !== 2 || ideas[0].turns[0].text !== 'Ich habe Idee X, adde die · BRANCHLOOM_CHAT_IDEA_SMOKE' ||
+      ideas[0].turns[1].text !== 'Welche Ansicht soll die Idee zuerst zeigen?')
+      throw new Error('Explicit save did not persist the edited open idea and actual conversation turns.');
+    snapshot = await window.studio.snapshot(projectId);
+    if (snapshot.cards.length || snapshot.sessions.length || snapshot.queue.state !== 'off')
+      throw new Error('Saving the idea changed a card, queue or agent session.');
+    const link = [...preview.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Gespeicherte Idee öffnen'));
+    if (!link) throw new Error('The exact saved-idea link is missing.');
+    link.click();
+    await wait(() => document.querySelector('.ideas-editor h3')?.textContent === 'Notiz bearbeiten' &&
+      document.querySelector('.ideas-note-field textarea')?.value === 'Synthetische Notiz für den Eingang.', 'exact saved idea editor');
+    const similar = document.querySelector('details.ideas-similar');
+    if (!similar) throw new Error('Similarity review is missing from the saved idea.');
+    similar.querySelector('summary').click();
+    const inspect = await wait(() => [...similar.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Vorschläge prüfen') && !button.disabled), 'similarity review action');
+    inspect.click();
+    await wait(() => similar.textContent.includes('Keine ähnlichen Titel gefunden'), 'same-idea similarity result');
+    return ideas[0].id;
+  })()`);
+  if (!existsSync(join(root, 'chat-idea-executor-called')))
+    throw new Error('The exact synthetic idea executor was not reached.');
+  const saved = listIdeas(store, project.id);
+  if (saved.length !== 1 || saved[0]?.id !== savedId || saved[0]?.cardId !== null ||
+    store.snapshot(project.id).cards.length !== 0 || store.snapshot(project.id).sessions.length !== 0)
+    throw new Error('The visible idea link did not keep one canonical open note.');
+}
