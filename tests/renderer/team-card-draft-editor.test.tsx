@@ -27,8 +27,9 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
   const start = vi.fn().mockResolvedValue(undefined);
   const resume = vi.fn().mockResolvedValue(0);
   const draft = vi.fn().mockResolvedValue({ update: '', revision: 0 });
+  const pending = vi.fn().mockResolvedValue([]);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    pendingTeamCardDraftUpdates: vi.fn().mockResolvedValue([]), teamCardDraft: draft,
+    pendingTeamCardDraftUpdates: pending, teamCardDraft: draft,
     updateTeamCardDraft: update, resumeTeamCardDraftUpdates: resume,
     onTeamDraftEvent: (callback: (event: TeamDraftWindowEvent) => void) => { onEvent = callback; return () => { onEvent = null; }; },
     startTeamDraftWatch: start, stopTeamDraftWatch: vi.fn().mockResolvedValue(undefined),
@@ -41,7 +42,7 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
     if (!watchId || !onEvent) throw new Error('Team watch was not started.');
     onEvent({ watchId, ...payload } as TeamDraftWindowEvent);
   };
-  return { host, root, update, resume, draft, emit,
+  return { host, root, update, resume, draft, pending, emit,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -220,4 +221,37 @@ it('lets a member retry a failed initial draft load before editing', async () =>
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false);
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
   } finally { await view.cleanup(); }
+});
+
+it('loads the initial draft when the live connection returns after an offline mount', async () => {
+  const view = setup();
+  const unsent = new Y.Doc(); unsent.getText('body').insert(0, 'Unsent local plan');
+  view.pending.mockResolvedValue([{ mutationId: 'pending', update: encoded(unsent) }]);
+  view.draft.mockRejectedValueOnce(new Error('Coordinator unavailable'));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Reconnect card" canEdit />); });
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+    await act(async () => { view.emit({ type: 'connected' }); });
+    expect(view.draft).toHaveBeenCalledTimes(3);
+    expect(view.resume).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Unsent local plan');
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+  } finally { await view.cleanup(); unsent.destroy(); }
+});
+
+it('recovers the initial draft by polling if the live stream stays unavailable', async () => {
+  vi.useFakeTimers();
+  const view = setup();
+  view.draft.mockRejectedValueOnce(new Error('Coordinator unavailable'));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Polling card" canEdit />); });
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(view.draft).toHaveBeenCalledTimes(2);
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+  } finally { await view.cleanup(); vi.useRealTimers(); }
 });
