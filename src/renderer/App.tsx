@@ -67,7 +67,8 @@ export function App() {
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
   const [ideaOpenId, setIdeaOpenId] = useState<string | null>(null);
   const [teamFocusRequest, setTeamFocusRequest] = useState<{ workspaceId: string; projectId: string; requestId: string } | null>(null);
-  const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null>(null);
+  const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string;
+    topicCardId: string | null; runId?: string; token: number } | null>(null);
   const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string;
     eventId?: string; startsAt?: string; token: number } | null>(null);
   const [teamWhiteboardFocus, setTeamWhiteboardFocus] = useState<{ workspaceId: string; projectId: string;
