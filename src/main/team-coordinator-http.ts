@@ -694,10 +694,12 @@ export class TeamCoordinatorHttp {
       }
       if (cardRunEvents && request.method === 'GET') {
         const before = requestUrl.searchParams.get('before') ?? '0';
-        if (!/^(?:0|[1-9][0-9]{0,15})$/.test(before) || !Number.isSafeInteger(Number(before)))
+        const runId = requestUrl.searchParams.get('run');
+        if (!/^(?:0|[1-9][0-9]{0,15})$/.test(before) || !Number.isSafeInteger(Number(before)) ||
+          (runId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(runId)))
           return reply(response, 400, { error: 'Invalid card event cursor' });
         return reply(response, 200, listTeamCardRunEvents(this.store.db, actorCredential,
-          cardRunEvents[1]!, cardRunEvents[2]!, Number(before)));
+          cardRunEvents[1]!, cardRunEvents[2]!, Number(before), runId ?? undefined));
       }
       const memberRunCollisions = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/collisions$/.exec(path);
       if (memberRunCollisions && request.method === 'GET') {

@@ -208,6 +208,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     ON team_member_run_events(project_id, sequence);
   CREATE INDEX IF NOT EXISTS idx_team_member_run_events_card
     ON team_member_run_events(project_id, card_id, sequence);
+  CREATE INDEX IF NOT EXISTS idx_team_member_run_events_card_run
+    ON team_member_run_events(project_id, card_id, run_id, sequence);
   CREATE TABLE IF NOT EXISTS team_run_system_messages (
     event_sequence INTEGER PRIMARY KEY REFERENCES team_member_run_events(sequence) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -360,21 +362,28 @@ export function listTeamMemberRunEvents(db: Database.Database, credential: strin
 
 /** A card-scoped, read-only source page; the global sequence remains stable across reconnects. */
 export function listTeamCardRunEvents(db: Database.Database, credential: string,
-  projectId: string, cardId: string, beforeSequence = 0): TeamCardRunEventPage {
-  if (typeof cardId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cardId) ||
-    !Number.isSafeInteger(beforeSequence) || beforeSequence < 0) throw new Error('Invalid card event cursor.');
+  projectId: string, cardId: string, beforeSequence = 0, runId?: string): TeamCardRunEventPage {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (typeof cardId !== 'string' || !uuid.test(cardId) ||
+    !Number.isSafeInteger(beforeSequence) || beforeSequence < 0 ||
+    (runId !== undefined && (typeof runId !== 'string' || !uuid.test(runId))))
+    throw new Error('Invalid card event cursor.');
   requireTeamProjectCapability(db, credential, projectId, 'read');
   const card = db.prepare('SELECT project_id FROM cards WHERE id = ?').get(cardId) as { project_id: string } | undefined;
   if (!card || card.project_id !== projectId) throw new Error('Team card is unavailable.');
+  if (runId && !db.prepare('SELECT 1 FROM team_member_runs WHERE id = ? AND project_id = ? AND card_id = ?')
+    .get(runId, projectId, cardId)) throw new Error('Team run is unavailable.');
+  const runPredicate = runId ? ' AND event.run_id = ?' : '';
   const rows = db.prepare(`SELECT event.sequence, event.project_id AS projectId,
       event.card_id AS cardId, card.title AS cardTitle, event.run_id AS runId,
       event.actor_id AS actorId, member.display_name AS actorName, event.kind,
       event.occurred_at AS occurredAt
     FROM team_member_run_events event JOIN team_members member ON member.id = event.actor_id
     JOIN cards card ON card.id = event.card_id
-    WHERE event.project_id = ? AND event.card_id = ? AND (? = 0 OR event.sequence < ?)
+    WHERE event.project_id = ? AND event.card_id = ?${runPredicate}
+      AND (? = 0 OR event.sequence < ?)
     ORDER BY event.sequence DESC LIMIT 101`)
-    .all(projectId, cardId, beforeSequence, beforeSequence) as TeamMemberRunEvent[];
+    .all(projectId, cardId, ...(runId ? [runId] : []), beforeSequence, beforeSequence) as TeamMemberRunEvent[];
   const events = rows.slice(0, 100).reverse().map((event) => ({ ...event,
     cardTitle: sharedTeamTitle(event.cardTitle) }));
   const systemMessages = events.length ? db.prepare(`SELECT post.event_sequence AS sourceSequence,
@@ -386,9 +395,9 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
     JOIN cards card ON card.id = event.card_id AND card.project_id = event.project_id
     JOIN team_members member ON member.id = event.actor_id
     WHERE post.project_id = ? AND post.card_id = ?
-      AND post.event_sequence >= ? AND post.event_sequence <= ?
-    ORDER BY post.event_sequence ASC`).all(projectId, cardId, events[0]!.sequence,
-      events.at(-1)!.sequence) as Array<Omit<TeamRunSystemMessage, 'body'>> : [];
+      AND post.event_sequence IN (${events.map(() => '?').join(', ')})
+    ORDER BY post.event_sequence ASC`).all(projectId, cardId,
+      ...events.map((event) => event.sequence)) as Array<Omit<TeamRunSystemMessage, 'body'>> : [];
   return { events, hasMore: rows.length > 100, observedAt: new Date().toISOString(),
     systemMessages: systemMessages.map((post) => ({ ...post,
       cardTitle: sharedTeamTitle(post.cardTitle), body: TEAM_RUN_SYSTEM_MESSAGE_BODY[post.kind] })) };

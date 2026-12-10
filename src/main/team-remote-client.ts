@@ -493,12 +493,12 @@ export function checkedMemberRunEvents(value: unknown, afterSequence: number, pr
 }
 
 export function checkedTeamCardRunEvents(value: unknown, projectId: string, cardId: string,
-  beforeSequence = 0): TeamCardRunEventPage {
+  beforeSequence = 0, runId?: string): TeamCardRunEventPage {
   const page = record(value);
   const checked = checkedMemberRunEvents(value, 0, projectId);
   if (!page || typeof page.observedAt !== 'string' || !Number.isFinite(Date.parse(page.observedAt)) ||
     new Date(page.observedAt).toISOString() !== page.observedAt ||
-    checked.events.some((event) => event.cardId !== cardId ||
+    checked.events.some((event) => event.cardId !== cardId || (runId !== undefined && event.runId !== runId) ||
       new Date(event.occurredAt).toISOString() !== event.occurredAt ||
       (beforeSequence !== 0 && event.sequence >= beforeSequence)) ||
     (checked.hasMore && checked.events.length === 0))
@@ -1149,13 +1149,14 @@ export class TeamRemoteClient {
   }
 
   async cardRunEvents(input: { workspaceId: string; projectId: string; cardId: string;
-    beforeSequence?: number }): Promise<TeamCardRunEventPage> {
+    beforeSequence?: number; runId?: string }): Promise<TeamCardRunEventPage> {
     const before = input.beforeSequence ?? 0;
-    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !Number.isSafeInteger(before) || before < 0)
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !Number.isSafeInteger(before) || before < 0 ||
+      (input.runId !== undefined && !UUID.test(input.runId)))
       throw new Error('Invalid card event cursor.');
     return checkedTeamCardRunEvents(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-run-events?before=${before}`),
-    input.projectId, input.cardId, before);
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-run-events?before=${before}${input.runId ? `&run=${input.runId}` : ''}`),
+    input.projectId, input.cardId, before, input.runId);
   }
 
   async activeMemberRuns(input: { workspaceId: string; projectId: string }): Promise<TeamActiveMemberRunPage> {

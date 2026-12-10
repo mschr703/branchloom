@@ -3,6 +3,18 @@ import type { TeamMemberRunEvent, TeamRunSystemMessage } from '../../main/team-w
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { teamManagerUpdates } from '../team-manager-updates';
 
+const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
+  reserved: 'Lauf für diese Karte reserviert.',
+  dispatching: 'Koordinator hat die Übergabe an das Mitgliedsgerät begonnen.',
+  running: 'Mitgliedsgerät hat den Lauf als gestartet bestätigt.',
+  succeeded: 'Mitgliedsgerät hat den Lauf als erfolgreich gemeldet.',
+  failed: 'Mitgliedsgerät hat den Lauf als fehlgeschlagen gemeldet.',
+  cancelled: 'Mitgliedsgerät hat den Lauf als abgebrochen gemeldet.',
+  expired: 'Reservierung ist abgelaufen.',
+  stop_requested: 'Stopp wurde angefordert.',
+  owner_resolved: 'Projektleitung hat den Lauf aufgelöst.',
+};
+
 /** Read-only coordinator facts in the selected card topic; no agent log or synthetic chat message. */
 export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
   workspaceId: string; projectId: string; cardId: string; active: boolean;
@@ -17,10 +29,14 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
   const [loadingMore, setLoadingMore] = useState(false);
   const [historical, setHistorical] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
   const scopeRef = useRef(0);
   const readEpochRef = useRef(0);
   const pendingRef = useRef(false);
   const historicalRef = useRef(false);
+
+  useEffect(() => { setSelectedRunId(null); }, [workspaceId, projectId, cardId]);
 
   useEffect(() => {
     const scope = ++scopeRef.current;
@@ -37,10 +53,12 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
       try {
         const [settings, page] = await Promise.all([
           window.studio.teamManagerSettings(workspaceId),
-          window.studio.teamCardRunEvents({ workspaceId, projectId, cardId }),
+          window.studio.teamCardRunEvents({ workspaceId, projectId, cardId,
+            ...(selectedRunId ? { runId: selectedRunId } : {}) }),
         ]);
         if (scope === scopeRef.current && token === requestToken) {
           setInitiative(settings.initiative); setEvents(page.events);
+          setLoadedRunId(selectedRunId);
           setSystemMessages(page.systemMessages ?? []); setHasMore(page.hasMore);
           setObservedAt(page.observedAt); setError(false);
         }
@@ -66,17 +84,20 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
       if (scope === scopeRef.current) ++scopeRef.current;
       clearInterval(timer); document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [workspaceId, projectId, cardId, active, refreshKey]);
+  }, [workspaceId, projectId, cardId, active, refreshKey, selectedRunId]);
 
-  const postedSequences = new Set(systemMessages.map((message) => message.sourceSequence));
-  const allUpdates = teamManagerUpdates(events, initiative, Date.now(),
+  const displayEvents = loadedRunId === selectedRunId ? events : [];
+  const displayMessages = loadedRunId === selectedRunId ? systemMessages : [];
+  const displayHasMore = loadedRunId === selectedRunId && hasMore;
+  const postedSequences = new Set(displayMessages.map((message) => message.sourceSequence));
+  const allUpdates = teamManagerUpdates(displayEvents, initiative, Date.now(),
     { maxAgeMs: Infinity, limit: Infinity }).filter((update) =>
     !update.sources.some((source) => postedSequences.has(source.sequence)));
   const updates = allUpdates.slice(0, visibleCount);
-  const visibleMessages = systemMessages.slice(-visibleCount).reverse();
-  const canReveal = allUpdates.length > visibleCount || systemMessages.length > visibleCount;
+  const visibleMessages = displayMessages.slice(-visibleCount).reverse();
+  const canReveal = allUpdates.length > visibleCount || displayMessages.length > visibleCount;
   const loadOlder = async () => {
-    if (!active || !hasMore || !events.length || pendingRef.current) return;
+    if (!active || !displayHasMore || !displayEvents.length || pendingRef.current) return;
     const scope = scopeRef.current;
     const readEpoch = readEpochRef.current;
     pendingRef.current = true;
@@ -84,7 +105,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
     setLoadingMore(true);
     try {
       const page = await window.studio.teamCardRunEvents({ workspaceId, projectId, cardId,
-        beforeSequence: events[0]!.sequence });
+        beforeSequence: displayEvents[0]!.sequence, ...(selectedRunId ? { runId: selectedRunId } : {}) });
       if (scope !== scopeRef.current || readEpoch !== readEpochRef.current) return;
       setEvents((current) => [...page.events, ...current]);
       setSystemMessages((current) => [...(page.systemMessages ?? []), ...current]);
@@ -101,34 +122,53 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active }: {
     }
   };
 
-  if (!updates.length && !visibleMessages.length && !error && !hasMore) return null;
+  if (!selectedRunId && !updates.length && !visibleMessages.length && !error && !displayHasMore) return null;
   return <section className="team-discussion-run-updates" aria-label="Bestätigte Agentenlauf-Meldungen">
-    <div className="team-discussion-run-heading"><strong>Agentenläufe</strong><span>Bestätigte Koordinator-Meldungen</span></div>
+    <div className="team-discussion-run-heading"><strong>{selectedRunId ? `Lauf ${selectedRunId.slice(0, 8)}` : 'Agentenläufe'}</strong>
+      <span>Bestätigte Koordinator-Meldungen</span></div>
+    {selectedRunId ? <button type="button" className="team-discussion-run-more"
+      onClick={() => setSelectedRunId(null)}>Zur Kartenübersicht</button> : null}
     {observedAt ? <p>Zuletzt abgerufen <time dateTime={observedAt}>{new Date(observedAt).toLocaleString('de-DE',
       { dateStyle: 'short', timeStyle: 'short' })}</time> · kein Live-Prozessbeleg.</p> : null}
     {error ? <p role="status">Laufmeldungen derzeit nicht erreichbar.</p> : null}
-    {visibleMessages.length ? <ol aria-label="Gespeicherte Systemmeldungen">{visibleMessages.map((message) => <li
+    {selectedRunId && !error && loadedRunId === selectedRunId && !displayEvents.length ?
+      <p>Für diesen Lauf liegen keine Ereignisse vor.</p> : null}
+    {selectedRunId ? <ol aria-label="Quellereignisse dieses Laufs">{displayEvents.slice(-visibleCount).reverse().map((event) => <li
+      key={`event:${event.sequence}`}>
+      <span className="team-discussion-run-mark" data-kind={['failed', 'stop_requested', 'expired'].includes(event.kind)
+        ? 'attention' : 'routine'} aria-hidden="true" />
+      <span><strong>{displayMessages.find((message) => message.sourceSequence === event.sequence)?.body ?? RUN_EVENT_TEXT[event.kind]}</strong>
+        {' · '}{event.actorName}</span>
+      <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE',
+        { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <small>Quelle #{event.sequence} · {event.kind}</small>
+    </li>)}</ol> : null}
+    {!selectedRunId && visibleMessages.length ? <ol aria-label="Gespeicherte Systemmeldungen">{visibleMessages.map((message) => <li
       key={`system:${message.sourceSequence}`}>
       <span className="team-discussion-run-mark" data-kind="attention" aria-hidden="true" />
       <span><strong>Koordinator · Systemmeldung</strong> — {message.body} · {message.actorName}</span>
       <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('de-DE',
         { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Lauf {message.runId.slice(0, 8)} · Quelle #{message.sourceSequence}</small>
+      <small>Lauf {message.runId.slice(0, 8)} · Quelle #{message.sourceSequence} · <button type="button"
+        className="team-discussion-run-link" onClick={() => setSelectedRunId(message.runId)}>Lauf öffnen</button></small>
     </li>)}</ol> : null}
-    {updates.length ? <ol>{updates.map((update) => <li key={update.id}>
+    {!selectedRunId && updates.length ? <ol>{updates.map((update) => <li key={update.id}>
       <span className="team-discussion-run-mark" data-kind={update.kind} aria-hidden="true" />
       <span><strong>{update.text}</strong> · {update.actorName}</span>
       <time dateTime={update.occurredAt}>{new Date(update.occurredAt).toLocaleString('de-DE',
         { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}</small>
+      <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}
+        {update.sources.every((source) => source.runId === update.sources[0]?.runId) ? <> · <button type="button"
+          className="team-discussion-run-link" onClick={() => setSelectedRunId(update.sources[0]!.runId)}>Lauf öffnen</button></> : null}</small>
     </li>)}</ol> : null}
-    {canReveal || hasMore ? <button type="button" className="team-discussion-run-more"
-      disabled={loadingMore} onClick={() => { if (canReveal) setVisibleCount((count) => count + 3);
+    {(selectedRunId ? displayEvents.length > visibleCount : canReveal) || displayHasMore ? <button type="button" className="team-discussion-run-more"
+      disabled={loadingMore} onClick={() => { if (selectedRunId ? displayEvents.length > visibleCount : canReveal)
+        setVisibleCount((count) => count + 3);
         else void loadOlder(); }}>{loadingMore ? 'Lädt…' : 'Ältere Meldungen anzeigen'}</button> : null}
     {historical ? <button type="button" className="team-discussion-run-more"
       onClick={() => setRefreshKey((key) => key + 1)}>Neueste Meldungen laden</button> : null}
     {error ? <button type="button" className="team-discussion-run-more"
       onClick={() => setRefreshKey((key) => key + 1)}>Erneut laden</button> : null}
-    {hasMore ? <p>Weitere ältere Kartenereignisse sind abrufbar.</p> : null}
+    {displayHasMore ? <p>Weitere ältere {selectedRunId ? 'Laufereignisse' : 'Kartenereignisse'} sind abrufbar.</p> : null}
   </section>;
 }
