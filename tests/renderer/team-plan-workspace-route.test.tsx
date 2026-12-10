@@ -145,3 +145,37 @@ it('does not restore revoked card content from a delayed live card event', async
     expect(host.querySelector('.team-workspace-board')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('keeps a newer authorized board when an older card refresh fails later', async () => {
+  const savedBoard = { projectName: 'Shared project', projectId: 'project',
+    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
+    cards: [{ id: 'card', columnId: 'todo', title: 'Current shared task', priority: 'none',
+      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
+    observedAt: '2026-11-29T00:00:00.000Z', truncated: false };
+  let rejectOldRead!: (reason: Error) => void;
+  const oldRead = new Promise<typeof savedBoard>((_, reject) => { rejectOldRead = reject; });
+  const teamBoard = vi.fn().mockResolvedValueOnce(savedBoard).mockImplementationOnce(() => oldRead)
+    .mockResolvedValueOnce(savedBoard);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
+      role: 'member', memberId: 'member' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
+      projects: [{ id: 'project', name: 'Shared project', canEditDraft: false, canManageTask: false,
+        canProposePlan: false, canAcceptPlan: false }] }),
+    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
+    teamProjectPresence: vi.fn().mockResolvedValue([]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-workspace-card')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
+    expect(teamBoard).toHaveBeenCalledTimes(3);
+    await act(async () => { rejectOldRead(new Error('No longer authorized for this project.')); });
+    expect(host.textContent).toContain('Current shared task');
+    expect(host.querySelector('.team-workspace-board')).not.toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
