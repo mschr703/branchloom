@@ -104,6 +104,72 @@ it.each([
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('does not restore a resolved source request from a poll that started during its click', async () => {
+  const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: true };
+  let resolveSource!: (value: unknown) => void;
+  let resolvePoll!: (value: unknown) => void;
+  const pendingCardPlanningDecisions = vi.fn()
+    .mockResolvedValueOnce({ items: [proposal], truncated: false })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolvePoll = resolve; }))
+    .mockResolvedValueOnce({ items: [], truncated: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions,
+    teamCardPlanningSource: vi.fn(() => new Promise((resolve) => { resolveSource = resolve; })),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('li button')[1]!.click(); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(pendingCardPlanningDecisions).toHaveBeenCalledTimes(2);
+    await act(async () => { resolveSource({ requestId: proposal.requestId, available: true,
+      message: { body: 'Old source' }, managerReply: null }); });
+    expect(pendingCardPlanningDecisions).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('li')).toBeNull();
+    await act(async () => { resolvePoll({ items: [proposal], truncated: false }); });
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.textContent).not.toContain('Old source');
+    expect(host.textContent).toContain('nicht mehr offen');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('clears a displayed source when a later poll replaces its card request', async () => {
+  const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: true };
+  const pendingCardPlanningDecisions = vi.fn()
+    .mockResolvedValueOnce({ items: [proposal], truncated: false })
+    .mockResolvedValueOnce({ items: [proposal], truncated: false })
+    .mockResolvedValueOnce({ items: [{ ...proposal, cardId: 'other-card', cardTitle: 'Other card' }], truncated: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions,
+    teamCardPlanningSource: vi.fn().mockResolvedValue({ requestId: proposal.requestId,
+      available: true, message: { body: 'Old source' }, managerReply: null }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('li button')[1]!.click(); });
+    expect(host.textContent).toContain('Old source');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(pendingCardPlanningDecisions).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain('Other card');
+    expect(host.textContent).not.toContain('Old source');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('keeps the most recently selected source when an earlier read finishes late', async () => {
   const proposals = ['A', 'B'].map((id, index) => ({ requestId: id, cardId: `card-${id}`,
     cardTitle: `Card ${id}`, authorName: 'Alex', createdAt: `2026-12-05T05:1${index}:00.000Z`, hasSource: true }));

@@ -18,7 +18,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [sourceReview, setSourceReview] = useState<TeamCardPlanningSource | null>(null);
+  const [sourceReview, setSourceReview] = useState<(TeamCardPlanningSource & { cardId: string }) | null>(null);
   const sequence = useRef(0);
   const sourceReadSequence = useRef(0);
   const requestReadSequence = useRef(0);
@@ -58,12 +58,15 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
           // A newer poll result supersedes a decision click that is still awaiting its own read.
           requestReadSequence.current += 1;
           const canReviewCards = latest.projects.some((item) => item.id === projectId && item.canManageTask);
-          setItems(teamManagerDecisionItems(projectId, tasks, bundles, canReviewCards ? cards.items : []));
+          const nextItems = teamManagerDecisionItems(projectId, tasks, bundles, canReviewCards ? cards.items : []);
+          setItems(nextItems);
+          setSourceReview((previous) => previous && nextItems.some((item) => item.kind === 'card'
+            && item.id === previous.requestId && item.cardId === previous.cardId) ? previous : null);
           setLimited(tasks.length === 100 || bundles.length === 100 || (canReviewCards && cards.truncated));
           setObservedAt(new Date().toISOString()); setError(''); setLoading(false); setNotice('');
         }
       } catch (reason) {
-        if (current()) { setItems([]); setLimited(false); setObservedAt('');
+        if (current()) { setItems([]); setSourceReview(null); setLimited(false); setObservedAt('');
           setError(messageOf(reason)); setLoading(false); }
       } finally {
         pending = false;
@@ -138,10 +141,11 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   };
   const inspectCardSource = async (item: Extract<TeamManagerDecisionItem, { kind: 'card' }>) => {
     const generation = sequence.current;
-    requestReadSequence.current += 1;
+    let requestRead = ++requestReadSequence.current;
     const request = ++sourceReadSequence.current;
     setNotice(''); setSourceReview(null);
-    const current = () => sequence.current === generation && sourceReadSequence.current === request && !document.hidden;
+    const current = () => sequence.current === generation && sourceReadSequence.current === request
+      && requestReadSequence.current === requestRead && !document.hidden;
     try {
       const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
         cardId: item.cardId, requestId: item.id });
@@ -154,6 +158,8 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         !workspace.projects.some((project) => project.id === projectId &&
           project.canAcceptPlan && project.canManageTask))
         throw new Error(RIGHTS_ERROR);
+      // Discard any older poll that started while this source was being rechecked.
+      requestRead = ++requestReadSequence.current;
       if (!pending.items.some((entry) => entry.requestId === item.id && entry.cardId === item.cardId)) {
         setItems((previous) => previous.filter((entry) => entry.kind !== 'card' || entry.id !== item.id));
         setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
@@ -161,7 +167,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       }
       if (source.requestId !== item.id || !source.available)
         throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
-      setSourceReview(source);
+      setSourceReview({ ...source, cardId: item.cardId });
     } catch (reason) {
       if (current()) {
         if (messageOf(reason) === RIGHTS_ERROR) {
@@ -183,7 +189,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>Antrag prüfen</button>
           {item.kind === 'card' ? item.hasSource ? <button type="button" onClick={() => void inspectCardSource(item)}>Quelle prüfen</button> : null
             : <button type="button" onClick={() => onOpenNode(item.sourceNodeId)}>Quelle öffnen</button>}</div>
-        {item.kind === 'card' && sourceReview?.requestId === item.id ? <div className="team-manager-decision-source">
+        {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
           <strong>Gespeicherte Teamnachricht</strong><p>{sourceReview.message?.body}</p>
           {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
             <p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
