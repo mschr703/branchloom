@@ -1,6 +1,6 @@
 .team-shared-whiteboard {
   min-width: 0;
-  color: var(--ink, #292a30);
+  color: var(--text, #292a30);
 }
 .team-wb-heading, .team-wb-toolbar, .team-wb-status, .team-wb-actions, .team-wb-unsaved {
   display: flex;
