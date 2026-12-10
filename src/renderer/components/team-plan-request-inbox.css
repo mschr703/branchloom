@@ -1,4 +1,4 @@
-.team-plan-requests { margin: 16px 0 20px; border-top: 1px solid var(--border, #d8d5ce); color: var(--ink, #25262a); }
+.team-plan-requests { margin: 16px 0 20px; border-top: 1px solid var(--border, #d8d5ce); color: var(--text, #25262a); }
 .team-plan-requests > header { display: flex; align-items: start; justify-content: space-between; gap: 20px; padding: 17px 0 13px; }
 .team-plan-requests h3 { margin: 0 0 3px; font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
 .team-plan-requests header p { margin: 0; color: var(--muted, #74747d); font-size: 13px; }
@@ -22,7 +22,7 @@
 .team-plan-decision textarea { min-height: 70px; width: 100%; resize: vertical; padding: 9px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; }
 .team-plan-decision-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
 .team-plan-decision-actions button { min-height: 36px; padding: 7px 11px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
-.team-plan-decision-actions button:first-child { background: var(--ink, #373b46); border-color: var(--ink, #373b46); color: var(--surface, #fff); }
+.team-plan-decision-actions button:first-child { background: var(--text, #373b46); border-color: var(--text, #373b46); color: var(--surface, #fff); }
 .team-plan-decision-actions button:disabled { opacity: .5; cursor: default; }
 .team-plan-history { border-top: 1px solid var(--border, #d8d5ce); padding: 12px 0 4px; }
 .team-plan-history li { display: flex; flex-wrap: wrap; gap: 5px 12px; padding: 9px 0; font-size: 13px; }
