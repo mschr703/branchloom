@@ -115,6 +115,41 @@ it('previews the actual existing card identity and column before a separate conf
   }
 });
 
+it('lets the user review and explicitly accept a position after a canonical board card', async () => {
+  const predecessor = { ...card, id: 'prior-card', columnId: 'todo', title: 'Prior task' };
+  const flow = await renderFlow(false, { ...snapshot, cards: [predecessor] });
+  try {
+    let currentIdea = idea;
+    window.studio.ideas = vi.fn(async () => [currentIdea]);
+    const previewIdeaCardConversion = vi.fn(async () => ({ projectId: snapshot.project.id, ideaId: idea.id,
+      ideaUpdatedAt: idea.updatedAt, requestedColumnId: 'todo', afterCardId: predecessor.id,
+      placementLabel: 'Nach „Prior task“', mode: 'create' as const, title: idea.title,
+      description: idea.body, cardId: null, columnId: 'todo', columnName: 'To Do', archived: false,
+      previewToken: 'placed-review' }));
+    const convertIdeaToCard = vi.fn(async () => { currentIdea = { ...idea, cardId: 'new-card' }; return { ...predecessor, id: 'new-card' }; });
+    window.studio.previewIdeaCardConversion = previewIdeaCardConversion;
+    window.studio.convertIdeaToCard = convertIdeaToCard;
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    const select = flow.host.querySelector<HTMLSelectElement>('select[aria-label="Position der neuen Karte"]')!;
+    expect([...select.options].map((item) => item.textContent)).toContain('Nach Prior task · prior-ca');
+    await act(async () => { select.value = `after:${predecessor.id}`; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'))!.click(); });
+    expect(previewIdeaCardConversion).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id,
+      columnId: 'todo', afterCardId: predecessor.id });
+    expect(flow.host.querySelector('.ideas-conversion-preview')?.textContent).toContain('Position: Nach „Prior task“');
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-conversion-actions .primary-button')!.click(); });
+    expect(convertIdeaToCard).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id,
+      columnId: 'todo', afterCardId: predecessor.id, previewToken: 'placed-review' });
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
 it('keeps a stale conversion review from being reused after rejection', async () => {
   const flow = await renderFlow(false);
   try {

@@ -77,4 +77,18 @@ describe('model handoff guard', () => {
       expect(calls).toBe(0);
     } finally { store.close(); }
   });
+
+  it('blocks a sensitive board title before sending the idea-placement context to Codex', async () => {
+    const { store, project, card } = fixture();
+    const token = 'ghp_' + 's'.repeat(25);
+    store.updateCard({ id: card.id, title: `Review ${token}` });
+    let calls = 0;
+    try {
+      await expect(discussIdea(store, { projectId: project.id, title: 'New idea', body: '', category: 'idea',
+        turns: [{ role: 'user', text: 'Where does this fit?' }] }, async () => { calls++; }))
+        .rejects.toThrow('Kartentitel 1');
+      expect(calls).toBe(0);
+      expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    } finally { store.close(); }
+  });
 });

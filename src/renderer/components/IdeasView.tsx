@@ -53,6 +53,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const [suggestion, setSuggestion] = useState<IdeaReply | null>(null);
   const [columnId, setColumnId] = useState(snapshot.columns.find((item) => !item.autoStart && item.name.toLocaleLowerCase('de-DE') === 'to do')?.id
     ?? snapshot.columns.find((item) => !item.autoStart)?.id ?? '');
+  const [placement, setPlacement] = useState('end');
   const [loading, setLoading] = useState(true);
   const [ideasLoadFailed, setIdeasLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,6 +73,11 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const dirty = signature(draft) !== baseline;
   const manualColumns = snapshot.columns.filter((column) => !column.autoStart);
   const selectedColumnId = manualColumns.some((column) => column.id === columnId) ? columnId : manualColumns[0]?.id ?? '';
+  const columnCards = snapshot.cards.filter((card) => card.columnId === selectedColumnId && !card.archivedAt);
+  const selectedPlacement = placement === 'start' ? 'start' : placement.startsWith('after:')
+    && columnCards.some((card) => card.id === placement.slice(6)) ? placement : 'end';
+  const afterCardId = selectedPlacement === 'start' ? null : selectedPlacement === 'end' ? undefined : selectedPlacement.slice(6);
+  const placementInput = afterCardId === undefined ? {} : { afterCardId };
   const selectedIdea = ideas.find((item) => item.id === draft.id);
   const mergedIntoIdeaId = selectedIdea?.mergedIntoIdeaId ?? null;
   const acceptedPlanNodeId = selectedIdea?.acceptedPlanNodeId ?? null;
@@ -94,7 +100,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     let active = true;
     activeProject.current = true;
     const blank = emptyDraft();
-    setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null);
+    setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
     setStage('open'); setFilter('all'); setQuery(''); setPage(1);
     window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(messageOf(reason)); } })
@@ -102,7 +108,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     return () => { active = false; activeProject.current = false; };
   }, [projectId]);
 
-  useEffect(() => { setConversionPreview(null); }, [draft.id, draft.title, draft.body, selectedColumnId, acceptedPlanNodeId]);
+  useEffect(() => { setConversionPreview(null); }, [draft.id, draft.title, draft.body, selectedColumnId, selectedPlacement, acceptedPlanNodeId]);
 
   useEffect(() => {
     setSelectedIdeaIds((current) => {
@@ -213,17 +219,18 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   async function reviewConversion() {
     if (busy || !draft.id || dirty || draft.cardId || acceptedPlanNodeId) return;
     setBusy(true); setError(''); setNotice(''); setConversionPreview(null);
-    try { setConversionPreview(await window.studio.previewIdeaCardConversion({ projectId, ideaId: draft.id, columnId: selectedColumnId })); }
+    try { setConversionPreview(await window.studio.previewIdeaCardConversion({ projectId, ideaId: draft.id, columnId: selectedColumnId, ...placementInput })); }
     catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
 
   async function convert() {
     if (busy || !draft.id || dirty || draft.cardId || acceptedPlanNodeId || !conversionPreview
-      || conversionPreview.ideaId !== draft.id || conversionPreview.requestedColumnId !== selectedColumnId) return;
+      || conversionPreview.ideaId !== draft.id || conversionPreview.requestedColumnId !== selectedColumnId
+      || conversionPreview.mode === 'create' && conversionPreview.afterCardId !== afterCardId) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const card = await mutate(() => window.studio.convertIdeaToCard({ projectId, ideaId: draft.id, columnId: selectedColumnId,
+      const card = await mutate(() => window.studio.convertIdeaToCard({ projectId, ideaId: draft.id, columnId: selectedColumnId, ...placementInput,
         previewToken: conversionPreview.previewToken }));
       if (!card) { setError('Die Karte konnte nicht angelegt werden.'); return; }
       const refreshed = await window.studio.ideas(projectId);
@@ -300,12 +307,12 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
           ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onClear={() => setSelectedIdeaIds([])} onSynthesisSaved={openSynthesisDraft} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={() => setSelectedIdeaIds([])}>Auswahl leeren</button></div> : <>
         {discussionIdeaId && draft.id === discussionIdeaId ? <><p className="ideas-conversation-subject">{draft.title}</p><div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div></> : <p className="ideas-drop-instruction">Zieh eine Notiz hierher oder nutze bei ihr „Weiterdenken“. Die Diskussion startet erst, wenn du eine Nachricht absendest.</p>}
         <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>Nachricht<textarea ref={messageField} rows={3} maxLength={4_000} value={message} disabled={busy || !discussionIdeaId || draft.id !== discussionIdeaId} onChange={(event) => setMessage(event.target.value)} placeholder="Stell eine Frage zur Notiz …" /></label><button className="secondary-button" type="submit" disabled={busy || !message.trim() || !discussionIdeaId || draft.id !== discussionIdeaId}><Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button></form>
-        <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname und das reguläre Projekt-README (maximal 12 KB) an den unter Workflows eingestellten Codex-Agenten. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
+        <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel und ID an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
         </>}
       </section>
     </div>
-    {draft.id ? <><section className="ideas-convert" aria-label="Ins Board übernehmen"><div><h3>Als Aufgabe ins Board</h3><p>{acceptedPlanNodeId ? 'Diese Notiz ist bereits Teil des Plans. Prüfe die akzeptierte Fassung auf dem Whiteboard, bevor du sie zur Aufgabe machst.' : 'Prüfe die Übernahme, bevor du sie bestätigst. Ein Agent startet dadurch nicht.'}</p></div>{draft.cardId ? <button className="secondary-button" type="button" onClick={() => onOpenCard(draft.cardId!)}>Karte öffnen <ArrowRight size={16} /></button> : mergedIntoIdeaId ? <button className="secondary-button" type="button" onClick={() => switchTo(ideas.find((item) => item.id === mergedIntoIdeaId))}>Hauptidee öffnen <ArrowRight size={16} /></button> : acceptedPlanNodeId ? <div className="ideas-convert-controls">{onOpenWhiteboard && selectedIdea ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => openAcceptedPlanSource(selectedIdea)}>Planstelle prüfen <ArrowRight size={16} /></button> : null}</div> : <div className="ideas-convert-controls"><label>Spalte<select value={selectedColumnId} disabled={busy || dirty || !manualColumns.length} onChange={(event) => setColumnId(event.target.value)}>{manualColumns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="button" onClick={() => void reviewConversion()} disabled={busy || dirty}>Übernahme prüfen <ArrowRight size={16} /></button>{!manualColumns.length ? <small>Neue Karten brauchen eine Spalte ohne automatischen Agentenstart. Bereits übernommene Ideen kannst du trotzdem prüfen.</small> : dirty ? <small>Speichere die Notiz zuerst.</small> : null}</div>}</section>
-      {conversionPreview && !acceptedPlanNodeId && conversionPreview.ideaId === draft.id && conversionPreview.requestedColumnId === selectedColumnId && !dirty ? <section className="ideas-conversion-preview" aria-label="Übernahmevorschau"><div><strong>{conversionPreview.mode === 'link' ? 'Bereits als Karte übernommen' : 'Neue Karte im Board'}</strong><p>{conversionPreview.title}</p>{conversionPreview.description ? <div className="ideas-conversion-description"><span>Beschreibung</span><p tabIndex={0}>{conversionPreview.description}</p></div> : null}<span>Spalte: {conversionPreview.columnName}{conversionPreview.archived ? ' · Archiviert' : ''}</span>{conversionPreview.cardId ? <span>Karten-ID: {conversionPreview.cardId}</span> : null}{conversionPreview.mode === 'link' ? <small>Die gewählte Zielspalte wird nicht verwendet. Diese Idee gehört bereits zu dieser Karte.</small> : null}</div><div className="ideas-conversion-actions"><button className="secondary-button" type="button" disabled={busy} onClick={() => setConversionPreview(null)}>Zurück</button><button className="primary-button" type="button" disabled={busy} onClick={() => void convert()}>{conversionPreview.mode === 'link' ? 'Bestehende Karte bestätigen' : 'Karte anlegen'}</button></div></section> : null}
+    {draft.id ? <><section className="ideas-convert" aria-label="Ins Board übernehmen"><div><h3>Als Aufgabe ins Board</h3><p>{acceptedPlanNodeId ? 'Diese Notiz ist bereits Teil des Plans. Prüfe die akzeptierte Fassung auf dem Whiteboard, bevor du sie zur Aufgabe machst.' : 'Prüfe die Übernahme, bevor du sie bestätigst. Ein Agent startet dadurch nicht.'}</p></div>{draft.cardId ? <button className="secondary-button" type="button" onClick={() => onOpenCard(draft.cardId!)}>Karte öffnen <ArrowRight size={16} /></button> : mergedIntoIdeaId ? <button className="secondary-button" type="button" onClick={() => switchTo(ideas.find((item) => item.id === mergedIntoIdeaId))}>Hauptidee öffnen <ArrowRight size={16} /></button> : acceptedPlanNodeId ? <div className="ideas-convert-controls">{onOpenWhiteboard && selectedIdea ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => openAcceptedPlanSource(selectedIdea)}>Planstelle prüfen <ArrowRight size={16} /></button> : null}</div> : <div className="ideas-convert-controls"><label>Spalte<select value={selectedColumnId} disabled={busy || dirty || !manualColumns.length} onChange={(event) => { setColumnId(event.target.value); setPlacement('end'); }}>{manualColumns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><label>Position<select aria-label="Position der neuen Karte" value={selectedPlacement} disabled={busy || dirty || !manualColumns.length} onChange={(event) => setPlacement(event.target.value)}><option value="end">Am Ende</option>{columnCards.length ? <option value="start">Am Anfang</option> : null}{columnCards.map((card) => <option key={card.id} value={`after:${card.id}`}>Nach {card.title} · {card.id.slice(0, 8)}</option>)}</select></label><button className="secondary-button" type="button" onClick={() => void reviewConversion()} disabled={busy || dirty}>Übernahme prüfen <ArrowRight size={16} /></button>{!manualColumns.length ? <small>Neue Karten brauchen eine Spalte ohne automatischen Agentenstart. Bereits übernommene Ideen kannst du trotzdem prüfen.</small> : dirty ? <small>Speichere die Notiz zuerst.</small> : null}</div>}</section>
+      {conversionPreview && !acceptedPlanNodeId && conversionPreview.ideaId === draft.id && conversionPreview.requestedColumnId === selectedColumnId && (conversionPreview.mode === 'link' || conversionPreview.afterCardId === afterCardId) && !dirty ? <section className="ideas-conversion-preview" aria-label="Übernahmevorschau"><div><strong>{conversionPreview.mode === 'link' ? 'Bereits als Karte übernommen' : 'Neue Karte im Board'}</strong><p>{conversionPreview.title}</p>{conversionPreview.description ? <div className="ideas-conversion-description"><span>Beschreibung</span><p tabIndex={0}>{conversionPreview.description}</p></div> : null}<span>Spalte: {conversionPreview.columnName}{conversionPreview.archived ? ' · Archiviert' : ''}</span>{conversionPreview.placementLabel ? <span>Position: {conversionPreview.placementLabel}</span> : null}{conversionPreview.cardId ? <span>Karten-ID: {conversionPreview.cardId}</span> : null}{conversionPreview.mode === 'link' ? <small>Die gewählte Zielspalte und Position werden nicht verwendet. Diese Idee gehört bereits zu dieser Karte.</small> : <small>Die Position wird erst mit „Karte anlegen“ übernommen. Es startet kein Agent.</small>}</div><div className="ideas-conversion-actions"><button className="secondary-button" type="button" disabled={busy} onClick={() => setConversionPreview(null)}>Zurück</button><button className="primary-button" type="button" disabled={busy} onClick={() => void convert()}>{conversionPreview.mode === 'link' ? 'Bestehende Karte bestätigen' : 'Karte anlegen'}</button></div></section> : null}
       <details className="ideas-similar"><summary>Ähnliche Einträge prüfen</summary><IdeaMatchPanel key={`matches-${draft.id}-${ideas.find((item) => item.id === draft.id)?.updatedAt ?? ''}`} projectId={projectId} ideaId={draft.id} dirty={dirty} onOpenIdea={(id) => { const item = ideas.find((entry) => entry.id === id); if (item) switchTo(item); }} onOpenCard={onOpenCard} onLinksChanged={async () => setIdeas(await window.studio.ideas(projectId))} /></details></> : null}
     {error ? <p role="alert" className="ideas-feedback error">{error}</p> : null}
     {notice ? <p role="status" className="ideas-feedback">{notice}</p> : null}

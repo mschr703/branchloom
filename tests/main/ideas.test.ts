@@ -123,6 +123,33 @@ describe('ideas room', () => {
     store.close();
   });
 
+  it('reviews a relative board position, rejects a changed order, and inserts one persistent canonical card only on confirmation', () => {
+    const { file, store, project, other, columns } = fixture();
+    const columnId = columns[0]!.id;
+    const first = store.createCard({ projectId: project.id, columnId, title: 'First task' });
+    const second = store.createCard({ projectId: project.id, columnId, title: 'Second task' });
+    store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Foreign task' });
+    const saved = create(store, project.id);
+    const request = { projectId: project.id, ideaId: saved.id, columnId, afterCardId: first.id };
+    const review = previewIdeaCardConversion(store, request);
+    expect(review).toMatchObject({ mode: 'create', afterCardId: first.id, placementLabel: 'Nach „First task“' });
+    expect(store.snapshot(project.id).cards.map((item) => item.id)).toEqual([first.id, second.id]);
+    store.reorderCard({ id: second.id, direction: 'up' });
+    expect(() => convertIdeaToCard(store, { ...request, previewToken: review.previewToken })).toThrow('changed since preview');
+    expect(store.snapshot(project.id).cards).toHaveLength(2);
+    expect(() => previewIdeaCardConversion(store, { ...request, afterCardId: store.snapshot(other.id).cards[0]!.id }))
+      .toThrow('Vorgängerkarte');
+    const current = previewIdeaCardConversion(store, request);
+    const created = convertIdeaToCard(store, { ...request, previewToken: current.previewToken });
+    expect(store.snapshot(project.id).cards.map((item) => item.id)).toEqual([second.id, first.id, created.id]);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    expect(listIdeas(store, project.id)[0]?.cardId).toBe(created.id);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(reopened.snapshot(project.id).cards.map((item) => item.id)).toEqual([second.id, first.id, created.id]);
+    reopened.close();
+  });
+
   it('previews the existing Whiteboard card with its actual ID and column, then rejects an obsolete review', () => {
     const { store, project, other, columns } = fixture();
     const saved = create(store, project.id);
@@ -241,9 +268,12 @@ describe('ideas room', () => {
   });
 
   it('runs a bounded read-only Codex discussion only when called, without saving or creating a card', async () => {
-    const { root, store, project } = fixture();
+    const { root, store, project, other, columns } = fixture();
     writeFileSync(join(root, '.env'), 'PRIVATE_MARKER_DO_NOT_SEND');
     writeFileSync(join(root, 'README.md'), 'Public synthetic context: MAPLE-86');
+    const first = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Review landing' });
+    const second = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Check navigation' });
+    const foreign = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Foreign private task' });
     let invocation!: PlannerInvocation;
     const answer = await discussIdea(store, {
       projectId: project.id, title: 'Review idea', body: 'Compare changes.', category: 'backlog',
@@ -262,9 +292,36 @@ describe('ideas room', () => {
     expect(invocation.args.at(-1)).toBe('-');
     expect(invocation.stdin).toContain('MAPLE-86');
     expect(invocation.stdin).toContain('Compare changes.');
+    expect(invocation.stdin).toContain(first.id);
+    expect(invocation.stdin).toContain(second.id);
+    expect(invocation.stdin.indexOf(first.id)).toBeLessThan(invocation.stdin.indexOf(second.id));
+    expect(invocation.stdin).not.toContain(foreign.id);
+    expect(invocation.stdin).not.toContain('Foreign private task');
     expect(invocation.stdin).not.toContain('PRIVATE_MARKER_DO_NOT_SEND');
     expect(listIdeas(store, project.id)).toHaveLength(0);
-    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    expect(store.snapshot(project.id).cards).toHaveLength(2);
+    store.close();
+  });
+
+  it('labels the board overview as incomplete when more than 80 active cards exist', async () => {
+    const { store, project, columns } = fixture();
+    let firstId = '';
+    let omittedId = '';
+    for (let index = 0; index < 81; index++) {
+      const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: `Synthetic task ${index}` });
+      if (index === 0) firstId = card.id;
+      if (index === 80) omittedId = card.id;
+    }
+    let invocation!: PlannerInvocation;
+    await discussIdea(store, { projectId: project.id, title: '', body: '', category: 'idea',
+      turns: [{ role: 'user', text: 'Where could this fit?' }] }, async (call) => {
+      invocation = call;
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Review the current board first.', suggestedTitle: '',
+        suggestedBody: '', suggestedCategory: null }));
+    });
+    expect(invocation.stdin).toContain('first 80 of more than 80, incomplete');
+    expect(invocation.stdin).toContain(firstId);
+    expect(invocation.stdin).not.toContain(omittedId);
     store.close();
   });
 
@@ -291,6 +348,7 @@ describe('ideas room', () => {
     expect(invocation.stdin).toContain(first.id);
     expect(invocation.stdin).toContain(second.id);
     expect(invocation.stdin).toContain('Discuss the selected saved ideas together');
+    expect(invocation.stdin).not.toContain('Current board card overview');
     expect(listIdeas(store, project.id).map((item) => item.cardId)).toEqual([null, null]);
     expect(store.snapshot(project.id).cards).toHaveLength(0);
     saveIdea(store, { projectId: project.id, id: second.id, title: 'Updated release notes', body: second.body,

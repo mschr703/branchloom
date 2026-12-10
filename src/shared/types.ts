@@ -48,7 +48,7 @@ export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 
 export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
 export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
 export interface WhiteboardTaskPromotionPreview { projectId: string; nodeId: string; nodeUpdatedAt: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; sourceIdeaId: string | null; columnId: string; columnName: string; previewToken: string }
-export interface IdeaCardConversionPreview { projectId: string; ideaId: string; ideaUpdatedAt: string; requestedColumnId: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; columnId: string; columnName: string; archived: boolean; previewToken: string }
+export interface IdeaCardConversionPreview { projectId: string; ideaId: string; ideaUpdatedAt: string; requestedColumnId: string; afterCardId?: string | null; placementLabel?: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; columnId: string; columnName: string; archived: boolean; previewToken: string }
 export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; createdAt: string; updatedAt: string }
 export type WhiteboardLineStyle = 'solid' | 'dashed';
 export type WhiteboardEndMarker = 'none' | 'arrow';
@@ -385,8 +385,8 @@ export interface StudioAPI {
   discussIdeaSelection(input: { projectId: string; ideaIds: string[]; previewToken: string; turns: DraftTurn[] }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaSynthesisPreview>;
   saveIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory; previewToken: string }): Promise<import('./ideas').Idea>;
-  previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string }): Promise<IdeaCardConversionPreview>;
-  convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; previewToken: string }): Promise<Card>;
+  previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null }): Promise<IdeaCardConversionPreview>;
+  convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null; previewToken: string }): Promise<Card>;
   previewTrelloIdeas(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;
   acceptTrelloIdeas(input: { projectId: string; json: string; fingerprint: string; sourceIds: string[]; category: import('./ideas').IdeaCategory }): Promise<TrelloIdeaImportResult>;
   compareTrelloIdea(input: { projectId: string; json: string; sourceId: string }): Promise<TrelloIdeaComparison>;

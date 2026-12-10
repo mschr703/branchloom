@@ -256,9 +256,11 @@ export function saveIdea(store: StudioStore, input: {
 }
 
 /** Read the real outcome before a separate, version-bound confirmation. */
-export function previewIdeaCardConversion(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string }): IdeaCardConversionPreview {
+export function previewIdeaCardConversion(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null }): IdeaCardConversionPreview {
   if (!input || typeof input.projectId !== 'string' || typeof input.ideaId !== 'string' || typeof input.columnId !== 'string')
     throw new Error('Idea card conversion is invalid.');
+  if (input.afterCardId !== undefined && input.afterCardId !== null && typeof input.afterCardId !== 'string')
+    throw new Error('Idea card placement is invalid.');
   store.project(input.projectId);
   const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow | undefined;
   if (!row) throw new Error('Idea not found in this project');
@@ -277,19 +279,30 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
   if (!card && requestedColumn!.name.trim().toLocaleLowerCase('de-DE') === 'to do' && queueState === 'running')
     throw new Error('Die laufende To-do-Warteschlange könnte diese Karte sofort starten. Pausiere sie oder wähle eine andere Spalte.');
   const actualColumn = card ? store.column(card.columnId) : requestedColumn!;
+  const orderedCards = card ? [] : store.db.prepare('SELECT id, title, position, updated_at, archived_at FROM cards WHERE column_id = ? ORDER BY position, created_at, id')
+    .all(actualColumn.id) as Array<{ id: string; title: string; position: number; updated_at: string; archived_at: string | null }>;
+  const activeCards = orderedCards.filter((item) => !item.archived_at);
+  const predecessor = typeof input.afterCardId === 'string'
+    ? activeCards.find((item) => item.id === input.afterCardId) : undefined;
+  if (!card && typeof input.afterCardId === 'string' && !predecessor)
+    throw new Error('Die gewählte Vorgängerkarte ist nicht mehr in dieser Spalte. Prüfe die Platzierung erneut.');
+  const placementLabel = card ? undefined : input.afterCardId === null ? 'Am Anfang der Spalte'
+    : predecessor ? `Nach „${predecessor.title}“` : 'Am Ende der Spalte';
   const details = { projectId: input.projectId, ideaId: row.id, ideaUpdatedAt: row.updated_at,
     requestedColumnId: input.columnId, mode: card ? 'link' as const : 'create' as const,
     title: card?.title ?? row.title, description: card?.description ?? row.body,
     cardId: card?.id ?? null, columnId: actualColumn.id, columnName: actualColumn.name,
-    archived: Boolean(card?.archivedAt) };
+    archived: Boolean(card?.archivedAt), afterCardId: card ? undefined : input.afterCardId,
+    placementLabel };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details,
     cardUpdatedAt: card?.updatedAt ?? null, requestedColumnAutoStart: requestedColumn?.autoStart ?? null,
-    requestedColumnName: requestedColumn?.name ?? null, queueState })).digest('hex');
+    requestedColumnName: requestedColumn?.name ?? null, queueState,
+    orderedCards: card ? null : orderedCards.map((item) => [item.id, item.title, item.position, item.updated_at, item.archived_at]) })).digest('hex');
   return { ...details, previewToken };
 }
 
 /** Creates at most one card after an explicit review; an existing Whiteboard-linked task keeps its ID. */
-export function convertIdeaToCard(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string; previewToken: string }): Card {
+export function convertIdeaToCard(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null; previewToken: string }): Card {
   if (!input || typeof input !== 'object') throw new Error('Idea card conversion needs a current preview.');
   return store.db.transaction(() => {
     const preview = previewIdeaCardConversion(store, input);
@@ -303,11 +316,23 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
       return store.card(row.card_id);
     }
     const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title: row.title, description: row.body });
+    if (input.afterCardId !== undefined) {
+      const order = store.db.prepare('SELECT id, archived_at FROM cards WHERE column_id = ? ORDER BY position, created_at, id')
+        .all(input.columnId) as Array<{ id: string; archived_at: string | null }>;
+      const inserted = order.findIndex((item) => item.id === card.id);
+      order.splice(inserted, 1);
+      const target = input.afterCardId === null
+        ? Math.max(0, order.findIndex((item) => !item.archived_at))
+        : order.findIndex((item) => item.id === input.afterCardId) + 1;
+      order.splice(target, 0, { id: card.id, archived_at: null });
+      const update = store.db.prepare('UPDATE cards SET position = ? WHERE id = ?');
+      order.forEach((item, position) => update.run(position, item.id));
+    }
     const source = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?').get(input.projectId, row.id) as { source_id: string } | undefined;
     if (source) store.db.prepare('INSERT OR IGNORE INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)').run(input.projectId, source.source_id, card.id, stamp());
     store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ?').run(card.id, stamp(), row.id);
     linkPlacedIdeaToCard(store, input.projectId, row.id, card.id);
-    return card;
+    return store.card(card.id);
   }).immediate();
 }
 
@@ -362,11 +387,20 @@ export async function discussIdea(
   try {
     writeFileSync(schemaPath, JSON.stringify(schema));
     const readme = taskDraftProjectContext(project.path);
+    const boardRows = selectionMode ? [] : store.db.prepare(`SELECT cards.id, cards.title, columns.id AS column_id, columns.name AS column_name, cards.position
+      FROM cards JOIN columns ON columns.id = cards.column_id
+      WHERE cards.project_id = ? AND cards.archived_at IS NULL
+      ORDER BY columns.position, cards.position, cards.created_at, cards.id LIMIT 81`)
+      .all(input.projectId) as Array<{ id: string; title: string; column_id: string; column_name: string; position: number }>;
+    const boardTruncated = boardRows.length > 80;
+    const boardCards = boardRows.slice(0, 80);
     assertSafeModelContext([
       { field: 'Projektname', text: project.name },
       { field: 'Projekt-README', text: readme },
       { field: 'Ideentitel', text: title },
       { field: 'Ideennotizen', text: body },
+      ...boardCards.map((item, index) => ({ field: `Kartentitel ${index + 1}`, text: item.title })),
+      ...[...new Set(boardCards.map((item) => item.column_name))].map((name, index) => ({ field: `Spaltenname ${index + 1}`, text: name })),
       ...turns.map((turn, index) => ({ field: `Gesprächsbeitrag ${index + 1} (${turn.role})`, text: turn.text })),
     ]);
     const prompt = [
@@ -377,12 +411,13 @@ export async function discussIdea(
       'Do not inspect other project files, edit files, browse, or run actions. Do not claim work is complete.',
       selectionMode
         ? 'Compare or connect the selected ideas without silently merging them. If useful, suggest one separate draft synthesis with a short title, notes, and idea/backlog/roadmap category. Name source IDs when making source-specific claims.'
-        : 'Help sharpen the idea. Ask one specific question when needed. Suggest a short editable title, useful notes, and idea/backlog/roadmap category only when justified.',
+        : 'Help sharpen the idea. Ask one specific question when needed. Suggest a short editable title, useful notes, and idea/backlog/roadmap category only when justified. If the user asks where this fits, compare the supplied canonical board cards and suggest a column ID and neighboring card ID in the reply. The idea/backlog/roadmap category is not a board position or work priority. Do not invent a priority or claim a placement was applied.',
       'Keep the reply conversational and concise. A suggestion is never saved or turned into a board card automatically.',
       'Return only JSON matching the schema.',
       `Project name: ${JSON.stringify(project.name)}`,
       `Project README: ${JSON.stringify(readme)}`,
       selectionMode ? `Selected saved ideas: ${body}` : `Current editable idea: ${JSON.stringify({ title, body, category })}`,
+      ...(!selectionMode ? [`Current board card overview (ordered, active cards only; ${boardTruncated ? 'first 80 of more than 80, incomplete' : 'complete'}): ${JSON.stringify(boardCards)}`] : []),
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
     const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
