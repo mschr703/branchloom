@@ -339,7 +339,7 @@ try {
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
     if (!accept || accept.disabled) throw new Error('Inspected proposal is not available for owner acceptance.');
     accept.click(); })()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests [role="status"]')
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests .inline-note[role="status"]')
     ?.textContent.includes('Vorschlag übernommen')`), 'owner accepted inspected proposal');
   const after = await waitFor(() => member.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
