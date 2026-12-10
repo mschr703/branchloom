@@ -30,6 +30,11 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
   const mutation = useRef<string | null>(null);
   const selected = cards.find((card) => card.id === cardId);
   const protectedCard = selected?.planningArea === hidden || selected?.nextStep === hidden;
+  const managerAnswer = source.managerReplyId ? source.body.trim() : '';
+  // Keep the entire cited answer intact. Longer or multi-line answers need a
+  // person to choose one concrete next step instead of silently truncating AI text.
+  const usableManagerStep = managerAnswer && managerAnswer.length <= 240 && !/[\r\n]/.test(managerAnswer)
+    ? managerAnswer : null;
 
   useEffect(() => {
     let active = true;
@@ -92,6 +97,12 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
             {cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}
           </select></label>
           {protectedCard ? <p role="alert">Diese Karte enthält ausgeblendete Planungsdaten. Bitte mit einem Admin direkt an der Karte prüfen.</p> : null}
+          {source.managerReplyId ? <div className="team-chat-planning-source-action">
+            {usableManagerStep ? <button type="button" disabled={busy || protectedCard || Boolean(freshCard)}
+              onClick={() => { setStep(usableManagerStep); mutation.current = null; setError(''); }}>
+              Antwort als nächsten Schritt in Entwurf setzen</button>
+              : <p>Die Manager-Antwort ist länger als ein Schritt oder mehrzeilig. Formuliere den konkreten nächsten Schritt selbst.</p>}
+          </div> : null}
           {freshCard ? <div className="team-chat-planning-stale" role="status">
             <strong>Neuer Kartenstand</strong>
             <p>Planungsbereich: {freshCard.planningArea ?? 'ohne'} · Nächster Schritt: {freshCard.nextStep ?? 'ohne'}</p>
@@ -107,7 +118,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
             onChange={(event) => { setStep(event.currentTarget.value); mutation.current = null; }} /></label>
           <label>Warum passt die Änderung?<textarea aria-label="Begründung aus Gespräch" value={rationale} maxLength={500} disabled={busy}
             onChange={(event) => { setRationale(event.currentTarget.value); mutation.current = null; }} /></label>
-          <p>Du formulierst den Plan selbst. Die Nachricht ist nur eine nachvollziehbare Quelle; kein Agent startet dadurch.</p>
+          <p>Du formulierst den Plan selbst. Die Nachricht ist nur eine nachvollziehbare Quelle; kein Agent startet dadurch. Erst Owner oder Projekt-Admin kann den Antrag annehmen.</p>
           <button type="submit" disabled={busy || protectedCard || Boolean(freshCard) || !rationale.trim()}>{busy ? 'Prüfe…' : 'Zur Prüfung einreichen'}</button>
         </>}
       </form>}
