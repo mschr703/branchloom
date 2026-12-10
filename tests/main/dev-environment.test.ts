@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DevEnvironmentRunner, checkedDevEnvironmentProfile, devEnvironmentProfile, saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { previewListenerOwnershipAsync } from '../../src/main/preview-listener';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -176,7 +177,22 @@ describe('manual card development environments', () => {
       await new Promise<void>((resolve) => foreign.listen(launched.port, '127.0.0.1', resolve));
       if (process.platform === 'win32') {
         const result = await ready(runner, first.id);
-        expect(result?.state).toBe('failed');
+        // Diagnose only an unexpected acceptance. Never log response bodies or project paths.
+        let raceEvidence = '';
+        if (result?.state === 'ready') {
+          const ownership = await previewListenerOwnershipAsync(launched.port, launched.pid ?? -1);
+          let listeners = 'unavailable';
+          try {
+            listeners = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'], {
+              encoding: 'utf8', windowsHide: true, timeout: 2500, maxBuffer: 2_000_000,
+            }).split(/\r?\n/u).map((line) => line.trim().split(/\s+/u))
+              .filter((columns) => columns.length === 5 && columns[0] === 'TCP'
+                && columns[1] === `127.0.0.1:${launched.port}` && columns[2] === '0.0.0.0:0')
+              .map((columns) => `${columns[3]}:${columns[4]}`).join(',') || 'none';
+          } catch { /* The ownership result still provides a bounded diagnosis. */ }
+          raceEvidence = ` childPid=${launched.pid} foreignPid=${process.pid} owner=${ownership} listeners=${listeners}`;
+        }
+        expect(result?.state, `Foreign listener was accepted as ready.${raceEvidence}`).toBe('failed');
         expect(result?.output).toContain('Another process owns');
         expect(await (await fetch(launched.url)).text()).toBe('READY:foreign');
       }
