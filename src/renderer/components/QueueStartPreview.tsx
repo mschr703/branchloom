@@ -84,7 +84,7 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
         <div className="queue-start-scope"><strong>Nächste freie Karten</strong>{review.candidates.length
           ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}</li>)}</ol>
           : <p>Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.</p>}
-          {review.candidates.length > 5 ? <small>Weitere Karten folgen gemäß Board-Reihenfolge und Abhängigkeiten.</small> : null}
+          {review.candidates.length > 5 ? <small>Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen.</small> : null}
         </div>
         {review.gitDependencyWarning ? <p className="queue-start-policy" role="status">Vor dem nächsten Kartenstart: {review.gitDependencyWarning}</p> : null}
         <p className="queue-start-policy">{review.continueBlocked ? 'Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.' : 'Bei einer blockierten Karte hält die Queue an.'} {review.autoResumeIdle ? 'Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.' : 'Nach einem Netzverlust bleibt die Queue angehalten.'} {review.autoResumeAfterRestart ? 'Eine ruhende Queue darf nach App-Neustart innerhalb ihrer Endzeit weiterlaufen.' : 'Nach App-Neustart bleibt die Queue angehalten.'} {review.autoQa ? 'Nach npm-Test darf die freigegebene Kartenvorschau für lokale Browser-QA starten; die Seite führt JavaScript aus.' : 'Es startet keine automatische Browser-QA.'}</p>

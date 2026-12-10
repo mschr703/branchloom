@@ -35,6 +35,18 @@ function fixture() {
 }
 
 describe('reviewed project queue start', () => {
+  it('discloses a sixth eligible card so the preview can flag more work beyond its five visible rows', () => {
+    const { store, project, queued, template } = fixture();
+    const todoId = store.snapshot(project.id).columns[0]!.id;
+    for (let index = 2; index <= 6; index += 1)
+      store.createCard({ projectId: project.id, columnId: todoId, title: `Task ${index}` });
+    const review = queueStartPreview(store, { projectId: project.id, templateWorkflowId: template.id, durationHours: 1 });
+    expect(review.candidates).toHaveLength(6);
+    expect(review.candidates[0]?.id).toBe(queued.id);
+    expect(review.candidates.at(-1)?.title).toBe('Task 6');
+    store.close();
+  });
+
   it('rejects a missing or stale review without starting any work', () => {
     const { store, project, queued, template, engine, setState } = fixture();
     const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };

@@ -55,6 +55,20 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
 }
 
 describe('queue start preview', () => {
+  it('shows five cards and discloses further eligible work in the bounded run', async () => {
+    const candidates = Array.from({ length: 6 }, (_, index) => ({ ...candidate, id: `card-${index + 1}`, title: `Task ${index + 1}` }));
+    const review = queueStartReview(snapshot, route.id, candidates,
+      { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
+    vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
+      mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host?.querySelectorAll('.queue-start-scope li')).toHaveLength(5);
+    expect(host?.textContent).not.toContain('Task 6');
+    expect(host?.textContent).toContain('Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen');
+  });
+
   it('asks for consent before enabling unattended agent route approvals in Workflows', async () => {
     const setPolicy = vi.fn(async () => ({ ...snapshot.queue, autoApproveRouteSteps: true }));
     const confirm = vi.fn(() => true);
