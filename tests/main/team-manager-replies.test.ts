@@ -188,6 +188,93 @@ it('lets a member ask only after owner opt-in and rejects a reply if the grant c
   } finally { f.dispose(); }
 });
 
+it('requires current planning rights for a member before and after the CLI call', async () => {
+  const f = fixture();
+  const execute = vi.fn(async (invocation: { outputPath: string }) => {
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'read');
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the scope.',
+      citedMessageIds: [f.first.id] }));
+  });
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const request = { credential: f.member.credential, projectId: f.project.id,
+      sourceMessageId: f.first.id, question: 'What next?', mutationId: randomUUID() };
+    const viewer = acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'viewer').secret,
+      'Viewer');
+    await expect(requestTeamManagerReply(f.store, { ...request, credential: viewer.credential }, execute))
+      .rejects.toThrow('not permitted');
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'read');
+    await expect(requestTeamManagerReply(f.store, request, execute)).rejects.toThrow('not permitted');
+    expect(execute).not.toHaveBeenCalled();
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'edit');
+    await expect(requestTeamManagerReply(f.store, request, execute)).rejects.toThrow('not permitted');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
+it('limits each non-owner to 20 saved manager replies in a rolling day without blocking retries', async () => {
+  const f = fixture();
+  const execute = vi.fn(async (invocation: { outputPath: string }) => {
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Review the next step.',
+      citedMessageIds: [f.first.id] }));
+  });
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const base = { credential: f.member.credential, projectId: f.project.id,
+      sourceMessageId: f.first.id, question: 'What next?' };
+    const firstMutation = randomUUID();
+    const first = await requestTeamManagerReply(f.store, { ...base, mutationId: firstMutation }, execute);
+    for (let index = 1; index < 20; index++)
+      await requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute);
+    expect(execute).toHaveBeenCalledTimes(20);
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('Daily team manager reply limit');
+    expect(execute).toHaveBeenCalledTimes(20);
+    expect(await requestTeamManagerReply(f.store, { ...base, mutationId: firstMutation }, execute))
+      .toMatchObject({ repeated: true, reply: first.reply });
+    expect(execute).toHaveBeenCalledTimes(20);
+    const owner = await requestTeamManagerReply(f.store, { ...base, credential: f.owner.credential,
+      mutationId: randomUUID() }, execute);
+    expect(owner.repeated).toBe(false);
+    f.store.db.prepare('UPDATE team_manager_replies SET created_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString(), first.reply.id);
+    const renewed = await requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute);
+    expect(renewed.repeated).toBe(false);
+  } finally { f.dispose(); }
+});
+
+it('rechecks the member reply limit after the CLI finishes', async () => {
+  const f = fixture();
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const request = { credential: f.member.credential, projectId: f.project.id,
+      sourceMessageId: f.first.id, question: 'What next?', mutationId: randomUUID() };
+    await expect(requestTeamManagerReply(f.store, request, async (invocation) => {
+      const insert = f.store.db.prepare(`INSERT INTO team_manager_replies
+        (id, workspace_id, project_id, mutation_id, requested_by, source_message_id,
+        source_created_at, topic_card_id, question, body, cited_message_ids, agent_id,
+        agent_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`);
+      for (let index = 0; index < 20; index++) insert.run(randomUUID(), f.owner.workspaceId,
+        f.project.id, randomUUID(), f.member.member.id, f.first.id, f.first.createdAt,
+        'Synthetic question', 'Synthetic answer', JSON.stringify([f.first.id]),
+        f.agent.id, f.agent.name, new Date().toISOString());
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Too late to save.',
+        citedMessageIds: [f.first.id] }));
+    })).rejects.toThrow('Daily team manager reply limit');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toHaveLength(20);
+  } finally { f.dispose(); }
+});
+
 it('rechecks access and settings after model execution; revocation hides stored replies', async () => {
   const f = fixture();
   try {

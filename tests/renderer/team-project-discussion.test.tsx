@@ -433,6 +433,17 @@ it('lets a non-owner read a saved manager reply without showing a paid request a
   } finally { await view.unmount(); }
 });
 
+it.each([false, true])('shows member manager questions only with planning rights (%s)', async (canPropose) => {
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    teamManagerSettings: vi.fn().mockResolvedValue({ agentId: 'codex', memberQuestionsEnabled: true }) },
+  false, [], false, canPropose);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(Boolean([...view.host.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Manager zu dieser Nachricht fragen'))).toBe(canPropose);
+  } finally { await view.unmount(); }
+});
+
 it('shows only source-backed run notices for the selected card topic', async () => {
   const cardId = 'card-run';
   const now = new Date().toISOString();

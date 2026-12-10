@@ -95,7 +95,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       document.removeEventListener('visibilitychange', onVisible); };
   }, [workspaceId, canAskManager, active]);
 
-  const mayAskManager = canAskManager || memberManagerQuestions;
+  const mayAskManager = canAskManager || (canPropose && memberManagerQuestions);
 
   const load = useCallback(async () => {
     const scope = generation.current;

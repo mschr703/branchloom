@@ -77,8 +77,9 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
         <label className="team-manager-member-questions"><input type="checkbox" checked={memberQuestionsEnabled}
           disabled={!agentId || !executableAgent || busy}
           onChange={(event) => setMemberQuestionsEnabled(event.currentTarget.checked)} />
-          <span>Projektmitglieder dürfen den Manager ausdrücklich zu einer Teamnachricht befragen.
-            Frage und Antwort sind im Team sichtbar; der Modellaufruf läuft über das gewählte Host-Profil.</span></label>
+          <span>Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich zu einer Teamnachricht befragen (höchstens 20 gespeicherte Antworten je 24 Stunden und Mitglied).
+            Der Aufruf nutzt die Codex CLI auf diesem Host und kann Modellkosten verursachen. Die CLI kann dabei lokale Dateien lesen.
+            Frage und Antwort sind im Team sichtbar.</span></label>
         <button type="button" className="secondary-button" disabled={busy || !executableAgent} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
         {!executableAgent ? <p role="status">Dieses Manager-Profil kann nicht starten. Wähle Codex CLI oder deaktiviere den Manager.</p> : null}
       </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. {saved.memberQuestionsEnabled ? 'Mitglieder dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}

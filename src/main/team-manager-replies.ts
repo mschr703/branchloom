@@ -16,6 +16,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const MAX_CONTEXT = 8;
 const MAX_REPLIES_PER_PROJECT = 500;
 const MAX_VISIBLE_REPLIES = 100;
+const MAX_MEMBER_REPLIES_PER_DAY = 20;
+const MEMBER_REPLY_WINDOW_MS = 24 * 60 * 60 * 1_000;
 
 type HumanRow = { id: string; workspace_id: string; project_id: string; topic_card_id: string | null;
   author_name: string; body: string; created_at: string; sequence: number };
@@ -120,6 +122,15 @@ function oldReply(store: StudioStore, workspaceId: string, mutationId: string): 
     .get(workspaceId, mutationId) as ReplyRow | undefined;
 }
 
+function assertMemberReplyAllowance(store: StudioStore, workspaceId: string, memberId: string): void {
+  const since = new Date(Date.now() - MEMBER_REPLY_WINDOW_MS).toISOString();
+  const count = (store.db.prepare(`SELECT COUNT(*) AS count FROM team_manager_replies
+    WHERE workspace_id = ? AND requested_by = ? AND created_at >= ?`)
+    .get(workspaceId, memberId, since) as { count: number }).count;
+  if (count >= MAX_MEMBER_REPLIES_PER_DAY)
+    throw new Error('Daily team manager reply limit reached for this member.');
+}
+
 type PendingReply = { projectId: string; sourceMessageId: string; question: string;
   actorId: string; promise: Promise<TeamManagerReplyResult> };
 const inFlight = new WeakMap<StudioStore, Map<string, PendingReply>>();
@@ -135,6 +146,8 @@ export async function requestTeamManagerReply(store: StudioStore, input: { crede
   const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
   if (actor.role !== 'owner' && !readTeamManagerSettings(store, input.credential).memberQuestionsEnabled)
     throw new Error('Only the team owner can request a manager reply.');
+  if (actor.role !== 'owner')
+    requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
   const question = input.question.trim();
   const key = `${actor.workspaceId}:${input.mutationId}`;
   let pending = inFlight.get(store);
@@ -162,6 +175,8 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
   const settings = readTeamManagerSettings(store, input.credential);
   if (actor.role !== 'owner' && !settings.memberQuestionsEnabled)
     throw new Error('Only the team owner can request a manager reply.');
+  if (actor.role !== 'owner')
+    requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
   const source = humanSource(store.db, input.projectId, input.sourceMessageId);
   if (!source || source.workspace_id !== actor.workspaceId)
     throw new Error('The selected team message is unavailable.');
@@ -174,6 +189,7 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
       throw new Error('Manager reply mutation already used for another request.');
     return { reply: fromRow(previous), repeated: true };
   }
+  if (actor.role !== 'owner') assertMemberReplyAllowance(store, actor.workspaceId, actor.id);
   if (!settings.agentId) throw new Error('Choose a team manager agent first.');
   const agent = store.agent(settings.agentId);
   if (!agent.enabled || agent.kind !== 'codex')
@@ -245,6 +261,8 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
       if (current.id !== actor.id || (current.role !== 'owner' && !currentSettings.memberQuestionsEnabled) ||
         currentSettings.revision !== settings.revision)
         throw new Error('Team manager access or settings changed. Request a fresh reply.');
+      if (current.role !== 'owner')
+        requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
       const currentAgent = store.agent(agent.id);
       if (!currentAgent.enabled || currentAgent.kind !== 'codex' ||
         currentAgent.command !== agent.command || currentAgent.model !== agent.model ||
@@ -270,6 +288,7 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
           throw new Error('Manager reply mutation already used for another request.');
         return { reply: fromRow(old), repeated: true };
       }
+      if (current.role !== 'owner') assertMemberReplyAllowance(store, current.workspaceId, current.id);
       const currentCount = (store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_replies WHERE project_id = ?')
         .get(input.projectId) as { count: number }).count;
       if (currentCount >= MAX_REPLIES_PER_PROJECT) throw new Error('The team manager reply limit is reached.');
