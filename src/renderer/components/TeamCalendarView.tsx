@@ -12,6 +12,7 @@ const emptyForm = (): Form => ({ kind: 'meeting', title: '', startLocal: '', end
   startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted/i.test(messageOf(reason));
+const STALE_FOCUS_ERROR = 'Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.';
 const localInput = (iso: string): string => {
   const date = new Date(iso);
   return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -55,7 +56,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   workspaceId: string; projectId: string; canManage: boolean;
   members: TeamProjectMember[] | null; cards: TeamCalendarCard[];
   boardObservedAt?: string | null; boardTruncated?: boolean;
-  focusEvent?: { id: string; startsAt: string; token: number } | null;
+  focusEvent?: { id: string; startsAt: string; token: number | string } | null;
   onOpenCard: (cardId: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
@@ -69,8 +70,8 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const mutationId = useRef<string | null>(null);
-  const lastFocusToken = useRef<number | null>(null);
-  const lastFocusRefreshToken = useRef<number | null>(null);
+  const lastFocusToken = useRef<number | string | null>(null);
+  const lastFocusRefreshToken = useRef<number | string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -80,7 +81,8 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
       pending = true;
       try {
         const next = await window.studio.teamCalendarEvents({ workspaceId, projectId });
-        if (active) { setSnapshot(next); setStale(false); setError(''); }
+        if (active) { setSnapshot(next); setStale(false);
+          setError((current) => current === STALE_FOCUS_ERROR ? current : ''); }
       } catch (reason) {
         if (active) {
           if (accessLost(reason)) {
@@ -111,9 +113,14 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
         if (!current.events.some((event) => event.id === focusEvent.id &&
           event.startsAt === focusEvent.startsAt && !event.cancelledAt)) {
           lastFocusToken.current = focusEvent.token;
-          setError('Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.');
+          setError(STALE_FOCUS_ERROR);
         }
-      }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+      }).catch((reason: unknown) => { if (active) {
+        if (accessLost(reason)) {
+          setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
+        }
+        setError(messageOf(reason));
+      } });
       return () => { active = false; };
     }
     lastFocusToken.current = focusEvent.token;
@@ -121,7 +128,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
     setSelectedDay(eventDay(target));
     setEditing(target); setForm(fromEvent(target)); setConfirmCancel(false);
-    mutationId.current = null; setNotice('Termin aus der Erinnerung geöffnet.'); setError('');
+    mutationId.current = null; setNotice('Verknüpften Termin geöffnet.'); setError('');
   }, [focusEvent?.token, snapshot, workspaceId, projectId]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);

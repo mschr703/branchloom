@@ -22,11 +22,12 @@ const calendarTime = (instant: string, timeZone: string): string => {
 };
 
 /** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
-export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard, onOpenRun, onOpenCalendar }: {
+export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard, onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
   workspaceId: string; projectId: string; visibleCards: string[]; isOwner: boolean;
   onOpenCard: (cardId: string) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
   onOpenCalendar?: () => void;
+  onOpenCalendarEvent?: (event: { id: string; startsAt: string }) => void;
 }) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
@@ -184,7 +185,10 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
         <div className="team-manager-brief-heading"><strong>Teamtermine · nächste {calendar.horizonDays} Tage</strong>
           <time dateTime={calendar.observedAt}>{new Date(calendar.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
         {calendar.events.length ? <ol>{calendar.events.map((event) => <li key={event.id}>
-          <span>{event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</span>
+          {onOpenCalendarEvent ? <button type="button" className="text-button"
+            onClick={() => onOpenCalendarEvent({ id: event.id, startsAt: event.startsAt })}>
+            {event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</button>
+            : <span>{event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</span>}
           <time dateTime={event.startsAt}>{calendarTime(event.startsAt, event.timeZone)}</time>
         </li>)}</ol> : <p>Keine laufenden oder bevorstehenden Teamtermine in diesem Zeitraum.</p>}
         {calendar.remaining ? <p>Weitere {calendar.remaining} Termine in diesem Zeitraum stehen im Teamkalender.</p> : null}

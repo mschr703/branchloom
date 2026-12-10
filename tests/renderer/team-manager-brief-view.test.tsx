@@ -256,17 +256,20 @@ it('reads the authenticated team calendar on explicit request and links to the f
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host); const onOpenCalendar = vi.fn();
+  const root = createRoot(host); const onOpenCalendar = vi.fn(); const onOpenCalendarEvent = vi.fn();
   try {
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
       projectId="project" visibleCards={[]} isOwner onOpenCard={() => undefined}
-      onOpenCalendar={onOpenCalendar} />); });
+      onOpenCalendar={onOpenCalendar} onOpenCalendarEvent={onOpenCalendarEvent} />); });
     expect(teamCalendarEvents).not.toHaveBeenCalled();
     await act(async () => { (host.querySelector('.team-manager-calendar button') as HTMLButtonElement).click(); });
     expect(teamCalendarEvents).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
     expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Synthetic planning');
     expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Quelle: aktueller Teamkalender');
-    await act(async () => { (host.querySelector('.team-manager-calendar-outlook button') as HTMLButtonElement).click(); });
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.team-manager-calendar-outlook button')];
+    await act(async () => { buttons.find((button) => button.textContent?.includes('Synthetic planning'))!.click(); });
+    expect(onOpenCalendarEvent).toHaveBeenCalledWith({ id: 'meeting', startsAt });
+    await act(async () => { buttons.find((button) => button.textContent === 'Teamkalender öffnen')!.click(); });
     expect(onOpenCalendar).toHaveBeenCalledOnce();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
