@@ -19,6 +19,8 @@
 .team-discussion-run-link:hover { color: var(--accent, var(--text)); }
 .team-discussion-run-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
 .team-discussion-run-checkpoints { margin: 8px 0; color: var(--muted); font-size: 12px; }
+.team-discussion-run-latest-checkpoint { border-left: 2px solid var(--border); padding-left: 9px; overflow-wrap: anywhere; }
+.team-discussion-run-latest-checkpoint strong { color: var(--text); font-weight: 620; }
 .team-discussion-run-checkpoints summary { width: fit-content; color: var(--text); cursor: pointer; }
 .team-discussion-run-checkpoints summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 .team-discussion-run-checkpoints p { margin: 6px 0; }
