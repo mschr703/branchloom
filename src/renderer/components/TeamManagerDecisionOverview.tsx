@@ -141,21 +141,29 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     requestReadSequence.current += 1;
     const request = ++sourceReadSequence.current;
     setNotice(''); setSourceReview(null);
+    const current = () => sequence.current === generation && sourceReadSequence.current === request && !document.hidden;
     try {
       const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
         cardId: item.cardId, requestId: item.id });
-      if (sequence.current !== generation || sourceReadSequence.current !== request) return;
+      if (!current()) return;
+      const pending = await window.studio.pendingCardPlanningDecisions({ workspaceId, projectId });
+      if (!current()) return;
       const workspace = await window.studio.teamWorkspace(workspaceId);
-      if (sequence.current !== generation || sourceReadSequence.current !== request || document.hidden) return;
+      if (!current()) return;
       if (!['owner', 'admin'].includes(workspace.member.role) ||
         !workspace.projects.some((project) => project.id === projectId &&
           project.canAcceptPlan && project.canManageTask))
         throw new Error(RIGHTS_ERROR);
+      if (!pending.items.some((entry) => entry.requestId === item.id && entry.cardId === item.cardId)) {
+        setItems((previous) => previous.filter((entry) => entry.kind !== 'card' || entry.id !== item.id));
+        setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
+        return;
+      }
       if (source.requestId !== item.id || !source.available)
         throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
       setSourceReview(source);
     } catch (reason) {
-      if (sequence.current === generation && sourceReadSequence.current === request && !document.hidden) {
+      if (current()) {
         if (messageOf(reason) === RIGHTS_ERROR) {
           setItems([]); setLimited(false); setObservedAt(''); setError(messageOf(reason));
         } else setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`);

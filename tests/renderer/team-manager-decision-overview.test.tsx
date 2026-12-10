@@ -73,6 +73,37 @@ it('opens a pending card proposal and re-reads its exact saved source without ap
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it.each([
+  ['resolved', []],
+  ['replaced by another card', [{ requestId: 'proposal', cardId: 'other-card' }]],
+])('hides a saved source when its exact card request was %s', async (_case, currentItems) => {
+  const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
+    authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: true };
+  const pendingCardPlanningDecisions = vi.fn()
+    .mockResolvedValueOnce({ items: [proposal], truncated: false })
+    .mockResolvedValueOnce({ items: currentItems, truncated: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
+      projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]),
+    pendingCardPlanningDecisions,
+    teamCardPlanningSource: vi.fn().mockResolvedValue({ requestId: proposal.requestId,
+      available: true, message: { body: 'Old source from the coordinator' }, managerReply: null }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId}
+      projectId={projectId} onOpenNode={() => undefined} onOpenCard={() => true} />); });
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('li button')[1]!.click(); });
+    expect(pendingCardPlanningDecisions).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.textContent).not.toContain('Old source from the coordinator');
+    expect(host.textContent).toContain('nicht mehr offen');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('keeps the most recently selected source when an earlier read finishes late', async () => {
   const proposals = ['A', 'B'].map((id, index) => ({ requestId: id, cardId: `card-${id}`,
     cardTitle: `Card ${id}`, authorName: 'Alex', createdAt: `2026-12-05T05:1${index}:00.000Z`, hasSource: true }));
