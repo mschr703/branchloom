@@ -552,11 +552,22 @@ export function decideTeamPlanRequest(store: StudioStore, input: { credential: s
         projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id,
         existingCardId: row.existing_card_id }); }
       catch { throw new Error(CHANGED); }
-      if (current.previewToken !== row.preview_token || current.sourceRevision !== row.source_revision)
+      // Requests saved before the create/link preview upgrade used a smaller token.
+      // Keep those pending create requests approvable only when their original
+      // source still matches; promotionPreview above still enforces current
+      // column, queue and project safety before the new token is accepted.
+      const legacyCreateToken = row.existing_card_id === null ? digest({
+        workspaceId: actor.workspaceId, projectId: input.projectId, nodeId: row.node_id,
+        sourceRevision: current.sourceRevision, targetColumnId: row.target_column_id,
+        title: current.title, description: current.description, planState: 'draft',
+      }) : null;
+      if (current.sourceRevision !== row.source_revision ||
+        current.title !== row.title || current.description !== row.description ||
+        (current.previewToken !== row.preview_token && legacyCreateToken !== row.preview_token))
         throw new Error(CHANGED);
       const promoted = acceptTeamWhiteboardPromotion(store, { credential: input.credential,
         projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id,
-        previewToken: row.preview_token, mutationId: input.mutationId,
+        previewToken: current.previewToken, mutationId: input.mutationId,
         existingCardId: row.existing_card_id });
       cardId = promoted.cardId;
     }
