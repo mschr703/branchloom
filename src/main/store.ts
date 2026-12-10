@@ -28,6 +28,7 @@ import { installQueueAutoQa } from './queue-auto-qa';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
 import { installSessionEvidence } from './session-evidence';
+import { installQueueAgentReview } from './queue-agent-review';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { installAgentHandoffs } from './agent-handoff';
 import { installAgentCardMetadata } from './agent-card-metadata';
@@ -272,6 +273,7 @@ export class StudioStore {
     installSessionRecovery(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
+    installQueueAgentReview(this.db);
     installAgentHandoffs(this.db);
     installAgentCardMetadata(this.db);
     installAgentBrowserPolicy(this.db);
@@ -1258,7 +1260,8 @@ export class StudioStore {
     this.db.prepare('DELETE FROM workflow_start_errors WHERE workflow_id = ?').run(id);
   }
   private validatedWorkflowSteps(projectId: string, steps: WorkflowStep[]): WorkflowStep[] {
-    return steps.map((step) => {
+    if (steps.filter((step) => step?.qualityReview).length > 1) throw new Error('Only one independent review step is allowed per route.');
+    return steps.map((step, index) => {
       if (!step || typeof step !== 'object') throw new Error('Ungültiger Workflow-Schritt.');
       if (this.column(step.columnId).projectId !== projectId) throw new Error('Workflow-Spalte gehört zu einem anderen Projekt.');
       const agent = step.agentId ? this.agent(step.agentId) : null;
@@ -1266,7 +1269,12 @@ export class StudioStore {
       if (step.useWorktree && !agent) throw new Error('Ein manueller Schritt kann keinen Agenten-Worktree starten.');
       if (step.parallel != null && typeof step.parallel !== 'boolean') throw new Error('Paralleler Schritt muss ein Ja/Nein-Wert sein.');
       if (step.parallel && (!agent || !step.useWorktree)) throw new Error('Parallele Agenten brauchen getrennte Karten-Worktrees.');
-      return { ...step, ...workflowStepSettings(agent?.kind ?? null, step.model, step.effort), useWorktree: step.useWorktree === true, parallel: step.parallel === true };
+      if (step.qualityReview != null && typeof step.qualityReview !== 'boolean') throw new Error('Review step must be a yes/no value.');
+      if (step.qualityReview && (index !== steps.length - 1 || agent?.kind !== 'codex' || !step.useWorktree || step.parallel
+        || !steps.slice(0, index).some((previous) => previous.agentId && previous.agentId !== step.agentId)
+        || steps.slice(0, index).some((previous) => previous.agentId === step.agentId)))
+        throw new Error('Independent review must be the final, nonparallel worktree step with a separate Codex CLI preset.');
+      return { ...step, ...workflowStepSettings(agent?.kind ?? null, step.model, step.effort), useWorktree: step.useWorktree === true, parallel: step.parallel === true, qualityReview: step.qualityReview === true };
     });
   }
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Workflow {

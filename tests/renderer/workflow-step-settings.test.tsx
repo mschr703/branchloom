@@ -37,7 +37,7 @@ describe('workflow step controls', () => {
     expect(html).toMatch(/aria-label="Effort für Executing"[^>]*disabled/);
     expect(html).toMatch(/aria-label="Karten-Worktree für Executing"[^>]*disabled/);
     const steps = stepsFromForm([column], ['execute'], [{ id: 'old-step', columnId: 'execute', agentId: 'codex', requireApproval: false }], {}, { execute: 'step-model' }, { execute: 'high' }, ['execute']);
-    expect(steps).toEqual([{ id: 'old-step', columnId: 'execute', agentId: 'codex', model: 'step-model', effort: 'high', requireApproval: true, useWorktree: false, parallel: false }]);
+    expect(steps).toEqual([{ id: 'old-step', columnId: 'execute', agentId: 'codex', model: 'step-model', effort: 'high', requireApproval: true, useWorktree: false, parallel: false, qualityReview: false }]);
     expect(stepsFromForm([column], ['execute'], [], {}, {}, {}, [], ['execute'])[0]?.useWorktree).toBe(true);
     expect(stepsFromForm([column], ['execute'], [], {}, {}, {}, [], ['execute'], ['execute'])[0]?.parallel).toBe(true);
     expect(stepsFromForm([column], ['execute'], [], {}, {}, {}, [], [], ['execute'])[0]?.parallel).toBe(false);

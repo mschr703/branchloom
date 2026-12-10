@@ -20,6 +20,8 @@ export interface QueueResultItem {
   test: { id: number; state: IntegrationTestState; scriptName: string; sourceHead: string;
     targetHead: string; endedAt: string | null; queueActivationId: string | null } | null;
   review: { sourceHead: string; targetHead: string; reviewedAt: string; matchesSavedIntegration: boolean } | null;
+  agentReview?: { sessionId: string; agentName: string; model: string | null; sourceHead: string;
+    targetHead: string; reviewedAt: string; matchesSavedIntegration: boolean } | null;
   qa?: { id: string; status: CardQaReport['status']; endedAt: string; viewportWidth: number;
     viewportHeight: number; pageCheck: CardQaPageCheck } | null;
   autoQa?: { id: string; activationId: string; reportId: string; testId: number;

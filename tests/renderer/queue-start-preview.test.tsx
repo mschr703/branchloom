@@ -102,8 +102,8 @@ describe('queue start preview', () => {
     root = createRoot(host);
     await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
       mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
-    expect(host?.textContent).toContain('Lokaler Fast-Forward ohne einzelne Diff-Freigabe');
-    expect(host?.textContent).toContain('Branchloom startet keinen Git-Push');
+    expect(host?.textContent).toContain('Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test');
+    expect(host?.textContent).toContain('Branchloom pusht nicht');
   });
 
   it('shows when the next card depends on worktree changes outside the project branch', async () => {
