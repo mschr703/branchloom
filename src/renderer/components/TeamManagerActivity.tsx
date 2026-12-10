@@ -30,6 +30,10 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [hasMoreEvents, setHasMoreEvents] = useState(false);
+  const [olderEvents, setOlderEvents] = useState<TeamMemberRunEvent[]>([]);
+  const [olderHasMore, setOlderHasMore] = useState<boolean | null>(null);
+  const [olderBusy, setOlderBusy] = useState(false);
+  const [olderError, setOlderError] = useState('');
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [brief, setBrief] = useState<TeamManagerBrief | null>(null);
@@ -41,6 +45,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const calendarRequest = useRef(0);
   const briefRequest = useRef(0);
   const settingsRevision = useRef<number | null>(null);
+  const olderRequest = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -50,6 +55,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     briefRequest.current += 1;
     settingsRevision.current = null;
     setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
+    olderRequest.current += 1; setOlderEvents([]); setOlderHasMore(null); setOlderBusy(false); setOlderError('');
     setBrief(null); setBriefError(''); setBriefBusy(false);
     setCalendar(null); setCalendarError(''); setCalendarBusy(false);
     const clearReviewedFacts = () => {
@@ -58,6 +64,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       briefRequest.current += 1;
       calendarRequest.current += 1;
       setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
+      olderRequest.current += 1; setOlderEvents([]); setOlderHasMore(null); setOlderBusy(false); setOlderError('');
       setBrief(null); setBriefError(''); setBriefBusy(false);
       setCalendar(null); setCalendarError(''); setCalendarBusy(false);
     };
@@ -83,6 +90,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
           calendarRequest.current += 1; setCalendar(null); setCalendarBusy(false);
           briefRequest.current += 1; setBrief(null); setBriefError(''); setBriefBusy(false);
           setSettings(null); setEvents([]); setHasMoreEvents(false); setError(messageOf(reason)); setLoaded(true);
+          olderRequest.current += 1; setOlderEvents([]); setOlderHasMore(null); setOlderBusy(false); setOlderError('');
         }
       } finally { if (active && current === readGeneration) pending = false; }
     };
@@ -96,7 +104,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     const timer = setInterval(() => { void load(); }, 5_000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('branchloom:team-manager-settings-changed', changed);
-    return () => { active = false; briefRequest.current += 1; calendarRequest.current += 1; clearInterval(timer);
+    return () => { active = false; briefRequest.current += 1; calendarRequest.current += 1;
+      olderRequest.current += 1; clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
   }, [workspaceId, projectId]);
@@ -109,6 +118,23 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
   const recentRuns = recentMemberRunCounts(events);
   const cardIds = new Set(visibleCards);
+  const loadOlder = async () => {
+    const beforeSequence = olderEvents[0]?.sequence ?? events[0]?.sequence;
+    if (!beforeSequence || olderBusy || error || document.hidden) return;
+    const request = ++olderRequest.current;
+    setOlderBusy(true); setOlderError('');
+    try {
+      const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, beforeSequence });
+      if (request !== olderRequest.current) return;
+      // Show one bounded history page at a time; it is not part of the live summary.
+      setOlderEvents(page.events);
+      setOlderHasMore(page.hasMore);
+    } catch (reason) {
+      if (request === olderRequest.current) {
+        setOlderEvents([]); setOlderHasMore(null); setOlderError(messageOf(reason));
+      }
+    } finally { if (request === olderRequest.current) setOlderBusy(false); }
+  };
   const requestBrief = async () => {
     if (!isOwner || !settings || error || briefBusy) return;
     const request = ++briefRequest.current;
@@ -199,5 +225,18 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
         : <span>{event.cardTitle}</span>}
       <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
     </li>)}</ol></details> : null}
+    {loaded && !error && (hasMoreEvents || olderEvents.length > 0) ? <section className="team-manager-event-history" aria-label="Ältere Laufereignisse">
+      <h4>Ältere Laufereignisse</h4>
+      <p>Historischer Koordinator-Ausschnitt; diese Einträge zählen nicht als aktuelle Live-Aktivität oder vollständige 24-Stunden-Bilanz.</p>
+      {olderEvents.length ? <ol>{olderEvents.map((event) => <li key={event.sequence}>
+        <span>#{event.sequence} · {labels[event.kind]} · {event.actorName}</span>
+        {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>
+          : <span>{event.cardTitle}</span>}
+        <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+      </li>)}</ol> : null}
+      {(olderHasMore ?? hasMoreEvents) && (olderEvents[0] ?? events[0]) ? <button type="button" className="secondary-button" disabled={olderBusy}
+        onClick={() => { void loadOlder(); }}>{olderBusy ? 'Historie wird gelesen …' : 'Ältere Ereignisse laden'}</button> : null}
+      {olderError ? <p className="inline-error" role="alert">Historie nicht erreichbar: {olderError}</p> : null}
+    </section> : null}
   </section>;
 }

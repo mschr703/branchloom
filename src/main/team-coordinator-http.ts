@@ -679,10 +679,12 @@ export class TeamCoordinatorHttp {
       }
       if (memberEvents && request.method === 'GET') {
         const after = requestUrl.searchParams.get('after') ?? '0';
-        if (!/^(?:0|[1-9][0-9]{0,15})$/.test(after) || !Number.isSafeInteger(Number(after)))
+        const before = requestUrl.searchParams.get('before') ?? '0';
+        if (![after, before].every((cursor) => /^(?:0|[1-9][0-9]{0,15})$/.test(cursor) &&
+          Number.isSafeInteger(Number(cursor))) || (Number(after) > 0 && Number(before) > 0))
           return reply(response, 400, { error: 'Invalid event cursor' });
         return reply(response, 200, listTeamMemberRunEvents(this.store.db, actorCredential,
-          memberEvents[1]!, Number(after)));
+          memberEvents[1]!, Number(after), Number(before)));
       }
       if (activeMemberRuns && request.method === 'GET') {
         return reply(response, 200, listTeamActiveMemberRunReports(this.store.db, actorCredential,

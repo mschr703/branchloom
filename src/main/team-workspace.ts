@@ -299,19 +299,26 @@ function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
     .run(row.project_id, row.card_id, row.id, actorId, kind, occurredAt);
 }
 
-/** Read only authenticated, bounded transition facts; no CLI text or changed paths. */
+/** Read bounded transition facts: latest, newer after a cursor, or older before one.
+ * hasMore follows the requested direction. No CLI text or changed paths leave the host. */
 export function listTeamMemberRunEvents(db: Database.Database, credential: string,
-  projectId: string, afterSequence = 0): { events: TeamMemberRunEvent[]; hasMore: boolean } {
-  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) throw new Error('Invalid event cursor.');
+  projectId: string, afterSequence = 0, beforeSequence = 0): { events: TeamMemberRunEvent[]; hasMore: boolean } {
+  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
+    !Number.isSafeInteger(beforeSequence) || beforeSequence < 0 ||
+    (afterSequence > 0 && beforeSequence > 0)) throw new Error('Invalid event cursor.');
   requireTeamProjectCapability(db, credential, projectId, 'read');
   const order = afterSequence === 0 ? 'DESC' : 'ASC';
+  const cursorClause = afterSequence > 0 ? 'AND event.sequence > ?' :
+    beforeSequence > 0 ? 'AND event.sequence < ?' : '';
+  const cursor = afterSequence || beforeSequence;
   const rows = db.prepare(`SELECT event.sequence, event.project_id AS projectId,
       event.card_id AS cardId, card.title AS cardTitle, event.run_id AS runId, event.actor_id AS actorId,
       member.display_name AS actorName, event.kind, event.occurred_at AS occurredAt
     FROM team_member_run_events event JOIN team_members member ON member.id = event.actor_id
     JOIN cards card ON card.id = event.card_id
-    WHERE event.project_id = ? AND event.sequence > ? ORDER BY event.sequence ${order} LIMIT 101`)
-    .all(projectId, afterSequence) as TeamMemberRunEvent[];
+    WHERE event.project_id = ? ${cursorClause}
+    ORDER BY event.sequence ${order} LIMIT 101`)
+    .all(projectId, ...(cursorClause ? [cursor] : [])) as TeamMemberRunEvent[];
   const events = rows.slice(0, 100);
   return { events: afterSequence === 0 ? events.reverse() : events, hasMore: rows.length > 100 };
 }

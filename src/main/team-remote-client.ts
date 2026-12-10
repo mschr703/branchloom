@@ -455,7 +455,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     truncated: item.truncated, recentMemberRuns };
 }
 
-export function checkedMemberRunEvents(value: unknown, afterSequence: number, projectId: string):
+export function checkedMemberRunEvents(value: unknown, afterSequence: number, projectId: string,
+  beforeSequence = 0):
   { events: TeamMemberRunEvent[]; hasMore: boolean } {
   const item = record(value);
   if (!item || !Array.isArray(item.events) || item.events.length > 100 ||
@@ -464,7 +465,7 @@ export function checkedMemberRunEvents(value: unknown, afterSequence: number, pr
   const events = item.events.map((raw) => {
     const event = record(raw);
     if (!event || !Number.isSafeInteger(event.sequence) || typeof event.sequence !== 'number' ||
-      event.sequence <= previous ||
+      event.sequence <= previous || (beforeSequence > 0 && event.sequence >= beforeSequence) ||
       event.projectId !== projectId ||
       ![event.cardId, event.runId, event.actorId].every((id) =>
         typeof id === 'string' && UUID.test(id)) ||
@@ -1100,13 +1101,17 @@ export class TeamRemoteClient {
     return { event: checkedCalendarEvent(value.event, input.projectId), repeated: value.repeated };
   }
 
-  async memberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number }):
+  async memberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number;
+    beforeSequence?: number }):
     Promise<{ events: TeamMemberRunEvent[]; hasMore: boolean }> {
     const after = input.afterSequence ?? 0;
-    if (!UUID.test(input.projectId) || !Number.isSafeInteger(after) || after < 0)
+    const before = input.beforeSequence ?? 0;
+    if (!UUID.test(input.projectId) || !Number.isSafeInteger(after) || after < 0 ||
+      !Number.isSafeInteger(before) || before < 0 || (after > 0 && before > 0))
       throw new Error('Invalid member event cursor.');
     return checkedMemberRunEvents(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/member-runs/events?after=${after}`), after, input.projectId);
+      `/v1/projects/${input.projectId}/member-runs/events?after=${after}&before=${before}`),
+    after, input.projectId, before);
   }
 
   async cardRunEvents(input: { workspaceId: string; projectId: string; cardId: string;

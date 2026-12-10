@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { TeamRemoteClient, checkedTeamCardRunEvents } from '../../src/main/team-remote-client';
+import { TeamRemoteClient, checkedMemberRunEvents, checkedTeamCardRunEvents } from '../../src/main/team-remote-client';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
@@ -47,6 +47,11 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect(global).toMatchObject({ hasMore: true });
     expect(global.events).toHaveLength(100);
     expect(global.events.some((event) => event.cardId === target.id)).toBe(false);
+    const olderGlobal = listTeamMemberRunEvents(store.db, viewer.credential, project.id,
+      0, global.events[0]!.sequence);
+    expect(olderGlobal).toMatchObject({ hasMore: false });
+    expect(olderGlobal.events).toHaveLength(2);
+    expect(olderGlobal.events[0]!.cardId).toBe(target.id);
     expect(listTeamCardRunEvents(store.db, viewer.credential, project.id, target.id).events)
       .toMatchObject([{ cardId: target.id, kind: 'succeeded' }]);
 
@@ -57,6 +62,18 @@ it('keeps older card facts available when unrelated project events fill the glob
     const connection = { get: async () => ({ coordinatorUrl: base, credential: viewer.credential,
       memberId: viewer.member.id }) } as unknown as TeamConnectionStore;
     const remote = new TeamRemoteClient(connection, {} as TeamJoinAttemptStore);
+    const latestGlobal = await remote.memberRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id });
+    expect(latestGlobal).toMatchObject({ hasMore: true });
+    const historyGlobal = await remote.memberRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id, beforeSequence: latestGlobal.events[0]!.sequence });
+    expect(historyGlobal).toMatchObject({ hasMore: true });
+    expect(historyGlobal.events).toHaveLength(100);
+    const oldestGlobal = await remote.memberRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id, beforeSequence: historyGlobal.events[0]!.sequence });
+    expect(oldestGlobal).toMatchObject({ hasMore: false });
+    expect(new Set([...latestGlobal.events, ...historyGlobal.events, ...oldestGlobal.events]
+      .map((item) => item.sequence)).size).toBe(203);
     const input = { workspaceId: owner.workspaceId, projectId: project.id, cardId: target.id };
     const latest = await remote.cardRunEvents(input);
     expect(latest).toMatchObject({ hasMore: true });
@@ -77,6 +94,9 @@ it('keeps older card facts available when unrelated project events fill the glob
     });
     expect((await request(`${route}?before=oops`)).status).toBe(400);
     expect((await request(`${route}?before=-1`)).status).toBe(400);
+    const projectRoute = `/v1/projects/${project.id}/member-runs/events`;
+    expect((await request(`${projectRoute}?before=-1`)).status).toBe(400);
+    expect((await request(`${projectRoute}?after=1&before=2`)).status).toBe(400);
     const otherProject = store.createProject({ name: 'Other', path: root });
     const otherCard = store.createCard({ projectId: otherProject.id,
       columnId: store.snapshot(otherProject.id).columns[0]!.id, title: 'Private card' });
@@ -84,6 +104,8 @@ it('keeps older card facts available when unrelated project events fill the glob
     revokeTeamMember(store.db, owner.credential, viewer.member.id);
     expect((await request(route)).status).toBe(401);
     await expect(remote.cardRunEvents(input)).rejects.toThrow();
+    await expect(remote.memberRunEvents({ workspaceId: owner.workspaceId,
+      projectId: project.id, beforeSequence: latestGlobal.events[0]!.sequence })).rejects.toThrow();
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -103,4 +125,8 @@ it('rejects mismatched card IDs, malformed times and cursor overlap at the clien
     { ...page, events: [{ ...event, kind: 'thinking' }] },
   ]) expect(() => checkedTeamCardRunEvents(invalid, projectId, cardId, 13)).toThrow();
   expect(() => checkedTeamCardRunEvents(page, projectId, cardId, 13)).not.toThrow();
+  expect(checkedMemberRunEvents({ events: [event], hasMore: false }, 0, projectId, 13).events)
+    .toEqual([event]);
+  expect(() => checkedMemberRunEvents({ events: [{ ...event, sequence: 13 }], hasMore: false },
+    0, projectId, 13)).toThrow();
 });
