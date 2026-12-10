@@ -121,8 +121,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       window.setSize(1440, 900);
     }
     const captureWidth = Number(process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_WIDTH ?? (libraryCapturePath ? 1440 : 1600));
-    if (Number.isInteger(captureWidth) && captureWidth >= 900 && captureWidth <= 2200) {
-      window.setSize(captureWidth, 900);
+    const captureHeight = Number(process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_HEIGHT ?? 900);
+    if (Number.isInteger(captureWidth) && captureWidth >= 430 && captureWidth <= 2200 &&
+      Number.isInteger(captureHeight) && captureHeight >= 650 && captureHeight <= 1400) {
+      window.setSize(captureWidth, captureHeight);
       await runRenderer(`(async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         document.querySelector('.react-flow__controls-fitview')?.click();
@@ -137,6 +139,23 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== 'dark'; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== 'dark') throw new Error('Dark Whiteboard theme did not activate.');
+      })()`);
+    }
+    if (process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_FIND === '1') {
+      await runRenderer(`(async () => {
+        const index = document.querySelector('.wb-node-index');
+        const input = index?.querySelector('input[type="search"]');
+        if (!(index instanceof HTMLDetailsElement) || !(input instanceof HTMLInputElement))
+          throw new Error('Whiteboard box finder is missing.');
+        index.open = true;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Preview');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        for (let attempt = 0; attempt < 60; attempt++) {
+          const names = [...index.querySelectorAll('.wb-node-index-results button')].map((button) => button.textContent);
+          if (names.some((name) => name.includes('Preview service'))) return true;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Whiteboard box finder did not show the matching saved box.');
       })()`);
     }
     window.showInactive();
