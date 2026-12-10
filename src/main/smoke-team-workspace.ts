@@ -1444,6 +1444,8 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
     checkoutPath: memberPath, worktreeBase,
     agent: { id: randomUUID(), name: 'Synthetic long-running CLI', kind: 'custom',
       command: nodeExecutable, args: [script, '{prompt}'], model: null, enabled: true } });
+  // Keep an early worker failure handled while the visible startup probe is pending.
+  void pending.catch(() => undefined);
   const wait = async <T>(probe: () => Promise<T | null>, label: string, timeoutMs: number): Promise<T> => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -1453,6 +1455,7 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
     }
     throw new Error(`Real quarter-hour member UI smoke timed out: ${label}.`);
   };
+  let visibleSourceConfirmed = false;
   try {
     const run = await wait(async () => {
       if (!existsSync(startedFile)) return null;
@@ -1500,6 +1503,10 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
       }, 'exact run-scoped G# source');
       if (!sourceRow.textContent.includes('Keine unabhängige Prüfung des Prozesses'))
         throw new Error('Device source lacks its evidence limitation.');
+      if (!sourceRow.open) sourceRow.querySelector('summary')?.click();
+      if (!sourceRow.open || ![...sourceRow.querySelectorAll('li')].some((item) =>
+        item.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)})))
+        throw new Error('Run-scoped G# source did not become visible.');
       return true;
     })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
     if (visible && typeof visible === 'object' && 'smokeError' in visible)
@@ -1514,9 +1521,16 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
       writeFileSync(capture, (await window.capturePage()).toPNG());
       window.hide();
     }
-    process.stdout.write(`TEAM_REAL_QUARTER_HOUR_UI_OK source=G#${source.sourceId}\n`);
+    visibleSourceConfirmed = true;
   } finally {
     writeFileSync(releaseFile, 'finish');
-    await pending.catch(() => undefined);
+    if (!visibleSourceConfirmed) await pending.catch(() => undefined);
   }
+  const completed = await pending;
+  if (completed.state !== 'succeeded' || !completed.reportConfirmed ||
+    !completed.changedPaths.includes('synthetic-result.txt'))
+    throw new Error('Synthetic member CLI did not report a confirmed successful result.');
+  process.stdout.write('TEAM_REAL_QUARTER_HOUR_UI_OK source=G#' +
+    (store.db.prepare('SELECT source_id AS sourceId FROM team_member_run_checkpoints WHERE run_id = ?')
+      .get(completed.runId) as { sourceId: number }).sourceId + '\n');
 }
