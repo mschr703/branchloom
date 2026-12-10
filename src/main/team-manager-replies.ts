@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,7 +65,16 @@ export function installTeamManagerReplies(db: Database.Database): void {
     created_at TEXT NOT NULL,
     UNIQUE(workspace_id, mutation_id));
     CREATE INDEX IF NOT EXISTS team_manager_replies_by_topic
-      ON team_manager_replies(project_id, topic_card_id, created_at, id);`);
+      ON team_manager_replies(project_id, topic_card_id, created_at, id);
+    CREATE TABLE IF NOT EXISTS team_manager_reply_attempts (
+      workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+      mutation_id TEXT NOT NULL,
+      requested_by TEXT NOT NULL REFERENCES team_members(id),
+      request_hash TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, mutation_id));
+    CREATE INDEX IF NOT EXISTS team_manager_reply_attempts_by_member
+      ON team_manager_reply_attempts(workspace_id, requested_by, started_at);`);
 }
 
 function fromRow(row: ReplyRow): TeamManagerReply {
@@ -129,6 +138,32 @@ function assertMemberReplyAllowance(store: StudioStore, workspaceId: string, mem
     .get(workspaceId, memberId, since) as { count: number }).count;
   if (count >= MAX_MEMBER_REPLIES_PER_DAY)
     throw new Error('Daily team manager reply limit reached for this member.');
+}
+
+/** Reserve the member's model handoff before execution, including failed or uncertain calls. */
+function reserveMemberAttempt(store: StudioStore, input: { workspaceId: string; memberId: string;
+  projectId: string; sourceMessageId: string; question: string; mutationId: string }): void {
+  const hash = createHash('sha256').update(JSON.stringify([input.memberId, input.projectId,
+    input.sourceMessageId, input.question])).digest('hex');
+  store.db.transaction(() => {
+    const previous = store.db.prepare(`SELECT request_hash AS requestHash FROM team_manager_reply_attempts
+      WHERE workspace_id = ? AND mutation_id = ?`).get(input.workspaceId, input.mutationId) as
+      { requestHash: string } | undefined;
+    if (previous) {
+      if (previous.requestHash !== hash)
+        throw new Error('Manager reply mutation already used for another request.');
+      throw new Error('This member manager request already started. Check the conversation before starting a new request.');
+    }
+    const since = new Date(Date.now() - MEMBER_REPLY_WINDOW_MS).toISOString();
+    const count = (store.db.prepare(`SELECT COUNT(*) AS count FROM team_manager_reply_attempts
+      WHERE workspace_id = ? AND requested_by = ? AND started_at >= ?`)
+      .get(input.workspaceId, input.memberId, since) as { count: number }).count;
+    if (count >= MAX_MEMBER_REPLIES_PER_DAY)
+      throw new Error('Daily team manager request limit reached for this member (20 started attempts per 24 hours).');
+    store.db.prepare(`INSERT INTO team_manager_reply_attempts
+      (workspace_id, mutation_id, requested_by, request_hash, started_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(input.workspaceId, input.mutationId, input.memberId, hash, new Date().toISOString());
+  }).immediate();
 }
 
 type PendingReply = { projectId: string; sourceMessageId: string; question: string;
@@ -236,6 +271,9 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
     if (model) args.push('--model', model);
     if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
     args.push('-');
+    if (actor.role !== 'owner') reserveMemberAttempt(store, { workspaceId: actor.workspaceId,
+      memberId: actor.id, projectId: input.projectId, sourceMessageId: source.id,
+      question: input.question, mutationId: input.mutationId });
     await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
     const raw = readFileSync(outputPath, 'utf8');
     if (!raw || raw.length > 12_000) throw new Error('Team manager returned no bounded reply.');

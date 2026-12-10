@@ -256,7 +256,13 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
         throw new Error('Der Host bestätigte eine andere Manager-Antwort.');
       await load();
     } catch (reason) {
-      if (scope === generation.current) setManagerError(`${errorText(reason)} Prüfe den Verlauf; bei unklarer Antwort kannst du dieselbe Anfrage erneut senden.`);
+      if (scope === generation.current) {
+        const detail = errorText(reason);
+        if (detail.includes('member manager request already started')) {
+          managerAttempt.current = null;
+          setManagerError('Dieser Mitglieder-Versuch wurde bereits gestartet und wird nicht erneut an das Modell gesendet. Prüfe den Verlauf. Mit „Antwort anfordern“ kannst du bewusst einen neuen Versuch starten; er zählt erneut zum 24-Stunden-Limit.');
+        } else setManagerError(`${detail} Prüfe den Verlauf. Mit derselben Anfrage kannst du eine gespeicherte Antwort abgleichen; ein gestarteter Mitglieder-Versuch wird nicht erneut ausgeführt.`);
+      }
     } finally { if (scope === generation.current) setManagerBusy(false); }
   };
   const topicOptions = topicCardId && !topicCards.some((card) => card.id === topicCardId)

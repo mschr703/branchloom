@@ -441,6 +441,33 @@ it('retries an uncertain manager request with its original mutation ID', async (
   } finally { await view.unmount(); }
 });
 
+it('requires a separate click and mutation ID for a new member attempt after an already-started response', async () => {
+  const source = sample();
+  const requestTeamManagerReply = vi.fn()
+    .mockRejectedValueOnce(new Error('CLI failed'))
+    .mockRejectedValueOnce(new Error('This member manager request already started.'))
+    .mockRejectedValueOnce(new Error('CLI failed again'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    teamManagerSettings: vi.fn().mockResolvedValue({ agentId: 'codex', memberQuestionsEnabled: true }),
+    requestTeamManagerReply }, false, [], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const ask = [...view.host.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Manager zu dieser Nachricht fragen')!;
+    await act(async () => { ask.click(); });
+    const request = [...view.host.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Antwort anfordern')!;
+    await act(async () => { request.click(); });
+    await act(async () => { request.click(); });
+    expect(view.host.textContent).toContain('bewusst einen neuen Versuch starten');
+    expect(requestTeamManagerReply.mock.calls[0]![0].mutationId)
+      .toBe(requestTeamManagerReply.mock.calls[1]![0].mutationId);
+    await act(async () => { request.click(); });
+    expect(requestTeamManagerReply.mock.calls[2]![0].mutationId)
+      .not.toBe(requestTeamManagerReply.mock.calls[0]![0].mutationId);
+  } finally { await view.unmount(); }
+});
+
 it('lets a non-owner read a saved manager reply without showing a paid request action', async () => {
   const source = sample();
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
