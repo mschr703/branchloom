@@ -255,7 +255,7 @@ it('merges a remote update during IME composition without dropping the composed 
   } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
 });
 
-it('discards an unfinished composition after edit rights are removed', async () => {
+it('keeps an unfinished composition copyable after edit rights are removed without sending it', async () => {
   const view = setup();
   const initial = new Y.Doc(); initial.getText('body').insert(0, 'Shared plan');
   view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
@@ -267,12 +267,42 @@ it('discards an unfinished composition after edit rights are removed', async () 
     await act(async () => setInput(field, 'Shared plan unsent'));
     await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
       cardId="card" cardTitle="Plan" canEdit={false} />); });
-    expect(field.value).toBe('Shared plan');
+    expect(field.value).toBe('Shared plan unsent');
+    expect(field.getAttribute('aria-label')).toBe('Nicht gesendeten Kartenentwurf kopieren');
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain('nicht abgeschlossen');
     await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
-    expect(field.value).toBe('Shared plan');
+    expect(field.value).toBe('Shared plan unsent');
+    expect(field.readOnly).toBe(true);
+    expect(view.update).not.toHaveBeenCalled();
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    expect(field.value).toBe('Shared plan unsent');
     expect(field.readOnly).toBe(true);
     expect(view.update).not.toHaveBeenCalled();
   } finally { await view.cleanup(); initial.destroy(); }
+});
+
+it('shows the newer shared text when rights disappear during an unchanged composition', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Shared plan');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(0, 'New ');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => { view.emit({ event: { type: 'draft', revision: 2 } }); });
+    expect(field.value).toBe('Shared plan');
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit={false} />); });
+    expect(field.value).toBe('New Shared plan');
+    expect(field.readOnly).toBe(true);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(view.update).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
 });
 
 it('never sends a composition from the previously opened card after switching cards', async () => {
