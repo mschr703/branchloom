@@ -128,7 +128,7 @@ import { proposeWorkflow } from './workflow-planner';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
-import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, saveIdea } from './ideas';
+import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
@@ -716,6 +716,8 @@ function installIpc(): void {
   bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => discussIdea(db, input));
   bind('previewIdeaSelection', (input: Parameters<StudioAPI['previewIdeaSelection']>[0]) => previewIdeaSelection(db, input));
   bind('discussIdeaSelection', (input: Parameters<StudioAPI['discussIdeaSelection']>[0]) => discussIdeaSelection(db, input));
+  bind('previewIdeaSynthesis', (input: Parameters<StudioAPI['previewIdeaSynthesis']>[0]) => previewIdeaSynthesis(db, input));
+  bind('saveIdeaSynthesis', (input: Parameters<StudioAPI['saveIdeaSynthesis']>[0]) => saveIdeaSynthesis(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
