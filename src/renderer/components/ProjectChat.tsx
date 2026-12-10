@@ -13,7 +13,7 @@ interface Props {
   snapshot: ProjectSnapshot;
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
-  onOpenIdea?: (ideaId: string) => void;
+  onOpenIdea?: (ideaId: string, placement?: NonNullable<IdeaReply['suggestedPlacement']>) => void;
   onSaveTask?: (title: string, description: string) => Promise<void>;
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
   onQueueCommand?: (text: string) => void;
@@ -256,6 +256,13 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     messageField.current?.focus();
   }
 
+  const proposedPlacement = ideaDraft?.answer.suggestedPlacement ?? null;
+  const proposedAnchor = proposedPlacement ? snapshot.cards.find((card) => card.id === proposedPlacement.afterCardId
+    && card.columnId === proposedPlacement.columnId && !card.archivedAt) : null;
+  const proposedColumn = proposedPlacement ? snapshot.columns.find((column) => column.id === proposedPlacement.columnId && !column.autoStart) : null;
+  const proposedOrderCurrent = proposedPlacement && Array.isArray(proposedPlacement.reviewedOrder)
+    && snapshot.cards.filter((card) => card.columnId === proposedPlacement.columnId && !card.archivedAt)
+      .map((card) => card.id).join('|') === proposedPlacement.reviewedOrder.join('|');
   return <section className="project-chat" aria-label="Projektgespräch">
     <header className="project-chat-heading">
       <div><h2>Projektgespräch</h2><p>Fragen und Entwürfe aus gespeicherten Projektquellen.</p></div>
@@ -306,7 +313,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
               event.currentTarget.form?.requestSubmit();
             }
           }} placeholder="Frag nach einem Arbeitsstand oder besprich den nächsten Schritt …" />
-          <small className="project-chat-idea-disclosure">„Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small>
+          <small className="project-chat-idea-disclosure">„Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small>
           <div><small>„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe. <span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim()}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
         </form>
         {error ? <p className="inline-error" role="alert">{error}</p> : null}
@@ -315,14 +322,20 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label="Ideenvorschau">
           <div className="project-chat-draft-head"><h3>Ideenvorschau</h3><span>{savedIdeaId ? 'Gespeichert' : 'Entwurf'}</span></div>
           <p role="status">Antwort des gewählten Workflow-Agenten: {ideaDraft.answer.reply}</p>
-          <small>Dein Text, begrenzter README-Kontext und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel und ID gehen an den gewählten Codex-Anbieter. Bei mehr Karten ist die Übersicht unvollständig. Die Antwort hat keinen geprüften Quellenverweis; prüfe die genannte Karten-ID und Position vor einer späteren Übernahme im Ideenraum. Deine aktuelle Nachricht und diese Antwort werden mit der Notiz gespeichert, ältere Projektgesprächsbeiträge nicht. Der Entwurf bleibt lokal und ist nicht im Team geteilt.</small>
+          {proposedPlacement ? <p className="project-chat-idea-placement">{proposedAnchor && proposedColumn && proposedOrderCurrent
+            ? `Platzierungsentwurf des Agenten: nach „${proposedAnchor.title}“ in „${proposedColumn.name}“. Im Ideenraum zuerst die aktuelle Übernahmevorschau prüfen.`
+            : 'Der Platzierungsentwurf des Agenten passt nicht mehr zum aktuellen Board. Wähle die Position im Ideenraum neu.'}</p> : null}
+          <small>Dein Text, begrenzter README-Kontext und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position gehen an den gewählten Codex-Anbieter. Bei mehr Karten ist die Übersicht unvollständig. Die Antwort hat keinen geprüften Quellenverweis; prüfe die genannte Karten-ID und Position vor einer späteren Übernahme im Ideenraum. Deine aktuelle Nachricht und diese Antwort werden mit der Notiz gespeichert, ältere Projektgesprächsbeiträge nicht. Der Entwurf bleibt lokal und ist nicht im Team geteilt.</small>
           <label>Titel<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
           <label>Notiz<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>
           <label>Bereich<select value={ideaDraft.category} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, category: event.target.value as IdeaCategory })}>
             {(Object.keys(ideaCategories) as IdeaCategory[]).map((value) => <option key={value} value={value}>{ideaCategories[value]}</option>)}</select></label>
           <small>Bereich und Backlog ordnen nur die Notiz ein. Keine Karte, Arbeitsreihenfolge oder Queue wird dadurch geändert.</small>
           {savedIdeaId ? <><p role="status">Als offene Eingangsnotiz gespeichert. Keine Karte und kein Agentenlauf gestartet.</p>
-            {onOpenIdea ? <><button type="button" className="text-button" onClick={() => onOpenIdea(savedIdeaId)}>Gespeicherte Idee öffnen <ArrowUpRight size={14} aria-hidden="true" /></button><small>Dort kannst du ähnliche Einträge prüfen.</small></> : null}</>
+            {onOpenIdea ? <><button type="button" className="text-button" onClick={() => {
+              if (proposedAnchor && proposedColumn && proposedPlacement && proposedOrderCurrent) onOpenIdea(savedIdeaId, proposedPlacement);
+              else onOpenIdea(savedIdeaId);
+            }}>Gespeicherte Idee öffnen <ArrowUpRight size={14} aria-hidden="true" /></button><small>Dort kannst du ähnliche Einträge und eine frische Übernahmevorschau prüfen.</small></> : null}</>
             : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>{ideaDraft.saveAttempted ? 'Speicherung prüfen' : 'Im Eingang speichern'}</button>
               <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>Entwurf verwerfen</button></div>}
         </div> : null}

@@ -22,6 +22,7 @@ export interface IdeaReply {
   suggestedTitle: string;
   suggestedBody: string;
   suggestedCategory: IdeaCategory | null;
+  suggestedPlacement?: { columnId: string; afterCardId: string; reviewedOrder?: string[] } | null;
 }
 
 export interface IdeaSelectionPreview {

@@ -24,8 +24,12 @@ function typeIn(element: HTMLTextAreaElement | HTMLInputElement, text: string) {
 
 it('discusses the current text as a private editable idea and saves only after a separate click', async () => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const placement = { columnId: 'manual-column', afterCardId: 'existing-card', reviewedOrder: ['existing-card'] };
+  const projectSnapshot = { ...snapshot, columns: [{ id: 'manual-column', name: 'Planning', autoStart: false }],
+    cards: [{ id: 'existing-card', columnId: 'manual-column', title: 'Existing task', archivedAt: null }] } as ProjectSnapshot;
   const discussIdea = vi.fn().mockResolvedValue({ reply: 'Which view should own this?',
-    suggestedTitle: 'Review planning', suggestedBody: 'Compare the current planning views.', suggestedCategory: 'backlog' });
+    suggestedTitle: 'Review planning', suggestedBody: 'Compare the current planning views.', suggestedCategory: 'backlog',
+    suggestedPlacement: placement });
   const saveIdea = vi.fn().mockImplementation(async (input: { title: string; body: string; category: string }) => ({
     id: 'saved-idea-42', projectId: snapshot.project.id, title: input.title, body: input.body,
     category: input.category, turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
@@ -39,7 +43,7 @@ it('discusses the current text as a private editable idea and saves only after a
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<ProjectChat snapshot={snapshot} onOpenIdea={onOpenIdea} />); });
+    await act(async () => { root.render(<ProjectChat snapshot={projectSnapshot} onOpenIdea={onOpenIdea} />); });
     const text = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
     await act(async () => { typeIn(text, 'Ich habe Idee X, adde die'); });
     const disclosure = host.querySelector<HTMLElement>('.project-chat-idea-disclosure');
@@ -57,6 +61,9 @@ it('discusses the current text as a private editable idea and saves only after a
     expect(discussProject).not.toHaveBeenCalled();
     const preview = host.querySelector<HTMLElement>('[aria-label="Ideenvorschau"]')!;
     expect(preview.textContent).toContain('Which view should own this?');
+    expect(preview.textContent).toContain('nach „Existing task“ in „Planning“');
+    expect(preview.textContent).toContain('Spalten- und Karten-ID sowie Position');
+    expect(preview.textContent).toContain('Spaltenname');
     expect(preview.textContent).toContain('nicht im Team geteilt');
     expect(preview.textContent).toContain('Keine Karte, Arbeitsreihenfolge oder Queue');
     expect(preview.querySelector<HTMLInputElement>('input')!.value).toBe('Review planning');
@@ -81,7 +88,7 @@ it('discusses the current text as a private editable idea and saves only after a
     expect(preview.textContent).toContain('Als offene Eingangsnotiz gespeichert');
     await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Gespeicherte Idee öffnen'))!.click(); });
-    expect(onOpenIdea).toHaveBeenCalledWith('saved-idea-42');
+    expect(onOpenIdea).toHaveBeenCalledWith('saved-idea-42', placement);
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
