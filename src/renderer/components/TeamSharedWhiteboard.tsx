@@ -160,9 +160,13 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       if (localDraft) {
         const latest = next.nodes.find((node) => node.id === localDraft.id);
         if (latest) {
-          const rebased = rebaseNodeDraft(localDraft, latest);
-          draftRef.current = rebased;
-          if (JSON.stringify(rebased) !== JSON.stringify(localDraft)) setDraft(rebased);
+          draftRef.current = rebaseNodeDraft(localDraft, latest);
+          setDraft((current) => {
+            if (!current || current.id !== latest.id) return current;
+            const rebased = rebaseNodeDraft(current, latest);
+            draftRef.current = rebased;
+            return JSON.stringify(rebased) === JSON.stringify(current) ? current : rebased;
+          });
         }
       }
       setNodes(next.nodes.map((node: TeamWhiteboardNode) => { const localDraft = draftRef.current?.id === node.id ? draftRef.current : null;
@@ -583,11 +587,15 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
             <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>
             {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
             <label>Titel<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
-              disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={120} onChange={(event) => setDraft({ ...draft, title: event.currentTarget.value })} /></label>
+              disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={120} onChange={(event) => { const title = event.currentTarget.value;
+                setDraft((current) => current?.id === draft.id ? { ...current, title } : current); }} /></label>
             <label>{selected.reference?.kind === 'card' ? 'Whiteboard-Plantext' : 'Beschreibung'}<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
-              onChange={(event) => setDraft({ ...draft, description: event.currentTarget.value })} /></label>
-            <div className="team-wb-coordinates"><label>X<input type="number" value={draft.x} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => setDraft({ ...draft, x: Number(event.currentTarget.value) })} /></label>
-              <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => setDraft({ ...draft, y: Number(event.currentTarget.value) })} /></label></div>
+              onChange={(event) => { const description = event.currentTarget.value;
+                setDraft((current) => current?.id === draft.id ? { ...current, description } : current); }} /></label>
+            <div className="team-wb-coordinates"><label>X<input type="number" value={draft.x} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const x = Number(event.currentTarget.value);
+              setDraft((current) => current?.id === draft.id ? { ...current, x } : current); }} /></label>
+              <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const y = Number(event.currentTarget.value);
+                setDraft((current) => current?.id === draft.id ? { ...current, y } : current); }} /></label></div>
             <div className="team-wb-actions">{selectedEditable ? <button type="submit" disabled={busy || Boolean(pending) || !draft.title.trim()}>Entwurf speichern</button> : null}
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
               {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <button type="button" className="team-wb-danger" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })}><Trash2 size={15} />Löschen</button> : null}</div>
