@@ -11,6 +11,9 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
   const columnId = store.snapshot(project.id).columns[0]!.id;
   const card = store.createCard({ projectId: project.id, columnId, title: 'Canvas smoke source',
     description: 'The synthetic queue source is stored in this card.' });
+  const agent = store.saveAgent({ name: 'Synthetic canvas executor', kind: 'codex',
+    command: process.execPath, args: [], model: null, enabled: true });
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const savedId = await window.webContents.executeJavaScript(`(async () => {
     const projectId = ${JSON.stringify(project.id)};
