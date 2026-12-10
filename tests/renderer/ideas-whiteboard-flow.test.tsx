@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import type { Idea } from '../../src/shared/ideas';
-import type { ProjectSnapshot } from '../../src/shared/types';
+import type { Card, IdeaCardConversionPreview, ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = {
   project: { id: 'synthetic-project', name: 'Synthetic project', path: 'C:\\synthetic', createdAt: '' },
@@ -17,6 +17,9 @@ const idea: Idea = {
   category: 'idea', turns: [], cardId: null, mergedIntoIdeaId: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
+const card: Card = { id: 'existing-card', projectId: snapshot.project.id, columnId: 'review', title: 'Board title',
+  description: 'Canonical task text', priority: 'medium', labels: [], wireframeRequired: false, position: 0,
+  createdAt: idea.createdAt, updatedAt: idea.updatedAt, archivedAt: null, assigneeMemberId: null };
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -67,6 +70,92 @@ it('offers only manual-start columns when turning an idea into a card', async ()
     expect(column).toBeTruthy();
     expect([...column!.options].map((option) => option.textContent)).toEqual(['Planning']);
     expect(column!.value).toBe('manual');
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
+it('previews the actual existing card identity and column before a separate confirmation', async () => {
+  const flow = await renderFlow(false);
+  try {
+    let currentIdea = idea;
+    window.studio.ideas = vi.fn(async () => [currentIdea]);
+    const preview: IdeaCardConversionPreview = { projectId: snapshot.project.id, ideaId: idea.id,
+      ideaUpdatedAt: idea.updatedAt, requestedColumnId: 'todo', mode: 'link', title: card.title,
+      description: card.description, cardId: card.id, columnId: card.columnId, columnName: 'Review',
+      archived: false, previewToken: 'reviewed-link' };
+    const previewIdeaCardConversion = vi.fn(async () => preview);
+    const convertIdeaToCard = vi.fn(async () => { currentIdea = { ...idea, cardId: card.id }; return card; });
+    window.studio.previewIdeaCardConversion = previewIdeaCardConversion;
+    window.studio.convertIdeaToCard = convertIdeaToCard;
+
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'))!.click(); });
+    expect(previewIdeaCardConversion).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id, columnId: 'todo' });
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+    const review = flow.host.querySelector<HTMLElement>('.ideas-conversion-preview')!;
+    expect(review.textContent).toContain('Bereits als Karte übernommen');
+    expect(review.textContent).toContain(card.id);
+    expect(review.textContent).toContain('Spalte: Review');
+    expect(review.textContent).toContain(card.title);
+    expect(review.textContent).toContain(card.description);
+
+    await act(async () => { [...review.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Bestehende Karte bestätigen'))!.click(); });
+    expect(convertIdeaToCard).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id,
+      columnId: 'todo', previewToken: 'reviewed-link' });
+    expect(flow.host.querySelector('[role="status"]')?.textContent).toContain(card.id);
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
+it('keeps a stale conversion review from being reused after rejection', async () => {
+  const flow = await renderFlow(false);
+  try {
+    window.studio.previewIdeaCardConversion = vi.fn(async () => ({ projectId: snapshot.project.id, ideaId: idea.id,
+      ideaUpdatedAt: idea.updatedAt, requestedColumnId: 'todo', mode: 'create', title: idea.title,
+      description: idea.body, cardId: null, columnId: 'todo', columnName: 'To Do', archived: false,
+      previewToken: 'reviewed-create' }));
+    const convertIdeaToCard = vi.fn(async () => { throw new Error('Idea or card changed since preview. Reload and review it again.'); });
+    window.studio.convertIdeaToCard = convertIdeaToCard;
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'))!.click(); });
+    expect(flow.host.querySelector('.ideas-conversion-preview')?.textContent).toContain('Neue Karte im Board');
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-conversion-actions .primary-button')!.click(); });
+    expect(flow.host.querySelector('.ideas-conversion-preview')).toBeNull();
+    expect(flow.host.querySelector('[role="alert"]')?.textContent).toContain('changed since preview');
+    expect(convertIdeaToCard).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
+it('can review an existing card when no manual destination remains', async () => {
+  const projectSnapshot: ProjectSnapshot = { ...snapshot, columns: [{ ...snapshot.columns[0]!, autoStart: true }] };
+  const flow = await renderFlow(false, projectSnapshot);
+  try {
+    const previewIdeaCardConversion = vi.fn(async () => ({ projectId: snapshot.project.id, ideaId: idea.id,
+      ideaUpdatedAt: idea.updatedAt, requestedColumnId: '', mode: 'link' as const, title: card.title,
+      description: card.description, cardId: card.id, columnId: card.columnId, columnName: 'Review',
+      archived: false, previewToken: 'reviewed-link' }));
+    window.studio.previewIdeaCardConversion = previewIdeaCardConversion;
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    const reviewButton = [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'))!;
+    expect(reviewButton.disabled).toBe(false);
+    await act(async () => { reviewButton.click(); });
+    expect(previewIdeaCardConversion).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id, columnId: '' });
+    expect(flow.host.querySelector('.ideas-conversion-preview')?.textContent).toContain(card.id);
   } finally {
     await act(async () => { flow.root.unmount(); });
     if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);

@@ -25,6 +25,8 @@ jobs:
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
+      - name: Install iPhone client dependencies for mobile tests
+        run: npm ci --prefix mobile
       - name: Run complete test suite (shard ${{ matrix.shard }}/2)
         run: npm test -- --shard=${{ matrix.shard }}/2
 

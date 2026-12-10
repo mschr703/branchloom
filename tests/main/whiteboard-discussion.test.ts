@@ -7,7 +7,8 @@ import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, 
 import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { SessionRunner } from '../../src/main/cli';
-import { convertIdeaToCard, saveIdea } from '../../src/main/ideas';
+import { saveIdea } from '../../src/main/ideas';
+import { convertReviewedIdeaToCard } from './idea-conversion';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -70,7 +71,7 @@ describe('selected Whiteboard discussion', () => {
     const node = createWhiteboardNode(store, { projectId: project.id, title: 'Search sketch', x: 0, y: 0,
       reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
     acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: node.id, expectedUpdatedAt: node.updatedAt });
-    convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId: store.snapshot(project.id).columns[0]!.id });
+    convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId: store.snapshot(project.id).columns[0]!.id });
     const reply = await discussWhiteboardSelection(store, { projectId: project.id, nodeIds: [node.id], question: 'Where did this task come from?' }, async (call) => {
       expect(call.stdin).toContain('Use the local index');
       expect(call.stdin).toContain(`card:`);

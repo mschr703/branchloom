@@ -5,10 +5,14 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Branch protection requires this check on every change. The full Windows
-  # suite runs through Full CI on demand and again before publishing a release.
-  verify:
+  # Public-content checks run even for documentation-only changes. Downstream
+  # code jobs use this single, fail-closed change-scope decision.
+  scope:
     runs-on: windows-latest
+    outputs:
+      base_sha: ${{ steps.scope.outputs.base_sha }}
+      code_changed: ${{ steps.scope.outputs.code_changed }}
+      mobile_changed: ${{ steps.scope.outputs.mobile_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,8 +35,20 @@ jobs:
         run: git diff --check $env:BASE_SHA HEAD
       - name: Check public repository contents
         run: node scripts/check-public.mjs
+
+  code-checks:
+    needs: scope
+    if: needs.scope.outputs.code_changed == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
       - name: Install dependencies with bounded retry
-        if: steps.scope.outputs.code_changed == 'true'
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
@@ -43,44 +59,102 @@ jobs:
             Start-Sleep -Seconds (5 * $attempt)
           }
       - name: Audit critical vulnerabilities
-        if: steps.scope.outputs.code_changed == 'true'
         run: npm audit --audit-level=critical
       - name: Check local prerequisites
-        if: steps.scope.outputs.code_changed == 'true'
         run: npm run doctor
       - name: Typecheck
-        if: steps.scope.outputs.code_changed == 'true'
         run: npm run typecheck
       - name: Build
-        if: steps.scope.outputs.code_changed == 'true'
         run: npm run build
-      - name: Install iPhone test dependencies
-        if: steps.scope.outputs.mobile_changed == 'true'
-        run: npm ci --prefix mobile
-      - name: Run tests affected by this change
-        if: steps.scope.outputs.code_changed == 'true'
-        shell: pwsh
-        env:
-          BASE_SHA: ${{ steps.scope.outputs.base_sha }}
-        run: |
-          if ($env:BASE_SHA) {
-            npx vitest run --changed=$env:BASE_SHA --passWithNoTests
-          } else {
-            npm test
-          }
-          exit $LASTEXITCODE
       - name: Exercise the visible board
-        if: steps.scope.outputs.code_changed == 'true'
         run: node scripts/smoke-board-actual.mjs
+      - name: Install iPhone test dependencies
+        if: needs.scope.outputs.mobile_changed == 'true'
+        run: npm ci --prefix mobile
       - name: Audit iPhone client
-        if: steps.scope.outputs.mobile_changed == 'true'
+        if: needs.scope.outputs.mobile_changed == 'true'
         run: npm audit --prefix mobile --audit-level=critical
       - name: Lint iPhone client
-        if: steps.scope.outputs.mobile_changed == 'true'
+        if: needs.scope.outputs.mobile_changed == 'true'
         run: npm run lint --prefix mobile
       - name: Typecheck iPhone client
-        if: steps.scope.outputs.mobile_changed == 'true'
+        if: needs.scope.outputs.mobile_changed == 'true'
         run: npm run typecheck --prefix mobile
       - name: Bundle iPhone client
-        if: steps.scope.outputs.mobile_changed == 'true'
+        if: needs.scope.outputs.mobile_changed == 'true'
         run: npm run bundle:ios --prefix mobile
+
+  affected-tests:
+    needs: scope
+    if: needs.scope.outputs.code_changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install dependencies with bounded retry
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            npm ci
+            $result = $LASTEXITCODE
+            if ($result -eq 0) { exit 0 }
+            if ($attempt -eq 3) { exit $result }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+      - name: Install iPhone dependencies when mobile tests can be affected
+        if: needs.scope.outputs.mobile_changed == 'true' || needs.scope.outputs.base_sha == ''
+        run: npm ci --prefix mobile
+      - name: Run affected tests (shard ${{ matrix.shard }}/2)
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+        run: |
+          if ($env:BASE_SHA) {
+            npx vitest run --changed=$env:BASE_SHA --shard=${{ matrix.shard }}/2 --passWithNoTests
+          } else {
+            npm test -- --shard=${{ matrix.shard }}/2
+          }
+          exit $LASTEXITCODE
+
+  # Branch protection requires this check on every change. It succeeds only
+  # when the public scan and every applicable parallel code job succeeded.
+  verify:
+    needs: [scope, code-checks, affected-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all applicable checks
+        shell: bash
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          CODE_CHANGED: ${{ needs.scope.outputs.code_changed }}
+          CODE_RESULT: ${{ needs.code-checks.result }}
+          TEST_RESULT: ${{ needs.affected-tests.result }}
+        run: |
+          if [[ "$SCOPE_RESULT" != "success" ]]; then
+            echo "::error::Change scope, diff or public-content check failed."
+            exit 1
+          fi
+          if [[ "$CODE_CHANGED" == "true" ]]; then
+            if [[ "$CODE_RESULT" != "success" || "$TEST_RESULT" != "success" ]]; then
+              echo "::error::Code checks or affected test shards failed."
+              exit 1
+            fi
+          elif [[ "$CODE_CHANGED" == "false" ]]; then
+            if [[ "$CODE_RESULT" != "skipped" || "$TEST_RESULT" != "skipped" ]]; then
+              echo "::error::Unexpected code job on a documentation-only change."
+              exit 1
+            fi
+          else
+            echo "::error::Change scope did not report code_changed."
+            exit 1
+          fi

@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card } from '../shared/types';
+import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import type { Idea, IdeaCategory, IdeaReply } from '../shared/ideas';
 import { resolveAgentLauncher } from './cli';
@@ -116,24 +116,49 @@ export function saveIdea(store: StudioStore, input: {
   return idea(row);
 }
 
-/** Creates one card only after an explicit UI action. A live queue may not pick it up on this click. */
-export function convertIdeaToCard(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string }): Card {
+/** Read the real outcome before a separate, version-bound confirmation. */
+export function previewIdeaCardConversion(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string }): IdeaCardConversionPreview {
+  if (!input || typeof input.projectId !== 'string' || typeof input.ideaId !== 'string' || typeof input.columnId !== 'string')
+    throw new Error('Idea card conversion is invalid.');
+  store.project(input.projectId);
+  const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow | undefined;
+  if (!row) throw new Error('Idea not found in this project');
+  if (store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?").get(input.projectId, row.id))
+    throw new Error('Diese Idee wurde bereits mit einer anderen Idee verknüpft. Öffne die Hauptidee für die Board-Übernahme.');
+  const card = row.card_id ? store.card(row.card_id) : null;
+  if (card && card.projectId !== input.projectId) throw new Error('Linked card belongs to another project');
+  const requestedColumn = input.columnId ? store.column(input.columnId) : null;
+  if (requestedColumn && requestedColumn.projectId !== input.projectId) throw new Error('Column belongs to another project');
+  if (!card && !requestedColumn) throw new Error('Choose a column without automatic agent start when converting an idea.');
+  if (!card && requestedColumn!.autoStart) throw new Error('Choose a column without automatic agent start when converting an idea.');
+  const queueState = store.projectQueue(input.projectId).state;
+  if (!card && requestedColumn!.name.trim().toLocaleLowerCase('de-DE') === 'to do' && queueState === 'running')
+    throw new Error('Die laufende To-do-Warteschlange könnte diese Karte sofort starten. Pausiere sie oder wähle eine andere Spalte.');
+  const actualColumn = card ? store.column(card.columnId) : requestedColumn!;
+  const details = { projectId: input.projectId, ideaId: row.id, ideaUpdatedAt: row.updated_at,
+    requestedColumnId: input.columnId, mode: card ? 'link' as const : 'create' as const,
+    title: card?.title ?? row.title, description: card?.description ?? row.body,
+    cardId: card?.id ?? null, columnId: actualColumn.id, columnName: actualColumn.name,
+    archived: Boolean(card?.archivedAt) };
+  const previewToken = createHash('sha256').update(JSON.stringify({ ...details,
+    cardUpdatedAt: card?.updatedAt ?? null, requestedColumnAutoStart: requestedColumn?.autoStart ?? null,
+    requestedColumnName: requestedColumn?.name ?? null, queueState })).digest('hex');
+  return { ...details, previewToken };
+}
+
+/** Creates at most one card after an explicit review; an existing Whiteboard-linked task keeps its ID. */
+export function convertIdeaToCard(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string; previewToken: string }): Card {
+  if (!input || typeof input !== 'object') throw new Error('Idea card conversion needs a current preview.');
   return store.db.transaction(() => {
-    store.project(input.projectId);
-    const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow | undefined;
-    if (!row) throw new Error('Idea not found in this project');
+    const preview = previewIdeaCardConversion(store, input);
+    if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
+      throw new Error('Idea card conversion needs a current preview.');
+    if (input.previewToken !== preview.previewToken)
+      throw new Error('Idea or card changed since preview. Reload and review it again.');
+    const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow;
     if (row.card_id) {
       linkPlacedIdeaToCard(store, input.projectId, row.id, row.card_id);
       return store.card(row.card_id);
-    }
-    if (store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?").get(input.projectId, row.id)) {
-      throw new Error('Diese Idee wurde bereits mit einer anderen Idee verknüpft. Öffne die Hauptidee für die Board-Übernahme.');
-    }
-    const destination = store.column(input.columnId);
-    if (destination.projectId !== input.projectId) throw new Error('Column belongs to another project');
-    if (destination.autoStart) throw new Error('Choose a column without automatic agent start when converting an idea.');
-    if (destination.name.trim().toLocaleLowerCase('de-DE') === 'to do' && store.projectQueue(input.projectId).state === 'running') {
-      throw new Error('Die laufende To-do-Warteschlange könnte diese Karte sofort starten. Pausiere sie oder wähle eine andere Spalte.');
     }
     const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title: row.title, description: row.body });
     const source = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?').get(input.projectId, row.id) as { source_id: string } | undefined;
@@ -141,7 +166,7 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
     store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ?').run(card.id, stamp(), row.id);
     linkPlacedIdeaToCard(store, input.projectId, row.id, card.id);
     return card;
-  })();
+  }).immediate();
 }
 
 /** Keep an already placed Whiteboard idea bound to the same canonical task. Its draft state remains untouched. */

@@ -127,7 +127,7 @@ import { proposeWorkflow } from './workflow-planner';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
-import { convertIdeaToCard, discussIdea, listIdeas, saveIdea } from './ideas';
+import { convertIdeaToCard, discussIdea, listIdeas, previewIdeaCardConversion, saveIdea } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
@@ -399,6 +399,8 @@ function installIpc(): void {
     teamRemoteClient.memberRunEvents(input));
   bind('teamCardRunEvents', (input: Parameters<StudioAPI['teamCardRunEvents']>[0]) =>
     teamRemoteClient.cardRunEvents(input));
+  bind('teamActiveMemberRuns', (input: Parameters<StudioAPI['teamActiveMemberRuns']>[0]) =>
+    teamRemoteClient.activeMemberRuns(input));
   bind('teamManagerBrief', (input: Parameters<StudioAPI['teamManagerBrief']>[0]) =>
     teamRemoteClient.teamManagerBrief(input));
   bind('listTeamManagerReplies', (input: Parameters<StudioAPI['listTeamManagerReplies']>[0]) =>
@@ -707,6 +709,7 @@ function installIpc(): void {
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
   bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => discussIdea(db, input));
+  bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
   bind('acceptTrelloIdeas', (input: Parameters<StudioAPI['acceptTrelloIdeas']>[0]) => acceptTrelloIdeas(db, input));
@@ -2156,7 +2159,9 @@ function createWindow(): void {
           if ((await window.studio.previewTrelloIdeas({ projectId: project.id, json: trelloIdeaJson })).duplicates !== 1) throw new Error('Trello-Idee wurde nach dem Import nicht als Duplikat erkannt.');
           const idea = await window.studio.saveIdea({ projectId: project.id, title: 'Smoke-Idee', body: 'Synthetische Notiz', category: 'backlog', turns: [] });
           if ((await window.studio.ideas(project.id))[0]?.id !== idea.id) throw new Error('Idee wurde nicht über IPC und SQLite gespeichert.');
-          const ideaCard = await window.studio.convertIdeaToCard({ projectId: project.id, ideaId: idea.id, columnId: saved.columns[1].id });
+          const ideaCardPreview = await window.studio.previewIdeaCardConversion({ projectId: project.id, ideaId: idea.id, columnId: saved.columns[1].id });
+          if (ideaCardPreview.mode !== 'create') throw new Error('Ideenübernahme zeigte keine Neuanlage-Vorschau.');
+          const ideaCard = await window.studio.convertIdeaToCard({ projectId: project.id, ideaId: idea.id, columnId: saved.columns[1].id, previewToken: ideaCardPreview.previewToken });
           if (ideaCard.title !== idea.title || (await window.studio.ideas(project.id))[0]?.cardId !== ideaCard.id) throw new Error('Idee wurde nicht bewusst in eine Karte übernommen.');
           if ((await window.studio.snapshot(project.id)).sessions.length !== 0) throw new Error('Ideenübernahme startete einen Agenten.');
           const changedTrelloIdeaJson = JSON.stringify({ name: 'Synthetisches Trello-Board', lists: [{ id: 'cccccccccccccccccccccccc', name: 'Ideen' }], cards: [{ id: 'bbbbbbbbbbbbbbbbbbbbbbbb', idList: 'cccccccccccccccccccccccc', name: 'Trello-Idee aktualisiert', desc: 'Neue Quelle', closed: false }] });
@@ -2514,8 +2519,18 @@ function createWindow(): void {
               const ideasNavAfterReload = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Ideenraum'));
               if (!ideasNavAfterReload) throw new Error('Ideenraum-Navigation fehlt.');
               ideasNavAfterReload.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-note-open'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee'))) throw new Error('Gespeicherte Idee wurde nach Reload nicht angezeigt.');
+              for (let attempt = 0; attempt < 200 && (document.querySelector('.ideas-page') === null ||
+                document.querySelector('.ideas-shelf')?.textContent?.includes('Notizen werden geladen…') ||
+                ![...document.querySelectorAll('.ideas-stage-filter button')].some((item) => item.textContent?.includes('Im Board') && Number(item.querySelector('span')?.textContent) > 0)); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const boardIdeasFilter = [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Im Board'));
+              if (!(boardIdeasFilter instanceof HTMLButtonElement)) throw new Error('Statusfilter für übernommene Ideen fehlt.');
+              boardIdeasFilter.click();
+              for (let attempt = 0; attempt < 200 && ![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee'))) throw new Error('Gespeicherte Idee wurde nach Reload nicht angezeigt: ' + JSON.stringify({
+                status: document.querySelector('.ideas-stage-filter')?.textContent, active: document.querySelector('.ideas-stage-filter [aria-current="true"]')?.textContent,
+                notes: [...document.querySelectorAll('.ideas-note-open')].map((item) => item.textContent?.slice(0, 100)),
+                shelf: document.querySelector('.ideas-shelf')?.textContent?.slice(0, 400),
+              }));
               const smokeNote = [...document.querySelectorAll('.ideas-note')].find((item) => item.textContent?.includes('Smoke-Idee'));
               const discussNote = smokeNote?.querySelector('.ideas-note-foot button');
               if (!(discussNote instanceof HTMLButtonElement)) throw new Error('Tastaturweg zum Weiterdenken fehlt.');
@@ -2529,6 +2544,10 @@ function createWindow(): void {
               discussionDrop?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dragData }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Smoke-Idee'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Smoke-Idee') || !(await sessionsUnchanged())) throw new Error('Notiz-Drop öffnete keine lokale Diskussion oder startete einen Agenten.');
+              const openIdeasFilter = [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Offen'));
+              if (!(openIdeasFilter instanceof HTMLButtonElement)) throw new Error('Statusfilter für offene Ideen fehlt.');
+              openIdeasFilter.click();
+              for (let attempt = 0; attempt < 100 && ![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Trello-Idee aktualisiert')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const ideaImport = [...document.querySelectorAll('.ideas-heading > button')].find((item) => item.textContent?.includes('Trello'));
               const selectedTrelloIdea = [...document.querySelectorAll('.ideas-note-open')].find((item) => item.textContent?.includes('Trello-Idee aktualisiert'));
               if (!(ideaImport instanceof HTMLButtonElement) || !(selectedTrelloIdea instanceof HTMLButtonElement)) throw new Error('Aktualisierte Trello-Idee oder Import-Einstieg fehlt im Ideenraum.');
@@ -2576,6 +2595,8 @@ function createWindow(): void {
               ideaDialog.querySelector('button[aria-label="Schließen"]')?.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.trello-import-dialog'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('.trello-import-dialog') || (await window.studio.ideas(boardProject.id)).length !== 2) throw new Error('Abbruch im Trello-Ideen-Dialog veränderte den Ideenraum.');
+              [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Im Board'))?.click();
+              for (let attempt = 0; attempt < 100 && ![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const localIdeaButton = [...document.querySelectorAll('.ideas-note-open')].find((item) => item.textContent?.includes('Smoke-Idee'));
               if (!(localIdeaButton instanceof HTMLButtonElement)) throw new Error('Lokale Idee für Duplikatvergleich fehlt.');
               const localIdea = (await window.studio.ideas(boardProject.id)).find((item) => item.title === 'Smoke-Idee');
@@ -4774,9 +4795,16 @@ function createWindow(): void {
               inputSetter.call(url, ${JSON.stringify(`${qaUrl}?token=synthetic`)}); url.dispatchEvent(new Event('input', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && document.querySelector('.milestones-create button[type="submit"]')?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               document.querySelector('.milestones-create button[type="submit"]')?.click();
-              for (let attempt = 0; attempt < 100 && document.querySelectorAll('.milestones-item').length < 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const created = [...document.querySelectorAll('.milestones-item')].find((button) => button.textContent?.includes('Sichtbarer UI-Meilenstein'));
-              if (!created?.textContent?.includes('Vorschau')) throw new Error('UI-Anlage mit lokalem Screenshot fehlgeschlagen: ' + document.querySelector('.milestones-feedback.error')?.textContent);
+              let created;
+              for (let attempt = 0; attempt < 300; attempt++) {
+                created = [...document.querySelectorAll('.milestones-item')].find((button) => button.textContent?.includes('Sichtbarer UI-Meilenstein'));
+                if (created?.textContent?.includes('Vorschau')) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if (!created?.textContent?.includes('Vorschau')) throw new Error('UI-Anlage mit lokalem Screenshot fehlgeschlagen: ' + JSON.stringify({
+                feedback: document.querySelector('.milestones-feedback')?.textContent,
+                items: [...document.querySelectorAll('.milestones-item')].map((item) => item.textContent?.slice(0, 200)),
+              }));
               created.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.milestones-comparison'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const show = [...document.querySelectorAll('.milestones-preview-result button')].find((button) => button.textContent?.includes('Vorschau ansehen'));
@@ -4991,12 +5019,15 @@ function createWindow(): void {
               if (!(review instanceof HTMLButtonElement)) throw new Error('Git-Stand-Knopf fehlt.');
               review.click();
               let cleanup;
-              for (let attempt = 0; attempt < 100; attempt++) {
+              for (let attempt = 0; attempt < 300; attempt++) {
                 cleanup = [...document.querySelectorAll('.card-drawer button')].find((button) => button.textContent?.includes('Aufräumbarkeit prüfen'));
                 if (cleanup) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (!(cleanup instanceof HTMLButtonElement)) throw new Error('Lesende Aufräumaktion fehlt.');
+              if (!(cleanup instanceof HTMLButtonElement)) throw new Error('Lesende Aufräumaktion fehlt: ' + JSON.stringify({
+                drawer: document.querySelector('.card-drawer')?.textContent?.slice(-1000),
+                reviewButton: review.textContent, reviewDisabled: review.disabled,
+              }));
               for (let attempt = 0; attempt < 100 && cleanup.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (cleanup.disabled) throw new Error('Lesende Aufräumaktion blieb gesperrt: ' + document.querySelector('.card-drawer')?.textContent?.slice(0, 500));
               cleanup.click();
