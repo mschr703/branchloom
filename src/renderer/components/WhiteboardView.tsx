@@ -130,14 +130,16 @@ function ChecklistEditor({ items, onChange, disabled }: { items: ChecklistItem[]
 /** A placed synthesis keeps its reviewed inputs readable without accepting them as tasks. */
 function IdeaLineage({ projectId, sourceIdeaId, onOpenIdea }: { projectId: string; sourceIdeaId: string; onOpenIdea?: (id: string) => void }) {
   const [ideas, setIdeas] = useState<Idea[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   useEffect(() => {
     let active = true;
-    setIdeas(null);
-    if (typeof window.studio?.ideas !== 'function') { setIdeas([]); return () => { active = false; }; }
+    setIdeas(null); setLoadError(false);
+    if (typeof window.studio?.ideas !== 'function') { setLoadError(true); return () => { active = false; }; }
     void window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
-      .catch(() => { if (active) setIdeas([]); });
+      .catch(() => { if (active) setLoadError(true); });
     return () => { active = false; };
   }, [projectId, sourceIdeaId]);
+  if (loadError) return <p className="wb-idea-lineage-error" role="status">Weitere Herkunftsquellen konnten nicht geladen werden. Öffne den Ursprung im Ideenraum.</p>;
   const source = ideas?.find((item) => item.projectId === projectId && item.id === sourceIdeaId);
   if (!source?.synthesisSources?.length) return null;
   const current = new Map(ideas?.filter((item) => item.projectId === projectId).map((item) => [item.id, item]));

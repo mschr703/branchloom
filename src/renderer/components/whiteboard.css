@@ -328,6 +328,7 @@
 .wb-idea-lineage button { display: inline-flex; align-items: center; gap: 5px; padding: 0; text-align: left; }
 .wb-idea-lineage small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .wb-idea-lineage p { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.wb-idea-lineage-error { margin: 0; color: var(--danger, #a23f32); font-size: 12px; line-height: 1.4; }
 .wb-conversation { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; padding: 5px 0; }
 .wb-conversation p { display: grid; gap: 3px; margin: 0; padding: 8px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .wb-conversation p span { color: var(--muted); font-size: 11px; font-weight: 650; }

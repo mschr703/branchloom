@@ -576,6 +576,12 @@ describe('Whiteboard planning surface', () => {
       expect(onOpenIdea).toHaveBeenCalledWith('source-b');
       expect([...lineage.querySelectorAll('button')]).toHaveLength(2);
       expect(ideas).toHaveBeenCalledWith('p');
+      ideas.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => { root.render(<WhiteboardView key="offline" snapshot={snapshot}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} onOpenIdea={onOpenIdea} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      expect(host.querySelector('.wb-idea-lineage')).toBeNull();
+      expect(host.querySelector('.wb-idea-lineage-error[role="status"]')?.textContent).toContain('Herkunftsquellen konnten nicht geladen werden');
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
