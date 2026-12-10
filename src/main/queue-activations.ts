@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 
 export const IDLE_QUEUE_RESTART_PAUSE_REASON = 'App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.';
+export const IDLE_RECONNECT_PAUSE_REASON = 'Gerät meldete offline. Die ruhende Queue kann nach Rückkehr innerhalb ihrer Frist ohne erneut gesendeten Auftrag fortfahren.';
 
 /** Unattended rights must use the deadline saved by the reviewed queue start. */
 export function queueDeadlineMatchesActiveStart(db: Database.Database, projectId: string,

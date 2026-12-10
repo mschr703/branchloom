@@ -7,7 +7,7 @@ import { AgentSpawnError } from './cli';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
-import { IDLE_QUEUE_RESTART_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
+import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
 import { queueCanWaitForAutomaticIntegration, queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 
@@ -47,7 +47,6 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
     throw new Error(`npm run ${test.scriptName} endete mit ${test.state}${test.current ? '' : ' oder veraltetem Git-Stand'}.`);
 }
 const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
-const IDLE_RECONNECT_PAUSE_REASON = `${CONNECTION_PAUSE_PREFIX} Die ruhende Queue kann nach Rückkehr innerhalb ihrer Frist ohne erneut gesendeten Auftrag fortfahren.`;
 
 function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'approval') return 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.';
@@ -190,7 +189,11 @@ export class ProjectQueueEngine {
         AND pause_reason = ?`).all(IDLE_RECONNECT_PAUSE_REASON) as Array<{ project_id: string }>;
     for (const { project_id: projectId } of rows) {
       const current = this.store.projectQueue(projectId);
-      if (this.store.activeSessionForProject(projectId) || projectPauseRequested(this.store, projectId)) continue;
+      if (this.store.activeSessionForProject(projectId) || projectPauseRequested(this.store, projectId)) {
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: 'Automatische Netzrückkehr durch laufende Projektarbeit oder sichere Pause gesperrt. Ergebnisse prüfen und Queue bewusst starten.' });
+        continue;
+      }
       const previous = this.store.db.prepare(`SELECT run_until AS runUntil, end_state AS endState, end_reason AS endReason
         FROM queue_activations WHERE project_id = ? ORDER BY rowid DESC LIMIT 1`)
         .get(projectId) as { runUntil: string | null; endState: string | null; endReason: string | null } | undefined;

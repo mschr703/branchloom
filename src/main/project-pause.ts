@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { ProjectRunPause, ProjectRunPauseActivity } from '../shared/types';
 import type { StudioStore } from './store';
+import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 
 export const PROJECT_PAUSE_MESSAGE = 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.';
 
@@ -91,8 +92,9 @@ export function setProjectRunPause(store: StudioStore, input: { projectId: strin
           WHERE run_id = ? AND kind = 'expired'`).run(run.id);
       }
       store.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = ?, updated_at = ?
-        WHERE project_id = ? AND state = 'running'`)
-        .run('Projektweite sichere Pause angefordert. Ergebnisse laufender Arbeit prüfen und Queue bewusst fortsetzen.', new Date().toISOString(), input.projectId);
+        WHERE project_id = ? AND (state = 'running' OR (state = 'paused' AND pause_reason IN (?, ?)))`)
+        .run('Projektweite sichere Pause angefordert. Ergebnisse laufender Arbeit prüfen und Queue bewusst fortsetzen.',
+          new Date().toISOString(), input.projectId, IDLE_RECONNECT_PAUSE_REASON, IDLE_QUEUE_RESTART_PAUSE_REASON);
       // This is a state transition only. Calling WorkflowEngine.setState here
       // would kill live PTYs, which is deliberately not part of safe pause.
       store.db.prepare(`UPDATE workflows SET state = 'paused', updated_at = ?
