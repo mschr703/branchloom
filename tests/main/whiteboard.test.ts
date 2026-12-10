@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, saveIdea } from '../../src/main/ideas';
+import { saveIdea } from '../../src/main/ideas';
+import { convertReviewedIdeaToCard } from './idea-conversion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from '../../src/main/whiteboard';
 
@@ -266,7 +267,7 @@ describe('project whiteboard', () => {
       reference: null, expectedUpdatedAt: linked!.updatedAt })).toThrow('Promote the idea-sourced');
     expect(() => updateWhiteboardNode(store, { projectId: project.id, id: task.id,
       reference: { kind: 'card', cardId: unrelatedCard.id }, expectedUpdatedAt: linked!.updatedAt })).toThrow('Promote the idea-sourced');
-    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
     expect(createWhiteboardNode(store, { projectId: project.id, title: 'Retry placement', x: 700, y: 700,
       reference: { kind: 'idea', ideaId: idea.id } }).id).toBe(task.id);
     store.close();
@@ -314,14 +315,14 @@ describe('project whiteboard', () => {
     const idea = saveIdea(store, { projectId: project.id, title: 'Collect feedback', body: 'Ask the team', category: 'idea', turns: [] });
     const placed = createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
       shape: 'note', reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
-    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
     const linked = whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id)!;
     expect(linked).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
     expect(savedWhiteboardCardContext(store, card.id)).toBe('');
     const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: placed.id, expectedUpdatedAt: linked.updatedAt });
     expect(accepted.planState).toBe('accepted');
     expect(savedWhiteboardCardContext(store, card.id)).toContain(`[whiteboard:${placed.id}]`);
-    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
     store.close();
     const reopened = new StudioStore(file);
     expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === placed.id))
@@ -333,11 +334,11 @@ describe('project whiteboard', () => {
     const { store, project } = fixture();
     const columnId = store.snapshot(project.id).columns[0]!.id;
     const idea = saveIdea(store, { projectId: project.id, title: 'Existing task', body: 'Keep one card', category: 'idea', turns: [] });
-    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
     const placed = createWhiteboardNode(store, { projectId: project.id, title: idea.title, x: 0, y: 0,
       reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
     expect(placed).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
-    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
+    expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
     expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id))
       .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
     store.close();

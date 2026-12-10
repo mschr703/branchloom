@@ -60,6 +60,13 @@ export interface TeamMemberRunEvent {
   actorId: string; actorName: string; kind: TeamMemberRunEventKind; occurredAt: string;
 }
 export interface TeamCardRunEventPage { events: TeamMemberRunEvent[]; hasMore: boolean; observedAt: string }
+export interface TeamActiveMemberRunReport {
+  runId: string; cardId: string; cardTitle: string; actorId: string; actorName: string;
+  state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null;
+}
+export interface TeamActiveMemberRunPage {
+  runs: TeamActiveMemberRunReport[]; truncated: boolean; observedAt: string;
+}
 
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
 type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; expires_at: string;
@@ -164,6 +171,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     UNIQUE(workspace_id, mutation_id)
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_runs_active_card ON team_member_runs(card_id)
+    WHERE state IN ('reserved','dispatching','running');
+  CREATE INDEX IF NOT EXISTS idx_team_member_runs_active_project ON team_member_runs(project_id, updated_at DESC)
     WHERE state IN ('reserved','dispatching','running');
   CREATE TABLE IF NOT EXISTS team_member_run_resolutions (
     run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
@@ -537,6 +546,25 @@ export function teamMemberRunForCard(db: Database.Database, credential: string, 
   if (!row) return null;
   const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = memberRun(row);
   return visible;
+}
+
+/** Project-wide coordinator reports, bounded and without worker secrets or local output. */
+export function listTeamActiveMemberRunReports(db: Database.Database, credential: string,
+  projectId: string): TeamActiveMemberRunPage {
+  requireTeamProjectCapability(db, credential, projectId, 'read');
+  const observedAt = new Date().toISOString();
+  expireMemberReservations(db, observedAt);
+  const rows = db.prepare(`SELECT run.id AS runId, run.card_id AS cardId, card.title AS cardTitle,
+      run.actor_id AS actorId, member.display_name AS actorName, run.state,
+      run.updated_at AS updatedAt, run.stop_requested_at AS stopRequestedAt
+    FROM team_member_runs run
+    JOIN cards card ON card.id = run.card_id AND card.project_id = run.project_id
+    JOIN team_members member ON member.id = run.actor_id
+    WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
+      AND (run.state != 'reserved' OR run.expires_at > ?)
+    ORDER BY run.updated_at DESC, run.id DESC LIMIT 51`)
+    .all(projectId, observedAt) as TeamActiveMemberRunReport[];
+  return { runs: rows.slice(0, 50), truncated: rows.length > 50, observedAt };
 }
 
 /** Recovery from an uncertain claimed run is a named owner decision, not a timeout or automatic replay. */

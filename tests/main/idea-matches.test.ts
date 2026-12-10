@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, listIdeas, saveIdea } from '../../src/main/ideas';
+import { listIdeas, saveIdea } from '../../src/main/ideas';
+import { convertReviewedIdeaToCard } from './idea-conversion';
 import { linkIdeaMatch, previewIdeaMatches, titleMatch, unlinkIdeaMatch } from '../../src/main/idea-matches';
 
 const roots: string[] = [];
@@ -56,7 +57,7 @@ describe('local idea duplicate suggestions', () => {
     expect(linked.links).toMatchObject([{ kind: 'idea', id: similar.id, available: true }]);
     expect(linked.candidates.map((item) => item.id)).not.toContain(similar.id);
     expect(listIdeas(store, project.id).find((item) => item.id === similar.id)?.mergedIntoIdeaId).toBe(target.id);
-    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: similar.id, columnId: column.id })).toThrow('Hauptidee');
+    expect(() => convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: similar.id, columnId: column.id })).toThrow('Hauptidee');
     expect(store.snapshot(project.id).cards).toHaveLength(1);
     store.close();
     const reopened = new StudioStore(file);

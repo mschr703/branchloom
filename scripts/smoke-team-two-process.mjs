@@ -683,7 +683,7 @@ try {
     set(reason, 'The next shared action should be explicit before work starts.');
     form.querySelector('button[type="submit"]').click();
   })()`);
-  await waitFor(() => member.page.evaluate(`document.querySelector('.team-planning-requests [role="status"]')
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-planning-requests .inline-note[role="status"]')
     ?.textContent.includes('Vorschlag eingereicht')`), 'member proposal saved through the card drawer', 20_000);
   const planningProposal = await owner.page.evaluate(`window.studio.teamCardPlanningRequests({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
@@ -701,7 +701,7 @@ try {
     if (!accept || accept.disabled) throw new Error('Owner cannot approve the visible proposal.');
     accept.click();
   })()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests [role="status"]')
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests .inline-note[role="status"]')
     ?.textContent.includes('Vorschlag übernommen')`), 'owner approved proposal through the visible UI', 20_000);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]')
     ?.value === ${JSON.stringify(proposedStep)}`), 'accepted member planning visible on the canonical card', 20_000);

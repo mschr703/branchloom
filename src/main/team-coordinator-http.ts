@@ -9,7 +9,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
-  listTeamMemberRunEvents, listTeamCardRunEvents,
+  listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
@@ -641,6 +641,7 @@ export class TeamCoordinatorHttp {
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
+      const activeMemberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/active$/.exec(path);
       const cardRunEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-run-events$/.exec(path);
       const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);
       if (managerBrief && request.method === 'POST') {
@@ -663,6 +664,10 @@ export class TeamCoordinatorHttp {
           return reply(response, 400, { error: 'Invalid event cursor' });
         return reply(response, 200, listTeamMemberRunEvents(this.store.db, actorCredential,
           memberEvents[1]!, Number(after)));
+      }
+      if (activeMemberRuns && request.method === 'GET') {
+        return reply(response, 200, listTeamActiveMemberRunReports(this.store.db, actorCredential,
+          activeMemberRuns[1]!));
       }
       if (cardRunEvents && request.method === 'GET') {
         const before = requestUrl.searchParams.get('before') ?? '0';

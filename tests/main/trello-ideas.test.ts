@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from '../../src/main/trello-ideas';
-import { convertIdeaToCard, listIdeas, saveIdea } from '../../src/main/ideas';
+import { listIdeas, saveIdea } from '../../src/main/ideas';
+import { convertReviewedIdeaToCard } from './idea-conversion';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -51,9 +52,9 @@ describe('Trello ideas staging', () => {
     expect(previewTrelloIdeas(reopened, { projectId: project.id, json })).toMatchObject({ eligible: 1, duplicates: 1 });
     expect(reopened.previewTrelloImport({ projectId: project.id, json })).toMatchObject({ eligible: 1, duplicates: 1 });
     expect(acceptTrelloIdeas(reopened, { projectId: project.id, json, fingerprint: preview.fingerprint, sourceIds: [first], category: 'backlog' }).skippedDuplicateIds).toEqual([first]);
-    const card = convertIdeaToCard(reopened, { projectId: project.id, ideaId: accepted.created[0]!.id, columnId: column.id });
+    const card = convertReviewedIdeaToCard(reopened, { projectId: project.id, ideaId: accepted.created[0]!.id, columnId: column.id });
     expect(card.title).toBe('Navigation prüfen');
-    expect(convertIdeaToCard(reopened, { projectId: project.id, ideaId: accepted.created[0]!.id, columnId: column.id }).id).toBe(card.id);
+    expect(convertReviewedIdeaToCard(reopened, { projectId: project.id, ideaId: accepted.created[0]!.id, columnId: column.id }).id).toBe(card.id);
     expect(reopened.acceptTrelloImport({ projectId: project.id, columnId: column.id, json, fingerprint: preview.fingerprint, sourceIds: [first] }).skippedDuplicateIds).toEqual([first]);
     expect(reopened.snapshot(project.id).cards).toHaveLength(1);
     reopened.close();
@@ -101,7 +102,7 @@ describe('Trello ideas staging', () => {
     const original = board();
     const firstPreview = previewTrelloIdeas(store, { projectId: project.id, json: original });
     const imported = acceptTrelloIdeas(store, { projectId: project.id, json: original, fingerprint: firstPreview.fingerprint, sourceIds: [first], category: 'backlog' }).created[0]!;
-    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: imported.id, columnId: column.id });
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: imported.id, columnId: column.id });
     saveIdea(store, { projectId: project.id, id: imported.id, title: 'Eigener Titel', body: 'Eigene Notizen', category: 'roadmap', turns: [] });
     const changed = board({ cards: [
       { id: first, idList: list, name: 'Navigation neu prüfen', desc: 'Neue Trello-Anforderung', closed: false, labels: [{ id: 'dddddddddddddddddddddddd', name: 'UX' }] },

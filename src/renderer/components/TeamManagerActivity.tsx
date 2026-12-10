@@ -5,6 +5,7 @@ import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { recentMemberRunCounts, visibleTeamManagerActivity } from '../team-manager-activity';
 import { teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
 import { teamManagerUpdates } from '../team-manager-updates';
+import { TeamActiveMemberRuns } from './TeamActiveMemberRuns';
 
 const labels: Record<TeamMemberRunEvent['kind'], string> = {
   reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Lauf gemeldet',
@@ -104,6 +105,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
     <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
     <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
+    <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
+      onOpenCard={onOpenCard} />
     {loaded && !error ? <div className="team-member-run-counts" aria-label="Gemeldete Läufe je Mitglied">
       <div className="team-member-run-counts-heading"><strong>Läufe je Mitglied</strong><span>Letzte 24 Stunden · bis zu 100 neueste Ereignisse</span></div>
       {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>

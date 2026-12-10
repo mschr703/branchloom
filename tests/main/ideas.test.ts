@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, discussIdea, listIdeas, saveIdea, validateIdeaReply } from '../../src/main/ideas';
+import { convertIdeaToCard, discussIdea, listIdeas, previewIdeaCardConversion, saveIdea, validateIdeaReply } from '../../src/main/ideas';
+import { convertReviewedIdeaToCard } from './idea-conversion';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
 const roots: string[] = [];
@@ -49,13 +51,81 @@ describe('ideas room', () => {
     const saved = create(store, project.id);
     expect(store.snapshot(project.id).cards).toHaveLength(0);
     const foreignColumn = store.snapshot(other.id).columns[0]!;
-    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: foreignColumn.id })).toThrow('another project');
-    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id });
+    expect(() => convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: foreignColumn.id })).toThrow('another project');
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id });
     expect(card).toMatchObject({ title: saved.title, description: saved.body, columnId: columns[0]!.id });
-    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }).id).toBe(card.id);
+    expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }).id).toBe(card.id);
     expect(store.snapshot(project.id).cards).toHaveLength(1);
     expect(listIdeas(store, project.id)[0]?.cardId).toBe(card.id);
-    expect(() => convertIdeaToCard(store, { projectId: other.id, ideaId: saved.id, columnId: foreignColumn.id })).toThrow('not found');
+    expect(() => convertReviewedIdeaToCard(store, { projectId: other.id, ideaId: saved.id, columnId: foreignColumn.id })).toThrow('not found');
+    store.close();
+  });
+
+  it('previews the existing Whiteboard card with its actual ID and column, then rejects an obsolete review', () => {
+    const { store, project, other, columns } = fixture();
+    const saved = create(store, project.id);
+    const requestedColumnId = columns[0]!.id;
+    const actualColumnId = columns[1]!.id;
+    const initial = previewIdeaCardConversion(store, { projectId: project.id, ideaId: saved.id, columnId: requestedColumnId });
+    expect(initial).toMatchObject({ mode: 'create', cardId: null, columnId: requestedColumnId, title: saved.title });
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+
+    const note = createWhiteboardNode(store, { projectId: project.id, title: saved.title, description: saved.body,
+      x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: saved.id }, planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: note.id, expectedUpdatedAt: note.updatedAt });
+    const whiteboardPreview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: note.id, columnId: actualColumnId });
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: note.id, columnId: actualColumnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: whiteboardPreview.previewToken });
+    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: requestedColumnId,
+      previewToken: initial.previewToken })).toThrow('changed since preview');
+
+    const linked = previewIdeaCardConversion(store, { projectId: project.id, ideaId: saved.id, columnId: requestedColumnId });
+    expect(linked).toMatchObject({ mode: 'link', cardId: card.id, columnId: actualColumnId,
+      columnName: columns[1]!.name, title: card.title, description: card.description });
+    expect(() => previewIdeaCardConversion(store, { projectId: project.id, ideaId: saved.id,
+      columnId: store.snapshot(other.id).columns[0]!.id })).toThrow('another project');
+    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: requestedColumnId,
+      previewToken: linked.previewToken }).id).toBe(card.id);
+    expect(store.snapshot(project.id).cards).toHaveLength(1);
+    const agent = store.snapshot(project.id).agents[0]!;
+    for (const column of columns) store.updateColumn({ id: column.id, agentId: agent.id, autoStart: true });
+    const withoutManualColumn = previewIdeaCardConversion(store, { projectId: project.id, ideaId: saved.id, columnId: '' });
+    expect(withoutManualColumn).toMatchObject({ mode: 'link', cardId: card.id, columnId: actualColumnId });
+    expect(convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: '',
+      previewToken: withoutManualColumn.previewToken }).id).toBe(card.id);
+    store.close();
+  });
+
+  it('rejects a stale idea, card, column or queue review before changing a card', () => {
+    const { store, project, columns } = fixture();
+    const saved = create(store, project.id);
+    const input = { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id };
+    const beforeEdit = previewIdeaCardConversion(store, input);
+    expect(() => previewIdeaCardConversion(store, { ...input, columnId: '' })).toThrow('without automatic agent start');
+    saveIdea(store, { projectId: project.id, id: saved.id, title: 'Edited title', body: saved.body,
+      category: saved.category, turns: saved.turns });
+    expect(() => convertIdeaToCard(store, { ...input, previewToken: beforeEdit.previewToken })).toThrow('changed since preview');
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+
+    const beforeQueue = previewIdeaCardConversion(store, input);
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    expect(() => convertIdeaToCard(store, { ...input, previewToken: beforeQueue.previewToken })).toThrow('Warteschlange');
+    store.saveProjectQueue({ projectId: project.id, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    const beforeColumn = previewIdeaCardConversion(store, input);
+    const agent = store.snapshot(project.id).agents[0]!;
+    store.updateColumn({ id: input.columnId, agentId: agent.id, autoStart: true });
+    expect(() => convertIdeaToCard(store, { ...input, previewToken: beforeColumn.previewToken })).toThrow('without automatic agent start');
+    store.updateColumn({ id: input.columnId, autoStart: false });
+    expect(() => convertIdeaToCard(store, { ...input, previewToken: '' })).toThrow('current preview');
+
+    const created = convertReviewedIdeaToCard(store, input);
+    const beforeMove = previewIdeaCardConversion(store, input);
+    store.moveCard({ id: created.id, columnId: columns[1]!.id });
+    expect(() => convertIdeaToCard(store, { ...input, previewToken: beforeMove.previewToken })).toThrow('changed since preview');
+    const moved = previewIdeaCardConversion(store, input);
+    expect(moved).toMatchObject({ mode: 'link', cardId: created.id, columnId: columns[1]!.id });
+    expect(convertIdeaToCard(store, { ...input, previewToken: moved.previewToken }).id).toBe(created.id);
+    expect(store.snapshot(project.id).cards).toHaveLength(1);
     store.close();
   });
 
@@ -63,9 +133,9 @@ describe('ideas room', () => {
     const { store, project, columns } = fixture();
     const saved = create(store, project.id);
     store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
-    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id })).toThrow('Warteschlange');
+    expect(() => convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id })).toThrow('Warteschlange');
     expect(store.snapshot(project.id).cards).toHaveLength(0);
-    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id });
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id });
     expect(card.columnId).toBe(columns[1]!.id);
     expect(store.snapshot(project.id).sessions).toHaveLength(0);
     store.close();
@@ -76,7 +146,7 @@ describe('ideas room', () => {
     const saved = create(store, project.id);
     const agent = store.snapshot(project.id).agents[0]!;
     store.updateColumn({ id: columns[1]!.id, agentId: agent.id, autoStart: true });
-    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }))
+    expect(() => convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }))
       .toThrow('without automatic agent start');
     expect(store.snapshot(project.id).cards).toHaveLength(0);
     expect(store.snapshot(project.id).sessions).toHaveLength(0);

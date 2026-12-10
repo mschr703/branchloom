@@ -4,11 +4,13 @@ Branchloom uses three GitHub Actions workflows:
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `CI` | Every push and pull request | Required `verify` check. Documentation-only changes run changed-line and public-content checks. Code changes also run the audit, typecheck, build, affected Vitest tests, and a visible Board smoke. Mobile checks run when the mobile client, shared types, or root package manifests change. |
+| `CI` | Every push and pull request | Required `verify` check. Documentation-only changes run changed-line and public-content checks. Code changes also run the audit, typecheck, build, affected Vitest tests on two parallel Windows shards, and a visible Board smoke. Mobile checks run when the mobile client, shared types, or root package manifests change. |
 | `Full CI` | Manual **Run workflow** | The complete Vitest suite on two parallel Windows shards, team and Electron smokes, Windows installer, portable package, and package scans. Run this before a milestone or when a quick check leaves uncertainty. |
 | `Windows release` | Version tag `v*` | Repeats full release verification, builds and checks the installer, then publishes it with update metadata. |
 
-The fast check is a feedback gate, not a claim that every interaction passed. Vitest selects tests related to changed files; a missing comparison commit falls back to the full test suite. A documentation-only change does not install dependencies or build Windows packages. The `verify` job remains present because branch protection requires it.
+The fast check is a feedback gate, not a claim that every interaction passed. A change-scope job runs the diff and public-content checks first. For code changes, build/audit/mobile checks and two shards of Vitest tests related to changed files then run in parallel. A missing comparison commit falls back to the full test suite. A documentation-only change skips the npm and code jobs. The required `verify` job succeeds only after the scope check and every applicable parallel job succeed; it also fails if one was cancelled or unexpectedly skipped.
+
+The first broad code push after the CI split selected 203 of 425 test files. Its single-job affected-test step took 21m10s and the full required check took 25m04s. The parallel split targets that measured bottleneck, but its wall time and extra Windows runner use need a passing push run before they can be reported as results.
 
 For code changes outside `mobile/`, shared types and the root package manifests, the fast check also skips installing iPhone dependencies. The mobile install and its audit, lint, typecheck and bundle checks run together when any of those inputs change. On the first code run after the CI split, the unconditional mobile install took 28 seconds despite all mobile checks being skipped; this condition removes that work without changing the mobile gate.
 

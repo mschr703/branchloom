@@ -4,7 +4,8 @@ import { TeamConnectionStore, teamCoordinatorTransport } from './team-connection
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage } from './team-workspace';
+import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage,
+  TeamActiveMemberRunPage, TeamActiveMemberRunReport } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
@@ -457,6 +458,35 @@ export function checkedTeamCardRunEvents(value: unknown, projectId: string, card
     (checked.hasMore && checked.events.length === 0))
     throw new Error('Coordinator returned invalid card run events.');
   return { ...checked, observedAt: page.observedAt };
+}
+
+export function checkedTeamActiveMemberRunPage(value: unknown): TeamActiveMemberRunPage {
+  const page = record(value);
+  const validTime = (time: unknown): time is string => typeof time === 'string' &&
+    Number.isFinite(Date.parse(time)) && new Date(time).toISOString() === time;
+  if (!page || !Array.isArray(page.runs) || page.runs.length > 50 ||
+    typeof page.truncated !== 'boolean' || !validTime(page.observedAt))
+    throw new Error('Coordinator returned invalid active member runs.');
+  const seenRuns = new Set<string>();
+  const seenCards = new Set<string>();
+  let previous: { updatedAt: string; runId: string } | null = null;
+  const runs = page.runs.map((value) => {
+    const run = record(value);
+    if (!run || ![run.runId, run.cardId, run.actorId].every((id) =>
+      typeof id === 'string' && UUID.test(id)) ||
+      typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
+      typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
+      !['reserved', 'dispatching', 'running'].includes(String(run.state)) ||
+      !validTime(run.updatedAt) || (run.stopRequestedAt !== null && !validTime(run.stopRequestedAt)) ||
+      seenRuns.has(String(run.runId)) || seenCards.has(String(run.cardId)) ||
+      (previous !== null && (previous.updatedAt < run.updatedAt ||
+        (previous.updatedAt === run.updatedAt && previous.runId <= String(run.runId)))))
+      throw new Error('Coordinator returned invalid active member runs.');
+    seenRuns.add(run.runId as string); seenCards.add(run.cardId as string);
+    previous = { updatedAt: run.updatedAt, runId: run.runId as string };
+    return run as unknown as TeamActiveMemberRunReport;
+  });
+  return { runs, truncated: page.truncated, observedAt: page.observedAt };
 }
 
 export function checkedTeamManagerSettings(value: unknown, workspaceId: string): TeamManagerSettings {
@@ -1030,6 +1060,12 @@ export class TeamRemoteClient {
     return checkedTeamCardRunEvents(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-run-events?before=${before}`),
     input.projectId, input.cardId, before);
+  }
+
+  async activeMemberRuns(input: { workspaceId: string; projectId: string }): Promise<TeamActiveMemberRunPage> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
+    return checkedTeamActiveMemberRunPage(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/member-runs/active`));
   }
 
   async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {
