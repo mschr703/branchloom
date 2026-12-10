@@ -927,7 +927,8 @@ export class TeamCoordinatorHttp {
         message === 'The selected team message is unavailable.') {
         reply(response, 409, { error: message });
       } else if (message === 'A team manager reply is already running for this project.' ||
-        message === 'The team manager reply limit is reached.') {
+        message === 'The team manager reply limit is reached.' ||
+        message === 'Daily team manager reply limit reached for this member.') {
         reply(response, 429, { error: message });
       } else if (message === 'Choose a team manager agent first.') {
         reply(response, 400, { error: message });
