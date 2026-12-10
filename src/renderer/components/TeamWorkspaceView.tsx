@@ -16,6 +16,7 @@ import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
+import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
@@ -409,6 +410,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>
           {actionNotice ? <p className="inline-note" role="status">{actionNotice}</p> : null}
+          <TeamCardPlanLinks workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id}
+            offline={isTransportOutage(error)} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }} />
           <TeamCardAssigneeControl key={`assignee:${selectedCard.id}:${selectedCard.revision}`}
             workspaceId={workspaceId} projectId={remoteProjectId} card={selectedCard}
             members={projectMembers} rosterError={rosterError}

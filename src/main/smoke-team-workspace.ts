@@ -885,10 +885,12 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Explicit promotion preview did not become available.');
     })()`);
+    let promotedCardId = '';
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const board = store.snapshot(project.id);
       const promoted = board.cards.find((card) => card.title === 'Shared product direction');
       if (promoted) {
+        promotedCardId = promoted.id;
         const linked = await window.webContents.executeJavaScript(`window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} })`);
         if (!linked.nodes.some((node: { id: string; planState: string; reference: { kind: string; cardId: string } | null }) =>
           node.id === firstNodeId && node.planState === 'accepted' && node.reference?.kind === 'card' && node.reference.cardId === promoted.id))
@@ -899,6 +901,33 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       if (attempt === 99) throw new Error('Confirmed Whiteboard promotion did not create the task.');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    await window.webContents.executeJavaScript(`(async () => {
+      const tab = [...document.querySelectorAll('.team-work-area-switch button')]
+        .find((button) => button.textContent?.trim() === 'Karten');
+      if (!(tab instanceof HTMLButtonElement)) throw new Error('Team card tab is missing.');
+      tab.click();
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const card = [...document.querySelectorAll('.team-workspace-card')]
+          .find((item) => item.textContent?.includes('Shared product direction'));
+        if (card instanceof HTMLButtonElement) { card.click(); break; }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const link = document.querySelector('.team-card-plan-links button');
+        if (link instanceof HTMLButtonElement && link.textContent?.includes('Planbox öffnen')) {
+          link.click();
+          for (let ready = 0; ready < 120; ready += 1) {
+            const inspector = document.querySelector('.team-wb-inspector');
+            if (inspector?.textContent?.includes('Verknüpfte Aufgabe') &&
+              inspector.querySelector('input')?.value === 'Shared product direction') return true;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error('Linked plan box was not selected after card navigation.');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Card-to-Whiteboard plan link is missing for card ${promotedCardId}.');
+    })()`);
     const targetColumnId = store.snapshot(project.id).columns[0]?.id;
     if (!targetColumnId) throw new Error('Team plan request has no target column.');
     const requestPreview = await guest.previewPlanRequest({ workspaceId: result.workspaceId,
