@@ -19,6 +19,7 @@ interface Props {
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
   onQueueCommand?: (text: string) => void;
   onOpenAgents?: () => void;
+  active?: boolean;
 }
 
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
@@ -32,7 +33,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents }: Props) {
+export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, active = true }: Props) {
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
@@ -323,7 +324,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
               event.currentTarget.form?.requestSubmit();
             }
           }} placeholder="Frag nach einem Arbeitsstand oder besprich den nächsten Schritt …" />
-          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" />
+          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" active={active} />
           <small className="project-chat-idea-disclosure">„Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small>
           <div><small>„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe. <span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
         </form>

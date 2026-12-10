@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import './idea-agent-setup.css';
 
@@ -12,9 +12,9 @@ export function ideaAgentReady(settings: WorkflowAgentSettings | null, agents: A
   return Boolean(settings?.agentId && usableIdeaAgent(agents.find((agent) => agent.id === settings.agentId)));
 }
 
-export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled = false, context = 'ideas' }: {
+export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled = false, context = 'ideas', active = true }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
-  context?: 'ideas' | 'project';
+  context?: 'ideas' | 'project'; active?: boolean;
 }) {
   const [settings, setSettings] = useState<WorkflowAgentSettings | null>(null);
   const [choice, setChoice] = useState('');
@@ -22,23 +22,27 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const available = agents.filter(usableIdeaAgent);
-  const ready = ideaAgentReady(settings, agents);
+  const ready = active && ideaAgentReady(settings, agents);
+  const agentKey = agents.map((agent) => `${agent.id}:${agent.kind}:${agent.enabled}`).join('|');
 
   useEffect(() => { onReadyChange(ready); }, [ready, onReadyChange]);
-  useEffect(() => {
-    let active = true;
+  useLayoutEffect(() => {
+    if (!active) return;
+    let live = true;
+    setLoading(true); setSettings(null); setError(''); onReadyChange(false);
     if (typeof window.studio?.workflowAgentSettings !== 'function') {
       setLoading(false);
       return;
     }
     void window.studio.workflowAgentSettings().then((saved) => {
-      if (!active) return;
+      if (!live) return;
       setSettings(saved);
-      setChoice(agents.some((agent) => agent.id === saved.agentId && usableIdeaAgent(agent)) ? saved.agentId! : available[0]?.id ?? '');
-    }).catch(() => { if (active) setError('Die Agenteneinstellung konnte nicht geladen werden. Öffne den Ideenraum erneut.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+      setChoice((current) => agents.some((agent) => agent.id === saved.agentId && usableIdeaAgent(agent)) ? saved.agentId!
+        : available.some((agent) => agent.id === current) ? current : available[0]?.id ?? '');
+    }).catch(() => { if (live) setError('Die Agenteneinstellung konnte nicht geladen werden. Öffne das Gespräch erneut.'); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [active, agentKey, onReadyChange]);
 
   async function save() {
     const selected = available.find((agent) => agent.id === choice);

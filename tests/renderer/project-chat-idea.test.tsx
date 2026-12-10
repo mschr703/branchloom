@@ -59,6 +59,59 @@ it('explains agent setup before either project-chat action while preserving the 
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('finds a newly created Codex profile after returning from Agenten without losing the chat text', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const noAgents = { ...snapshot, agents: [] };
+  const onOpenAgents = vi.fn();
+  let settings = { agentId: null as string | null, model: null, effort: null };
+  const saveWorkflowAgentSettings = vi.fn(async (value: typeof settings) => { settings = value; return settings; });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings: vi.fn(async () => settings), saveWorkflowAgentSettings,
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={noAgents} active onOpenAgents={onOpenAgents} />); });
+    const field = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    await act(async () => { typeIn(field, 'My setup question'); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!.click(); });
+    expect(onOpenAgents).toHaveBeenCalledOnce();
+    await act(async () => { root.render(<ProjectChat snapshot={noAgents} active={false} onOpenAgents={onOpenAgents} />); });
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} active onOpenAgents={onOpenAgents} />); });
+    expect(field.value).toBe('My setup question');
+    expect(host.querySelector<HTMLSelectElement>('.ideas-agent-setup select')?.value).toBe('codex');
+    const choose = host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!;
+    expect(choose.disabled).toBe(false);
+    await act(async () => { choose.click(); });
+    expect(saveWorkflowAgentSettings).toHaveBeenCalledWith({ agentId: 'codex', model: null, effort: null });
+    expect(field.value).toBe('My setup question');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.project-chat-compose-actions button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')?.disabled).toBe(false);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('re-reads a workflow agent chosen in the Ideas room when the mounted chat becomes visible again', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  let settings = { agentId: null as string | null, model: null, effort: null };
+  const workflowAgentSettings = vi.fn(async () => settings);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { workflowAgentSettings } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} active />); });
+    const field = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    await act(async () => { typeIn(field, 'Question kept across views'); });
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} active={false} />); });
+    settings = { agentId: 'codex', model: null, effort: null };
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} active />); });
+    expect(workflowAgentSettings).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('.ideas-agent-setup')).toBeNull();
+    expect(field.value).toBe('Question kept across views');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.project-chat-compose-actions button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')?.disabled).toBe(false);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('discusses the current text as a private editable idea and saves only after a separate click', async () => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const placement = { columnId: 'manual-column', afterCardId: 'existing-card', reviewedOrder: ['existing-card'] };
