@@ -86,6 +86,50 @@ it('persists a cited read-only reply, allows another reader, and idempotently re
   } finally { f.dispose(); }
 });
 
+it.each([
+  { field: 'question', value: `sk-${'A'.repeat(24)}` },
+  { field: 'selected message', value: 'C:\\Users\\synthetic\\private.txt' },
+  { field: 'older context', value: `ghp_${'B'.repeat(24)}` },
+])('blocks sensitive $field before invoking the manager without echoing the value', async ({ field, value }) => {
+  const f = fixture();
+  const execute = vi.fn(async () => { throw new Error('must not run'); });
+  try {
+    if (field === 'selected message' || field === 'older context') {
+      f.store.db.prepare('UPDATE team_project_messages SET body = ? WHERE id = ?')
+        .run(value, field === 'selected message' ? f.second.id : f.first.id);
+    }
+    const request = requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: f.second.id,
+      question: field === 'question' ? value : 'What next?', mutationId: randomUUID() }, execute);
+    const error = await request.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('Modellübergabe gesperrt');
+    expect((error as Error).message).not.toContain(value);
+    expect(execute).not.toHaveBeenCalled();
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
+it.each([`sk-${'C'.repeat(24)}`, 'C:\\Users\\synthetic\\private.txt'])(
+  'refuses a manager reply containing sensitive output without saving or echoing it', async (value) => {
+    const f = fixture();
+    try {
+      const request = requestTeamManagerReply(f.store, { credential: f.owner.credential,
+        projectId: f.project.id, sourceMessageId: f.second.id,
+        question: 'What next?', mutationId: randomUUID() }, async (invocation) => {
+        writeFileSync(invocation.outputPath, JSON.stringify({ answer: `Read ${value}`,
+          citedMessageIds: [f.second.id] }));
+      });
+      const error = await request.catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Modellübergabe gesperrt');
+      expect((error as Error).message).not.toContain(value);
+      expect(listTeamManagerReplies(f.store, { credential: f.member.credential,
+        projectId: f.project.id, topicCardId: null })).toEqual([]);
+    } finally { f.dispose(); }
+  });
+
 it('rejects members, reused mutation IDs, and citations outside supplied same-topic human messages', async () => {
   const f = fixture();
   try {
