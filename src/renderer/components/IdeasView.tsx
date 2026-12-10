@@ -253,7 +253,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>Vorschlag des Agenten</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); setSuggestion(null); }}>Vorschlag übernehmen</button></div> : null}
     </form>
     <nav className="ideas-stage-filter" aria-label="Notizstatus">
-      {([['open', 'Offen', stageCounts.open], ['processed', 'Übernommen', stageCounts.processed], ['merged', 'Verbunden', stageCounts.merged], ['all', 'Alle', ideas.length]] as const).map(([value, name, count]) =>
+      {([['open', 'Offen', stageCounts.open], ['processed', 'Verarbeitet', stageCounts.processed], ['merged', 'Verbunden', stageCounts.merged], ['all', 'Alle', ideas.length]] as const).map(([value, name, count]) =>
         <button key={value} type="button" className={stage === value ? 'active' : ''} aria-current={stage === value ? 'true' : undefined}
           onClick={() => { setStage(value); setPage(1); }}>{name} <span>{count}</span></button>)}
     </nav>
