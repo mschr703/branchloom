@@ -303,6 +303,28 @@ describe('ideas room', () => {
     store.close();
   });
 
+  it('returns a structured placement only for a current active card in a manual column', async () => {
+    const { store, project, other, columns } = fixture();
+    const first = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'First task' });
+    const second = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Second task' });
+    const foreign = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Other task' });
+    const input = { projectId: project.id, title: '', body: '', category: 'idea' as const,
+      turns: [{ role: 'user' as const, text: 'Where should the new idea go?' }] };
+    const answerFor = (columnId: string, afterCardId: string, mutate?: () => void) => discussIdea(store, input, async (call) => {
+      mutate?.();
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Review this position.', suggestedTitle: 'New idea',
+        suggestedBody: '', suggestedCategory: 'idea', suggestedPlacement: { columnId, afterCardId } }));
+    });
+    expect((await answerFor(columns[0]!.id, first.id)).suggestedPlacement)
+      .toEqual({ columnId: columns[0]!.id, afterCardId: first.id, reviewedOrder: [first.id, second.id] });
+    expect((await answerFor(columns[0]!.id, foreign.id)).suggestedPlacement).toBeNull();
+    expect((await answerFor(columns[0]!.id, first.id, () => store.reorderCard({ id: second.id, direction: 'up' }))).suggestedPlacement)
+      .toBeNull();
+    expect(store.snapshot(project.id).cards).toHaveLength(2);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+  });
+
   it('labels the board overview as incomplete when more than 80 active cards exist', async () => {
     const { store, project, columns } = fixture();
     let firstId = '';

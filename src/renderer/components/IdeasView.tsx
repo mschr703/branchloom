@@ -38,9 +38,9 @@ export function ideaFromDrop(ideas: Idea[], projectId: string, id: string): Idea
   return ideas.find((item) => item.id === id && item.projectId === projectId) ?? null;
 }
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
+interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
 
-export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, onIdeaOpened, onNavigate, language }: Props) {
+export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, language }: Props) {
   const projectId = snapshot.project.id;
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -135,10 +135,23 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     }
     const next = { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId };
     setDraft(next); setBaseline(signature(next)); setSuggestion(null); setMessage(''); setDiscussionIdeaId(null); setConversionPreview(null);
-    setError(''); setNotice(''); setStage('all'); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
+    const suggestedColumn = openPlacement && snapshot.columns.find((column) => column.id === openPlacement.columnId && !column.autoStart);
+    const suggestedCard = openPlacement && snapshot.cards.find((card) => card.id === openPlacement.afterCardId
+      && card.columnId === openPlacement.columnId && !card.archivedAt);
+    const suggestedOrderCurrent = openPlacement && Array.isArray(openPlacement.reviewedOrder)
+      && snapshot.cards.filter((card) => card.columnId === openPlacement.columnId && !card.archivedAt)
+        .map((card) => card.id).join('|') === openPlacement.reviewedOrder.join('|');
+    if (suggestedColumn && suggestedCard && suggestedOrderCurrent && !item.cardId && !item.acceptedPlanNodeId) {
+      setColumnId(suggestedColumn.id); setPlacement(`after:${suggestedCard.id}`);
+      setNotice('Agentenvorschlag als Position vorausgewählt. Prüfe die aktuelle Übernahmevorschau und bestätige erst dann die Karte.');
+    } else {
+      setPlacement('end');
+      setNotice(openPlacement ? 'Der Platzierungsentwurf passt nicht mehr zum aktuellen Board. Wähle eine Position und prüfe sie erneut.' : '');
+    }
+    setError(''); setStage('all'); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
     onIdeaOpened?.();
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
-  }, [openIdeaId, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened]);
+  }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns]);
 
   function switchTo(item?: Idea): boolean {
     if (busy) return false;
@@ -307,7 +320,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
           ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onClear={() => setSelectedIdeaIds([])} onSynthesisSaved={openSynthesisDraft} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={() => setSelectedIdeaIds([])}>Auswahl leeren</button></div> : <>
         {discussionIdeaId && draft.id === discussionIdeaId ? <><p className="ideas-conversation-subject">{draft.title}</p><div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div></> : <p className="ideas-drop-instruction">Zieh eine Notiz hierher oder nutze bei ihr „Weiterdenken“. Die Diskussion startet erst, wenn du eine Nachricht absendest.</p>}
         <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>Nachricht<textarea ref={messageField} rows={3} maxLength={4_000} value={message} disabled={busy || !discussionIdeaId || draft.id !== discussionIdeaId} onChange={(event) => setMessage(event.target.value)} placeholder="Stell eine Frage zur Notiz …" /></label><button className="secondary-button" type="submit" disabled={busy || !message.trim() || !discussionIdeaId || draft.id !== discussionIdeaId}><Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button></form>
-        <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spalten- und Karten-ID sowie Position an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
+        <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
         </>}
       </section>
     </div>

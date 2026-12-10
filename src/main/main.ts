@@ -721,12 +721,15 @@ function installIpc(): void {
         input.turns[0].text !== 'Ich habe Idee X, adde die · BRANCHLOOM_CHAT_IDEA_SMOKE')
         throw new Error('Unexpected idea discussion in the synthetic smoke.');
       return discussIdea(db, input, async (invocation) => {
+        const anchor = db.snapshot(input.projectId).cards.find((card) => card.title === 'Review setup flow');
+        if (!anchor || !invocation.stdin?.includes(anchor.id))
+          throw new Error('Synthetic idea executor did not receive the current canonical board card.');
         if (!invocation.args.includes('read-only') || !invocation.stdin?.includes('BRANCHLOOM_CHAT_IDEA_SMOKE'))
           throw new Error('Synthetic idea executor did not receive the bounded read-only request.');
         writeFileSync(join(smokeDataDirectory!, 'chat-idea-executor-called'), 'synthetic response');
         writeFileSync(invocation.outputPath, JSON.stringify({ reply: 'Welche Ansicht soll die Idee zuerst zeigen?',
           suggestedTitle: 'Idee X im Projektplan', suggestedBody: 'Planung für Idee X klären.',
-          suggestedCategory: 'backlog' }));
+          suggestedCategory: 'backlog', suggestedPlacement: { columnId: anchor.columnId, afterCardId: anchor.id } }));
       });
     }
     return discussIdea(db, input);

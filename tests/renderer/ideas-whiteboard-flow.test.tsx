@@ -23,7 +23,8 @@ const card: Card = { id: 'existing-card', projectId: snapshot.project.id, column
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-async function renderFlow(hosted: boolean, projectSnapshot: ProjectSnapshot = snapshot) {
+async function renderFlow(hosted: boolean, projectSnapshot: ProjectSnapshot = snapshot,
+  openPlacement?: { columnId: string; afterCardId: string; reviewedOrder?: string[] }) {
   const createWhiteboardNode = vi.fn(async () => ({ id: 'placed-node' }));
   const whiteboard = vi.fn(async () => ({ nodes: [], edges: [] }));
   const teamProjectLink = vi.fn(async () => hosted ? { workspaceId: 'team-one' } : null);
@@ -37,6 +38,7 @@ async function renderFlow(hosted: boolean, projectSnapshot: ProjectSnapshot = sn
   const onOpenWhiteboard = vi.fn();
   await act(async () => {
     root.render(<IdeasView snapshot={projectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
+      openIdeaId={openPlacement ? idea.id : null} openPlacement={openPlacement}
       onOpenCard={() => undefined} onOpenWhiteboard={onOpenWhiteboard} />);
   });
   return { host, root, onOpenWhiteboard, createWhiteboardNode, whiteboard, previousApi };
@@ -143,6 +145,39 @@ it('lets the user review and explicitly accept a position after a canonical boar
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-conversion-actions .primary-button')!.click(); });
     expect(convertIdeaToCard).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id,
       columnId: 'todo', afterCardId: predecessor.id, previewToken: 'placed-review' });
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
+it('preselects a still-current agent position as an editable draft without creating or reviewing a card', async () => {
+  const predecessor = { ...card, id: 'source-card', columnId: 'todo', title: 'Source task' };
+  const projectSnapshot = { ...snapshot, cards: [predecessor] };
+  const flow = await renderFlow(false, projectSnapshot, { columnId: 'todo', afterCardId: predecessor.id,
+    reviewedOrder: [predecessor.id] });
+  try {
+    const position = flow.host.querySelector<HTMLSelectElement>('select[aria-label="Position der neuen Karte"]')!;
+    expect(position.value).toBe(`after:${predecessor.id}`);
+    expect(flow.host.textContent).toContain('Agentenvorschlag als Position vorausgewählt');
+    expect(flow.host.querySelector('.ideas-conversion-preview')).toBeNull();
+    expect(window.studio.convertIdeaToCard).toBeUndefined();
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
+it('drops an agent position whose reviewed order changed before opening the idea', async () => {
+  const predecessor = { ...card, id: 'source-card', columnId: 'todo', title: 'Source task' };
+  const flow = await renderFlow(false, { ...snapshot, cards: [predecessor] },
+    { columnId: 'todo', afterCardId: predecessor.id, reviewedOrder: ['old-order-card', predecessor.id] });
+  try {
+    expect(flow.host.querySelector<HTMLSelectElement>('select[aria-label="Position der neuen Karte"]')?.value).toBe('end');
+    expect(flow.host.textContent).toContain('Platzierungsentwurf passt nicht mehr zum aktuellen Board');
+    expect(flow.host.querySelector('.ideas-conversion-preview')).toBeNull();
   } finally {
     await act(async () => { flow.root.unmount(); });
     if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);

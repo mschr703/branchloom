@@ -10,6 +10,9 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
   mkdirSync(projectPath);
   writeFileSync(join(projectPath, 'README.md'), 'Synthetic project for a private idea smoke.\n');
   const project = store.createProject({ name: 'Chat idea smoke', path: projectPath });
+  const column = store.snapshot(project.id).columns[0]!;
+  const predecessor = store.createCard({ projectId: project.id, columnId: column.id, title: 'Review setup flow' });
+  store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
   const agent = store.saveAgent({ name: 'Synthetic idea executor', kind: 'codex',
     command: process.execPath, args: [], model: null, enabled: true });
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
@@ -51,13 +54,15 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const preview = await wait(() => chat.querySelector('[aria-label="Ideenvorschau"]'), 'editable idea preview');
     await wait(() => preview.querySelector('input')?.value === 'Idee X im Projektplan', 'synthetic suggestion');
     if (!preview.textContent.includes('Welche Ansicht soll die Idee zuerst zeigen?') ||
+      !preview.textContent.includes('Platzierungsentwurf des Agenten') ||
+      !preview.textContent.includes('nach „Review setup flow“') ||
       !preview.textContent.includes('nicht im Team geteilt') ||
       !preview.textContent.includes('Keine Karte, Arbeitsreihenfolge oder Queue'))
       throw new Error('The preview lost its synthetic answer or nonbinding scope.');
     if (preview.querySelector('select')?.value !== 'backlog') throw new Error('The suggested idea area is missing.');
     if ((await window.studio.ideas(projectId)).length !== 0) throw new Error('Discussion saved an idea without review.');
     let snapshot = await window.studio.snapshot(projectId);
-    if (snapshot.cards.length || snapshot.sessions.length || snapshot.queue.state !== 'off')
+    if (snapshot.cards.length !== 2 || snapshot.sessions.length || snapshot.queue.state !== 'off')
       throw new Error('Discussion changed a card, queue or agent session.');
     setText(preview.querySelector('input'), 'Überarbeitete Idee X');
     setText(preview.querySelector('textarea'), 'Synthetische Notiz für den Eingang.');
@@ -76,7 +81,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
       ideas[0].turns[1].text !== 'Welche Ansicht soll die Idee zuerst zeigen?')
       throw new Error('Explicit save did not persist the edited open idea and actual conversation turns.');
     snapshot = await window.studio.snapshot(projectId);
-    if (snapshot.cards.length || snapshot.sessions.length || snapshot.queue.state !== 'off')
+    if (snapshot.cards.length !== 2 || snapshot.sessions.length || snapshot.queue.state !== 'off')
       throw new Error('Saving the idea changed a card, queue or agent session.');
     const link = [...preview.querySelectorAll('button')]
       .find((button) => button.textContent?.includes('Gespeicherte Idee öffnen'));
@@ -84,6 +89,19 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     link.click();
     await wait(() => document.querySelector('.ideas-editor h3')?.textContent === 'Notiz bearbeiten' &&
       document.querySelector('.ideas-note-field textarea')?.value === 'Synthetische Notiz für den Eingang.', 'exact saved idea editor');
+    const position = await wait(() => document.querySelector('select[aria-label="Position der neuen Karte"]'), 'agent placement draft');
+    if (position.value !== ${JSON.stringify(`after:${predecessor.id}`)})
+      throw new Error('Current agent position was not preselected as a draft.');
+    const review = [...document.querySelectorAll('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'));
+    if (!review) throw new Error('Fresh idea conversion review action is missing.');
+    review.click();
+    const conversion = await wait(() => document.querySelector('.ideas-conversion-preview'), 'fresh placement preview');
+    if (!conversion.textContent?.includes('Position: Nach „Review setup flow“') ||
+      !conversion.textContent.includes('Überarbeitete Idee X'))
+      throw new Error('Fresh conversion preview omitted the selected canonical position.');
+    if ((await window.studio.snapshot(projectId)).cards.length !== 2)
+      throw new Error('Agent placement preview created a card without confirmation.');
     const similar = document.querySelector('details.ideas-similar');
     if (!similar) throw new Error('Similarity review is missing from the saved idea.');
     similar.querySelector('summary').click();
@@ -97,6 +115,6 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     throw new Error('The exact synthetic idea executor was not reached.');
   const saved = listIdeas(store, project.id);
   if (saved.length !== 1 || saved[0]?.id !== savedId || saved[0]?.cardId !== null ||
-    store.snapshot(project.id).cards.length !== 0 || store.snapshot(project.id).sessions.length !== 0)
+    store.snapshot(project.id).cards.length !== 2 || store.snapshot(project.id).sessions.length !== 0)
     throw new Error('The visible idea link did not keep one canonical open note.');
 }
