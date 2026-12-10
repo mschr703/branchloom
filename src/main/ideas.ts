@@ -166,15 +166,26 @@ export function previewIdeaSynthesis(store: StudioStore, input: SynthesisInput):
 
 /** Explicitly saves one sourced intake draft. Replaying a confirmed review returns the same note. */
 export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { previewToken: string }): Idea {
-  if (!input || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
+  if (!input || typeof input.projectId !== 'string' || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
     throw new Error('Der Entwurf braucht eine aktuelle Übernahmevorschau.');
   return store.db.transaction(() => {
+    // A lost IPC acknowledgement may be retried after a source changes; return only
+    // the already saved review, never create a new note from a stale preview.
+    const existing = store.db.prepare('SELECT * FROM ideas WHERE project_id = ? AND synthesis_review_token = ?')
+      .get(input.projectId, input.previewToken) as IdeaRow | undefined;
+    if (existing) {
+      const sourceIds = (JSON.parse(existing.synthesis_sources_json ?? '[]') as Array<{ id: string }>).map((item) => item.id);
+      if (typeof input.selectionPreviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.selectionPreviewToken) ||
+        !Array.isArray(input.ideaIds) || JSON.stringify(input.ideaIds) !== JSON.stringify(sourceIds) ||
+        checkedText(input.title, 'Draft title', 160, true) !== existing.title ||
+        checkedText(input.body, 'Draft notes', 8_000, false) !== existing.body ||
+        checkedCategory(input.category) !== existing.category)
+        throw new Error('Entwurf oder Quellen haben sich seit der Vorschau geändert. Bitte erneut prüfen.');
+      return idea(existing);
+    }
     const preview = previewIdeaSynthesis(store, input);
     if (preview.previewToken !== input.previewToken)
       throw new Error('Entwurf oder Quellen haben sich seit der Vorschau geändert. Bitte erneut prüfen.');
-    const existing = store.db.prepare('SELECT * FROM ideas WHERE project_id = ? AND synthesis_review_token = ?')
-      .get(input.projectId, preview.previewToken) as IdeaRow | undefined;
-    if (existing) return idea(existing);
     const now = stamp();
     const row: IdeaRow = { id: randomUUID(), project_id: input.projectId, title: preview.title,
       body: preview.body, category: preview.category, turns_json: '[]', card_id: null,
