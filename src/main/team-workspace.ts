@@ -78,8 +78,14 @@ export interface TeamActiveMemberRunReport {
   runId: string; cardId: string; cardTitle: string; actorId: string; actorName: string;
   state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null;
 }
+/** A stored device report; the standard worker sends it only while its child process is alive. */
+export interface TeamMemberRunCheckpoint {
+  sourceId: number; projectId: string; cardId: string; cardTitle: string; runId: string;
+  actorId: string; actorName: string; reportedAt: string;
+}
 export interface TeamActiveMemberRunPage {
   runs: TeamActiveMemberRunReport[]; truncated: boolean; observedAt: string;
+  checkpoints?: TeamMemberRunCheckpoint[]; checkpointsTruncated?: boolean;
 }
 
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
@@ -210,6 +216,20 @@ export function installTeamWorkspaces(db: Database.Database): void {
     ON team_member_run_events(project_id, card_id, sequence);
   CREATE INDEX IF NOT EXISTS idx_team_member_run_events_card_run
     ON team_member_run_events(project_id, card_id, run_id, sequence);
+  CREATE TABLE IF NOT EXISTS team_member_run_checkpoints (
+    source_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id),
+    window_index INTEGER NOT NULL CHECK(window_index >= 1),
+    reported_at TEXT NOT NULL,
+    UNIQUE(run_id, window_index)
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_member_run_checkpoints_project
+    ON team_member_run_checkpoints(project_id, reported_at DESC, source_id DESC);
+  CREATE INDEX IF NOT EXISTS idx_team_member_run_checkpoints_retention
+    ON team_member_run_checkpoints(reported_at);
   CREATE TABLE IF NOT EXISTS team_run_system_messages (
     event_sequence INTEGER PRIMARY KEY REFERENCES team_member_run_events(sequence) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -299,6 +319,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
       (event_sequence, project_id, card_id, run_id, created_at)
       SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
       WHERE kind IN ('succeeded','failed','cancelled','stop_requested','owner_resolved')`);
+    db.prepare('DELETE FROM team_member_run_checkpoints WHERE reported_at < ?')
+      .run(new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString());
   }
 }
 
@@ -513,7 +535,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
 /** Only the owning member/device reports a bounded outcome; raw CLI output never reaches the coordinator. */
 export function reportTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
-  exitCode?: number | null; changedPaths?: string[] }): TeamMemberRun {
+  exitCode?: number | null; changedPaths?: string[] }, now = new Date()): TeamMemberRun {
   if (!['running', 'succeeded', 'failed'].includes(input.state) ||
     (input.state === 'succeeded' && input.exitCode !== 0) ||
     (input.state === 'running' &&
@@ -539,10 +561,24 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       // Repeated running reports are authenticated liveness updates. Use coordinator time,
       // and cap writes so a noisy client cannot churn the project database.
       if (input.state === 'running') {
-        const now = new Date();
         if (now.getTime() - Date.parse(row.updated_at) >= 5_000) {
           store.db.prepare("UPDATE team_member_runs SET updated_at = ? WHERE id = ? AND state = 'running'")
             .run(now.toISOString(), row.id);
+          if (!row.stop_requested_at) {
+            const started = store.db.prepare(`SELECT occurred_at AS occurredAt FROM team_member_run_events
+              WHERE run_id = ? AND kind = 'running'`).get(row.id) as { occurredAt: string } | undefined;
+            const elapsed = started ? now.getTime() - Date.parse(started.occurredAt) : 0;
+            const windowIndex = Math.floor(elapsed / (15 * 60_000));
+            if (Number.isSafeInteger(windowIndex) && windowIndex >= 1) {
+              // One real device report per elapsed quarter-hour; gaps are never backfilled.
+              store.db.prepare(`INSERT OR IGNORE INTO team_member_run_checkpoints
+                (run_id, project_id, card_id, actor_id, window_index, reported_at)
+                VALUES (?, ?, ?, ?, ?, ?)`).run(row.id, row.project_id, row.card_id,
+                row.actor_id, windowIndex, now.toISOString());
+              store.db.prepare('DELETE FROM team_member_run_checkpoints WHERE reported_at < ?')
+                .run(new Date(now.getTime() - 30 * 24 * 60 * 60_000).toISOString());
+            }
+          }
           return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
         }
       }
@@ -552,10 +588,10 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       input.state !== 'running' && !['dispatching', 'running'].includes(row.state))
       throw new Error('Team member run state changed. Reload before reporting.');
     const paths = input.changedPaths ?? [];
-    const now = new Date().toISOString();
+    const timestamp = now.toISOString();
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
-      .run(input.state, now, input.exitCode ?? null, JSON.stringify(paths), row.id);
-    recordMemberRunEvent(store.db, row, input.state, now);
+      .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), row.id);
+    recordMemberRunEvent(store.db, row, input.state, timestamp);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
   }).immediate();
 }
@@ -633,7 +669,24 @@ export function listTeamActiveMemberRunReports(db: Database.Database, credential
       AND (run.state != 'reserved' OR run.expires_at > ?)
     ORDER BY run.updated_at DESC, run.id DESC LIMIT 51`)
     .all(projectId, observedAt) as TeamActiveMemberRunReport[];
-  return { runs: rows.slice(0, 50), truncated: rows.length > 50, observedAt };
+  const cutoff = new Date(Date.parse(observedAt) - 24 * 60 * 60_000).toISOString();
+  const checkpointRows = db.prepare(`SELECT checkpoint.source_id AS sourceId,
+      checkpoint.project_id AS projectId, checkpoint.card_id AS cardId,
+      card.title AS cardTitle, checkpoint.run_id AS runId,
+      checkpoint.actor_id AS actorId, member.display_name AS actorName,
+      checkpoint.reported_at AS reportedAt
+    FROM team_member_run_checkpoints checkpoint
+    JOIN team_member_runs run ON run.id = checkpoint.run_id AND run.project_id = checkpoint.project_id
+    JOIN cards card ON card.id = checkpoint.card_id AND card.project_id = checkpoint.project_id
+    JOIN team_members member ON member.id = checkpoint.actor_id
+    WHERE checkpoint.project_id = ? AND checkpoint.reported_at >= ? AND checkpoint.reported_at <= ?
+    ORDER BY checkpoint.reported_at DESC, checkpoint.source_id DESC LIMIT 101`)
+    .all(projectId, cutoff, observedAt) as TeamMemberRunCheckpoint[];
+  return { runs: rows.slice(0, 50).map((run) => ({ ...run, cardTitle: sharedTeamTitle(run.cardTitle) })),
+    truncated: rows.length > 50, observedAt,
+    checkpoints: checkpointRows.slice(0, 100).map((checkpoint) => ({ ...checkpoint,
+      cardTitle: sharedTeamTitle(checkpoint.cardTitle) })),
+    checkpointsTruncated: checkpointRows.length > 100 };
 }
 
 /** Recovery from an uncertain claimed run is a named owner decision, not a timeout or automatic replay. */

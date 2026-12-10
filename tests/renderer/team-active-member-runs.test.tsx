@@ -15,14 +15,14 @@ const report = (sequence: number, state: 'reserved' | 'dispatching' | 'running',
   actorId: `member-${sequence}`, actorName: `Member ${sequence}`, state, updatedAt, stopRequestedAt,
 });
 
-function mount(teamActiveMemberRuns: ReturnType<typeof vi.fn>) {
+function mount(teamActiveMemberRuns: ReturnType<typeof vi.fn>, initiative: 'attentive' | 'balanced' | 'quiet' = 'attentive') {
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamActiveMemberRuns } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const onOpenCard = vi.fn();
   return { host, root, onOpenCard, render: async () => act(async () => {
     root.render(<TeamActiveMemberRuns workspaceId="workspace" projectId="project"
-      visibleCards={['card-1']} onOpenCard={onOpenCard} />);
+      visibleCards={['card-1']} onOpenCard={onOpenCard} initiative={initiative} />);
   }), unmount: async () => act(async () => { root.unmount(); }) };
 }
 
@@ -76,6 +76,50 @@ it('hides old host facts on tab return and after denied access, then retries exp
     expect(view.host.textContent).toContain('Aktuelle Host-Meldungen nicht erreichbar');
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-active-member-runs > button')!.click(); });
     expect(teamActiveMemberRuns).toHaveBeenCalledTimes(3);
+    expect(view.host.textContent).toContain('Keine aktiven Mitgliederläufe');
+  } finally { await view.unmount(); }
+});
+
+it('shows only received checkpoint sources and removes them while access is rechecked', async () => {
+  const observedAt = '2026-12-10T09:00:00.000Z';
+  const checkpoint = { sourceId: 7, projectId: 'project', runId: 'run-1', cardId: 'card-1',
+    cardTitle: 'Task 1', actorId: 'member-1', actorName: 'Member 1',
+    reportedAt: '2026-12-10T08:45:00.000Z' };
+  let rejectRead!: (reason: Error) => void;
+  const delayed = new Promise((_, reject) => { rejectRead = reject; });
+  const page = { observedAt, truncated: false, runs: [],
+    checkpoints: [checkpoint], checkpointsTruncated: false };
+  const teamActiveMemberRuns = vi.fn()
+    .mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockReturnValueOnce(delayed);
+  const view = mount(teamActiveMemberRuns);
+  try {
+    await view.render();
+    const summary = view.host.querySelector<HTMLDetailsElement>('.team-active-run-checkpoints')!;
+    expect(summary.textContent).toContain('Gespeicherte 15-Minuten-Gerätemeldungen (1)');
+    expect(summary.textContent).toContain('Quelle G#7');
+    expect(summary.querySelector('time')?.dateTime).toBe(checkpoint.reportedAt);
+    await act(async () => { summary.querySelector<HTMLButtonElement>('button')!.click(); });
+    expect(view.onOpenCard).toHaveBeenCalledWith('card-1');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelectorAll('.team-active-run-checkpoints li')).toHaveLength(1);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain('Quelle G#7');
+    await act(async () => { rejectRead(new Error('Access revoked')); });
+    expect(view.host.textContent).not.toContain('Quelle G#7');
+    expect(view.host.textContent).toContain('Aktuelle Host-Meldungen nicht erreichbar');
+  } finally { await view.unmount(); }
+});
+
+it('respects quieter Manager settings for checkpoint history', async () => {
+  const teamActiveMemberRuns = vi.fn().mockResolvedValue({ observedAt: '2026-12-10T09:00:00.000Z',
+    truncated: false, runs: [], checkpointsTruncated: false, checkpoints: [{ sourceId: 7,
+      projectId: 'project', runId: 'run-1', cardId: 'card-1', cardTitle: 'Task 1',
+      actorId: 'member-1', actorName: 'Member 1', reportedAt: '2026-12-10T08:45:00.000Z' }] });
+  const view = mount(teamActiveMemberRuns, 'quiet');
+  try {
+    await view.render();
+    expect(view.host.textContent).not.toContain('15-Minuten-Gerätemeldungen');
     expect(view.host.textContent).toContain('Keine aktiven Mitgliederläufe');
   } finally { await view.unmount(); }
 });
