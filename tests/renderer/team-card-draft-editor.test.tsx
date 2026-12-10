@@ -126,6 +126,98 @@ it('keeps the local caret on its text when a colleague inserts before it', async
   } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
 });
 
+it('keeps a colleague insertion when local typing arrives before the remote render commits', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(0, 'New ');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => {
+      view.emit({ event: { type: 'draft', revision: 2 } });
+      await Promise.resolve();
+      expect(field.value).toBe('Alpha Beta');
+      setInput(field, 'Alpha plan Beta');
+    });
+    expect(field.value).toBe('New Alpha plan Beta');
+    const sent = view.update.mock.calls.at(-1)?.[0] as { update: string };
+    const joined = new Y.Doc();
+    Y.applyUpdate(joined, Y.encodeStateAsUpdate(colleague));
+    Y.applyUpdate(joined, decoded(sent.update));
+    expect(joined.getText('body').toString()).toBe('New Alpha plan Beta');
+    joined.destroy();
+  } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
+});
+
+it('holds an overlapping stale input for review without sending or silently discarding it', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(8, 'X');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  const previousConfirm = Object.getOwnPropertyDescriptor(window, 'confirm');
+  const confirm = vi.fn(() => false);
+  Object.defineProperty(window, 'confirm', { configurable: true, value: confirm });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => {
+      view.emit({ event: { type: 'draft', revision: 2 } });
+      await Promise.resolve();
+      setInput(field, 'Alpha Gamma');
+    });
+    expect(view.update).not.toHaveBeenCalled();
+    expect(field.value).toBe('Alpha Gamma');
+    expect(field.readOnly).toBe(true);
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain('nicht gesendet');
+    expect(view.host.textContent).toContain('Konflikt · nicht synchronisiert');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-sync-error button')!.click(); });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(field.value).toBe('Alpha Gamma');
+    confirm.mockReturnValue(true);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-sync-error button')!.click(); });
+    expect(field.value).toBe('Alpha BeXta');
+    expect(field.readOnly).toBe(false);
+  } finally {
+    await view.cleanup(); initial.destroy(); colleague.destroy();
+    if (previousConfirm) Object.defineProperty(window, 'confirm', previousConfirm); else Reflect.deleteProperty(window, 'confirm');
+  }
+});
+
+it('keeps a remote insertion when IME starts before the remote render commits', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(0, 'New ');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => {
+      view.emit({ event: { type: 'draft', revision: 2 } });
+      await Promise.resolve();
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      setInput(field, 'Alpha Beta!');
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(field.value).toBe('New Alpha Beta!');
+    const sent = view.update.mock.calls.at(-1)?.[0] as { update: string };
+    const joined = new Y.Doc();
+    Y.applyUpdate(joined, Y.encodeStateAsUpdate(colleague));
+    Y.applyUpdate(joined, decoded(sent.update));
+    expect(joined.getText('body').toString()).toBe('New Alpha Beta!');
+    joined.destroy();
+  } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
+});
+
 it('merges a remote update during IME composition without dropping the composed input', async () => {
   const view = setup();
   const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');

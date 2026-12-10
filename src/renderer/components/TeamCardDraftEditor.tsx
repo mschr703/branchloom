@@ -7,6 +7,7 @@ type PresentMember = { memberId: string; displayName: string; editing?: true };
 type SelectionAnchor = { doc: Y.Doc; start: Y.RelativePosition; end: Y.RelativePosition;
   direction: HTMLTextAreaElement['selectionDirection'] };
 type CompositionDraft = { doc: Y.Doc; original: string };
+type VisibleDraft = { doc: Y.Doc; text: string };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 function changedText(previous: string, value: string): { start: number; end: number; inserted: string } {
@@ -27,6 +28,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRestoreRef = useRef<SelectionAnchor | null>(null);
   const compositionRef = useRef<CompositionDraft | null>(null);
+  const visibleDraftRef = useRef<VisibleDraft | null>(null);
+  const conflictRef = useRef(false);
   const ignoreComposedInputRef = useRef<string | null>(null);
   const retrySyncRef = useRef<() => void>(() => undefined);
   const [text, setText] = useState('');
@@ -36,9 +39,17 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const [members, setMembers] = useState<PresentMember[]>([]);
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'live' | 'interrupted'>('connecting');
   const [error, setError] = useState('');
+  const [conflictText, setConflictText] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   const documentScope = `${workspaceId}:${projectId}:${cardId}:${retryToken}`;
   const visibleScopeRef = useRef(documentScope);
+
+  useLayoutEffect(() => {
+    if (visibleDraftRef.current && ready && textareaRef.current?.value === text &&
+      documentRef.current?.getText('body').toString() === text) {
+      visibleDraftRef.current.doc.destroy(); visibleDraftRef.current = null;
+    }
+  }, [ready, text]);
 
   useLayoutEffect(() => {
     const anchor = selectionRestoreRef.current;
@@ -52,8 +63,9 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   }, [text]);
 
   useLayoutEffect(() => {
-    if (canEdit || !compositionRef.current) return;
-    compositionRef.current.doc.destroy(); compositionRef.current = null;
+    if (canEdit) return;
+    if (compositionRef.current) { compositionRef.current.doc.destroy(); compositionRef.current = null; }
+    if (conflictRef.current) { conflictRef.current = false; setConflictText(null); setError(''); setStatus('Zugriff geändert'); }
     selectionRestoreRef.current = null;
     setText(documentRef.current?.getText('body').toString() ?? '');
   }, [canEdit]);
@@ -62,6 +74,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     if (visibleScopeRef.current === documentScope) return;
     visibleScopeRef.current = documentScope;
     compositionRef.current?.doc.destroy(); compositionRef.current = null;
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+    conflictRef.current = false; setConflictText(null);
     documentRef.current = null;
     selectionRestoreRef.current = null;
     ignoreComposedInputRef.current = null;
@@ -71,6 +85,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   useEffect(() => {
     selectionRestoreRef.current = null;
     compositionRef.current?.doc.destroy(); compositionRef.current = null;
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+    conflictRef.current = false; setConflictText(null);
     ignoreComposedInputRef.current = null;
     setText('');
     setReady(false);
@@ -93,13 +109,21 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       const body = ydoc.getText('body');
       const before = body.toString();
       const field = textareaRef.current;
+      if (loaded && update && field && !compositionRef.current && !conflictRef.current && !visibleDraftRef.current && field.value === before) {
+        const snapshot = new Y.Doc();
+        Y.applyUpdate(snapshot, Y.encodeStateAsUpdate(ydoc));
+        visibleDraftRef.current = { doc: snapshot, text: before };
+      }
       const anchor = selectionRestoreRef.current?.doc === ydoc ? selectionRestoreRef.current :
         field && document.activeElement === field && !compositionRef.current ? {
           doc: ydoc, start: Y.createRelativePositionFromTypeIndex(body, field.selectionStart),
           end: Y.createRelativePositionFromTypeIndex(body, field.selectionEnd), direction: field.selectionDirection,
         } : null;
       if (update) Y.applyUpdate(ydoc, Uint8Array.from(atob(update), (character) => character.charCodeAt(0)), 'remote');
-      if (active && visibleScopeRef.current === documentScope && !compositionRef.current) {
+      if (body.toString() === before && visibleDraftRef.current?.text === before) {
+        visibleDraftRef.current.doc.destroy(); visibleDraftRef.current = null;
+      }
+      if (active && visibleScopeRef.current === documentScope && !compositionRef.current && !conflictRef.current) {
         const next = body.toString();
         if (next !== before && anchor) selectionRestoreRef.current = anchor;
         setText(next);
@@ -111,19 +135,19 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       while (active && pending.length) {
         const next = pending[0]!;
         try {
-          setStatus('Synchronisiere…');
+          if (!conflictRef.current) setStatus('Synchronisiere…');
           const saved = await window.studio.updateTeamCardDraft({ ...source, ...next });
           if (!active) return;
           pending.shift();
           applyRemote(saved.update);
-          setRevision(saved.revision); setError('');
+          setRevision(saved.revision); if (!conflictRef.current) setError('');
         } catch (reason) {
-          if (active) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); }
+          if (active && !conflictRef.current) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); }
           break;
         }
       }
       sending = false;
-      if (active && !pending.length) setStatus('Synchronisiert');
+      if (active && !pending.length && !conflictRef.current) setStatus('Synchronisiert');
     };
     retrySyncRef.current = () => {
       if (!active || recovering) return;
@@ -183,8 +207,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         if (!active) return;
         applyRemote(draft.update); setRevision((value) => Math.max(value, draft.revision));
         if (pending.length) void flush();
-        else { setStatus('Synchronisiert'); setError(''); }
-      }).catch((reason: unknown) => { if (active) { setStatus('Nicht verbunden'); setError(messageOf(reason)); } })
+        else if (!conflictRef.current) { setStatus('Synchronisiert'); setError(''); }
+      }).catch((reason: unknown) => { if (active && !conflictRef.current) { setStatus('Nicht verbunden'); setError(messageOf(reason)); } })
         .finally(() => { polling = false; });
     }, 5_000);
     const unsubscribe = window.studio.onTeamDraftEvent((event) => {
@@ -196,7 +220,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
           void window.studio.teamCardDraft(source).then((draft) => {
             if (!active) return;
             applyRemote(draft.update); setRevision((value) => Math.max(value, draft.revision));
-          }).catch((reason: unknown) => { if (active) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); } });
+          }).catch((reason: unknown) => { if (active && !conflictRef.current) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); } });
         }
       } else if (event.type === 'connected') {
         setStreamStatus('live');
@@ -218,29 +242,62 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       documentRef.current = null;
       selectionRestoreRef.current = null;
       compositionRef.current?.doc.destroy(); compositionRef.current = null;
+      visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+      conflictRef.current = false;
       ignoreComposedInputRef.current = null;
       retrySyncRef.current = () => undefined;
     };
   }, [workspaceId, projectId, cardId, retryToken]);
 
+  const holdConflict = (value: string) => {
+    conflictRef.current = true;
+    setConflictText(value);
+    setText(value);
+    setStatus('Konflikt · nicht synchronisiert');
+    setError('Eine gleichzeitige Änderung betrifft dieselbe Textstelle. Deine Eingabe wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.');
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+  };
+
   const edit = (value: string) => {
     const document = documentRef.current;
-    if (!document || !ready || !canEdit) return;
+    if (!document || !ready || !canEdit || conflictRef.current) return;
     selectionRestoreRef.current = null;
     const shared = document.getText('body');
-    const change = changedText(shared.toString(), value);
+    const visible = visibleDraftRef.current;
+    const change = changedText(visible?.text ?? shared.toString(), value);
+    const from = visible ? Y.createAbsolutePositionFromRelativePosition(
+      Y.createRelativePositionFromTypeIndex(visible.doc.getText('body'), change.start), document) : null;
+    const to = visible ? Y.createAbsolutePositionFromRelativePosition(
+      Y.createRelativePositionFromTypeIndex(visible.doc.getText('body'), change.end), document) : null;
+    const start = from?.index ?? change.start;
+    const end = to?.index ?? change.end;
+    if (end < start || (visible && shared.toString().slice(start, end) !== visible.text.slice(change.start, change.end))) {
+      holdConflict(value);
+      return;
+    }
     document.transact(() => {
-      shared.delete(change.start, change.end - change.start);
-      shared.insert(change.start, change.inserted);
+      shared.delete(start, end - start);
+      shared.insert(start, change.inserted);
     });
-    setText(value);
+    const merged = shared.toString();
+    const field = textareaRef.current;
+    if (field && merged !== value) {
+      const position = field.selectionStart;
+      const mapped = position <= change.start ? position + start - change.start
+        : position <= change.start + change.inserted.length ? start + position - change.start
+          : end + position - change.start - change.inserted.length;
+      field.value = merged;
+      field.setSelectionRange(mapped, mapped, field.selectionDirection);
+    }
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
+    setText(merged);
   };
 
   const startComposition = () => {
     const document = documentRef.current;
     if (!document || !ready || !canEdit || compositionRef.current) return;
     const base = new Y.Doc();
-    Y.applyUpdate(base, Y.encodeStateAsUpdate(document));
+    Y.applyUpdate(base, Y.encodeStateAsUpdate(visibleDraftRef.current?.doc ?? document));
     compositionRef.current = { doc: base, original: base.getText('body').toString() };
     selectionRestoreRef.current = null;
   };
@@ -261,6 +318,17 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     const before = Y.encodeStateVector(composition.doc);
     if (value !== composition.original) {
       const change = changedText(composition.original, value);
+      const current = document.getText('body');
+      const from = Y.createAbsolutePositionFromRelativePosition(
+        Y.createRelativePositionFromTypeIndex(shared, change.start), document);
+      const to = Y.createAbsolutePositionFromRelativePosition(
+        Y.createRelativePositionFromTypeIndex(shared, change.end), document);
+      if (!from || !to || to.index < from.index ||
+        current.toString().slice(from.index, to.index) !== composition.original.slice(change.start, change.end)) {
+        composition.doc.destroy();
+        holdConflict(value);
+        return;
+      }
       composition.doc.transact(() => {
         shared.delete(change.start, change.end - change.start);
         shared.insert(change.start, change.inserted);
@@ -273,6 +341,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     composition.doc.destroy();
     const merged = document.getText('body').toString();
     selectionRestoreRef.current = merged === value ? null : anchor;
+    if (merged !== value) field.value = merged;
+    visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
     setText(merged);
   };
 
@@ -296,12 +366,19 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       ignoreComposedInputRef.current = null;
       edit(value);
     }} onCompositionStart={startComposition} onCompositionEnd={(event) => endComposition(event.currentTarget)}
-      disabled={!ready} readOnly={!canEdit} maxLength={20_000}
-      aria-label={canEdit ? 'Gemeinsamen Kartenentwurf bearbeiten' : 'Gemeinsamen Kartenentwurf lesen'}
+      disabled={!ready} readOnly={!canEdit || conflictText !== null} maxLength={20_000}
+      aria-label={conflictText !== null ? 'Nicht gesendeten Kartenentwurf kopieren' : canEdit ? 'Gemeinsamen Kartenentwurf bearbeiten' : 'Gemeinsamen Kartenentwurf lesen'}
       placeholder="Was soll das Team an dieser Karte planen?" />
     {!canEdit ? <p className="team-workspace-muted">Für dieses Projekt ist dein Zugang auf Lesen begrenzt.</p> : null}
     {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{error}</p><p>Eingaben ohne Host-Bestätigung bleiben hier sichtbar. Geschütztes lokales Speichern kann bei diesem Fehler nicht vorausgesetzt werden.</p>
-      <button type="button" className="text-button" onClick={() => ready ? retrySyncRef.current() : setRetryToken((value) => value + 1)}>
-        {ready ? 'Jetzt synchronisieren' : 'Erneut verbinden'}</button></div> : null}
+      <button type="button" className="text-button" onClick={() => {
+        if (conflictText !== null) {
+          if (!window.confirm('Nicht gesendete lokale Eingabe verwerfen und den gespeicherten Entwurf laden?')) return;
+          conflictRef.current = false; setConflictText(null); setError('');
+          setText(documentRef.current?.getText('body').toString() ?? '');
+          retrySyncRef.current();
+        } else if (ready) retrySyncRef.current();
+        else setRetryToken((value) => value + 1);
+      }}>{conflictText !== null ? 'Gespeicherten Stand laden' : ready ? 'Jetzt synchronisieren' : 'Erneut verbinden'}</button></div> : null}
   </section>;
 }
