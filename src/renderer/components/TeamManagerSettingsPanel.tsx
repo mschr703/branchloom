@@ -77,7 +77,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
         <label className="team-manager-member-questions"><input type="checkbox" checked={memberQuestionsEnabled}
           disabled={!agentId || !executableAgent || busy}
           onChange={(event) => setMemberQuestionsEnabled(event.currentTarget.checked)} />
-          <span>Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich zu einer Teamnachricht befragen (höchstens 20 gespeicherte Antworten je 24 Stunden und Mitglied).
+          <span>Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich zu einer Teamnachricht befragen (höchstens 20 gestartete Versuche je 24 Stunden und Mitglied; auch fehlgeschlagene Versuche zählen).
             Der Aufruf nutzt die Codex CLI auf diesem Host und kann Modellkosten verursachen. Die CLI kann dabei lokale Dateien lesen.
             Frage und Antwort sind im Team sichtbar.</span></label>
         <button type="button" className="secondary-button" disabled={busy || !executableAgent} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>

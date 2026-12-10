@@ -217,7 +217,7 @@ it('requires current planning rights for a member before and after the CLI call'
   } finally { f.dispose(); }
 });
 
-it('limits each non-owner to 20 saved manager replies in a rolling day without blocking retries', async () => {
+it('limits each non-owner to 20 started manager replies in a rolling day without blocking saved retries', async () => {
   const f = fixture();
   const execute = vi.fn(async (invocation: { outputPath: string }) => {
     writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Review the next step.',
@@ -245,9 +245,48 @@ it('limits each non-owner to 20 saved manager replies in a rolling day without b
     expect(owner.repeated).toBe(false);
     f.store.db.prepare('UPDATE team_manager_replies SET created_at = ? WHERE id = ?')
       .run(new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString(), first.reply.id);
+    f.store.db.prepare('UPDATE team_manager_reply_attempts SET started_at = ? WHERE mutation_id = ?')
+      .run(new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString(), firstMutation);
     const renewed = await requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute);
     expect(renewed.repeated).toBe(false);
   } finally { f.dispose(); }
+});
+
+it('counts failed member handoffs across restart, binds mutation IDs, and checks current rights first', async () => {
+  const f = fixture();
+  let reopened: StudioStore | undefined;
+  const execute = vi.fn(async () => { throw new Error('Synthetic CLI failure'); });
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const base = { credential: f.member.credential, projectId: f.project.id,
+      sourceMessageId: f.first.id, question: 'What next?' };
+    const mutationId = randomUUID();
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId }, execute))
+      .rejects.toThrow('Synthetic CLI failure');
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId }, execute))
+      .rejects.toThrow('already started');
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId, question: 'Another question?' }, execute))
+      .rejects.toThrow('mutation already used');
+    expect(execute).toHaveBeenCalledTimes(1);
+    for (let index = 1; index < 20; index++)
+      await expect(requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute))
+        .rejects.toThrow('Synthetic CLI failure');
+    expect(execute).toHaveBeenCalledTimes(20);
+    reopened = new StudioStore(join(f.root, 'studio.sqlite'));
+    installTeamManagerReplies(reopened.db);
+    await expect(requestTeamManagerReply(reopened, { ...base, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('Daily team manager request limit');
+    expect(execute).toHaveBeenCalledTimes(20);
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'read');
+    await expect(requestTeamManagerReply(reopened, { ...base, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('not permitted');
+    expect(execute).toHaveBeenCalledTimes(20);
+    await expect(requestTeamManagerReply(reopened, { ...base, credential: f.owner.credential,
+      mutationId: randomUUID() }, execute)).rejects.toThrow('Synthetic CLI failure');
+    expect(execute).toHaveBeenCalledTimes(21);
+  } finally { reopened?.close(); f.dispose(); }
 });
 
 it('rechecks the member reply limit after the CLI finishes', async () => {
