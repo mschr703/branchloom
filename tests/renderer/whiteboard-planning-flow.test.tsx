@@ -79,6 +79,48 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
+  it('keeps a visual connection explanatory until its dependency preview is confirmed', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const source = makeNode({ id: 'source', title: 'Source box', reference: { kind: 'card', cardId: 'source-card' }, planState: 'accepted' });
+    const target = makeNode({ id: 'target', title: 'Target box', reference: { kind: 'card', cardId: 'target-card' }, planState: 'accepted' });
+    const edge: WhiteboardEdge = { id: 'edge-1', projectId: 'p', sourceId: source.id, targetId: target.id, label: '', lineStyle: 'solid',
+      endMarker: 'arrow', planState: 'accepted', createdAt: source.createdAt, updatedAt: source.updatedAt, cardId: null };
+    let board: WhiteboardSnapshot = { nodes: [source, target], edges: [edge], sections: [] };
+    const previewWhiteboardEdgeDependency = vi.fn(async () => ({ projectId: 'p', edgeId: edge.id, edgeUpdatedAt: edge.updatedAt,
+      direction: 'source-before-target' as const, sourceCardId: 'source-card', sourceTitle: 'Real source card',
+      targetCardId: 'target-card', targetTitle: 'Real target card', childCardId: 'target-card', prerequisiteCardId: 'source-card', previewToken: 'reviewed-edge' }));
+    const confirmWhiteboardEdgeDependency = vi.fn(async () => {
+      board = { ...board, edges: [{ ...edge, runDependency: { childCardId: 'target-card', prerequisiteCardId: 'source-card' } }] };
+      return board.edges[0];
+    });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
+      whiteboardFreeLines: vi.fn(async () => []), previewWhiteboardEdgeDependency, confirmWhiteboardEdgeDependency } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-edge-id="edge-1"]')!.click(); });
+      expect(host.querySelector('.wb-inspector')?.textContent).toContain('beeinflusst keinen Agentenstart');
+      expect(button('Startabhängigkeit bestätigen')).toBeUndefined();
+      expect(confirmWhiteboardEdgeDependency).not.toHaveBeenCalled();
+      await act(async () => { button('Startabhängigkeit prüfen')!.click(); });
+      expect(previewWhiteboardEdgeDependency).toHaveBeenCalledWith({ projectId: 'p', edgeId: 'edge-1', direction: 'source-before-target' });
+      expect(host.querySelector('[aria-label="Startabhängigkeit übernehmen"]')?.textContent).toContain('Real source card → Real target card');
+      expect(confirmWhiteboardEdgeDependency).not.toHaveBeenCalled();
+      await act(async () => { button('Startabhängigkeit bestätigen')!.click(); });
+      expect(confirmWhiteboardEdgeDependency).toHaveBeenCalledWith({ projectId: 'p', edgeId: 'edge-1', direction: 'source-before-target', previewToken: 'reviewed-edge' });
+      expect(host.querySelector('.wb-inspector')?.textContent).toContain('Bestätigte Startabhängigkeit');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('selects and centers the requested plan box opened from a card', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

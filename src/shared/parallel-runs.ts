@@ -1,7 +1,7 @@
 export interface RunDependency {
   prerequisiteCardId: string;
   prerequisiteTitle: string;
-  source: 'split' | 'manual';
+  source: 'split' | 'manual' | 'whiteboard';
   status: 'blocked' | 'workflow' | 'approved';
   approvalNote: string | null;
   reports: Array<{ id: string; endedAt: string }>;

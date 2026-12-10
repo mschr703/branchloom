@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { cardRunGate } from '../../src/main/parallel-runs';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
@@ -104,8 +105,11 @@ it('accepts one member bundle as two cards and only the explicitly selected depe
       expect((await post(editor.credential, 'whiteboard/mutations',
         { mutationId: randomUUID(), operation })).status).toBe(403);
     }
-    expect(store.db.prepare('SELECT child_card_id AS child, prerequisite_card_id AS prerequisite FROM card_run_dependencies')
-      .all()).toEqual([{ child: targetCardId, prerequisite: sourceCardId }]);
+    expect(store.db.prepare('SELECT edge_id AS edgeId, child_card_id AS child, prerequisite_card_id AS prerequisite FROM whiteboard_edge_dependencies')
+      .all()).toEqual([{ edgeId, child: targetCardId, prerequisite: sourceCardId }]);
+    expect(cardRunGate(store, targetCardId).dependencies).toMatchObject([
+      { prerequisiteCardId: sourceCardId, source: 'whiteboard', status: 'blocked' },
+    ]);
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
     expect(await adminClient.decideTeamPlanBundle(decision)).toMatchObject({
       repeated: true, request: { sourceCardId, targetCardId } });

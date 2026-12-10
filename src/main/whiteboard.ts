@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
+import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
 import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
+import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 
 type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
 type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; created_at: string; updated_at: string };
-type EdgeRow = { id: string; project_id: string; source_id: string; target_id: string; label: string; line_style: WhiteboardLineStyle; end_marker: WhiteboardEndMarker; plan_state: 'draft' | 'accepted'; created_at: string; updated_at: string; linked_card_id?: string | null };
+type EdgeRow = { id: string; project_id: string; source_id: string; target_id: string; label: string; line_style: WhiteboardLineStyle; end_marker: WhiteboardEndMarker; plan_state: 'draft' | 'accepted'; created_at: string; updated_at: string; linked_card_id?: string | null; dependency_child_id?: string | null; dependency_prerequisite_id?: string | null };
 export const MAX_WHITEBOARD_NODES = 500;
 export const MAX_WHITEBOARD_EDGES = 1000;
 export const MAX_WHITEBOARD_SECTIONS = 100;
@@ -30,7 +31,9 @@ const section = (row: SectionRow): WhiteboardSection => ({ id: row.id, projectId
 const edge = (row: EdgeRow): WhiteboardEdge => ({ id: row.id, projectId: row.project_id, sourceId: row.source_id, targetId: row.target_id, label: row.label,
   lineStyle: row.line_style === 'dashed' ? 'dashed' : 'solid', endMarker: row.end_marker === 'arrow' ? 'arrow' : 'none',
   planState: row.plan_state === 'draft' ? 'draft' : 'accepted',
-  createdAt: row.created_at, updatedAt: row.updated_at || row.created_at, cardId: row.linked_card_id ?? null });
+  createdAt: row.created_at, updatedAt: row.updated_at || row.created_at, cardId: row.linked_card_id ?? null,
+  runDependency: row.dependency_child_id && row.dependency_prerequisite_id
+    ? { childCardId: row.dependency_child_id, prerequisiteCardId: row.dependency_prerequisite_id } : null });
 
 export function installWhiteboard(db: Database.Database): void {
   db.exec(`
@@ -65,6 +68,14 @@ export function installWhiteboard(db: Database.Database): void {
       edge_id TEXT PRIMARY KEY REFERENCES whiteboard_edges(id) ON DELETE CASCADE,
       card_id TEXT NOT NULL UNIQUE REFERENCES cards(id) ON DELETE CASCADE,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whiteboard_edge_dependencies (
+      edge_id TEXT PRIMARY KEY REFERENCES whiteboard_edges(id) ON DELETE CASCADE,
+      child_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      prerequisite_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      UNIQUE(child_card_id, prerequisite_card_id),
+      CHECK(child_card_id <> prerequisite_card_id)
     );
     CREATE INDEX IF NOT EXISTS whiteboard_nodes_project ON whiteboard_nodes(project_id);
     CREATE TABLE IF NOT EXISTS whiteboard_sections (
@@ -274,8 +285,11 @@ export function whiteboardSnapshot(store: StudioStore, projectId: string): White
   store.project(projectId);
   const nodes = store.db.prepare(`${NODE_WITH_CARD} WHERE n.project_id = ? ORDER BY n.created_at, n.id LIMIT ${MAX_WHITEBOARD_NODES + 1}`).all(projectId) as NodeRow[];
   const sections = store.db.prepare(`SELECT * FROM whiteboard_sections WHERE project_id = ? ORDER BY created_at, id LIMIT ${MAX_WHITEBOARD_SECTIONS + 1}`).all(projectId) as SectionRow[];
-  const edges = store.db.prepare(`SELECT e.*, link.card_id AS linked_card_id FROM whiteboard_edges e
+  const edges = store.db.prepare(`SELECT e.*, link.card_id AS linked_card_id,
+      dependency.child_card_id AS dependency_child_id, dependency.prerequisite_card_id AS dependency_prerequisite_id
+    FROM whiteboard_edges e
     LEFT JOIN whiteboard_edge_cards link ON link.edge_id = e.id
+    LEFT JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = e.id
     WHERE e.project_id = ? ORDER BY e.created_at, e.id LIMIT ${MAX_WHITEBOARD_EDGES + 1}`).all(projectId) as EdgeRow[];
   if (nodes.length > MAX_WHITEBOARD_NODES || edges.length > MAX_WHITEBOARD_EDGES || sections.length > MAX_WHITEBOARD_SECTIONS) throw new Error('Whiteboard ist größer als das aktuelle Anzeige-Limit. Bitte Datenbestand prüfen.');
   return { nodes: nodes.map(node), edges: edges.map(edge), sections: sections.map(section) };
@@ -417,6 +431,10 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
     || JSON.stringify(reference) !== JSON.stringify(existing.reference) || materialUrl !== (existing.materialUrl ?? null);
   const planState = existing.planState === 'accepted' && (existing.contentKind === 'checklist' || contentKind === 'checklist' || contentKind === 'image') && contentChanged
     ? 'draft' : existing.planState;
+  if ((JSON.stringify(reference) !== JSON.stringify(existing.reference) || planState === 'draft') &&
+    store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
+      WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
+    throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
   store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, idea_id = ?, folder_path = ?, material_url = ?, content_kind = ?, checklist_json = ?, section_id = ?, plan_state = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ?')
     .run(title, description,
       input.x === undefined ? existing.x : position(input.x), input.y === undefined ? existing.y : position(input.y),
@@ -519,6 +537,9 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: { project
 
 export function deleteWhiteboardNode(store: StudioStore, input: { projectId: string; id: string }): void {
   if (requiredNode(store, input.id).projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
+  if (store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
+    WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
+    throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
   store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
 }
 
@@ -581,9 +602,84 @@ export function acceptWhiteboardEdgeDraft(store: StudioStore, input: { projectId
   }).immediate();
 }
 
-export function deleteWhiteboardEdge(store: StudioStore, input: { projectId: string; id: string }): void {
-  const result = store.db.prepare('DELETE FROM whiteboard_edges WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
-  if (!result.changes) throw new Error('Whiteboard-Verbindung nicht gefunden.');
+/** A visual connection never gates a run until this exact source and direction are reviewed. */
+export function previewWhiteboardEdgeDependency(store: StudioStore, input: { projectId: string; edgeId: string;
+  direction: 'source-before-target' | 'target-before-source' }): WhiteboardEdgeDependencyPreview {
+  if (input.direction !== 'source-before-target' && input.direction !== 'target-before-source')
+    throw new Error('Richtung der Startabhängigkeit wählen.');
+  store.project(input.projectId);
+  const saved = store.db.prepare('SELECT * FROM whiteboard_edges WHERE id = ? AND project_id = ?')
+    .get(input.edgeId, input.projectId) as EdgeRow | undefined;
+  if (!saved || saved.plan_state !== 'accepted') throw new Error('Nur eine übernommene Verbindung kann Startbedingung werden.');
+  if (store.db.prepare('SELECT 1 FROM whiteboard_edge_dependencies WHERE edge_id = ?').get(saved.id))
+    throw new Error('Diese Verbindung hat bereits eine bestätigte Startabhängigkeit.');
+  const source = requiredNode(store, saved.source_id);
+  const target = requiredNode(store, saved.target_id);
+  if (source.planState !== 'accepted' || target.planState !== 'accepted' ||
+    source.reference?.kind !== 'card' || target.reference?.kind !== 'card')
+    throw new Error('Beide Endpunkte müssen übernommene Aufgabenboxen mit Board-Karte sein.');
+  const sourceCard = store.card(source.reference.cardId);
+  const targetCard = store.card(target.reference.cardId);
+  if (sourceCard.projectId !== input.projectId || targetCard.projectId !== input.projectId)
+    throw new Error('Aufgaben müssen zu diesem Projekt gehören.');
+  if (store.projectQueue(input.projectId).state === 'running')
+    throw new Error('Laufende Projekt-Queue vor Änderung der Startbedingungen pausieren.');
+  const childCardId = input.direction === 'source-before-target' ? targetCard.id : sourceCard.id;
+  const prerequisiteCardId = input.direction === 'source-before-target' ? sourceCard.id : targetCard.id;
+  validateCardRunDependencyAddition(store, childCardId, prerequisiteCardId);
+  const existing = cardRunGate(store, childCardId).dependencies.map((item) => item.prerequisiteCardId).sort();
+  const previewToken = createHash('sha256').update(JSON.stringify([input.projectId, saved.id, saved.updated_at,
+    source.id, source.updatedAt, target.id, target.updatedAt, sourceCard.id, sourceCard.title, sourceCard.updatedAt,
+    targetCard.id, targetCard.title, targetCard.updatedAt, input.direction, existing])).digest('hex');
+  return { projectId: input.projectId, edgeId: saved.id, edgeUpdatedAt: saved.updated_at, direction: input.direction,
+    sourceCardId: sourceCard.id, sourceTitle: sourceCard.title, targetCardId: targetCard.id, targetTitle: targetCard.title,
+    childCardId, prerequisiteCardId, previewToken };
+}
+
+/** Caller holds a transaction; shared plan bundles use the same source-bound relation. */
+export function insertWhiteboardEdgeDependency(store: StudioStore, preview: WhiteboardEdgeDependencyPreview): WhiteboardEdge {
+  const current = previewWhiteboardEdgeDependency(store, preview);
+  if (current.previewToken !== preview.previewToken)
+    throw new Error('Die Startabhängigkeit hat sich seit der Vorschau geändert. Erneut prüfen.');
+  store.db.prepare(`INSERT INTO whiteboard_edge_dependencies (edge_id, child_card_id, prerequisite_card_id, created_at)
+    VALUES (?, ?, ?, ?)`).run(current.edgeId, current.childCardId, current.prerequisiteCardId, new Date().toISOString());
+  store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(current.childCardId);
+  const row = store.db.prepare(`SELECT edge.*, dependency.child_card_id AS dependency_child_id,
+    dependency.prerequisite_card_id AS dependency_prerequisite_id FROM whiteboard_edges edge
+    JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id WHERE edge.id = ?`).get(current.edgeId) as EdgeRow;
+  return edge(row);
+}
+
+export function confirmWhiteboardEdgeDependency(store: StudioStore, input: { projectId: string; edgeId: string;
+  direction: 'source-before-target' | 'target-before-source'; previewToken: string }): WhiteboardEdge {
+  return store.db.transaction(() => {
+    const preview = previewWhiteboardEdgeDependency(store, input);
+    if (typeof input.previewToken !== 'string' || preview.previewToken !== input.previewToken)
+      throw new Error('Die Startabhängigkeit hat sich seit der Vorschau geändert. Erneut prüfen.');
+    return insertWhiteboardEdgeDependency(store, preview);
+  }).immediate();
+}
+
+export function deleteWhiteboardEdge(store: StudioStore, input: { projectId: string; id: string;
+  expectedUpdatedAt?: string; confirmDependencyRemoval?: boolean }): void {
+  store.db.transaction(() => {
+    const saved = store.db.prepare('SELECT * FROM whiteboard_edges WHERE id = ? AND project_id = ?')
+      .get(input.id, input.projectId) as EdgeRow | undefined;
+    if (!saved) throw new Error('Whiteboard-Verbindung nicht gefunden.');
+    if (input.expectedUpdatedAt !== undefined && saved.updated_at !== input.expectedUpdatedAt)
+      throw new Error('Whiteboard-Verbindung wurde seit der Ansicht geändert. Erneut prüfen.');
+    const relation = store.db.prepare('SELECT child_card_id AS childId FROM whiteboard_edge_dependencies WHERE edge_id = ?')
+      .get(saved.id) as { childId: string } | undefined;
+    if (relation) {
+      if (!input.confirmDependencyRemoval || input.expectedUpdatedAt !== saved.updated_at)
+        throw new Error('Das Entfernen dieser Startabhängigkeit braucht eine frische, ausdrückliche Bestätigung.');
+      if (store.projectQueue(input.projectId).state === 'running' ||
+        store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(relation.childId))
+        throw new Error('Eine laufende Karte oder Projekt-Queue verhindert das Aufheben der Startabhängigkeit.');
+    }
+    store.db.prepare('DELETE FROM whiteboard_edges WHERE id = ? AND project_id = ?').run(saved.id, input.projectId);
+    if (relation) store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(relation.childId);
+  }).immediate();
 }
 
 function referenceLine(node: WhiteboardNode): string {

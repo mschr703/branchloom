@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, CheckSquare2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
-import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
+import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
 import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/whiteboard-impact';
 import type { WhiteboardDiscussionReply, WhiteboardDiscussionDraft } from '../../shared/whiteboard-discussion';
@@ -153,6 +153,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [newNodeDraft, setNewNodeDraft] = useState<NewNodeDraft | null>(null);
   const [newEdgeDraft, setNewEdgeDraft] = useState<NewEdgeDraft | null>(null);
   const [edgeAppearance, setEdgeAppearance] = useState<EdgeAppearanceDraft>({ label: '', lineStyle: 'solid', endMarker: 'none' });
+  const [edgeDependencyDirection, setEdgeDependencyDirection] = useState<'source-before-target' | 'target-before-source'>('source-before-target');
+  const [edgeDependencyPreview, setEdgeDependencyPreview] = useState<WhiteboardEdgeDependencyPreview | null>(null);
+  const [edgeDependencyBusy, setEdgeDependencyBusy] = useState(false);
+  const [edgeDependencyError, setEdgeDependencyError] = useState('');
+  const edgeDependencyRequest = useRef(0);
   const [moveDraft, setMoveDraft] = useState<MoveDraft | null>(null);
   const [sizeFields, setSizeFields] = useState({ width: '', height: '' });
   const [connectTargetId, setConnectTargetId] = useState('');
@@ -383,6 +388,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   useEffect(() => { setFreeLineEdit(selectedFreeLine ? { x1: selectedFreeLine.x1, y1: selectedFreeLine.y1, x2: selectedFreeLine.x2, y2: selectedFreeLine.y2,
     lineStyle: selectedFreeLine.lineStyle, endMarker: selectedFreeLine.endMarker, label: selectedFreeLine.label } : null); }, [selectedFreeLine?.id, selectedFreeLine?.updatedAt]);
   useEffect(() => { setEdgeAppearance(edge ? { label: edge.label, lineStyle: edge.lineStyle, endMarker: edge.endMarker } : { label: '', lineStyle: 'solid', endMarker: 'none' }); }, [edge?.id, edge?.updatedAt]);
+  useEffect(() => { edgeDependencyRequest.current++; setEdgeDependencyDirection('source-before-target'); setEdgeDependencyPreview(null); setEdgeDependencyError(''); setEdgeDependencyBusy(false); }, [edge?.id, edge?.updatedAt]);
+  const edgeAppearanceDirty = Boolean(edge && (edgeAppearance.label !== edge.label || edgeAppearance.lineStyle !== edge.lineStyle || edgeAppearance.endMarker !== edge.endMarker));
+  const currentEdgeDependencyPreview = edge && edgeDependencyPreview?.projectId === projectId && edgeDependencyPreview.edgeId === edge.id &&
+    edgeDependencyPreview.edgeUpdatedAt === edge.updatedAt && edgeDependencyPreview.direction === edgeDependencyDirection &&
+    !edgeAppearanceDirty && !edge.runDependency ? edgeDependencyPreview : null;
   const inspectorVisible = showRepository || Boolean(newNodeDraft || newEdgeDraft || selectedNode || selectedSection || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine);
   const railContext = !showRepository && !selectArea && !loading && Boolean(newNodeDraft || selectedNode || selectedSection || edge || selectedFreeLine);
 
@@ -736,6 +746,32 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   function saveEdgeAppearance() {
     if (!edge || busy) return;
     void run(() => window.studio.updateWhiteboardEdge({ projectId, id: edge.id, ...edgeAppearance, expectedUpdatedAt: edge.updatedAt }));
+  }
+
+  async function reviewEdgeDependency() {
+    if (!edge || edge.planState !== 'accepted' || edge.runDependency || edgeAppearanceDirty || busy || edgeDependencyBusy) return;
+    const request = ++edgeDependencyRequest.current;
+    const edgeId = edge.id; const edgeUpdatedAt = edge.updatedAt; const direction = edgeDependencyDirection;
+    setEdgeDependencyBusy(true); setEdgeDependencyError(''); setEdgeDependencyPreview(null);
+    try {
+      const preview = await window.studio.previewWhiteboardEdgeDependency({ projectId, edgeId, direction });
+      if (request !== edgeDependencyRequest.current || latestProjectId.current !== projectId) return;
+      if (preview.projectId !== projectId || preview.edgeId !== edgeId || preview.edgeUpdatedAt !== edgeUpdatedAt || preview.direction !== direction)
+        throw new Error('Die Verbindung wurde geändert. Erneut prüfen.');
+      setEdgeDependencyPreview(preview);
+    } catch (reason) { if (request === edgeDependencyRequest.current && latestProjectId.current === projectId) setEdgeDependencyError(message(reason)); }
+    finally { if (request === edgeDependencyRequest.current && latestProjectId.current === projectId) setEdgeDependencyBusy(false); }
+  }
+
+  async function confirmEdgeDependency() {
+    if (!edge || !currentEdgeDependencyPreview || busy || edgeDependencyBusy) return;
+    setEdgeDependencyBusy(true); setEdgeDependencyError('');
+    try {
+      const saved = await mutate(() => window.studio.confirmWhiteboardEdgeDependency({ projectId, edgeId: edge.id,
+        direction: edgeDependencyDirection, previewToken: currentEdgeDependencyPreview.previewToken }));
+      if (saved && latestProjectId.current === projectId) { setEdgeDependencyPreview(null); await reload(); }
+    } catch (reason) { if (latestProjectId.current === projectId) { setEdgeDependencyPreview(null); setEdgeDependencyError(`${message(reason)} Erneut prüfen.`); } }
+    finally { if (latestProjectId.current === projectId) setEdgeDependencyBusy(false); }
   }
 
   async function explainArea(draft: WhiteboardDiscussionDraft | null = null) {
@@ -1113,9 +1149,25 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           <dl className="wb-edge-refs"><div><dt>Von</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.sourceId), snapshot)}</dd></div><div><dt>Nach</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.targetId), snapshot)}</dd></div></dl>
           <label>Bezeichnung, optional<input data-wb-field="title" maxLength={120} value={edgeAppearance.label} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={edgeAppearance} onChange={(patch) => setEdgeAppearance((current) => ({ ...current, ...patch }))} disabled={busy} />
-          <p className="wb-edge-style-note">Linienart und Pfeilrichtung sind nur Darstellung und ändern keine Aufgabe.</p>
+          <p className="wb-edge-style-note">Linienart und Pfeilrichtung sind nur Darstellung. Eine Startbedingung braucht eine eigene Bestätigung.</p>
           <button className="secondary-button" type="button" disabled={busy || edgeAppearance.label === edge.label && edgeAppearance.lineStyle === edge.lineStyle && edgeAppearance.endMarker === edge.endMarker} onClick={saveEdgeAppearance}>Verbindung speichern</button>
           {edge.planState === 'draft' ? <div className="wb-draft-status"><p>Dieser Pfeil ist noch eine Skizze. Beide verbundenen Elemente müssen zuerst im Plan sein.</p><button className="secondary-button" type="button" disabled={busy || board.nodes.some((node) => (node.id === edge.sourceId || node.id === edge.targetId) && node.planState === 'draft')} onClick={() => void run(() => window.studio.acceptWhiteboardEdgeDraft({ projectId, edgeId: edge.id, expectedUpdatedAt: edge.updatedAt }))}>Verbindung in Plan übernehmen</button></div> : null}
+          {edge.runDependency ? <p className="wb-edge-note" role="status">Bestätigte Startabhängigkeit: Die Karte #{edge.runDependency.childCardId.slice(0, 8)} wartet auf ein belegtes Ergebnis oder eine bewusste QA-Freigabe der Karte #{edge.runDependency.prerequisiteCardId.slice(0, 8)}. Diese Linie zu entfernen hebt auch die Startbedingung auf.</p>
+            : edge.planState === 'accepted' ? <div className="wb-edge-dependency">
+              <p className="wb-edge-note">Diese Linie erklärt bisher nur den Plan und beeinflusst keinen Agentenstart.</p>
+              {board.nodes.find((node) => node.id === edge.sourceId)?.reference?.kind === 'card' &&
+                board.nodes.find((node) => node.id === edge.targetId)?.reference?.kind === 'card' ? <>
+                <label>Startreihenfolge<select value={edgeDependencyDirection} disabled={busy || edgeDependencyBusy} onChange={(event) => { setEdgeDependencyDirection(event.target.value as typeof edgeDependencyDirection); setEdgeDependencyPreview(null); setEdgeDependencyError(''); }}>
+                  <option value="source-before-target">Von-Box vor Nach-Box</option><option value="target-before-source">Nach-Box vor Von-Box</option>
+                </select></label>
+                <button className="secondary-button" type="button" disabled={busy || edgeDependencyBusy || edgeAppearanceDirty || snapshot.queue.state === 'running'} onClick={() => void reviewEdgeDependency()}>{edgeDependencyBusy ? 'Prüfe…' : 'Startabhängigkeit prüfen'}</button>
+                {edgeAppearanceDirty ? <p className="wb-edge-note">Verbindung zuerst speichern.</p> : null}
+                {currentEdgeDependencyPreview ? <div className="wb-promotion-preview" aria-label="Startabhängigkeit übernehmen"><strong>{currentEdgeDependencyPreview.direction === 'source-before-target' ? currentEdgeDependencyPreview.sourceTitle : currentEdgeDependencyPreview.targetTitle} → {currentEdgeDependencyPreview.direction === 'source-before-target' ? currentEdgeDependencyPreview.targetTitle : currentEdgeDependencyPreview.sourceTitle}</strong>
+                  <p>Karte #{currentEdgeDependencyPreview.childCardId.slice(0, 8)} startet erst nach einem belegten Ergebnis oder einer bewussten QA-Freigabe von Karte #{currentEdgeDependencyPreview.prerequisiteCardId.slice(0, 8)}. Die Änderung startet keinen Agenten.</p>
+                  <button type="button" className="primary-button" disabled={busy || edgeDependencyBusy || snapshot.queue.state === 'running'} onClick={() => void confirmEdgeDependency()}>Startabhängigkeit bestätigen</button></div> : null}
+              </> : <p className="wb-edge-note">Eine Startbedingung ist erst möglich, wenn beide Boxen übernommene Board-Aufgaben sind.</p>}
+              {edgeDependencyError ? <p className="wb-promotion-error" role="alert">{edgeDependencyError}</p> : null}
+            </div> : null}
           {edge.cardId ? <><p className="wb-edge-note">Diese Verbindung hat bereits eine Karte. Änderungen an der Karte bleiben im Board.</p><button className="secondary-button" type="button" onClick={() => onOpenCard(edge.cardId!)}>Karte öffnen</button></>
             : edge.planState === 'draft' ? null : cardDraft ? <form className="wb-card-form" onSubmit={(event) => void createCard(event)}>
               <p className="wb-edge-note">Die Verbindung und ihre Boxen werden beim Anlegen geprüft. Ihre Verknüpfungen werden als Whiteboard-Bezug auf der Karte gespeichert. Ein Agent startet dadurch nicht.</p>
@@ -1126,7 +1178,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
               {!snapshot.columns.some((item) => !item.autoStart) ? <p className="wb-edge-note" role="status">Für diese Aufgabe zuerst eine Spalte ohne automatischen Agentenstart anlegen.</p> : null}
               <div className="wb-actions"><button className="primary-button" type="submit" disabled={busy || snapshot.queue.state === 'running' || !cardDraft.title.trim() || !cardDraft.columnId}>Karte anlegen</button><button className="secondary-button" type="button" onClick={() => setCardDraft(null)}>Abbrechen</button></div>
             </form> : <button className="secondary-button" type="button" disabled={busy} onClick={suggestCard}><Plus size={14} /> Kartenentwurf aus Verbindung</button>}
-          <button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={14} /> Verbindung entfernen</button></>
+          <button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => {
+            if (edge.runDependency && !window.confirm('Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.')) return;
+            void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id, expectedUpdatedAt: edge.updatedAt,
+              confirmDependencyRemoval: Boolean(edge.runDependency) }); setSelectedEdge(null); setCardDraft(null); });
+          }}><Trash2 size={14} /> {edge.runDependency ? 'Verbindung und Startbedingung entfernen' : 'Verbindung entfernen'}</button></>
         : board.nodes.length === 0 ? <section className="wb-source-inspector"><h3>Leere Arbeitsfläche</h3>
           <p>{automaticMapBusy ? 'Branchloom liest die versionierten Projektpfade. Es werden keine Dateien verändert.' : 'Du kannst eine eigene Box anlegen oder die Projektstruktur aus Git prüfen.'}</p>
           {automaticMapError ? <p className="wb-source-warning" role="status">Git-Vorschau nicht verfügbar: {automaticMapError}</p> : null}
