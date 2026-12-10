@@ -24,6 +24,7 @@ describe('ideas room surface', () => {
     expect(html).toContain('Bereich der Notiz');
     expect(html).toContain('Zieh eine Notiz hierher');
     expect(html).toContain('Projekt-README (maximal 12 KB)');
+    expect(html).toContain('Spalten- und Karten-ID sowie Position');
     expect(html).toContain('Antworten ändern nichts automatisch');
     expect(html).not.toContain('Karte anlegen');
     expect(html).not.toContain('input required');
