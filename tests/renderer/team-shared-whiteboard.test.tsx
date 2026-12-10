@@ -32,7 +32,8 @@ afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previ
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
   width: null, height: null, shape: 'card' as const, reference: null, createdAt: '', updatedAt: '', revision: 1, planState });
-function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1, nodes: [node('draft'), node('accepted', 'accepted')], edges: [] }) {
+function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1, nodes: [node('draft'), node('accepted', 'accepted')], edges: [] },
+  cards: Array<{ id: string; title: string; description: string; columnId: string; archivedAt: string | null }> = []) {
   let listener: ((event: TeamWhiteboardWindowEvent) => void) | null = null;
   const start = vi.fn().mockResolvedValue(undefined);
   const load = vi.fn().mockResolvedValue(snapshot);
@@ -40,14 +41,16 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const listOutbox = vi.fn().mockResolvedValue([]);
   const discardOutbox = vi.fn().mockResolvedValue(undefined);
   const selection = vi.fn().mockResolvedValue(undefined);
-  const preview = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1, targetColumnId: 'c',
-    title: 'draft', description: '', previewToken: 'token' });
-  const previewRequest = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1,
-    targetColumnId: 'c', title: 'draft', description: '', previewToken: 'request-token' });
+  const previewValue = (input: { existingCardId?: string | null }) => ({ projectId: 'p', nodeId: 'draft', sourceRevision: 1,
+    targetColumnId: 'c', mode: input.existingCardId ? 'link' : 'create', cardId: input.existingCardId ?? null,
+    cardTitle: input.existingCardId ? cards.find((card) => card.id === input.existingCardId)?.title : 'draft',
+    columnName: 'To Do', archived: false, title: 'draft', description: '', previewToken: 'token' });
+  const preview = vi.fn().mockImplementation(async (input: { existingCardId?: string | null }) => previewValue(input));
+  const previewRequest = vi.fn().mockImplementation(async (input: { existingCardId?: string | null }) => ({ ...previewValue(input), previewToken: 'request-token' }));
   const accept = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: false });
   const listRequests = vi.fn().mockResolvedValue([]);
   const submitRequest = vi.fn().mockResolvedValue({ request: { id: 'r', projectId: 'p', nodeId: 'draft', sourceRevision: 1,
-    targetColumnId: 'c', title: 'draft', description: '', requesterId: 'member', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-29T00:00:00.000Z',
+    targetColumnId: 'c', existingCardId: null, title: 'draft', description: '', requesterId: 'member', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-29T00:00:00.000Z',
     decidedById: null, decidedByName: null, decidedAt: null, reason: null, cardId: null }, repeated: false });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
@@ -61,7 +64,7 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  const board = { columns: [{ id: 'c', name: 'To Do' }], cards: [] } as unknown as CollaborativeTeamBoard;
+  const board = { columns: [{ id: 'c', name: 'To Do' }], cards } as unknown as CollaborativeTeamBoard;
   const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member') => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" memberId={memberId} board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} />); }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
@@ -226,10 +229,10 @@ it('shows explicit admin preview and confirmation, while an editor has no promot
   const admin = setup();
   try { await admin.render(true, true);
     await act(async () => admin.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    const target = admin.host.querySelector<HTMLSelectElement>('.team-wb-promotion select')!;
+    const target = admin.host.querySelector<HTMLSelectElement>('.team-wb-promotion label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => admin.host.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
-    expect(admin.preview).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', nodeId: 'draft', targetColumnId: 'c' });
+    expect(admin.preview).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', nodeId: 'draft', targetColumnId: 'c', existingCardId: null });
     expect(admin.accept).not.toHaveBeenCalled();
     await act(async () => admin.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
     expect(admin.accept).toHaveBeenCalledTimes(1);
@@ -242,7 +245,7 @@ it('retries an uncertain admin acceptance using the same mutation ID', async () 
     .mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: true });
   try { await view.render(true, true);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    const target = view.host.querySelector<HTMLSelectElement>('.team-wb-promotion select')!;
+    const target = view.host.querySelector<HTMLSelectElement>('.team-wb-promotion label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
@@ -261,11 +264,11 @@ it('lets a member request admin review without creating a card or starting an ag
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     expect(view.host.textContent).toContain('Als Aufgabe vorschlagen');
     expect(view.host.textContent).not.toContain('Als Karte übernehmen');
-    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
     expect(view.previewRequest).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p',
-      nodeId: 'draft', targetColumnId: 'c' });
+      nodeId: 'draft', targetColumnId: 'c', existingCardId: null });
     expect(view.submitRequest).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
     expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', projectId: 'p',
@@ -275,17 +278,68 @@ it('lets a member request admin review without creating a card or starting an ag
   } finally { await view.cleanup(); }
 });
 
+it('shows a sourced existing-card choice and sends its ID only after member confirmation', async () => {
+  const cardId = '12345678-1234-4234-8234-123456789abc';
+  const view = setup(undefined, [{ id: cardId, title: 'Board source', description: 'Canonical work order',
+    columnId: 'c', archivedAt: null }]);
+  try {
+    await view.render(true, false, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const section = view.host.querySelector<HTMLElement>('[aria-label="Skizze zur Freigabe einreichen"]')!;
+    const mode = section.querySelector<HTMLSelectElement>('label:first-of-type select')!;
+    await act(async () => { mode.value = 'link'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    const card = section.querySelector<HTMLSelectElement>('label:nth-of-type(2) select')!;
+    await act(async () => { card.value = cardId; card.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => section.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    expect(view.previewRequest).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p',
+      nodeId: 'draft', targetColumnId: 'c', existingCardId: cardId });
+    expect(section.textContent).toContain(`Bestehende Karte · #${cardId.slice(0, 8)}`);
+    expect(section.textContent).not.toContain('Canonical work order');
+    expect(view.submitRequest).not.toHaveBeenCalled();
+    await act(async () => section.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({
+      existingCardId: cardId, targetColumnId: 'c', previewToken: 'request-token' }));
+    expect(view.accept).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('invalidates an admin link preview when the selected existing card changes', async () => {
+  const first = '12345678-1234-4234-8234-123456789abc';
+  const second = '22345678-1234-4234-8234-123456789abc';
+  const view = setup(undefined, [first, second].map((id) => ({ id, title: `Card ${id.slice(0, 2)}`,
+    description: 'Canonical work order', columnId: 'c', archivedAt: null })));
+  try {
+    await view.render(true, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const section = view.host.querySelector<HTMLElement>('[aria-label="Skizze als Aufgabe freigeben"]')!;
+    const mode = section.querySelector<HTMLSelectElement>('label:first-of-type select')!;
+    await act(async () => { mode.value = 'link'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    const card = section.querySelector<HTMLSelectElement>('label:nth-of-type(2) select')!;
+    await act(async () => { card.value = first; card.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => section.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    expect(section.querySelector('.team-wb-promotion-preview')).not.toBeNull();
+    await act(async () => { card.value = second; card.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(section.querySelector('.team-wb-promotion-preview')).toBeNull();
+    await act(async () => section.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    await act(async () => section.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(view.accept).toHaveBeenCalledWith(expect.objectContaining({ existingCardId: second,
+      targetColumnId: 'c', previewToken: 'token' }));
+  } finally { await view.cleanup(); }
+});
+
 it('shows only a host-confirmed member preview and removes it when submission races with an edit', async () => {
   const view = setup();
   view.previewRequest.mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', sourceRevision: 2,
-    targetColumnId: 'c', title: 'Changed by colleague', description: 'New text', previewToken: 'stale' })
+    targetColumnId: 'c', mode: 'create', cardId: null, cardTitle: 'Changed by colleague',
+    columnName: 'To Do', archived: false, title: 'Changed by colleague', description: 'New text', previewToken: 'stale' })
     .mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', sourceRevision: 1,
-      targetColumnId: 'c', title: 'Host-confirmed text', description: 'Reviewed source',
+      targetColumnId: 'c', mode: 'create', cardId: null, cardTitle: 'Host-confirmed text',
+      columnName: 'To Do', archived: false, title: 'Host-confirmed text', description: 'Reviewed source',
       previewToken: 'confirmed-token' });
   view.submitRequest.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 409).'));
   try { await view.render(true, false, true);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     const previewButton = view.host.querySelector<HTMLButtonElement>(
       '[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!;
@@ -296,7 +350,7 @@ it('shows only a host-confirmed member preview and removes it when submission ra
     await act(async () => previewButton.click());
     expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Host-confirmed text');
     expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Reviewed source');
-    expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Bestätigter Host-Stand');
+    expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Host-Stand');
     await act(async () => view.host.querySelector<HTMLButtonElement>(
       '[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
     expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ sourceRevision: 1,
@@ -310,7 +364,7 @@ it('retries an uncertain member request with the original mutation ID', async ()
   const view = setup(); view.submitRequest.mockRejectedValueOnce(new Error('Network lost'));
   try { await view.render(true, false, true);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
     const button = view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!;
@@ -332,7 +386,7 @@ it('does not mistake an older rejected request for confirmation of a new uncerta
   view.submitRequest.mockRejectedValueOnce(new Error('Network lost'));
   try { await view.render(true, false, true);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] label:nth-of-type(2) select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());

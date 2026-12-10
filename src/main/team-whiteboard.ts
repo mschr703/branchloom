@@ -6,6 +6,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
 import { setCardRunDependencies } from './parallel-runs';
+import { teamBoardSnapshot } from './team-board';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
   updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
@@ -36,6 +37,7 @@ export function installTeamWhiteboard(db: Database.Database): void {
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       node_id TEXT NOT NULL,
       target_column_id TEXT NOT NULL,
+      existing_card_id TEXT,
       card_id TEXT NOT NULL,
       preview_token TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -47,6 +49,7 @@ export function installTeamWhiteboard(db: Database.Database): void {
       node_id TEXT NOT NULL,
       source_revision INTEGER NOT NULL,
       target_column_id TEXT NOT NULL,
+      existing_card_id TEXT,
       title TEXT NOT NULL,
       description TEXT NOT NULL,
       preview_token TEXT NOT NULL,
@@ -115,6 +118,12 @@ export function installTeamWhiteboard(db: Database.Database): void {
       SELECT OLD.project_id, 1 WHERE EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
       ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
     END;`);
+  // Existing workspaces retain their pending requests and idempotent accept records.
+  for (const table of ['team_whiteboard_promotions', 'team_plan_requests']) {
+    const columns = db.pragma(`table_info(${table})`) as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === 'existing_card_id'))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN existing_card_id TEXT`);
+  }
 }
 
 function canonical(value: unknown): unknown {
@@ -172,6 +181,16 @@ function nodeResult(store: StudioStore, projectId: string, id: string): TeamWhit
   const row = store.db.prepare('SELECT content_revision, plan_state FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
     .get(id, projectId) as { content_revision: number; plan_state: 'draft' | 'accepted' } | undefined;
   if (!value || !row) throw new Error(CHANGED);
+  if (value.reference?.kind === 'card') {
+    const shared = teamBoardSnapshot(store, projectId);
+    const cardId = value.reference.cardId;
+    const card = shared.cards.find((item) => item.id === cardId);
+    const columnName = shared.columns.find((item) => item.id === card?.columnId)?.name;
+    return { ...value, title: card?.title ?? '[Karte im Team-Board nicht sichtbar]',
+      linkedTask: card && columnName ? { cardId: card.id, columnId: card.columnId,
+        columnName, archived: false } : null,
+      revision: row.content_revision, planState: row.plan_state };
+  }
   return { ...value, revision: row.content_revision, planState: row.plan_state };
 }
 
@@ -188,13 +207,25 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
   return store.db.transaction(() => {
     requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
     const board = whiteboardSnapshot(store, input.projectId);
+    const sharedBoard = teamBoardSnapshot(store, input.projectId);
+    const sharedCards = new Map(sharedBoard.cards.map((card) => [card.id, card]));
+    const sharedColumns = new Map(sharedBoard.columns.map((column) => [column.id, column.name]));
     const nodeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_nodes WHERE project_id = ?')
       .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
     const edgeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_edges WHERE project_id = ?')
       .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
     const result = { projectId: input.projectId, revision: revision(store, input.projectId),
-      nodes: board.nodes.map((node) => ({ ...node, revision: nodeVersions.get(node.id)?.content_revision ?? 0,
-        planState: nodeVersions.get(node.id)?.plan_state ?? 'accepted' as const })),
+      nodes: board.nodes.map((node) => {
+        const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
+        return { ...node,
+          title: node.reference?.kind === 'card' ? linked?.title ?? '[Karte im Team-Board nicht sichtbar]' : node.title,
+          linkedTask: node.reference?.kind === 'card' && linked ? {
+            cardId: linked.id, columnId: linked.columnId,
+            columnName: sharedColumns.get(linked.columnId) ?? '[Spalte nicht sichtbar]', archived: false,
+          } : null,
+          revision: nodeVersions.get(node.id)?.content_revision ?? 0,
+          planState: nodeVersions.get(node.id)?.plan_state ?? 'accepted' as const };
+      }),
       edges: board.edges.map((edge) => ({ ...edge, revision: edgeVersions.get(edge.id)?.content_revision ?? 0,
         planState: edgeVersions.get(edge.id)?.plan_state ?? 'accepted' as const })) };
     if (Buffer.byteLength(JSON.stringify(result)) > MAX_SNAPSHOT_BYTES)
@@ -278,11 +309,28 @@ function promotionActor(store: StudioStore, credential: string, projectId: strin
 }
 
 function promotionPreview(store: StudioStore, input: { workspaceId: string; projectId: string; nodeId: string;
-  targetColumnId: string }): TeamWhiteboardPromotionPreview {
+  targetColumnId: string; existingCardId?: string | null }): TeamWhiteboardPromotionPreview {
   if (![input.projectId, input.nodeId, input.targetColumnId].every((value) => UUID.test(value)))
+    throw new Error('Invalid Whiteboard promotion.');
+  if (input.existingCardId != null && !UUID.test(input.existingCardId))
     throw new Error('Invalid Whiteboard promotion.');
   const column = store.column(input.targetColumnId);
   if (column.projectId !== input.projectId) throw new Error('Whiteboard target column belongs to another project.');
+  let card = null as ReturnType<StudioStore['card']> | null;
+  if (input.existingCardId) {
+    try { card = store.card(input.existingCardId); }
+    catch { throw new Error(CHANGED); }
+  }
+  if (card && card.projectId !== input.projectId) throw new Error('Linked card belongs to another project.');
+  if (card && card.columnId !== column.id) throw new Error(CHANGED);
+  const sharedBoard = teamBoardSnapshot(store, input.projectId);
+  const sharedCard = card ? sharedBoard.cards.find((item) => item.id === card.id) : null;
+  if (card && !sharedCard) throw new Error('Card is unavailable in the shared Board excerpt.');
+  const sharedColumn = sharedBoard.columns.find((item) => item.id === column.id);
+  if (!sharedColumn) throw new Error(CHANGED);
+  if (!card && column.autoStart) throw new Error('Choose a column without automatic agent start.');
+  if (!card && store.projectQueue(input.projectId).state === 'running')
+    throw new Error('Pause the project queue before promoting a Whiteboard draft.');
   const node = whiteboardSnapshot(store, input.projectId).nodes.find((value) => value.id === input.nodeId);
   const row = store.db.prepare('SELECT content_revision, plan_state, card_id FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
     .get(input.nodeId, input.projectId) as { content_revision: number; plan_state: string; card_id: string | null } | undefined;
@@ -292,15 +340,22 @@ function promotionPreview(store: StudioStore, input: { workspaceId: string; proj
   const sourceRevision = row.content_revision;
   const title = node.title;
   const description = node.description;
-  return { projectId: input.projectId, nodeId: input.nodeId, sourceRevision,
-    targetColumnId: input.targetColumnId, title, description,
-    previewToken: digest({ workspaceId: input.workspaceId, projectId: input.projectId, nodeId: input.nodeId, sourceRevision,
-      targetColumnId: input.targetColumnId, title, description, planState: row.plan_state }) };
+  const details = { projectId: input.projectId, nodeId: input.nodeId, sourceRevision,
+    targetColumnId: input.targetColumnId, mode: card ? 'link' as const : 'create' as const,
+    cardId: card?.id ?? null, cardTitle: sharedCard?.title ?? title,
+    columnName: sharedColumn.name, archived: Boolean(card?.archivedAt), title, description };
+  return { ...details,
+    previewToken: digest({ workspaceId: input.workspaceId, ...details,
+      cardUpdatedAt: card?.updatedAt ?? null, cardArchivedAt: card?.archivedAt ?? null,
+      cardTitle: card?.title ?? null, cardDescription: card?.description ?? null,
+      columnAutoStart: card ? null : column.autoStart,
+      queueState: card ? null : store.projectQueue(input.projectId).state,
+      planState: row.plan_state }) };
 }
 
 /** Preview is a versioned consent snapshot; no task exists until the distinct accept call. */
 export function previewTeamWhiteboardPromotion(store: StudioStore, input: { credential: string;
-  projectId: string; nodeId: string; targetColumnId: string }): TeamWhiteboardPromotionPreview {
+  projectId: string; nodeId: string; targetColumnId: string; existingCardId?: string | null }): TeamWhiteboardPromotionPreview {
   return store.db.transaction(() => {
     const actor = promotionActor(store, input.credential, input.projectId);
     return promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
@@ -309,7 +364,7 @@ export function previewTeamWhiteboardPromotion(store: StudioStore, input: { cred
 
 /** A member may inspect the exact source to propose, without receiving acceptance rights. */
 export function previewTeamPlanRequest(store: StudioStore, input: { credential: string;
-  projectId: string; nodeId: string; targetColumnId: string }): TeamWhiteboardPromotionPreview {
+  projectId: string; nodeId: string; targetColumnId: string; existingCardId?: string | null }): TeamWhiteboardPromotionPreview {
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
     return promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
@@ -319,19 +374,22 @@ export function previewTeamPlanRequest(store: StudioStore, input: { credential: 
 /** A repeated accept returns the original card, even after a network reply was lost. */
 export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { credential: string;
   projectId: string; nodeId: string; targetColumnId: string; previewToken: string;
-  mutationId: string }): TeamWhiteboardPromotionResult {
+  mutationId: string; existingCardId?: string | null }): TeamWhiteboardPromotionResult {
   if (!UUID.test(input.mutationId) || typeof input.previewToken !== 'string' ||
-    !/^[0-9a-f]{64}$/.test(input.previewToken)) throw new Error('Invalid Whiteboard promotion.');
+    !/^[0-9a-f]{64}$/.test(input.previewToken) ||
+    (input.existingCardId != null && !UUID.test(input.existingCardId))) throw new Error('Invalid Whiteboard promotion.');
   return store.db.transaction(() => {
     const actor = promotionActor(store, input.credential, input.projectId);
-    const previous = store.db.prepare(`SELECT actor_id, project_id, node_id, target_column_id, card_id, preview_token
+    const previous = store.db.prepare(`SELECT actor_id, project_id, node_id, target_column_id,
+      existing_card_id, card_id, preview_token
       FROM team_whiteboard_promotions WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string;
-        node_id: string; target_column_id: string; card_id: string; preview_token: string } | undefined;
+        node_id: string; target_column_id: string; existing_card_id: string | null;
+        card_id: string; preview_token: string } | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId ||
         previous.node_id !== input.nodeId || previous.target_column_id !== input.targetColumnId ||
-        previous.preview_token !== input.previewToken)
+        previous.preview_token !== input.previewToken || previous.existing_card_id !== (input.existingCardId ?? null))
         throw new Error('Whiteboard promotion ID was already used for another action.');
       return { projectId: input.projectId, nodeId: input.nodeId, cardId: previous.card_id,
         revision: revision(store, input.projectId), repeated: true };
@@ -349,17 +407,20 @@ export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { crede
       AND (source_node_id = ? OR target_node_id = ?)`)
       .get(input.projectId, input.nodeId, input.nodeId))
       throw new Error('A plan bundle for this box is already pending.');
-    if (store.projectQueue(input.projectId).state === 'running')
+    if (!preview.cardId && store.projectQueue(input.projectId).state === 'running')
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
-    const card = store.createCard({ projectId: input.projectId, columnId: input.targetColumnId,
+    const card = preview.cardId ? store.card(preview.cardId) : store.createCard({
+      projectId: input.projectId, columnId: input.targetColumnId,
       title: preview.title, description: preview.description });
     store.db.prepare(`UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?,
       content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND plan_state = 'draft'`)
       .run(card.id, new Date().toISOString(), input.nodeId, input.projectId);
     store.db.prepare(`INSERT INTO team_whiteboard_promotions
-      (workspace_id, mutation_id, actor_id, project_id, node_id, target_column_id, card_id, preview_token, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
-        input.projectId, input.nodeId, input.targetColumnId, card.id, input.previewToken, new Date().toISOString());
+      (workspace_id, mutation_id, actor_id, project_id, node_id, target_column_id,
+      existing_card_id, card_id, preview_token, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
+        input.projectId, input.nodeId, input.targetColumnId, input.existingCardId ?? null,
+        card.id, input.previewToken, new Date().toISOString());
     return { projectId: input.projectId, nodeId: input.nodeId, cardId: card.id,
       revision: revision(store, input.projectId), repeated: false };
   }).immediate();
@@ -367,7 +428,8 @@ export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { crede
 
 type PlanRequestRow = {
   id: string; project_id: string; node_id: string; source_revision: number;
-  target_column_id: string; title: string; description: string; preview_token: string;
+  target_column_id: string; existing_card_id: string | null;
+  title: string; description: string; preview_token: string;
   requester_id: string; requester_name: string; status: TeamPlanRequest['status']; created_at: string;
   decided_by_id: string | null; decided_by_name: string | null; decided_at: string | null;
   reason: string | null; card_id: string | null; request_mutation_id: string;
@@ -383,6 +445,7 @@ function planRequest(row: PlanRequestRow): TeamPlanRequest {
   return { id: row.id, requestMutationId: row.request_mutation_id,
     projectId: row.project_id, nodeId: row.node_id,
     sourceRevision: row.source_revision, targetColumnId: row.target_column_id,
+    existingCardId: row.existing_card_id, previewToken: row.preview_token,
     title: row.title, description: row.description, requesterId: row.requester_id,
     requesterName: row.requester_name, status: row.status, createdAt: row.created_at,
     decidedById: row.decided_by_id, decidedByName: row.decided_by_name,
@@ -411,11 +474,12 @@ export function listTeamPlanRequests(store: StudioStore, input: { credential: st
 /** Submission freezes the exact task-box contents but makes no accepted business change. */
 export function submitTeamPlanRequest(store: StudioStore, input: { credential: string;
   projectId: string; nodeId: string; targetColumnId: string; sourceRevision: number;
-  previewToken: string; mutationId: string }): TeamPlanRequestResult {
+  previewToken: string; mutationId: string; existingCardId?: string | null }): TeamPlanRequestResult {
   if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((value) => UUID.test(value)))
     throw new Error('Invalid team plan request.');
   if (!Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 ||
-    typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
+    typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken) ||
+    (input.existingCardId != null && !UUID.test(input.existingCardId)))
     throw new Error('Invalid team plan request.');
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
@@ -425,7 +489,8 @@ export function submitTeamPlanRequest(store: StudioStore, input: { credential: s
     if (previous) {
       if (previous.requester_id !== actor.id || previous.project_id !== input.projectId ||
         previous.node_id !== input.nodeId || previous.target_column_id !== input.targetColumnId ||
-        previous.source_revision !== input.sourceRevision || previous.preview_token !== input.previewToken)
+        previous.source_revision !== input.sourceRevision || previous.preview_token !== input.previewToken ||
+        previous.existing_card_id !== (input.existingCardId ?? null))
         throw new Error('Team plan request ID was already used for another proposal.');
       return { request: planRequest(previous), repeated: true };
     }
@@ -443,10 +508,11 @@ export function submitTeamPlanRequest(store: StudioStore, input: { credential: s
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_plan_requests (id, workspace_id, project_id, node_id,
-      source_revision, target_column_id, title, description, preview_token, requester_id,
+      source_revision, target_column_id, existing_card_id, title, description, preview_token, requester_id,
       request_mutation_id, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(id, actor.workspaceId,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(id, actor.workspaceId,
         input.projectId, input.nodeId, preview.sourceRevision, input.targetColumnId,
+        input.existingCardId ?? null,
         preview.title, preview.description, preview.previewToken, actor.id, input.mutationId, createdAt);
     bumpPlanRevision(store, input.projectId);
     const saved = store.db.prepare(`${REQUEST_SELECT} WHERE request.id = ?`).get(id) as PlanRequestRow;
@@ -483,13 +549,15 @@ export function decideTeamPlanRequest(store: StudioStore, input: { credential: s
         throw new Error('Team plan requester no longer has project access.');
       let current: TeamWhiteboardPromotionPreview;
       try { current = promotionPreview(store, { workspaceId: actor.workspaceId,
-        projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id }); }
+        projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id,
+        existingCardId: row.existing_card_id }); }
       catch { throw new Error(CHANGED); }
       if (current.previewToken !== row.preview_token || current.sourceRevision !== row.source_revision)
         throw new Error(CHANGED);
       const promoted = acceptTeamWhiteboardPromotion(store, { credential: input.credential,
         projectId: input.projectId, nodeId: row.node_id, targetColumnId: row.target_column_id,
-        previewToken: row.preview_token, mutationId: input.mutationId });
+        previewToken: row.preview_token, mutationId: input.mutationId,
+        existingCardId: row.existing_card_id });
       cardId = promoted.cardId;
     }
     store.db.prepare(`UPDATE team_plan_requests SET status = ?, decided_by_id = ?, decided_at = ?,

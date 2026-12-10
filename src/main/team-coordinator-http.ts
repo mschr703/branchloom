@@ -460,14 +460,15 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         return reply(response, 200, previewTeamWhiteboardPromotion(this.store, { credential: actorCredential,
           projectId: whiteboardPromotionPreview[1]!, nodeId: value.nodeId as string,
-          targetColumnId: value.targetColumnId as string }));
+          targetColumnId: value.targetColumnId as string,
+          existingCardId: value.existingCardId as string | undefined }));
       }
       if (whiteboardPromotion && request.method === 'POST') {
         const value = await body(request);
         const result = acceptTeamWhiteboardPromotion(this.store, { credential: actorCredential,
           projectId: whiteboardPromotion[1]!, nodeId: value.nodeId as string,
           targetColumnId: value.targetColumnId as string, previewToken: value.previewToken as string,
-          mutationId: value.mutationId as string });
+          mutationId: value.mutationId as string, existingCardId: value.existingCardId as string | undefined });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardPromotion[1]!, result.revision);
         return;
@@ -523,14 +524,16 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         return reply(response, 200, previewTeamPlanRequest(this.store, { credential: actorCredential,
           projectId: planRequestPreview[1]!, nodeId: value.nodeId as string,
-          targetColumnId: value.targetColumnId as string }));
+          targetColumnId: value.targetColumnId as string,
+          existingCardId: value.existingCardId as string | undefined }));
       }
       if (planRequests && request.method === 'POST') {
         const value = await body(request);
         const result = submitTeamPlanRequest(this.store, { credential: actorCredential,
           projectId: planRequests[1]!, nodeId: value.nodeId as string,
           targetColumnId: value.targetColumnId as string, sourceRevision: value.sourceRevision as number,
-          previewToken: value.previewToken as string, mutationId: value.mutationId as string });
+          previewToken: value.previewToken as string, mutationId: value.mutationId as string,
+          existingCardId: value.existingCardId as string | undefined });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastWhiteboardRevision(planRequests[1]!,
           (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')

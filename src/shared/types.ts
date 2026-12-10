@@ -262,10 +262,10 @@ export interface StudioAPI {
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
   discardTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
   previewTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
+    targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
   submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
-    mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
+    mutationId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
@@ -274,9 +274,10 @@ export interface StudioAPI {
     Promise<import('../main/team-whiteboard-outbox').PendingTeamWhiteboardMutation[]>;
   discardTeamWhiteboardMutation(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
   previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
+    targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
   acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string; previewToken: string; mutationId: string }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionResult>;
+    targetColumnId: string; previewToken: string; mutationId: string;
+    existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionResult>;
   setTeamWhiteboardSelection(input: { workspaceId: string; projectId: string; clientId: string;
     nodeIds: string[] }): Promise<import('./team-whiteboard').TeamWhiteboardSelectionMember[]>;
   startTeamWhiteboardWatch(input: { watchId: string; workspaceId: string; projectId: string; clientId: string }): Promise<void>;

@@ -75,13 +75,15 @@
 .team-wb-empty { padding-top: 4px; }
 .team-wb-editing { color: #625682 !important; }
 .team-wb-promotion { margin-top: 22px; padding-top: 17px; border-top: 1px solid var(--border, #dedcd6); }
-.team-wb-promotion h5 { margin: 0; font-size: 12px; font-weight: 700; }
-.team-wb-promotion p { margin: 7px 0 13px; font-size: 12px; }
-.team-wb-promotion .team-wb-preview-button, .team-wb-promotion-preview button { min-height: 36px; padding: 7px 10px; border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.team-wb-promotion h5 { margin: 0; font-size: 13px; font-weight: 700; }
+.team-wb-promotion label, .team-wb-promotion p { font-size: 13px; }
+.team-wb-promotion p { margin: 7px 0 13px; }
+.team-wb-promotion .team-wb-preview-button, .team-wb-promotion-preview button { min-height: 36px; padding: 7px 10px; border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .team-wb-promotion .team-wb-preview-button:disabled, .team-wb-promotion-preview button:disabled { opacity: .5; cursor: default; }
 .team-wb-promotion-preview { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--border, #dedcd6); display: grid; gap: 7px; }
 .team-wb-promotion-preview strong { font-size: 13px; }
 .team-wb-promotion-preview p { margin: 0; max-height: 100px; overflow: auto; }
+.team-wb-promotion-preview p:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .team-wb-promotion-preview small { color: var(--muted, #74747d); }
 .team-wb-promotion-preview button { justify-self: start; background: #353342; color: #fff; border-color: #353342; }
 .team-wb-promotion-error { color: #963e38 !important; }
@@ -134,5 +136,5 @@
 .team-plan-bundle-preview button { justify-self: start; background: #353342; border-color: #353342; color: #fff; }
 .team-shared-whiteboard button:focus-visible, .team-shared-whiteboard input:focus-visible, .team-shared-whiteboard select:focus-visible, .team-shared-whiteboard textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
 @media (max-width: 850px) { .team-wb-workspace { grid-template-columns: 1fr; } .team-wb-canvas { min-height: 360px; height: 55vh; } .team-wb-inspector { border-left: 0; border-top: 1px solid var(--border, #dedcd6); } .team-wb-toolbar-hint { display: none; } .team-wb-outbox li { align-items: start; flex-direction: column; } }
-@media (pointer: coarse) { .team-wb-toolbar button, .team-wb-actions button, .team-wb-unsaved button, .team-wb-status button, .team-wb-promotion button, .team-wb-outbox-actions button { min-height: 44px; } }
+@media (pointer: coarse) { .team-wb-toolbar button, .team-wb-actions button, .team-wb-unsaved button, .team-wb-status button, .team-wb-promotion button, .team-wb-promotion select, .team-wb-outbox-actions button { min-height: 44px; } }
 @media (pointer: coarse) { .team-plan-bundle-composer button { min-height: 44px; } }

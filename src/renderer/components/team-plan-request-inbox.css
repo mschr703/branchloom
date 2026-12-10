@@ -14,6 +14,10 @@
 .team-plan-decision { margin-top: 12px; max-width: 650px; }
 .team-plan-decision summary, .team-plan-history summary { font-size: 13px; cursor: pointer; }
 .team-plan-decision > p { margin: 12px 0; font-size: 13px; line-height: 1.5; }
+.team-plan-link-review { margin: 10px 0 14px; }
+.team-plan-link-review p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
+.team-plan-link-refresh { min-height: 36px; padding: 7px 11px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.team-plan-link-refresh:disabled { opacity: .5; cursor: default; }
 .team-plan-decision label { display: grid; gap: 6px; font-size: 12px; }
 .team-plan-decision textarea { min-height: 70px; width: 100%; resize: vertical; padding: 9px; border: 1px solid var(--border, #d8d5ce); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; }
 .team-plan-decision-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
@@ -29,4 +33,4 @@
 .team-plan-notice { color: #42644b; }
 .team-plan-requests button:focus-visible, .team-plan-requests summary:focus-visible, .team-plan-requests textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
 @media (max-width: 700px) { .team-plan-row { flex-direction: column; gap: 4px; } .team-plan-open { align-self: start; } }
-@media (pointer: coarse) { .team-plan-reload, .team-plan-open, .team-plan-decision-actions button { min-height: 44px; } }
+@media (pointer: coarse) { .team-plan-reload, .team-plan-open, .team-plan-link-refresh, .team-plan-decision-actions button { min-height: 44px; } }
