@@ -48,6 +48,8 @@ On `f790a04d`, [Fast CI](https://github.com/mschr703/branchloom/actions/runs/485
 
 On `149a8783`, [Fast CI](https://github.com/mschr703/branchloom/actions/runs/48573507754) passed code checks, five affected-test shards and required verify in **8m20s**. The manually dispatched [Full CI](https://github.com/mschr703/branchloom/actions/runs/48573517074) passed Full Verify, both complete test shards, installer and portable in **17m20s**. These checks cover the second P01/S05 source slice at that exact SHA. The fast timing covered a different changed-file set from the preceding run; it does not prove a controlled speed gain. No release was published.
 
+On `5baa55e6`, the manually dispatched [Full CI](https://github.com/mschr703/branchloom/actions/runs/48578432626) passed Full Verify, both complete test shards, installer and portable in **17m25s**. The first [Fast CI attempt](https://github.com/mschr703/branchloom/actions/runs/48578421038) failed in an unchanged Windows development-preview port-race test: it observed `ready` where a foreign listener should have produced `failed`. The same test passed eight isolated local repetitions and the complete local file; the cause is not established. A failed-job rerun and a diagnostic-only test follow-up are pending. The first attempt is not a green Fast gate, and no product fix or release is claimed.
+
 To run the full workflow without publishing a release, open **Actions → Full CI → Run workflow** on `main`, or use:
 
 ```powershell
