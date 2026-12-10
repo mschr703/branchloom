@@ -1503,6 +1503,10 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
       }, 'exact run-scoped G# source');
       if (!sourceRow.textContent.includes('Keine unabhängige Prüfung des Prozesses'))
         throw new Error('Device source lacks its evidence limitation.');
+      const latest = document.querySelector('.team-discussion-run-latest-checkpoint');
+      if (!latest?.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)}) ||
+        !latest.textContent.includes('Kein unabhängiger Prozess- oder Fortschrittsbeleg'))
+        throw new Error('Latest run checkpoint notice is not visibly sourced.');
       if (!sourceRow.open) sourceRow.querySelector('summary')?.click();
       if (!sourceRow.open || ![...sourceRow.querySelectorAll('li')].some((item) =>
         item.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)})))
