@@ -398,8 +398,10 @@ export class ProjectQueueEngine {
                   const current = this.store.db.prepare(`SELECT id FROM queue_activations
                     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
                     .get(projectId) as { id: string } | undefined;
-                  if (current?.id === activation.id && this.store.projectQueue(projectId).state === 'running')
+                  const running = this.store.projectQueue(projectId);
+                  if (current?.id === activation.id && running.state === 'running' && running.activeWorkflowId === active.id)
                     this.pause(projectId, `Automatische Browser-QA angehalten: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`);
+                  else this.pump(projectId);
                 },
               );
               return;
