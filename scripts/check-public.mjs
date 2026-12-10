@@ -1,7 +1,15 @@
 import { execFileSync } from 'node:child_process';
 
-const files = execFileSync('git', ['ls-files', '--cached', '-z'], { encoding: 'utf8' })
-  .split('\0').filter(Boolean);
+// Read the index as object IDs so every checked blob is the exact staged
+// version, even if the working tree changes while the scan is running.
+const stagedInventory = execFileSync('git', ['ls-files', '--stage', '-z']);
+const files = stagedInventory.toString('utf8').split('\0').filter(Boolean).map((entry) => {
+  const separator = entry.indexOf('\t');
+  const match = separator < 0 ? null : entry.slice(0, separator)
+    .match(/^([0-7]{6}) ([a-f0-9]{40}|[a-f0-9]{64}) ([0-3])$/);
+  if (!match || match[3] !== '0') throw new Error('Invalid or unmerged Git index entry');
+  return { hash: match[2], file: entry.slice(separator + 1) };
+});
 const forbiddenPath = /(^|\/)(?:\.env(?:\..*)?|\.kangentic|\.claude|\.codex|data|browser-profile|transcripts?)(\/|$)|\.(?:sqlite(?:-wal|-shm)?|pem|p12|key|log)$/i;
 const forbiddenText = [
   { category: 'private key', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
@@ -23,18 +31,62 @@ function checkContent(label, content) {
   }
 }
 
-for (const file of files) {
+const stagedBlobs = [];
+for (const { file, hash } of files) {
   const normalized = file.replaceAll('\\', '/');
   if (forbiddenPath.test(normalized)) {
     failures.push(`${file}: forbidden staged path`);
     continue;
   }
-  // Review the exact blob that would be committed. A clean working-tree copy
-  // must not hide sensitive content already staged in Git's index.
-  const content = execFileSync('git', ['show', `:${file}`], {
-    encoding: 'utf8', maxBuffer: 11 * 1024 * 1024,
-  });
-  checkContent(file, content);
+  stagedBlobs.push({ file, hash });
+}
+if (stagedBlobs.length) {
+  const headers = execFileSync('git', ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
+    input: stagedBlobs.map((item) => item.hash).join('\n') + '\n', encoding: 'utf8', maxBuffer: 2 * 1024 * 1024,
+  }).trimEnd().split('\n');
+  if (headers.length !== stagedBlobs.length) throw new Error('Incomplete staged Git object inventory');
+  for (let index = 0; index < stagedBlobs.length; index += 1) {
+    const item = stagedBlobs[index];
+    const match = headers[index].match(/^([a-f0-9]+) (\w+) (\d+)$/);
+    if (!match || match[1] !== item.hash || match[2] !== 'blob') throw new Error('Invalid staged Git object inventory');
+    item.size = Number(match[3]);
+    if (!Number.isSafeInteger(item.size) || item.size > 10 * 1024 * 1024) {
+      failures.push(`${item.file}: staged blob exceeds 10 MiB`);
+      item.size = null;
+    }
+  }
+
+  function checkStagedBatch(items) {
+    if (!items.length) return;
+    const batch = execFileSync('git', ['cat-file', '--batch'], {
+      input: items.map((item) => item.hash).join('\n') + '\n', maxBuffer: 12 * 1024 * 1024,
+    });
+    let offset = 0;
+    for (const item of items) {
+      const lineEnd = batch.indexOf(10, offset);
+      if (lineEnd < 0) throw new Error('Incomplete staged Git object header');
+      const match = batch.toString('ascii', offset, lineEnd).match(/^([a-f0-9]+) blob (\d+)$/);
+      if (!match || match[1] !== item.hash || Number(match[2]) !== item.size) throw new Error('Invalid staged Git object header');
+      offset = lineEnd + 1;
+      checkContent(item.file, batch.toString('utf8', offset, offset + item.size));
+      offset += item.size + 1;
+    }
+    if (offset !== batch.length) throw new Error('Unexpected trailing staged Git object data');
+  }
+
+  let batch = [];
+  let batchBytes = 0;
+  for (const item of stagedBlobs) {
+    if (item.size === null) continue;
+    if (batch.length >= 1_000 || batchBytes + item.size > 10 * 1024 * 1024) {
+      checkStagedBatch(batch);
+      batch = [];
+      batchBytes = 0;
+    }
+    batch.push(item);
+    batchBytes += item.size;
+  }
+  checkStagedBatch(batch);
 }
 
 // A token committed and then deleted is still publishable through Git history.
@@ -103,5 +155,7 @@ if (failures.length) {
   for (const failure of failures) console.error(failure);
   process.exitCode = 1;
 } else {
+  if (!execFileSync('git', ['ls-files', '--stage', '-z']).equals(stagedInventory))
+    throw new Error('Git index changed during public scan');
   console.log(`Public check passed (${files.length} tracked files, ${entries.length} reachable objects).`);
 }
