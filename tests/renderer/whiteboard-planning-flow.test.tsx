@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot, WhiteboardNode, WhiteboardSnapshot } from '../../src/shared/types';
 
+const mockFitView = vi.hoisted(() => vi.fn(async () => true));
+
 vi.mock('@xyflow/react', async () => {
   const React = await import('react');
   return {
@@ -17,7 +19,7 @@ vi.mock('@xyflow/react', async () => {
       onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
     }) => {
-      React.useEffect(() => { onInit({ fitView: () => Promise.resolve(true), screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
+      React.useEffect(() => { onInit({ fitView: mockFitView, screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
       return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
         {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}{children}</div>;
     },
