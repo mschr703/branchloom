@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -127,5 +127,44 @@ it('links a reviewed team draft to the same existing card only after admin appro
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM cards WHERE project_id = ?')
       .get(project.id) as { count: number }).count).toBe(1);
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
+
+    // A pending create request saved by the previous preview format survives an upgrade.
+    store.saveProjectQueue({ projectId: project.id, state: 'off', templateWorkflowId: null,
+      activeWorkflowId: null, pauseReason: null });
+    const legacyNodeId = await createNode('Pending before upgrade');
+    const legacyPreview = await (await post(member.credential, 'plan-requests/preview',
+      { nodeId: legacyNodeId, targetColumnId: columnId })).json() as TeamWhiteboardPromotionPreview;
+    const legacyFields = { workspaceId: owner.workspaceId, projectId: project.id,
+      nodeId: legacyNodeId, sourceRevision: legacyPreview.sourceRevision,
+      targetColumnId: columnId, title: legacyPreview.title,
+      description: legacyPreview.description, planState: 'draft' };
+    const legacyToken = createHash('sha256').update(JSON.stringify(Object.fromEntries(
+      Object.entries(legacyFields).sort(([a], [b]) => a.localeCompare(b))))).digest('hex');
+    const legacyRequestId = randomUUID();
+    store.db.prepare(`INSERT INTO team_plan_requests (id, workspace_id, project_id, node_id,
+      source_revision, target_column_id, title, description, preview_token, requester_id,
+      request_mutation_id, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(legacyRequestId,
+        owner.workspaceId, project.id, legacyNodeId, legacyPreview.sourceRevision, columnId,
+        legacyPreview.title, legacyPreview.description, legacyToken, member.member.id,
+        randomUUID(), new Date().toISOString());
+    const legacyApproved = await post(owner.credential, `plan-requests/${legacyRequestId}/decision`,
+      { decision: 'approve', reason: '', mutationId: randomUUID() });
+    expect(legacyApproved.status).toBe(200);
+    const legacyResult = await legacyApproved.json() as TeamPlanRequestResult;
+    expect(legacyResult.request).toMatchObject({ status: 'approved', existingCardId: null });
+    expect(store.card(legacyResult.request.cardId!)).toMatchObject({ title: legacyPreview.title,
+      description: legacyPreview.description });
+
+    // The client must not report a forged link receipt as the selected task.
+    const ownerRemote = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: base,
+      credential: owner.credential, memberId: owner.owner.id }) } as unknown as TeamConnectionStore,
+      {} as TeamJoinAttemptStore);
+    (ownerRemote as unknown as { authenticated: () => Promise<unknown> }).authenticated = async () => ({
+      projectId: project.id, nodeId: directNodeId, cardId: foreignCard.id, revision: 1, repeated: false });
+    await expect(ownerRemote.acceptWhiteboardPromotion({ workspaceId: owner.workspaceId,
+      projectId: project.id, nodeId: directNodeId, targetColumnId: columnId,
+      existingCardId: card.id, previewToken: directPreview.previewToken,
+      mutationId: randomUUID() })).rejects.toThrow('invalid Whiteboard promotion result');
   } finally { await server.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });

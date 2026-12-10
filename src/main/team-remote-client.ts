@@ -1048,6 +1048,7 @@ export class TeamRemoteClient {
       }));
     if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
       typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
+      (input.existingCardId != null && value.cardId !== input.existingCardId) ||
       !Number.isSafeInteger(value.revision) || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid Whiteboard promotion result.');
     return value as unknown as TeamWhiteboardPromotionResult;
