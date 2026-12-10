@@ -67,7 +67,7 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
     finally { setBusy(false); }
   }
 
-  const fixed = new Set(gate?.dependencies.filter((item) => item.source === 'split').map((item) => item.prerequisiteCardId) ?? []);
+  const fixed = new Set(gate?.dependencies.filter((item) => item.source !== 'manual').map((item) => item.prerequisiteCardId) ?? []);
   const candidates = cards.filter((item) => item.projectId === card.projectId && item.id !== card.id && !item.archivedAt);
 
   return <section className="stacked-form" aria-label="Parallele Kartenläufe">
@@ -82,9 +82,9 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
       {gate.running.length ? <ul>{gate.running.map((run) => <li key={run.sessionId}>{run.title} · {run.worktreePath ? 'eigener Worktree' : 'Projektordner'}</li>)}</ul> : null}
       <details>
         <summary>Vorgänger festlegen · {gate.dependencies.length}</summary>
-        <p className="field-help">Diese Karte startet erst nach belegten Ergebnissen aller Vorgänger. Ein Vorgänger aus einer Teilung bleibt fest zugeordnet.</p>
+        <p className="field-help">Diese Karte startet erst nach belegten Ergebnissen aller Vorgänger. Vorgänger aus Teilkarten oder bestätigten Whiteboard-Linien bleiben hier fest zugeordnet.</p>
         <form className="stacked-form" onSubmit={(event) => void saveDependencies(event)}>
-          {candidates.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={fixed.has(item.id) || extraIds.includes(item.id)} disabled={busy || fixed.has(item.id)} onChange={() => { editingDependencies.current = true; setExtraIds((old) => old.includes(item.id) ? old.filter((id) => id !== item.id) : [...old, item.id]); }} />{item.title}{fixed.has(item.id) ? ' · Teilkarte' : ''}</label>)}
+          {candidates.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={fixed.has(item.id) || extraIds.includes(item.id)} disabled={busy || fixed.has(item.id)} onChange={() => { editingDependencies.current = true; setExtraIds((old) => old.includes(item.id) ? old.filter((id) => id !== item.id) : [...old, item.id]); }} />{item.title}{fixed.has(item.id) ? ` · ${gate.dependencies.find((entry) => entry.prerequisiteCardId === item.id)?.source === 'split' ? 'Teilkarte' : 'Whiteboard'}` : ''}</label>)}
           {!candidates.length ? <p className="field-help">Lege zuerst weitere aktive Karten im Projekt an.</p> : null}
           <button className="secondary-button" type="submit" disabled={busy || extraIds.length + fixed.size > 8}>Vorgänger speichern</button>
         </form>

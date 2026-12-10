@@ -104,8 +104,17 @@ function dependencies(store: StudioStore, cardId: string): RunDependency[] {
     WHERE relation.child_card_id = ? AND NOT EXISTS (
       SELECT 1 FROM card_splits split WHERE split.child_card_id = relation.child_card_id
         AND split.depends_on_card_id = relation.prerequisite_card_id)
-    ORDER BY source DESC, title, prerequisite_id`).all(cardId, cardId) as Array<{
-      prerequisite_id: string; title: string; content_revision: number; project_id: string; source: 'split' | 'manual';
+    UNION ALL
+    SELECT relation.prerequisite_card_id AS prerequisite_id, prerequisite.title,
+      prerequisite.content_revision, prerequisite.project_id, 'whiteboard' AS source
+    FROM whiteboard_edge_dependencies relation JOIN cards prerequisite ON prerequisite.id = relation.prerequisite_card_id
+    WHERE relation.child_card_id = ? AND NOT EXISTS (
+      SELECT 1 FROM card_splits split WHERE split.child_card_id = relation.child_card_id
+        AND split.depends_on_card_id = relation.prerequisite_card_id)
+      AND NOT EXISTS (SELECT 1 FROM card_run_dependencies manual WHERE manual.child_card_id = relation.child_card_id
+        AND manual.prerequisite_card_id = relation.prerequisite_card_id)
+    ORDER BY source DESC, title, prerequisite_id`).all(cardId, cardId, cardId) as Array<{
+      prerequisite_id: string; title: string; content_revision: number; project_id: string; source: 'split' | 'manual' | 'whiteboard';
     }>;
   const card = store.card(cardId);
   return rows.map((row) => {
@@ -134,8 +143,32 @@ function dependencies(store: StudioStore, cardId: string): RunDependency[] {
 
 function dependencyIds(store: StudioStore, cardId: string): string[] {
   const rows = store.db.prepare(`SELECT depends_on_card_id AS id FROM card_splits WHERE child_card_id = ? AND depends_on_card_id IS NOT NULL
-    UNION SELECT prerequisite_card_id AS id FROM card_run_dependencies WHERE child_card_id = ?`).all(cardId, cardId) as Array<{ id: string }>;
+    UNION SELECT prerequisite_card_id AS id FROM card_run_dependencies WHERE child_card_id = ?
+    UNION SELECT prerequisite_card_id AS id FROM whiteboard_edge_dependencies WHERE child_card_id = ?`).all(cardId, cardId, cardId) as Array<{ id: string }>;
   return rows.map((row) => row.id);
+}
+
+/** Use the same graph and run limits before preview and again inside confirmation. */
+export function validateCardRunDependencyAddition(store: StudioStore, childCardId: string, prerequisiteCardId: string): void {
+  const child = store.card(childCardId);
+  const prerequisite = store.card(prerequisiteCardId);
+  if (child.projectId !== prerequisite.projectId || child.archivedAt || prerequisite.archivedAt)
+    throw new Error('Both dependency cards must be active in the same project.');
+  if (childCardId === prerequisiteCardId) throw new Error('A card cannot depend on itself.');
+  if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(child.id))
+    throw new Error('Dependencies of a running card cannot change.');
+  const existing = dependencyIds(store, childCardId);
+  if (existing.includes(prerequisiteCardId)) throw new Error('This prerequisite already exists.');
+  if (existing.length >= 8) throw new Error('A card can have at most eight prerequisites.');
+  const seen = new Set<string>();
+  const stack = [prerequisiteCardId];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (current === childCardId) throw new Error('This dependency would create a cycle.');
+    if (seen.has(current)) continue;
+    seen.add(current);
+    stack.push(...dependencyIds(store, current));
+  }
 }
 
 export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null): CardRunGate {
@@ -174,15 +207,18 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
     }
     const split = store.db.prepare('SELECT depends_on_card_id AS id FROM card_splits WHERE child_card_id = ?').get(card.id) as { id: string | null } | undefined;
     const fixedId = split?.id ?? null;
+    const whiteboardIds = (store.db.prepare('SELECT prerequisite_card_id AS id FROM whiteboard_edge_dependencies WHERE child_card_id = ?')
+      .all(card.id) as Array<{ id: string }>).map((row) => row.id);
     if (selected.includes(card.id)) throw new Error('Eine Karte kann nicht von sich selbst abhängen.');
     if (selected.includes(fixedId ?? '')) throw new Error('Der Vorgänger aus der Teilkarte ist bereits fest zugeordnet.');
-    if (selected.length + Number(Boolean(fixedId)) > 8) throw new Error('Eine Karte kann höchstens acht Vorgänger haben.');
+    if (selected.some((id) => whiteboardIds.includes(id))) throw new Error('Der bestätigte Whiteboard-Vorgänger ist bereits fest zugeordnet.');
+    if (selected.length + Number(Boolean(fixedId)) + whiteboardIds.length > 8) throw new Error('Eine Karte kann höchstens acht Vorgänger haben.');
     for (const id of selected) {
       const prerequisite = store.card(id);
       if (prerequisite.projectId !== card.projectId || prerequisite.archivedAt) throw new Error('Vorgänger muss eine aktive Karte desselben Projekts sein.');
     }
     const ancestors = (id: string): string[] => {
-      if (id === card.id) return [...selected, ...(fixedId ? [fixedId] : [])];
+      if (id === card.id) return [...selected, ...whiteboardIds, ...(fixedId ? [fixedId] : [])];
       return dependencyIds(store, id);
     };
     for (const id of selected) {

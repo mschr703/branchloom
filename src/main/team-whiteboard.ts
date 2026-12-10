@@ -5,11 +5,10 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardPromotionPreview, TeamWhiteboardPromotionResult,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
-import { setCardRunDependencies } from './parallel-runs';
 import { teamBoardSnapshot } from './team-board';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
-  updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
+  insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
@@ -701,9 +700,10 @@ function promoteBundle(store: StudioStore, preview: TeamPlanBundlePreview):
     WHERE id = ? AND project_id = ? AND plan_state = 'draft' AND content_revision = ?`)
     .run(stamp, preview.edgeId, preview.projectId, preview.edge.revision).changes !== 1) throw new Error(CHANGED);
   if (preview.dependency !== 'none') {
-    const dependent = preview.dependency === 'source-before-target' ? targetCard.id : sourceCard.id;
-    const prerequisite = preview.dependency === 'source-before-target' ? sourceCard.id : targetCard.id;
-    setCardRunDependencies(store, { cardId: dependent, prerequisiteCardIds: [prerequisite] });
+    const current = previewWhiteboardEdgeDependency(store, { projectId: preview.projectId,
+      edgeId: preview.edgeId, direction: preview.dependency });
+    if (current.sourceCardId !== sourceCard.id || current.targetCardId !== targetCard.id) throw new Error(CHANGED);
+    insertWhiteboardEdgeDependency(store, current);
   }
   return { sourceCardId: sourceCard.id, targetCardId: targetCard.id };
 }
