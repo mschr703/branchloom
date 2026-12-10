@@ -293,10 +293,13 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec("ALTER TABLE team_member_runs ADD COLUMN card_plan_context TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
   // Existing source events gain exactly one durable system post on upgrade.
-  db.exec(`INSERT OR IGNORE INTO team_run_system_messages
-    (event_sequence, project_id, card_id, run_id, created_at)
-    SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
-    WHERE kind IN ('succeeded','failed','cancelled','stop_requested','owner_resolved')`);
+  // Schema-only callers can install the team tables before the project/card tables.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cards'").get()) {
+    db.exec(`INSERT OR IGNORE INTO team_run_system_messages
+      (event_sequence, project_id, card_id, run_id, created_at)
+      SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+      WHERE kind IN ('succeeded','failed','cancelled','stop_requested','owner_resolved')`);
+  }
 }
 
 type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
