@@ -551,6 +551,10 @@ try {
     throw new Error(`Host planning did not reach the canonical Board: ${JSON.stringify(canonicalPlanning)}`);
   await navigateTeam(owner.page);
   await openDraft(owner.page, card.title);
+  const linkedPlanBox = await owner.page.evaluate(`window.studio.createWhiteboardNode({
+    projectId: ${JSON.stringify(project.id)}, title: 'Synthetic linked plan', x: 620, y: 380,
+    reference: { kind: 'card', cardId: ${JSON.stringify(card.id)} }, planState: 'accepted'
+  })`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Member') &&
     document.querySelector('.team-live-location')?.textContent.includes('Team')`), 'guest team-page location', 15_000);
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
@@ -562,6 +566,19 @@ try {
       item.textContent.includes(${JSON.stringify(sharedPlanningArea)}) &&
       item.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
     'owner planning visible on member Board', 20_000);
+  await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)}))).click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-card-detail .team-card-plan-links button'))`),
+    'member card links to the shared plan box', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-team-card-detail .team-card-plan-links button').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-wb-inspector h4')?.textContent.includes('Verknüpfte Aufgabe') &&
+    document.querySelector('.team-wb-inspector input')?.value === ${JSON.stringify(card.title)} &&
+    [...document.querySelectorAll('.team-wb-node')].some((item) => item.getAttribute('data-id') === ${JSON.stringify(linkedPlanBox.id)} ||
+      item.closest('[data-id]')?.getAttribute('data-id') === ${JSON.stringify(linkedPlanBox.id)})`),
+    'member opens the exact shared plan box from the canonical card', 20_000);
+  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board .board-layout-switch'))`),
+    'member returns to the shared Board from the plan box', 20_000);
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
     .find((button) => button.textContent.trim() === 'Tabelle')).click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .team-planner-table tr')]
