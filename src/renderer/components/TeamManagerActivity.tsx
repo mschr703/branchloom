@@ -22,9 +22,10 @@ const calendarTime = (instant: string, timeZone: string): string => {
 };
 
 /** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
-export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard, onOpenCalendar }: {
+export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOwner, onOpenCard, onOpenRun, onOpenCalendar }: {
   workspaceId: string; projectId: string; visibleCards: string[]; isOwner: boolean;
   onOpenCard: (cardId: string) => void;
+  onOpenRun?: (cardId: string, runId: string) => void;
   onOpenCalendar?: () => void;
 }) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
@@ -160,7 +161,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
     <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
       initiative={settings?.initiative ?? 'quiet'}
-      onOpenCard={onOpenCard} />
+      onOpenCard={onOpenCard} onOpenRun={onOpenRun} />
     {loaded && !error ? <div className="team-member-run-counts" aria-label="Gemeldete Läufe je Mitglied">
       <div className="team-member-run-counts-heading"><strong>Läufe je Mitglied</strong><span>Letzte 24 Stunden · bis zu 100 neueste Ereignisse</span></div>
       {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>

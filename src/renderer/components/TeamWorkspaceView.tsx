@@ -174,6 +174,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
   const [workArea, setWorkArea] = useState<'cards' | 'whiteboard' | 'discussion' | 'calendar'>('cards');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+  const [managerRunFocus, setManagerRunFocus] = useState<{ workspaceId: string; projectId: string;
+    cardId: string; runId: string; token: number } | null>(null);
 
   useEffect(() => {
     onSelectedProject?.(workspace?.projects.some((item) => item.id === remoteProjectId) ? remoteProjectId : null);
@@ -182,6 +184,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
 
   useEffect(() => {
     if (!focusDiscussion) return;
+    setManagerRunFocus(null);
     setWorkspaceId(focusDiscussion.workspaceId);
     setRemoteProjectId(focusDiscussion.projectId);
     setWorkArea('discussion');
@@ -354,9 +357,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       {connections.length ? <button type="button" className="secondary-button" onClick={() => { if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }}>Einladen &amp; Rechte</button> : null}</header>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {connections.length ? <div className="team-workspace-content">
-      <div className="team-workspace-switches"><label>Workspace<select value={workspaceId} onChange={(event) => setWorkspaceId(event.currentTarget.value)}>
+      <div className="team-workspace-switches"><label>Workspace<select value={workspaceId} onChange={(event) => {
+        setManagerRunFocus(null); setWorkspaceId(event.currentTarget.value); }}>
         {connections.map((item) => <option key={item.workspaceId} value={item.workspaceId}>{item.displayName} · {item.role}</option>)}</select></label>
-        {workspace?.projects.length ? <label>Projekt<select value={remoteProjectId} onChange={(event) => setRemoteProjectId(event.currentTarget.value)}>
+        {workspace?.projects.length ? <label>Projekt<select value={remoteProjectId} onChange={(event) => {
+          setManagerRunFocus(null); setRemoteProjectId(event.currentTarget.value); }}>
           {workspace.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label> : null}
         {workspace ? <span>{workspace.member.displayName} · {roleNames[workspace.member.role] ?? workspace.member.role}</span> : null}</div>
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
@@ -375,6 +380,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         projectId={remoteProjectId} visibleCards={board?.cards.map((card) => card.id) ?? []}
         isOwner={workspace.member.role === 'owner'}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }}
+        onOpenRun={(targetCardId, runId) => {
+          setManagerRunFocus((current) => ({ workspaceId, projectId: remoteProjectId,
+            cardId: targetCardId, runId, token: (current?.token ?? 0) + 1 }));
+          setWorkArea('discussion');
+        }}
         onOpenCalendar={() => setWorkArea('calendar')} /> : null}
       {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`requests:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
@@ -407,8 +417,10 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
           canPropose={workspace.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
           canAskManager={workspace.member.role === 'owner'}
           topicCards={board?.cards.map((card) => ({ id: card.id, title: card.title })) ?? []}
-          focusTopic={focusDiscussion?.workspaceId === workspaceId && focusDiscussion.projectId === remoteProjectId
-            ? { cardId: focusDiscussion.topicCardId, token: focusDiscussion.token } : null}
+          focusTopic={managerRunFocus?.workspaceId === workspaceId && managerRunFocus.projectId === remoteProjectId
+            ? { cardId: managerRunFocus.cardId, runId: managerRunFocus.runId, token: managerRunFocus.token }
+            : focusDiscussion?.workspaceId === workspaceId && focusDiscussion.projectId === remoteProjectId
+              ? { cardId: focusDiscussion.topicCardId, token: focusDiscussion.token } : null}
           active={workArea === 'discussion' && remoteProjectId !== chatOverlayProjectId} />
       </div> : null}
       {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`}
