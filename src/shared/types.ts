@@ -380,6 +380,8 @@ export interface StudioAPI {
   unlinkIdeaMatch(input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string }): Promise<IdeaMatchPreview>;
   saveIdea(input: { projectId: string; id?: string; title: string; body: string; category: import('./ideas').IdeaCategory; turns: DraftTurn[] }): Promise<import('./ideas').Idea>;
   discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaReply>;
+  previewIdeaSelection(input: { projectId: string; ideaIds: string[] }): Promise<import('./ideas').IdeaSelectionPreview>;
+  discussIdeaSelection(input: { projectId: string; ideaIds: string[]; previewToken: string; turns: DraftTurn[] }): Promise<import('./ideas').IdeaReply>;
   previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string }): Promise<IdeaCardConversionPreview>;
   convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; previewToken: string }): Promise<Card>;
   previewTrelloIdeas(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;

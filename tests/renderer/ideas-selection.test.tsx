@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { IdeasView } from '../../src/renderer/components/IdeasView';
+import type { Idea } from '../../src/shared/ideas';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+const snapshot = {
+  project: { id: 'project-one', name: 'Synthetic project', path: 'C:\\synthetic', createdAt: '' },
+  columns: [{ id: 'todo', projectId: 'project-one', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+  cards: [], agents: [], sessions: [], workflows: [], notes: [],
+  queue: { projectId: 'project-one', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
+} satisfies ProjectSnapshot;
+const idea = (id: string, title: string, cardId: string | null = null): Idea => ({
+  id, projectId: 'project-one', title, body: `${title} details`, category: 'idea', turns: [],
+  cardId, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+});
+
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+
+it('reviews two saved notes before a joint discussion without creating a card or accepting a proposal', async () => {
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const first = idea('one', 'First note');
+  const second = idea('two', 'Second note');
+  const processed = idea('three', 'Processed note', 'card-one');
+  const previewIdeaSelection = vi.fn(async () => ({ projectId: 'project-one',
+    ideas: [first, second].map(({ id, title, body, category, updatedAt }) => ({ id, title, body, category, updatedAt })),
+    previewToken: 'a'.repeat(64) }));
+  const discussIdeaSelection = vi.fn(async () => ({ reply: 'Compare the two notes.', suggestedTitle: 'Draft synthesis',
+    suggestedBody: 'Keep both source links.', suggestedCategory: 'idea' as const }));
+  const saveIdea = vi.fn();
+  const convertIdeaToCard = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    ideas: vi.fn(async () => [first, second, processed]), previewIdeaSelection, discussIdeaSelection,
+    saveIdea, convertIdeaToCard,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<IdeasView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
+      onOpenCard={() => undefined} />); });
+    const select = (name: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Idee „${name}“ für gemeinsames Gespräch auswählen"]`)!;
+    expect(select('First note')).toBeTruthy();
+    expect(select('Second note')).toBeTruthy();
+    expect(previewIdeaSelection).not.toHaveBeenCalled();
+    await act(async () => { select('First note').click(); select('Second note').click(); });
+    expect(host.querySelector('.ideas-conversation')?.textContent).toContain('2 gespeicherte Ideen');
+    expect(discussIdeaSelection).not.toHaveBeenCalled();
+    const review = [...host.querySelectorAll<HTMLButtonElement>('.ideas-conversation button')]
+      .find((button) => button.textContent?.includes('Auswahl prüfen'))!;
+    await act(async () => { review.click(); });
+    expect(previewIdeaSelection).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'] });
+    const preview = host.querySelector('[aria-label="Gesprächsvorschau"]')!;
+    expect(preview.textContent).toContain('First note');
+    expect(preview.textContent).toContain('Second note');
+    expect(preview.textContent).toContain('Nichts wird automatisch gespeichert');
+    expect(discussIdeaSelection).not.toHaveBeenCalled();
+    const message = host.querySelector<HTMLTextAreaElement>('.ideas-selection-discussion textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(message, 'How do they fit?');
+      message.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-selection-discussion button[type="submit"]')!.click(); });
+    expect(discussIdeaSelection).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'],
+      previewToken: 'a'.repeat(64), turns: [{ role: 'user', text: 'How do they fit?' }] });
+    expect(host.querySelector('.ideas-selection-suggestion')?.textContent).toContain('nicht gespeichert');
+    expect(saveIdea).not.toHaveBeenCalled();
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});

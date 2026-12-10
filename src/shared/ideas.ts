@@ -22,3 +22,9 @@ export interface IdeaReply {
   suggestedBody: string;
   suggestedCategory: IdeaCategory | null;
 }
+
+export interface IdeaSelectionPreview {
+  projectId: string;
+  ideas: Array<Pick<Idea, 'id' | 'title' | 'body' | 'category' | 'updatedAt'>>;
+  previewToken: string;
+}

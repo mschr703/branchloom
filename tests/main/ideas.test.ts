@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, discussIdea, listIdeas, previewIdeaCardConversion, saveIdea, validateIdeaReply } from '../../src/main/ideas';
+import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, saveIdea, validateIdeaReply } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
@@ -221,6 +221,45 @@ describe('ideas room', () => {
     expect(invocation.stdin).not.toContain('PRIVATE_MARKER_DO_NOT_SEND');
     expect(listIdeas(store, project.id)).toHaveLength(0);
     expect(store.snapshot(project.id).cards).toHaveLength(0);
+    store.close();
+  });
+
+  it('previews two saved idea sources before one read-only discussion and rejects stale or foreign sources', async () => {
+    const { store, project, other } = fixture();
+    const first = create(store, project.id);
+    const second = saveIdea(store, { projectId: project.id, title: 'Release notes', body: 'Keep source links.', category: 'roadmap', turns: [] });
+    const foreign = create(store, other.id);
+    expect(() => previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, foreign.id] })).toThrow('fehlende');
+    expect(() => previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, first.id] })).toThrow('verschiedene');
+    const preview = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    expect(preview.ideas.map((item) => item.id)).toEqual([first.id, second.id]);
+    expect(preview.ideas[1]).toMatchObject({ title: 'Release notes', body: 'Keep source links.', category: 'roadmap' });
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    let invocation!: PlannerInvocation;
+    const answer = await discussIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id],
+      previewToken: preview.previewToken, turns: [{ role: 'user', text: 'How do these fit together?' }] }, async (call) => {
+      invocation = call;
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Both need source links.', suggestedTitle: 'Source review',
+        suggestedBody: 'Compare the two notes.', suggestedCategory: 'idea' }));
+    });
+    expect(answer.reply).toBe('Both need source links.');
+    expect(invocation.args).toContain('read-only');
+    expect(invocation.stdin).toContain(first.id);
+    expect(invocation.stdin).toContain(second.id);
+    expect(invocation.stdin).toContain('Discuss the selected saved ideas together');
+    expect(listIdeas(store, project.id).map((item) => item.cardId)).toEqual([null, null]);
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    saveIdea(store, { projectId: project.id, id: second.id, title: 'Updated release notes', body: second.body,
+      category: second.category, turns: second.turns });
+    await expect(discussIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id],
+      previewToken: preview.previewToken, turns: [{ role: 'user', text: 'Continue?' }] }, async () => {
+      throw new Error('Agent must not start');
+    })).rejects.toThrow('seit der Vorschau geändert');
+    expect(() => previewIdeaSelection(store, { projectId: project.id, ideaIds: [foreign.id, second.id] })).toThrow('fehlende');
+    const accepted = createWhiteboardNode(store, { projectId: project.id, title: first.title, description: first.body,
+      x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: first.id }, planState: 'draft' });
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: accepted.id, expectedUpdatedAt: accepted.updatedAt });
+    expect(() => previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] })).toThrow('bereits übernommene');
     store.close();
   });
 
