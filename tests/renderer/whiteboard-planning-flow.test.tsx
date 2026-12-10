@@ -10,15 +10,16 @@ vi.mock('@xyflow/react', async () => {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
     useNodesState: (initial: unknown[]) => { const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, () => undefined]; },
-    ReactFlow: ({ children, nodes, onInit, onNodeClick, onPaneClick, onSelectionChange, selectionOnDrag }: {
-      children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; data?: { label?: React.ReactNode } }>;
+    ReactFlow: ({ children, nodes, onInit, onNodeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
+      children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; style?: { width?: number; height?: number }; data?: { label?: React.ReactNode } }>;
       onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
+      onNodeDragStop?: (event: unknown, node: { id: string; position: { x: number; y: number } }) => void;
       onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
     }) => {
       React.useEffect(() => { onInit({ fitView: () => Promise.resolve(true), screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
       return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
-        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}{children}</div>;
+        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}{children}</div>;
     },
     NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null,
     ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
@@ -39,6 +40,41 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 };
 
 describe('Whiteboard planning surface', () => {
+  it('keeps dragged position and edited size visible until the geometry draft is discarded', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const board: WhiteboardSnapshot = { nodes: [makeNode()], edges: [], sections: [] };
+    const updateWhiteboardNode = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), updateWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = () => host.querySelector<HTMLElement>('[data-node-id="n1"]')!.parentElement!;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      expect(box().dataset.x).toBe('120');
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+      expect(box().dataset.x).toBe('340');
+      expect(box().dataset.y).toBe('180');
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-size-fields input')!, '320'); });
+      expect(box().dataset.width).toBe('320');
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-move-draft .text-button')!.click(); });
+      expect(box().dataset.x).toBe('120');
+      expect(box().dataset.y).toBe('120');
+      expect(box().dataset.width).toBeUndefined();
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('keeps unsaved checklist edits when leaving via empty canvas or another node is cancelled', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

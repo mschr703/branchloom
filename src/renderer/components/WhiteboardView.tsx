@@ -299,8 +299,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       const targetDy = incoming.reduce((sum, node) => sum + node.y - item.y, 0);
       const sourcePosition = Math.abs(sourceDy) > Math.abs(sourceDx) ? (sourceDy < 0 ? Position.Top : Position.Bottom) : sourceDx < 0 ? Position.Left : Position.Right;
       const targetPosition = Math.abs(targetDy) > Math.abs(targetDx) ? (targetDy < 0 ? Position.Top : Position.Bottom) : targetDx > 0 ? Position.Right : Position.Left;
-      return { id: item.id, position: { x: item.x, y: item.y }, sourcePosition, targetPosition,
-        style: { ...(item.width !== null ? { width: item.width } : {}), ...(item.height !== null ? { height: item.height } : {}) },
+      const pendingPosition = moveDraft?.id === item.id ? { x: moveDraft.x, y: moveDraft.y } : { x: item.x, y: item.y };
+      const pendingWidth = selected === item.id ? parsedDimension(sizeFields.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH) : item.width;
+      const pendingHeight = selected === item.id ? parsedDimension(sizeFields.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT) : item.height;
+      return { id: item.id, position: pendingPosition, sourcePosition, targetPosition,
+        style: { ...(pendingWidth !== null && pendingWidth !== undefined ? { width: pendingWidth } : {}), ...(pendingHeight !== null && pendingHeight !== undefined ? { height: pendingHeight } : {}) },
         selected: (selectArea || hasNodeDraft) ? areaIds.includes(item.id) : selected === item.id, data: {
       label: <><NodeResizer nodeId={item.id} isVisible={selected === item.id && !busy && !selectArea} minWidth={WHITEBOARD_MIN_WIDTH} maxWidth={WHITEBOARD_MAX_WIDTH} minHeight={WHITEBOARD_MIN_HEIGHT} maxHeight={WHITEBOARD_MAX_HEIGHT}
         handleClassName="wb-resize-handle" lineClassName="wb-resize-outline" onResizeEnd={(_event, params) => {
