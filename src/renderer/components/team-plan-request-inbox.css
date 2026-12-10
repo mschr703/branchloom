@@ -29,8 +29,8 @@
 .team-plan-history small { flex-basis: 100%; }
 .team-plan-muted, .team-plan-error, .team-plan-notice { margin: 8px 0 13px; font-size: 13px; }
 .team-plan-muted { color: var(--muted, #74747d); }
-.team-plan-error { color: #a0443d; }
-.team-plan-notice { color: #42644b; }
+.team-plan-error { color: var(--danger, #a0443d); }
+.team-plan-notice { color: var(--positive, #42644b); }
 .team-plan-requests button:focus-visible, .team-plan-requests summary:focus-visible, .team-plan-requests textarea:focus-visible { outline: 2px solid #7666aa; outline-offset: 2px; }
 @media (max-width: 700px) { .team-plan-row { flex-direction: column; gap: 4px; } .team-plan-open { align-self: start; } }
 @media (pointer: coarse) { .team-plan-reload, .team-plan-open, .team-plan-link-refresh, .team-plan-decision-actions button { min-height: 44px; } }
