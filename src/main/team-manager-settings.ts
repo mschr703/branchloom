@@ -11,12 +11,14 @@ export interface TeamManagerSettings {
   model: string | null;
   effort: ColumnEffort | null;
   initiative: TeamManagerInitiative;
+  memberQuestionsEnabled: boolean;
   revision: number;
   updatedAt: string | null;
 }
 
 type Row = { workspace_id: string; agent_id: string | null; model: string | null;
-  effort: ColumnEffort | null; initiative: TeamManagerInitiative; revision: number; updated_at: string };
+  effort: ColumnEffort | null; initiative: TeamManagerInitiative; member_questions_enabled: number;
+  revision: number; updated_at: string };
 
 export function installTeamManagerSettings(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS team_manager_settings (
@@ -24,8 +26,13 @@ export function installTeamManagerSettings(db: Database.Database): void {
     agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
     model TEXT, effort TEXT, initiative TEXT NOT NULL DEFAULT 'attentive'
       CHECK(initiative IN ('attentive','balanced','quiet')),
+    member_questions_enabled INTEGER NOT NULL DEFAULT 0 CHECK(member_questions_enabled IN (0,1)),
     revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
   );`);
+  const columns = db.prepare('PRAGMA table_info(team_manager_settings)').all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === 'member_questions_enabled'))
+    db.exec(`ALTER TABLE team_manager_settings ADD COLUMN member_questions_enabled INTEGER NOT NULL
+      DEFAULT 0 CHECK(member_questions_enabled IN (0,1))`);
 }
 
 function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
@@ -34,7 +41,8 @@ function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
   const agent = row?.agent_id ? store.agents().find((item) => item.id === row.agent_id) : null;
   return { workspaceId, agentId: row?.agent_id ?? null, agentName: agent?.name ?? null,
     model: row?.agent_id ? row.model : null, effort: row?.agent_id ? row.effort : null,
-    initiative: row?.initiative ?? 'attentive', revision: row?.revision ?? 0,
+    initiative: row?.initiative ?? 'attentive', memberQuestionsEnabled: row?.member_questions_enabled === 1,
+    revision: row?.revision ?? 0,
     updatedAt: row?.updated_at ?? null };
 }
 
@@ -47,14 +55,17 @@ export function readTeamManagerSettings(store: StudioStore, credential: string):
 /** Only the owner can select the single team manager profile on the host. */
 export function saveTeamManagerSettings(store: StudioStore, input: { credential: string;
   expectedRevision: number; agentId: string | null; model: string | null;
-  effort: ColumnEffort | null; initiative: TeamManagerInitiative }): TeamManagerSettings {
+  effort: ColumnEffort | null; initiative: TeamManagerInitiative;
+  memberQuestionsEnabled?: boolean }): TeamManagerSettings {
   if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
     (input.agentId !== null && (typeof input.agentId !== 'string' || !input.agentId)) ||
     (input.agentId === null && (input.model !== null || input.effort !== null)) ||
     (input.model !== null && (typeof input.model !== 'string' || !input.model.trim() ||
       input.model.length > 200 || /[\r\n\0]/.test(input.model))) ||
     (input.effort !== null && !['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(input.effort)) ||
-    !['attentive', 'balanced', 'quiet'].includes(input.initiative))
+    !['attentive', 'balanced', 'quiet'].includes(input.initiative) ||
+    (input.memberQuestionsEnabled !== undefined && typeof input.memberQuestionsEnabled !== 'boolean') ||
+    (input.agentId === null && input.memberQuestionsEnabled === true))
     throw new Error('Invalid team manager settings.');
   const actor = authenticateTeamMember(store.db, input.credential);
   if (actor.role !== 'owner') throw new Error('Only the team owner can configure the manager.');
@@ -65,12 +76,15 @@ export function saveTeamManagerSettings(store: StudioStore, input: { credential:
       throw new Error('Team manager settings changed. Reload before saving.');
     const now = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_manager_settings
-      (workspace_id, agent_id, model, effort, initiative, revision, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      (workspace_id, agent_id, model, effort, initiative, member_questions_enabled, revision, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(workspace_id) DO UPDATE SET agent_id = excluded.agent_id, model = excluded.model,
         effort = excluded.effort, initiative = excluded.initiative,
+        member_questions_enabled = excluded.member_questions_enabled,
         revision = excluded.revision, updated_at = excluded.updated_at`).run(actor.workspaceId,
       input.agentId, input.model?.trim() ?? null, input.effort, input.initiative,
+      input.agentId && (input.memberQuestionsEnabled ??
+        (input.agentId === previous.agentId && previous.memberQuestionsEnabled)) ? 1 : 0,
       previous.revision + 1, now);
     return current(store, actor.workspaceId);
   }).immediate();

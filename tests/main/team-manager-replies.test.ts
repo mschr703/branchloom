@@ -109,6 +109,41 @@ it('rejects members, reused mutation IDs, and citations outside supplied same-to
   } finally { f.dispose(); }
 });
 
+it('lets a member ask only after owner opt-in and rejects a reply if the grant changes during execution', async () => {
+  const f = fixture();
+  const request = { credential: f.member.credential, projectId: f.project.id,
+    sourceMessageId: f.first.id, question: 'What should we clarify?', mutationId: randomUUID() };
+  const execute = vi.fn(async (invocation: { outputPath: string; stdin?: string }) => {
+    expect(invocation.stdin).toContain('Team question:');
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Clarify the review owner.',
+      citedMessageIds: [f.first.id] }));
+  });
+  try {
+    await expect(requestTeamManagerReply(f.store, request, execute)).rejects.toThrow('Only the team owner');
+    expect(execute).not.toHaveBeenCalled();
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const saved = await requestTeamManagerReply(f.store, request, execute);
+    expect(saved.reply.sourceMessageId).toBe(f.first.id);
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toContainEqual(saved.reply);
+    expect(execute).toHaveBeenCalledTimes(1);
+    await expect(requestTeamManagerReply(f.store, { ...request, mutationId: randomUUID() },
+      async (invocation) => {
+        saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 2,
+          agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+          memberQuestionsEnabled: false });
+        writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'This must not be stored.',
+          citedMessageIds: [f.first.id] }));
+      })).rejects.toThrow('access or settings changed');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([saved.reply]);
+    await expect(requestTeamManagerReply(f.store, { ...request, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('Only the team owner');
+  } finally { f.dispose(); }
+});
+
 it('rechecks access and settings after model execution; revocation hides stored replies', async () => {
   const f = fixture();
   try {

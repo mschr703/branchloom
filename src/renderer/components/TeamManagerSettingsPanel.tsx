@@ -14,6 +14,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState<ColumnEffort | ''>('');
   const [initiative, setInitiative] = useState<TeamManagerInitiative>('attentive');
+  const [memberQuestionsEnabled, setMemberQuestionsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,6 +27,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
       if (!active) return;
       setSaved(value); setAgentId(value.agentId ?? ''); setModel(value.model ?? '');
       setEffort(value.effort ?? ''); setInitiative(value.initiative);
+      setMemberQuestionsEnabled(value.memberQuestionsEnabled === true);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     if (isOwner) void window.studio.agents().then((items) => {
       if (active) setAgents(items.filter((item) => item.enabled));
@@ -40,10 +42,11 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
       const next = await window.studio.saveTeamManagerSettings({
         workspaceId, expectedRevision: saved.revision, agentId: agentId || null,
         model: agentId ? model.trim() || null : null, effort: agentId ? effort || null : null,
-        initiative,
+        initiative, memberQuestionsEnabled: Boolean(agentId && memberQuestionsEnabled),
       });
       setSaved(next); setAgentId(next.agentId ?? ''); setModel(next.model ?? '');
       setEffort(next.effort ?? ''); setInitiative(next.initiative);
+      setMemberQuestionsEnabled(next.memberQuestionsEnabled === true);
       window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed', { detail: { workspaceId } }));
       setNotice('Auswahl gespeichert. Der Manager startet dadurch noch nicht.');
     } catch (reason) { setError(messageOf(reason)); }
@@ -60,6 +63,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
           <label>Agent<select value={agentId} onChange={(event) => {
             const id = event.currentTarget.value;
             setAgentId(id); setModel(agents.find((item) => item.id === id)?.model ?? ''); setEffort('');
+            if (!id) setMemberQuestionsEnabled(false);
           }}><option value="">Kein Agent</option>{agentId && !agents.some((item) => item.id === agentId) ?
             <option value={agentId} disabled>{saved.agentName ?? 'Nicht verfügbar'} (nicht ausführbar)</option> : null}{agents.map((item) =>
             <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{item.name}{item.kind !== 'codex' ? ' · nur Codex ausführbar' : ''}</option>)}</select></label>
@@ -70,9 +74,14 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
           <label>Aufmerksamkeit<select value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
             {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         </div>
+        <label className="team-manager-member-questions"><input type="checkbox" checked={memberQuestionsEnabled}
+          disabled={!agentId || !executableAgent || busy}
+          onChange={(event) => setMemberQuestionsEnabled(event.currentTarget.checked)} />
+          <span>Projektmitglieder dürfen den Manager ausdrücklich zu einer Teamnachricht befragen.
+            Frage und Antwort sind im Team sichtbar; der Modellaufruf läuft über das gewählte Host-Profil.</span></label>
         <button type="button" className="secondary-button" disabled={busy || !executableAgent} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
         {!executableAgent ? <p role="status">Dieses Manager-Profil kann nicht starten. Wähle Codex CLI oder deaktiviere den Manager.</p> : null}
-      </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
+      </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. {saved.memberQuestionsEnabled ? 'Mitglieder dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       <p className="team-manager-limitation">Kartenthemen im menschlichen Teamgespräch sind verfügbar. Die Manager-Auswahl startet noch keine automatischen Nachrichten oder Kalenderaktionen.</p>
