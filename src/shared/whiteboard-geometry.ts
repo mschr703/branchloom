@@ -2,3 +2,13 @@ export const WHITEBOARD_MIN_WIDTH = 140;
 export const WHITEBOARD_MAX_WIDTH = 1000;
 export const WHITEBOARD_MIN_HEIGHT = 72;
 export const WHITEBOARD_MAX_HEIGHT = 700;
+export const WHITEBOARD_MAX_POSITION = 100_000;
+
+export function validWhiteboardResizeGeometry(value: { x: number; y: number; width: number; height: number }): boolean {
+  const width = Math.round(value.width);
+  const height = Math.round(value.height);
+  return Number.isFinite(value.x) && Math.abs(value.x) <= WHITEBOARD_MAX_POSITION
+    && Number.isFinite(value.y) && Math.abs(value.y) <= WHITEBOARD_MAX_POSITION
+    && Number.isFinite(value.width) && width >= WHITEBOARD_MIN_WIDTH && width <= WHITEBOARD_MAX_WIDTH
+    && Number.isFinite(value.height) && height >= WHITEBOARD_MIN_HEIGHT && height <= WHITEBOARD_MAX_HEIGHT;
+}
