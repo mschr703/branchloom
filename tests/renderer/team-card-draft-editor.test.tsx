@@ -2,11 +2,19 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import { TeamCardDraftEditor } from '../../src/renderer/components/TeamCardDraftEditor';
 import type { TeamDraftWindowEvent } from '../../src/shared/types';
 
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+
+const encoded = (doc: Y.Doc) => btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc)));
+const decoded = (update: string) => Uint8Array.from(atob(update), (character) => character.charCodeAt(0));
+const setInput = (field: HTMLTextAreaElement, value: string) => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+};
 
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
@@ -88,6 +96,103 @@ it('keeps an unconfirmed local edit visible and retries the original mutation wi
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
     expect(view.host.textContent).toContain('Synchronisiert · Stand 1');
   } finally { await view.cleanup(); }
+});
+
+it('keeps the local caret on its text when a colleague inserts before it', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(0, 'New ');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    field.focus(); field.setSelectionRange(6, 6);
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => { view.emit({ event: { type: 'draft', revision: 2 } }); });
+    expect(field.value).toBe('New Alpha Beta');
+    expect(field.selectionStart).toBe(10);
+    expect(field.selectionEnd).toBe(10);
+    await act(async () => setInput(field, `${field.value.slice(0, field.selectionStart)}plan ${field.value.slice(field.selectionEnd)}`));
+    const sent = view.update.mock.calls.at(-1)?.[0] as { update: string };
+    expect(sent).toBeDefined();
+    const joined = new Y.Doc();
+    Y.applyUpdate(joined, Y.encodeStateAsUpdate(colleague));
+    Y.applyUpdate(joined, decoded(sent.update));
+    expect(joined.getText('body').toString()).toBe('New Alpha plan Beta');
+    joined.destroy();
+  } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
+});
+
+it('merges a remote update during IME composition without dropping the composed input', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Alpha Beta');
+  const colleague = new Y.Doc(); Y.applyUpdate(colleague, Y.encodeStateAsUpdate(initial));
+  colleague.getText('body').insert(0, 'New ');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Compose the plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    field.focus(); field.setSelectionRange(field.value.length, field.value.length);
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
+    await act(async () => setInput(field, 'Alpha Beta!'));
+    view.draft.mockResolvedValueOnce({ update: encoded(colleague), revision: 2 });
+    await act(async () => { view.emit({ event: { type: 'draft', revision: 2 } }); });
+    expect(field.value).toBe('Alpha Beta!');
+    field.setSelectionRange(field.value.length, field.value.length);
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+    expect(field.value).toBe('New Alpha Beta!');
+    expect(field.selectionStart).toBe(field.value.length);
+    const sent = view.update.mock.calls.at(-1)?.[0] as { update: string };
+    expect(sent).toBeDefined();
+    const joined = new Y.Doc();
+    Y.applyUpdate(joined, Y.encodeStateAsUpdate(colleague));
+    Y.applyUpdate(joined, decoded(sent.update));
+    expect(joined.getText('body').toString()).toBe('New Alpha Beta!');
+    joined.destroy();
+  } finally { await view.cleanup(); initial.destroy(); colleague.destroy(); }
+});
+
+it('discards an unfinished composition after edit rights are removed', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Shared plan');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
+    await act(async () => setInput(field, 'Shared plan unsent'));
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit={false} />); });
+    expect(field.value).toBe('Shared plan');
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+    expect(field.value).toBe('Shared plan');
+    expect(field.readOnly).toBe(true);
+    expect(view.update).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); initial.destroy(); }
+});
+
+it('never sends a composition from the previously opened card after switching cards', async () => {
+  const view = setup();
+  const initial = new Y.Doc(); initial.getText('body').insert(0, 'Old card draft');
+  view.draft.mockResolvedValueOnce({ update: encoded(initial), revision: 1 });
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="old-card" cardTitle="Old card" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
+    await act(async () => setInput(field, 'Old card draft unsent'));
+    view.draft.mockReturnValueOnce(new Promise(() => undefined));
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="new-card" cardTitle="New card" canEdit />); });
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+    expect(view.update).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); initial.destroy(); }
 });
 
 it('keeps a read-only guest out of draft writes', async () => {
