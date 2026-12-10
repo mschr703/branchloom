@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
 import type { TeamLocalService } from './team-local-service';
 import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
+import { runTeamMemberWorker, type TeamMemberRunRemote } from './team-member-worker';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
@@ -1404,5 +1405,118 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await guest.cancelMemberRun({ workspaceId: result.workspaceId, projectId: project.id,
       runId: reservation.run.id, deviceId });
   }
+  if (process.env.BRANCHLOOM_REAL_MEMBER_QUARTER_HOUR_UI === '1')
+    await runRealQuarterHourMemberUiSmoke(window, store, projectPath, guest,
+      result.workspaceId, project.id, card.id);
   await runTeamMemberIntegrationVisibleSmoke(window, store, projectPath, host, result.workspaceId, joined.memberId);
+}
+
+/** Manual opt-in proof: actual elapsed worker heartbeats, then the exact visible G# source. */
+async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: StudioStore,
+  projectPath: string, guest: TeamRemoteClient, workspaceId: string, projectId: string, cardId: string): Promise<void> {
+  const memberPath = join(projectPath, '..', `s05-member-${randomUUID()}`);
+  const worktreeBase = join(projectPath, '..', `s05-member-worktrees-${randomUUID()}`);
+  const startedFile = join(projectPath, '..', `s05-cli-started-${randomUUID()}`);
+  const releaseFile = join(projectPath, '..', `s05-cli-release-${randomUUID()}`);
+  const script = join(projectPath, '..', `s05-cli-${randomUUID()}.cjs`);
+  const nodeExecutable = execFileSync('where.exe', ['node'], { windowsHide: true,
+    encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+  if (!nodeExecutable) throw new Error('Node CLI unavailable for the manual real-time member smoke.');
+  execFileSync('git', ['clone', '-q', projectPath, memberPath], { windowsHide: true });
+  writeFileSync(script, `const fs = require('node:fs');
+    fs.writeFileSync(${JSON.stringify(startedFile)}, 'started');
+    const deadline = Date.now() + 17 * 60_000;
+    const timer = setInterval(() => {
+      if (Date.now() >= deadline) { clearInterval(timer); process.exitCode = 124; return; }
+      if (!fs.existsSync(${JSON.stringify(releaseFile)})) return;
+      fs.writeFileSync('synthetic-result.txt', 'done'); clearInterval(timer);
+    }, 100);`);
+  const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(cardId) as { revision: number };
+  const remote: TeamMemberRunRemote = {
+    reserveMemberRun: (input) => guest.reserveMemberRun(input),
+    claimMemberRun: (input) => guest.claimMemberRun(input),
+    reportMemberRun: (input) => guest.reportMemberRun(input),
+    cancelMemberRun: (input) => guest.cancelMemberRun(input),
+  };
+  const pending = runTeamMemberWorker({ remote, workspaceId, projectId, cardId,
+    expectedRevision: revision.revision, mutationId: randomUUID(), deviceId: randomUUID(),
+    checkoutPath: memberPath, worktreeBase,
+    agent: { id: randomUUID(), name: 'Synthetic long-running CLI', kind: 'custom',
+      command: nodeExecutable, args: [script, '{prompt}'], model: null, enabled: true } });
+  const wait = async <T>(probe: () => Promise<T | null>, label: string, timeoutMs: number): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = await probe();
+      if (value !== null) return value;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+    throw new Error(`Real quarter-hour member UI smoke timed out: ${label}.`);
+  };
+  try {
+    const run = await wait(async () => {
+      if (!existsSync(startedFile)) return null;
+      const page = await window.webContents.executeJavaScript(`window.studio.teamActiveMemberRuns({
+        workspaceId: ${JSON.stringify(workspaceId)}, projectId: ${JSON.stringify(projectId)} })`) as {
+        runs: Array<{ runId: string; cardId: string; state: string }>
+      };
+      return page.runs.find((item) => item.cardId === cardId && item.state === 'running') ?? null;
+    }, 'CLI started and owner received running report', 30_000);
+    process.stdout.write('TEAM_REAL_QUARTER_HOUR_RUNNING_CONFIRMED\n');
+    const source = await wait(async () => {
+      const page = await guest.cardRunEvents({ workspaceId, projectId, cardId, runId: run.runId });
+      return page.checkpoints?.find((item) => item.runId === run.runId) ?? null;
+    }, 'authentic elapsed 15-minute checkpoint', 16 * 60_000);
+    const rows = store.db.prepare('SELECT source_id AS sourceId FROM team_member_run_checkpoints WHERE run_id = ?')
+      .all(run.runId) as Array<{ sourceId: number }>;
+    if (rows.length !== 1 || rows[0]!.sourceId !== source.sourceId)
+      throw new Error('Coordinator checkpoint was not exactly one durable source for this run.');
+    const visible = await window.webContents.executeJavaScript(`(async () => {
+      const wait = async (probe, label) => {
+        for (let attempt = 0; attempt < 160; attempt += 1) {
+          const value = probe(); if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('Real G# UI timed out: ' + label);
+      };
+      const details = await wait(() => document.querySelector('.team-active-run-checkpoints'), 'manager checkpoints');
+      if (!details.open) details.querySelector('summary').click();
+      const row = await wait(() => [...details.querySelectorAll('li')]
+        .find((item) => item.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)})), 'exact manager G# row');
+      const link = [...row.querySelectorAll('button')].find((item) => item.textContent?.trim()
+        === ${JSON.stringify(`Lauf ${run.runId.slice(0, 8)} öffnen`)});
+      if (!link) throw new Error('Manager G# source has no exact run link.');
+      link.click();
+      await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
+        === 'Teamgespräch', 'discussion navigation');
+      await wait(() => document.querySelector('.team-discussion-topic select')?.value
+        === ${JSON.stringify(cardId)}, 'exact card topic');
+      const sourceRow = await wait(() => {
+        const section = document.querySelector('.team-discussion-run-updates');
+        const list = section?.querySelector('.team-discussion-run-checkpoints');
+        return section?.querySelector('.team-discussion-run-heading strong')?.textContent
+          === ${JSON.stringify(`Lauf ${run.runId.slice(0, 8)}`)} &&
+          list?.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)}) ? list : null;
+      }, 'exact run-scoped G# source');
+      if (!sourceRow.textContent.includes('Keine unabhängige Prüfung des Prozesses'))
+        throw new Error('Device source lacks its evidence limitation.');
+      return true;
+    })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+    if (visible && typeof visible === 'object' && 'smokeError' in visible)
+      throw new Error(String(visible.smokeError));
+    const capture = process.env.BRANCHLOOM_REAL_MEMBER_UI_CAPTURE;
+    if (capture) {
+      window.showInactive();
+      window.setSize(1440, 900);
+      await window.webContents.executeJavaScript(`document.querySelector('.team-discussion-run-checkpoints')
+        ?.scrollIntoView({ block: 'center' })`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      writeFileSync(capture, (await window.capturePage()).toPNG());
+      window.hide();
+    }
+    process.stdout.write(`TEAM_REAL_QUARTER_HOUR_UI_OK source=G#${source.sourceId}\n`);
+  } finally {
+    writeFileSync(releaseFile, 'finish');
+    await pending.catch(() => undefined);
+  }
 }
