@@ -37,9 +37,9 @@ it('keeps new notes separate from converted and merged notes while preserving th
     const status = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.ideas-stage-filter button')].find((button) => button.textContent?.startsWith(name))!;
     expect(titles()).toEqual(['Unfinished thought']);
     expect(status('Offen').textContent).toContain('1');
-    expect(status('Übernommen').textContent).toContain('2');
+    expect(status('Verarbeitet').textContent).toContain('2');
     expect(status('Verbunden').textContent).toContain('1');
-    await act(async () => { status('Übernommen').click(); });
+    await act(async () => { status('Verarbeitet').click(); });
     expect(titles()).toEqual(['Implemented task source', 'Accepted plan source']);
     expect(host.querySelector('.ideas-note-foot')?.textContent).toContain('Im Board');
     const planNote = [...host.querySelectorAll<HTMLElement>('.ideas-note')].find((item) => item.textContent?.includes('Accepted plan source'))!;
@@ -55,7 +55,7 @@ it('keeps new notes separate from converted and merged notes while preserving th
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(body, 'Unsaved thought');
       body.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => { status('Übernommen').click(); });
+    await act(async () => { status('Verarbeitet').click(); });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const planAction = [...host.querySelectorAll<HTMLElement>('.ideas-note')]
       .find((item) => item.textContent?.includes('Accepted plan source'))!
