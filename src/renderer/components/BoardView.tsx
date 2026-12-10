@@ -11,7 +11,7 @@ import { COLUMN_EFFORTS } from '../../shared/column-settings';
 import type { Mutate } from './shared';
 import { CardPanel } from './CardPanel';
 import { TrelloImportPanel } from './TrelloImportPanel';
-import { TaskDraftAssistant } from './TaskDraftAssistant';
+import { TaskDraftAssistant, type TaskDraftState } from './TaskDraftAssistant';
 import { QaCoveragePanel } from './QaCoveragePanel';
 import { ColumnSettingsSheet } from './ColumnSettingsSheet';
 import { BoardDependencyTrace } from './BoardDependencyTrace';
@@ -33,7 +33,7 @@ import '../board-card-actions.css';
 import '../board-drag.css';
 import '../board-layout-switch.css';
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void }
+interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void }
 
 interface TouchCardDrag { pointerId: number; cardId: string; sourceColumnId: string; startX: number; startY: number; x: number; y: number; active: boolean }
 
@@ -51,7 +51,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
   return index === 0 ? 'Erstelle unten deine erste Aufgabe. Verschiebe sie später zwischen den Spalten.' : null;
 }
 
-export function BoardView({ snapshot, mutate, language = 'de', openCard, decisionCount, decisionHasMore, onNavigate, onOpenWhiteboard, onOpenDesign, onOpenBrowser, onOpenQaReport, teamPresence, onOpenTeamCard }: Props) {
+export function BoardView({ snapshot, mutate, language = 'de', openCard, decisionCount, decisionHasMore, onNavigate, onOpenWhiteboard, onOpenDesign, onOpenBrowser, onOpenQaReport, teamPresence, onOpenTeamCard, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>(() => readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
@@ -63,7 +63,13 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const [newColumn, setNewColumn] = useState('');
   const [showImport, setShowImport] = useState(false);
   const importedIdeas = useRef(false);
-  const [showTaskDraft, setShowTaskDraft] = useState(false);
+  const [showTaskDraft, setShowTaskDraft] = useState(Boolean(resumeTaskDraft));
+  const resumedTaskDraft = useRef(resumeTaskDraft);
+  useEffect(() => {
+    if (!resumedTaskDraft.current) return;
+    resumedTaskDraft.current = null;
+    onResumeTaskDraftConsumed?.();
+  }, [onResumeTaskDraftConsumed]);
   const [query, setQuery] = useState('');
   const [filterColumnId, setFilterColumnId] = useState('');
   const [visibility, setVisibility] = useState<BoardVisibility>('active');
@@ -602,7 +608,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard}
       onOpenQaReport={onOpenQaReport} />
     {selected ? <CardPanel card={selected} snapshot={snapshot} mutate={mutate} onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
-    {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
+    {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} initialDraft={resumedTaskDraft.current} onOpenAgents={onTaskDraftOpenAgents} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
     {showImport ? <TrelloImportPanel key={snapshot.project.id} projectId={snapshot.project.id} columns={columns} mutate={mutate} destination="ideas" onIdeasImported={async () => { importedIdeas.current = true; }} onBoardImported={() => { importedIdeas.current = false; setShowImport(false); }} onClose={() => { setShowImport(false); const goToIdeas = importedIdeas.current; importedIdeas.current = false; if (goToIdeas) onNavigate?.('ideas'); }} /> : null}
   </div>;
 }

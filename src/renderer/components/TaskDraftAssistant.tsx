@@ -11,18 +11,29 @@ interface Props {
   mutate: Mutate;
   onClose: () => void;
   onCreated: (card: Card) => void;
+  onOpenAgents?: (draft: TaskDraftState) => void;
+  initialDraft?: TaskDraftState | null;
 }
 
-export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated }: Props) {
+export interface TaskDraftState {
+  turns: DraftTurn[];
+  message: string;
+  reply: TaskDraftReply | null;
+  title: string;
+  description: string;
+  columnId: string;
+}
+
+export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated, onOpenAgents, initialDraft }: Props) {
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
-  const [turns, setTurns] = useState<DraftTurn[]>([]);
-  const [message, setMessage] = useState('');
+  const [turns, setTurns] = useState<DraftTurn[]>(initialDraft?.turns ?? []);
+  const [message, setMessage] = useState(initialDraft?.message ?? '');
   const [agentReady, setAgentReady] = useState(false);
-  const [reply, setReply] = useState<TaskDraftReply | null>(null);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [columnId, setColumnId] = useState(snapshot.columns.find((item) => item.name.toLocaleLowerCase() === 'to do')?.id ?? snapshot.columns[0]?.id ?? '');
+  const [reply, setReply] = useState<TaskDraftReply | null>(initialDraft?.reply ?? null);
+  const [title, setTitle] = useState(initialDraft?.title ?? '');
+  const [description, setDescription] = useState(initialDraft?.description ?? '');
+  const [columnId, setColumnId] = useState(initialDraft?.columnId ?? snapshot.columns.find((item) => item.name.toLocaleLowerCase() === 'to do')?.id ?? snapshot.columns[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -78,7 +89,7 @@ export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated }: Pro
       <header className="drawer-header"><div><small>BOARD · AUFGABENKLÄRUNG</small><h2>Aufgabe besprechen</h2></div><button type="button" className="icon-button" aria-label="Schließen" disabled={busy} onClick={onClose}><X size={19} /></button></header>
       <div className="task-draft-content">
         <p className="section-copy">Beim Klick auf „Besprechen“ erhält der eingestellte Codex-Agent dein Gespräch, Projektname und Spalten, bis zu 30 aktive Kartentitel sowie das reguläre Projekt-README (maximal 12 KB). Andere Projektdateien werden hier nicht mitgegeben. Eine Karte entsteht erst nach deinem Klick auf „Karte erstellen“.</p>
-        <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} disabled={busy} context="task" />
+        <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents ? () => onOpenAgents({ turns, message, reply, title, description, columnId }) : undefined} disabled={busy} context="task" />
         <div className="task-draft-turns" aria-live="polite">{turns.length === 0 ? <p className="inline-note">Was soll geändert oder gebaut werden? Beschreibe das Ziel in deinen Worten.</p> : turns.map((turn, index) => <div className={`task-draft-turn ${turn.role}`} key={index}><strong>{turn.role === 'user' ? 'Du' : 'Agent'}</strong><p>{turn.text}</p></div>)}</div>
         <form className="task-draft-ask" onSubmit={(event) => void ask(event)}><label>Deine Nachricht<textarea autoFocus rows={3} maxLength={4_000} value={message} disabled={busy} onChange={(event) => setMessage(event.target.value)} placeholder="Zum Beispiel: Die Karten brauchen eine bessere Review-Vorschau …" /></label><button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim()}><Bot size={16} /> {busy ? 'Prüfe Projekt…' : 'Besprechen'}</button></form>
         {reply?.ready ? <form className="task-draft-spec" onSubmit={(event) => void create(event)}><h3>Editierbarer Kartenvorschlag</h3><label>Titel<input value={title} maxLength={160} required disabled={busy} onChange={(event) => setTitle(event.target.value)} /></label><label>Beschreibung<textarea rows={8} maxLength={8_000} required disabled={busy} value={description} onChange={(event) => setDescription(event.target.value)} /></label><label>Spalte<select value={columnId} disabled={busy} onChange={(event) => setColumnId(event.target.value)}>{snapshot.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="primary-button" type="submit" disabled={busy || !title.trim() || !description.trim() || !columnId}>Karte erstellen <ArrowRight size={16} /></button></form> : null}
