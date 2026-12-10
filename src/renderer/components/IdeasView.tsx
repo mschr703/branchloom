@@ -145,7 +145,8 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       onIdeaOpened?.();
       return;
     }
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?')) {
+    if ((dirty || message.trim() || selectionMessagePending)
+      && !window.confirm('Nicht gespeicherte Änderungen oder eine ungesendete Nachricht verwerfen?')) {
       setError('Die ungespeicherten Änderungen wurden beibehalten.');
       onIdeaOpened?.();
       return;
@@ -168,11 +169,13 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     setError(''); setStage('all'); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
     onIdeaOpened?.();
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
-  }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns]);
+  }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns,
+    dirty, message, selectionMessagePending]);
 
   function switchTo(item?: Idea): boolean {
     if (busy) return false;
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?')) return false;
+    if ((dirty || message.trim() || selectionMessagePending)
+      && !window.confirm('Nicht gespeicherte Änderungen oder eine ungesendete Nachricht verwerfen?')) return false;
     const next = item ? { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId } : emptyDraft();
     setDraft(next);
     setBaseline(signature(next));
@@ -187,7 +190,8 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
 
   function navigateTo(view: PlanningView) {
     if (busy || !onNavigate) return;
-    if (!registerLeaveGuard && dirty && !window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?')) return;
+    if (!registerLeaveGuard && (dirty || message.trim() || selectionMessagePending)
+      && !window.confirm('Nicht gespeicherte Änderungen oder eine ungesendete Nachricht verwerfen?')) return;
     onNavigate(view);
   }
 
@@ -201,9 +205,16 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
 
   function toggleIdeaSelection(item: Idea) {
     if (busy || stageOf(item) !== 'open') return;
+    if (!selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6) return;
+    if ((message.trim() || selectionMessagePending) && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
     setSelectedIdeaIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id)
       : current.length < 6 ? [...current, item.id] : current);
     setDiscussionIdeaId(null); setMessage(''); setSuggestion(null);
+  }
+
+  function clearIdeaSelection() {
+    if (selectionMessagePending && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
+    setSelectedIdeaIds([]);
   }
 
   function dropIdea(event: React.DragEvent<HTMLElement>) {
@@ -218,6 +229,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !draft.title.trim() && !draft.body.trim()) return;
+    if (selectionMessagePending && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
     setBusy(true); setError(''); setNotice(''); setConversionPreview(null);
     try {
       const saved = await window.studio.saveIdea({ projectId, id: draft.id || undefined, title: draft.title.trim() || titleFromNote(draft.body), body: draft.body, category: draft.category, turns: draft.turns });
@@ -290,9 +302,9 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   }
 
   function canLeaveForWhiteboard(item: Idea): boolean {
-    if (!dirty) return true;
-    if (item.id === draft.id) { setError('Speichere die Änderungen an dieser Notiz zuerst.'); return false; }
-    return window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?');
+    if (dirty && item.id === draft.id) { setError('Speichere die Änderungen an dieser Notiz zuerst.'); return false; }
+    return !(dirty || message.trim() || selectionMessagePending)
+      || window.confirm('Nicht gespeicherte Änderungen oder eine ungesendete Nachricht verwerfen?');
   }
 
   function openAcceptedPlanSource(item: Idea) {
@@ -335,7 +347,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>Weiterdenken</h3></div>
         <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} />
         {selectedIdeaIds.length >= 2 ? <IdeaSelectionDiscussion key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId}
-          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} agentReady={agentReady} onMessagePendingChange={setSelectionMessagePending} onClear={() => setSelectedIdeaIds([])} onSynthesisSaved={openSynthesisDraft} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={() => setSelectedIdeaIds([])}>Auswahl leeren</button></div> : <>
+          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} agentReady={agentReady} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={clearIdeaSelection}>Auswahl leeren</button></div> : <>
         {discussionIdeaId && draft.id === discussionIdeaId ? <><p className="ideas-conversation-subject">{draft.title}</p><div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div></> : <p className="ideas-drop-instruction">Zieh eine Notiz hierher oder nutze bei ihr „Weiterdenken“. Die Diskussion startet erst, wenn du eine Nachricht absendest.</p>}
         <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>Nachricht<textarea ref={messageField} rows={3} maxLength={4_000} value={message} disabled={busy || !discussionIdeaId || draft.id !== discussionIdeaId} onChange={(event) => setMessage(event.target.value)} placeholder="Stell eine Frage zur Notiz …" /></label><button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim() || !discussionIdeaId || draft.id !== discussionIdeaId}><Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button></form>
         <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
