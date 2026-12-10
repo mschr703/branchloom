@@ -463,7 +463,14 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       <section className="team-wb-outbox" aria-label="Ausstehende lokale Whiteboard-Änderungen"><header><h4>Ausstehende Änderungen</h4><p>Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.</p></header>
         <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(item.operation)}</strong>
           <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? 'Konflikt mit Host-Stand' : item.state === 'uncertain' ? 'Antwort unklar' : 'Host-Bestätigung offen'}</span>
-          <small>{item.state === 'conflict' ? 'Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.' : 'Die Original-ID bleibt für eine sichere Wiederholung erhalten.'}</small></div>
+          <small>{item.state === 'conflict' ? 'Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.' : 'Die Original-ID bleibt für eine sichere Wiederholung erhalten.'}</small>
+          {(item.operation.kind === 'create-node' || item.operation.kind === 'update-node') &&
+            (item.operation.title !== undefined || item.operation.description !== undefined) ?
+            <details className="team-wb-outbox-review"><summary>Lokale Fassung ansehen</summary>
+              <p>Diese Werte liegen nur in deiner geschützten lokalen Warteliste. Du kannst sie zum Abgleich mit dem Host-Stand kopieren.</p>
+              {item.operation.title !== undefined ? <label>Titel<input readOnly value={item.operation.title} /></label> : null}
+              {item.operation.description !== undefined ? <label>Beschreibung<textarea readOnly value={item.operation.description} rows={4} /></label> : null}
+            </details> : null}</div>
           <div className="team-wb-outbox-actions"><button type="button" disabled={!canEdit || stale || connection !== 'live' || busy || Boolean(outboxBusyId)} onClick={() => void retryOutbox(item)}>
             {outboxBusyId === item.mutationId ? 'Prüft…' : item.state === 'conflict' ? 'Mit Original-ID erneut prüfen' : 'Erneut senden'}</button>
             {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>Lokal endgültig verwerfen</button>

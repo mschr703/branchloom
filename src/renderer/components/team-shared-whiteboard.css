@@ -38,6 +38,12 @@
 .team-wb-outbox li > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; min-width: 0; }
 .team-wb-outbox li strong { font-size: 13px; overflow-wrap: anywhere; }
 .team-wb-outbox li small { flex-basis: 100%; color: var(--muted, #74747d); font-size: 11px; }
+.team-wb-outbox-review { flex-basis: 100%; min-width: 0; font-size: 12px; }
+.team-wb-outbox-review summary { width: fit-content; cursor: pointer; }
+.team-wb-outbox-review p { margin: 6px 0; color: var(--muted, #74747d); }
+.team-wb-outbox-review label { display: block; margin-top: 7px; }
+.team-wb-outbox-review input, .team-wb-outbox-review textarea { display: block; width: min(100%, 560px); margin-top: 3px; padding: 7px 8px; border: 1px solid var(--border, #dedcd6); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; resize: vertical; }
+.team-wb-outbox-review :is(input, textarea):focus-visible, .team-wb-outbox-review summary:focus-visible { outline: 2px solid var(--focus-ring, #4777b4); outline-offset: 2px; }
 .team-wb-outbox-state { color: var(--warning, #75501e); font-size: 11px; }
 .team-wb-outbox-state.state-conflict { color: var(--danger, #963e38); }
 .team-wb-outbox-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
