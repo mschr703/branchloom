@@ -277,13 +277,13 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         if (!active || generation !== boardReadGeneration.current) return;
         setBoard(next); setError('');
       }).catch((reason: unknown) => {
-        if (!active) return;
+        if (!active || generation !== boardReadGeneration.current) return;
         const message = messageOf(reason);
         if (!isTransportOutage(message)) {
           boardReadGeneration.current++;
           setError(message);
           setBoard(null); setProjectMembers(null); setCardId('');
-        } else if (generation === boardReadGeneration.current) setError(message);
+        } else setError(message);
       }).finally(() => { loading = false; });
     };
     load();
