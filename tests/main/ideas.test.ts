@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis, validateIdeaReply } from '../../src/main/ideas';
+import { convertIdeaToCard, discussIdea, discussIdeaSelection, installIdeas, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis, validateIdeaReply } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
@@ -32,6 +33,24 @@ const create = (store: StudioStore, projectId: string) => saveIdea(store, {
 });
 
 describe('ideas room', () => {
+  it('keeps old saved ideas when adding synthesis source storage', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`CREATE TABLE ideas (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+        category TEXT NOT NULL, turns_json TEXT NOT NULL, card_id TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO ideas VALUES ('old-idea', 'old-project', 'Saved note', 'Keep this text',
+        'idea', '[]', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');`);
+      installIdeas(db);
+      installIdeas(db);
+      expect(db.prepare('SELECT title, body, synthesis_sources_json, synthesis_review_token FROM ideas WHERE id = ?')
+        .get('old-idea')).toEqual({ title: 'Saved note', body: 'Keep this text',
+          synthesis_sources_json: '[]', synthesis_review_token: null });
+    } finally { db.close(); }
+  });
+
   it('treats only an accepted idea plan note as processed and restores open after source deletion', () => {
     const { file, store, project, other } = fixture();
     const source = create(store, project.id);
