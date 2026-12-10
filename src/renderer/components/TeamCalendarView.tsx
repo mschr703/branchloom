@@ -70,19 +70,22 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const mutationId = useRef<string | null>(null);
+  const snapshotRequestEpoch = useRef(0);
+  const focusedSourcePending = useRef(false);
 
   useEffect(() => {
     let active = true;
     let pending = false;
     const load = async () => {
-      if (!active || pending || document.hidden) return;
+      if (!active || pending || focusedSourcePending.current || document.hidden) return;
       pending = true;
+      const requestEpoch = ++snapshotRequestEpoch.current;
       try {
         const next = await window.studio.teamCalendarEvents({ workspaceId, projectId });
-        if (active) { setSnapshot(next); setStale(false);
+        if (active && requestEpoch === snapshotRequestEpoch.current) { setSnapshot(next); setStale(false);
           setError((current) => current === STALE_FOCUS_ERROR ? current : ''); }
       } catch (reason) {
-        if (active) {
+        if (active && requestEpoch === snapshotRequestEpoch.current) {
           if (accessLost(reason)) {
             setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
           }
@@ -100,11 +103,13 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   useEffect(() => {
     if (!focusEvent) return;
     let active = true;
+    focusedSourcePending.current = true;
+    const requestEpoch = ++snapshotRequestEpoch.current;
     // A cached calendar row cannot prove that the linked source still exists at this time.
     setEditing(null); setForm(emptyForm()); setConfirmCancel(false);
     mutationId.current = null; setNotice(''); setError('');
     void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
-      if (!active) return;
+      if (!active || requestEpoch !== snapshotRequestEpoch.current) return;
       setSnapshot(current); setStale(false);
       const target = current.events.find((event) => event.id === focusEvent.id &&
         event.startsAt === focusEvent.startsAt && !event.cancelledAt);
@@ -114,13 +119,14 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
       setSelectedDay(eventDay(target));
       setEditing(target); setForm(fromEvent(target));
       setNotice('Verknüpften Termin geöffnet.'); setError('');
-    }).catch((reason: unknown) => { if (active) {
+    }).catch((reason: unknown) => { if (active && requestEpoch === snapshotRequestEpoch.current) {
       if (accessLost(reason)) {
         setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
       } else setStale(true);
       setError(messageOf(reason));
-    } });
-    return () => { active = false; };
+    } }).finally(() => { if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; });
+    return () => { active = false;
+      if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; };
   }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
