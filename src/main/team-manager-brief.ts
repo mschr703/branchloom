@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
-import { assertSafeModelContext } from './sensitive-content';
+import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { readTeamManagerSettings } from './team-manager-settings';
 import { authenticateTeamMember, listTeamMemberRunEvents, requireTeamProjectCapability,
@@ -95,6 +95,8 @@ export async function createTeamManagerBrief(store: StudioStore, input: { creden
     const bySequence = new Map(events.map((event) => [event.sequence, event]));
     if (citedSequences.some((sequence) => !bySequence.has(sequence)))
       throw new Error('Team manager cited an event that was not supplied.');
+    if (scanModelContext([{ field: 'Manager brief', text: answer.summary }]).length)
+      throw new Error('Team manager returned sensitive content. No brief was shown.');
     const current = authenticateTeamMember(store.db, input.credential);
     requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
     if (current.id !== member.id || current.role !== 'owner' ||

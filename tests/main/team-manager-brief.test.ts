@@ -101,6 +101,24 @@ it('sends only bounded coordinator facts to read-only CLI and rejects fabricated
   } finally { f.dispose(); }
 });
 
+it('does not return a manager brief that contains a synthetic secret despite a valid event citation', async () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+      f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+    const source = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!;
+    const syntheticSecret = `sk-${'A'.repeat(24)}`;
+    await expect(createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id },
+      async (invocation) => writeFileSync(invocation.outputPath, JSON.stringify({
+        summary: `Ein Mitglied hat eine Aufgabe reserviert. ${syntheticSecret}`,
+        citedSequences: [source.sequence],
+      })))).rejects.toThrow('sensitive content');
+  } finally { f.dispose(); }
+});
+
 it('rechecks owner rights after the model returns and rejects a member over HTTP', async () => {
   const f = fixture();
   let sequence = 0;
