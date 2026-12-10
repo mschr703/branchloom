@@ -384,9 +384,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     };
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('branchloom:team-topic-mute-changed', muteChanged);
+    const settingsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId: string }>).detail;
+      if (detail?.workspaceId) refresh();
+    };
+    window.addEventListener('branchloom:team-manager-settings-changed', settingsChanged);
     return () => { active = false; generation++; clearInterval(timer); runRefresh.current = null;
       document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('branchloom:team-topic-mute-changed', muteChanged); };
+      window.removeEventListener('branchloom:team-topic-mute-changed', muteChanged);
+      window.removeEventListener('branchloom:team-manager-settings-changed', settingsChanged); };
   }, [activeProjectId, Boolean(onOpenTeamDiscussion), preferences.teamMessages, language]);
 
   useEffect(() => {
