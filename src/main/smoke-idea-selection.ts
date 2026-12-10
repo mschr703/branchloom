@@ -157,7 +157,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     review.click();
     const conversion = await wait(() => document.querySelector('.ideas-conversion-sources'), 'synthesis card sources');
     if (!conversion.textContent?.includes('Review the first screen') || !conversion.textContent.includes('Explain the setup path')
-      || !conversion.textContent.includes('Stand wie beim Entwurf') || !conversion.textContent.includes('bleiben offen'))
+      || !conversion.textContent.includes('wird mit dieser Karte verarbeitet') || !conversion.textContent.includes('Texte bleiben unverändert'))
       throw new Error('Card acceptance preview did not show the reviewed synthesis sources.');
     return true;
   })()`);
@@ -437,4 +437,133 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.hide(); }
+  // A second, synthetic synthesis confirms the two still-open originals as one task.
+  // The earlier Whiteboard plan acceptance left them open by design.
+  const sourceRevisions = [first, second].map((original) => listIdeas(store, project.id).find((idea) => idea.id === original.id)!);
+  const secondSelection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+  const secondRequest = { projectId: project.id, ideaIds: [first.id, second.id],
+    selectionPreviewToken: secondSelection.previewToken, title: 'Confirm one setup task',
+    body: 'A single reviewed task for the two synthetic setup notes.', category: 'idea' as const };
+  const secondPreview = previewIdeaSynthesis(store, secondRequest);
+  const taskSynthesis = saveIdeaSynthesis(store, { ...secondRequest, previewToken: secondPreview.previewToken });
+  await new Promise<void>((resolve, reject) => {
+    window.webContents.once('did-finish-load', () => resolve());
+    window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    window.webContents.reload();
+  });
+  window.setSize(1440, 900);
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Synthesis task smoke timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
+    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'ideas navigation');
+    nav.click();
+    const note = await wait(() => [...document.querySelectorAll('.ideas-note-open')]
+      .find((button) => button.textContent?.includes(${JSON.stringify(taskSynthesis.title)})), 'second synthesis');
+    note.click();
+    const review = await wait(() => [...document.querySelectorAll('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen')), 'task review');
+    review.click();
+    const sources = await wait(() => document.querySelector('.ideas-conversion-sources'), 'task source preview');
+    if (!sources.textContent?.includes('Review the first screen · wird mit dieser Karte verarbeitet')
+      || !sources.textContent.includes('Explain the setup path · wird mit dieser Karte verarbeitet'))
+      throw new Error('Exact original processing is unclear before task acceptance.');
+    if ((await window.studio.snapshot(${JSON.stringify(project.id)})).cards.length !== 3)
+      throw new Error('Task preview created a card without confirmation.');
+    return true;
+  })()`);
+  window.showInactive();
+  try {
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'synthesis-process-preview-desktop-light.png'],
+      ['dark', 430, 760, 'synthesis-process-preview-narrow-dark.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        const sources = document.querySelector('.ideas-conversion-sources');
+        if (!sources) throw new Error('Task source preview disappeared.');
+        sources.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = sources.getBoundingClientRect();
+        return { right: bounds.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Synthesis task preview overflows ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.setSize(1440, 900); window.hide(); }
+  await window.webContents.executeJavaScript(`(async () => {
+    const confirm = document.querySelector('.ideas-conversion-actions .primary-button');
+    if (!(confirm instanceof HTMLButtonElement) || confirm.disabled || !confirm.textContent?.includes('Karte anlegen'))
+      throw new Error('Explicit synthesis task confirmation unavailable.');
+    confirm.click();
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const ideas = await window.studio.ideas(${JSON.stringify(project.id)});
+      const cardId = ideas.find((idea) => idea.id === ${JSON.stringify(taskSynthesis.id)})?.cardId;
+      if (cardId && ideas.filter((idea) => [${JSON.stringify(first.id)}, ${JSON.stringify(second.id)}].includes(idea.id))
+        .every((idea) => idea.cardId === cardId)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Accepted synthesis did not process both originals into one card.');
+  })()`);
+  const acceptedId = listIdeas(store, project.id).find((idea) => idea.id === taskSynthesis.id)?.cardId;
+  if (!acceptedId || sourceRevisions.some((original) => {
+    const current = listIdeas(store, project.id).find((idea) => idea.id === original.id);
+    return current?.cardId !== acceptedId || current.title !== original.title || current.body !== original.body
+      || current.updatedAt !== original.updatedAt || JSON.stringify(current.turns) !== JSON.stringify(original.turns);
+  }) || store.snapshot(project.id).sessions.length)
+    throw new Error('Accepted synthesis changed original content, source identity, or agent state.');
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Card source smoke timed out: ' + label);
+    };
+    await wait(() => [...document.querySelectorAll('.ideas-convert button')]
+      .some((button) => button.textContent?.includes('Karte öffnen')), 'settled synthesis conversion');
+    const board = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Board');
+    if (!(board instanceof HTMLButtonElement)) throw new Error('Board navigation unavailable.');
+    board.click();
+    const kanban = await wait(() => [...document.querySelectorAll('.board-layout-switch button')]
+      .find((button) => button.textContent?.trim() === 'Kanban'), 'Kanban switch');
+    if (!(kanban instanceof HTMLButtonElement)) throw new Error('Kanban switch unavailable.');
+    kanban.click();
+    await wait(() => document.getElementById(${JSON.stringify(`board-card-${acceptedId}`)}), 'same task on Board');
+    const table = [...document.querySelectorAll('.board-layout-switch button')]
+      .find((button) => button.textContent?.trim() === 'Tabelle');
+    if (!(table instanceof HTMLButtonElement)) throw new Error('Table switch unavailable.');
+    table.click();
+    const row = await wait(() => document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(acceptedId)}]'), 'same task in Table');
+    const open = row.querySelector('.planner-table-task button');
+    if (!(open instanceof HTMLButtonElement)) throw new Error('Card detail unavailable.');
+    open.click();
+    const links = await wait(() => document.querySelectorAll('.card-overview-whiteboard-link button').length === 3
+      && document.querySelectorAll('.card-overview-whiteboard-link button'), 'three exact source links');
+    const original = [...links].find((button) => button.textContent?.includes(${JSON.stringify(first.title)}));
+    if (!(original instanceof HTMLButtonElement)) throw new Error('First original absent from accepted task.');
+    original.click();
+    await wait(() => document.querySelector('.ideas-stage-filter button[aria-current="true"]')?.textContent?.includes('Verarbeitet')
+      && document.querySelector('.ideas-note-field textarea')?.value === ${JSON.stringify(first.body)}, 'processed original');
+    if (!document.querySelector('.ideas-note-field textarea')?.disabled)
+      throw new Error('Accepted original is editable after card navigation.');
+    return true;
+  })()`);
+  const reopenedAfterAcceptance = new StudioStore(join(projectPath, 'studio.sqlite'));
+  try {
+    if ([first.id, second.id, taskSynthesis.id].some((id) =>
+      listIdeas(reopenedAfterAcceptance, project.id).find((idea) => idea.id === id)?.cardId !== acceptedId))
+      throw new Error('Shared card identity did not survive a fresh SQLite store.');
+  } finally { reopenedAfterAcceptance.close(); }
 }

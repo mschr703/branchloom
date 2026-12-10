@@ -85,7 +85,8 @@ child.on('exit', (code) => {
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
   const ideaCaptures = ideaSelection ? ['setup-short-light.png', 'setup-short-dark.png', 'desktop-light.png', 'desktop-dark.png', 'narrow-light.png', 'narrow-dark.png',
     'placement-desktop-light.png', 'placement-narrow-dark.png',
-    'idea-disclosure-desktop-light.png', 'idea-disclosure-narrow-dark.png']
+    'idea-disclosure-desktop-light.png', 'idea-disclosure-narrow-dark.png',
+    'synthesis-process-preview-desktop-light.png', 'synthesis-process-preview-narrow-dark.png']
     .every((name) => existsSync(join(ideaSelectionDirectory, name))) : true;
   const chatIdeaCaptures = chatIdea ? ['setup-short-light.png', 'setup-short-dark.png']
     .every((name) => existsSync(join(chatIdeaDirectory, name))) : true;
@@ -95,7 +96,7 @@ child.on('exit', (code) => {
       return;
     }
     if (ideaSelection) {
-      console.log(`Source build: unconfigured workflow-agent guidance, retained draft question, reviewed synthesis and plan lineage; separate idea position preview, explicit card insertion, Board/Table identity, preflight model-context notice, fourteen visual captures, and no agent session or model call passed. Captures: ${ideaSelectionDirectory}`);
+      console.log(`Source build: unconfigured workflow-agent guidance, retained draft question, reviewed synthesis and plan lineage; separate idea position preview, explicit card insertion, Board/Table identity, synthesis sources processed into one task with exact card-detail links after restart, preflight model-context notice, sixteen visual captures, and no agent session or model call passed. Captures: ${ideaSelectionDirectory}`);
       return;
     }
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`

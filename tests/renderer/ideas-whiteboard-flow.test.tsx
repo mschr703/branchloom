@@ -152,8 +152,8 @@ it('shows reviewed synthesis origins and their current status before creating a 
       ideaUpdatedAt: idea.updatedAt, requestedColumnId: 'todo', mode: 'create' as const, title: idea.title,
       description: idea.body, cardId: null, columnId: 'todo', columnName: 'To Do', archived: false,
       synthesisSources: [
-        { ...synthesis.synthesisSources[0]!, currentUpdatedAt: idea.updatedAt },
-        { ...synthesis.synthesisSources[1]!, currentUpdatedAt: '2026-01-02T00:00:00.000Z' },
+        { ...synthesis.synthesisSources[0]!, currentUpdatedAt: idea.updatedAt, currentDisposition: 'open' as const },
+        { ...synthesis.synthesisSources[1]!, currentUpdatedAt: '2026-01-02T00:00:00.000Z', currentDisposition: 'open' as const },
       ], previewToken: 'reviewed-synthesis' }));
     const convertIdeaToCard = vi.fn();
     window.studio.convertIdeaToCard = convertIdeaToCard;
@@ -161,9 +161,9 @@ it('shows reviewed synthesis origins and their current status before creating a 
     await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
       .find((button) => button.textContent?.includes('Übernahme prüfen'))!.click(); });
     const preview = flow.host.querySelector<HTMLElement>('.ideas-conversion-preview')!;
-    expect(preview.textContent).toContain('First thought · Stand wie beim Entwurf');
-    expect(preview.textContent).toContain('Second thought · seit dem Entwurf geändert');
-    expect(preview.textContent).toContain('Vorhandene Ursprungsnotizen bleiben offen');
+    expect(preview.textContent).toContain('First thought · wird mit dieser Karte verarbeitet');
+    expect(preview.textContent).toContain('Second thought · seit dem Entwurf geändert · bleibt offen');
+    expect(preview.textContent).toContain('Nur unveränderte offene Quellen wechseln');
     expect(convertIdeaToCard).not.toHaveBeenCalled();
   } finally {
     await act(async () => { flow.root.unmount(); });
