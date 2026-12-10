@@ -289,6 +289,41 @@ it('shows only source-backed run notices for the selected card topic', async () 
   } finally { await view.unmount(); }
 });
 
+it('shows a saved coordinator system post once after reconnect and clears it on revoked access', async () => {
+  const cardId = 'card-run';
+  const now = new Date().toISOString();
+  const event = { sequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now };
+  const post = { sourceSequence: 17, projectId, runId: 'run-17', cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed',
+    body: 'Das Mitglied hat den Agentenlauf als fehlgeschlagen gemeldet.', createdAt: now };
+  const page = { events: [event], systemMessages: [post], hasMore: false, observedAt: now };
+  let resolveReconnect!: (value: typeof page) => void;
+  const reconnect = new Promise<typeof page>((resolve) => { resolveReconnect = resolve; });
+  const teamCardRunEvents = vi.fn().mockResolvedValueOnce(page).mockReturnValueOnce(reconnect)
+    .mockRejectedValueOnce(new Error('Access revoked'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
+    expect(view.host.textContent).toContain(post.body);
+    expect(view.host.textContent).not.toContain('Fehler gemeldet');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain(post.body);
+    await act(async () => { resolveReconnect(page); });
+    expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain(post.body);
+    expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
+  } finally { await view.unmount(); }
+});
+
 it('hides previous card facts while a newly visible tab rechecks access', async () => {
   const cardId = 'card-run';
   const now = new Date().toISOString();

@@ -11,7 +11,7 @@ import { projectRunPause, setProjectRunPause } from '../../src/main/project-paus
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   moveTeamCard, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardPriority,
   revokeTeamMember, claimTeamMemberRun, reportTeamMemberRun, resolveTeamMemberRun,
-  requestTeamMemberRunStop } from '../../src/main/team-workspace';
+  requestTeamMemberRunStop, listTeamCardRunEvents } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -60,6 +60,55 @@ it('reserves one card on an authorized member device, persists it, and never dup
     try { expect(reserveTeamMemberRun(reopened, f.request).run.id).toBe(first.run.id); }
     finally { reopened.close(); }
   } finally { try { f.store.close(); } catch { /* Already closed above. */ } }
+});
+
+it('posts one sourced system notice per terminal or decision event and rechecks access on reconnect', () => {
+  const f = fixture();
+  let reopened: StudioStore | null = null;
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const viewer = acceptTeamMemberInvite(f.store.db,
+      createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'viewer').secret, 'Viewer');
+    const first = reserveTeamMemberRun(f.store, f.request).run;
+    const claim = { credential: f.member.credential, projectId: f.project.id,
+      runId: first.id, deviceId: f.request.deviceId };
+    claimTeamMemberRun(f.store, claim);
+    reportTeamMemberRun(f.store, { ...claim, state: 'running' });
+    reportTeamMemberRun(f.store, { ...claim, state: 'succeeded', exitCode: 0 });
+    reportTeamMemberRun(f.store, { ...claim, state: 'succeeded', exitCode: 0 });
+    const secondRequest = { ...f.request, deviceId: randomUUID(), mutationId: randomUUID() };
+    const second = reserveTeamMemberRun(f.store, secondRequest).run;
+    const secondClaim = { credential: f.member.credential, projectId: f.project.id,
+      runId: second.id, deviceId: secondRequest.deviceId };
+    claimTeamMemberRun(f.store, secondClaim);
+    reportTeamMemberRun(f.store, { ...secondClaim, state: 'running' });
+    const stop = { credential: f.owner.credential, projectId: f.project.id,
+      runId: second.id, mutationId: randomUUID() };
+    requestTeamMemberRunStop(f.store, stop);
+    expect(requestTeamMemberRunStop(f.store, stop).repeated).toBe(true);
+    resolveTeamMemberRun(f.store, { credential: f.owner.credential, projectId: f.project.id,
+      runId: second.id, reason: 'Synthetic process checked and no longer active.' });
+    const before = listTeamCardRunEvents(f.store.db, viewer.credential, f.project.id, f.card.id);
+    expect(before.systemMessages?.map((message) => message.kind))
+      .toEqual(['succeeded', 'stop_requested', 'owner_resolved']);
+    expect(before.systemMessages?.map((message) => message.sourceSequence))
+      .toEqual(before.events.filter((event) => ['succeeded', 'stop_requested', 'owner_resolved'].includes(event.kind))
+        .map((event) => event.sequence));
+    expect(before.systemMessages?.[1]?.body).toContain('Prozessende ist nicht bestätigt');
+    expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages').get() as { count: number }).count)
+      .toBe(0);
+    const secret = `sk-${'A'.repeat(36)}`;
+    f.store.updateCard({ id: f.card.id, title: `Token ${secret}` });
+    expect(JSON.stringify(listTeamCardRunEvents(f.store.db, viewer.credential, f.project.id, f.card.id)))
+      .not.toContain(secret);
+    f.store.close();
+    reopened = new StudioStore(join(f.root, 'studio.sqlite'));
+    const after = listTeamCardRunEvents(reopened.db, viewer.credential, f.project.id, f.card.id);
+    expect(after.systemMessages?.map((message) => message.sourceSequence))
+      .toEqual(before.systemMessages?.map((message) => message.sourceSequence));
+    revokeTeamMember(reopened.db, f.owner.credential, viewer.member.id);
+    expect(() => listTeamCardRunEvents(reopened!.db, viewer.credential, f.project.id, f.card.id)).toThrow();
+  } finally { reopened?.close(); try { f.store.close(); } catch { /* Reopened above. */ } }
 });
 
 it('blocks sensitive title, brief and saved planning before a member reservation is persisted', () => {
