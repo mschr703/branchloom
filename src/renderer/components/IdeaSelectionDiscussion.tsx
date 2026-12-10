@@ -74,6 +74,7 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, age
 
   async function saveSynthesis() {
     if (busy || dirtySelected || !preview || !synthesis || !synthesisPreview) return;
+    if (message.trim() && !window.confirm('Ungesendete Nachricht verwerfen und neue Notiz speichern?')) return;
     setBusy(true); setError('');
     try {
       const saved = await window.studio.saveIdeaSynthesis({ projectId, ideaIds,

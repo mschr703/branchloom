@@ -95,6 +95,19 @@ it('reviews two sources and saves an edited synthesis only after a second previe
       .find((button) => button.textContent?.includes('Entwurf prüfen'))!.click(); });
     expect(previewIdeaSynthesis).toHaveBeenCalledTimes(2);
     expect(host.querySelector('.ideas-synthesis-preview')?.textContent).toContain('Reviewed synthesis');
+    const pending = host.querySelector<HTMLTextAreaElement>('.ideas-selection-discussion .ideas-ask textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(pending, 'One more thought');
+      pending.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-synthesis-preview button')]
+      .find((button) => button.textContent?.includes('Als neue Notiz speichern'))!.click(); });
+    expect(confirm).toHaveBeenCalledWith('Ungesendete Nachricht verwerfen und neue Notiz speichern?');
+    expect(pending.value).toBe('One more thought');
+    expect(saveIdeaSynthesis).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-synthesis-preview button')]
       .find((button) => button.textContent?.includes('Als neue Notiz speichern'))!.click(); });
     expect(saveIdeaSynthesis).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'],
