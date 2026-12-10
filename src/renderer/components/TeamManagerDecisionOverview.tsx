@@ -21,6 +21,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   const [sourceReview, setSourceReview] = useState<TeamCardPlanningSource | null>(null);
   const sequence = useRef(0);
   const sourceReadSequence = useRef(0);
+  const requestReadSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -28,12 +29,15 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     let rerunWhenIdle = false;
     const generation = ++sequence.current;
     sourceReadSequence.current += 1;
+    requestReadSequence.current += 1;
     setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
     const load = async () => {
       if (!active || document.hidden) return;
       if (pending) { rerunWhenIdle = true; return; }
       pending = true;
-      const current = () => active && sequence.current === generation && !document.hidden;
+      const requestGeneration = requestReadSequence.current;
+      const current = () => active && sequence.current === generation &&
+        requestReadSequence.current === requestGeneration && !document.hidden;
       try {
         const workspace = await window.studio.teamWorkspace(workspaceId);
         const project = workspace.projects.find((item) => item.id === projectId);
@@ -69,28 +73,70 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     const visible = () => {
       if (document.hidden) {
         sourceReadSequence.current += 1;
+        requestReadSequence.current += 1;
         setItems([]); setLimited(false); setObservedAt(''); setSourceReview(null); setLoading(true);
       } else void load();
     };
     document.addEventListener('visibilitychange', visible);
-    return () => { active = false; sequence.current += 1; sourceReadSequence.current += 1; clearInterval(timer);
+    return () => { active = false; sequence.current += 1; sourceReadSequence.current += 1;
+      requestReadSequence.current += 1; clearInterval(timer);
       document.removeEventListener('visibilitychange', visible); };
   }, [workspaceId, projectId]);
 
-  const openRequest = (item: TeamManagerDecisionItem) => {
+  const openRequest = async (item: TeamManagerDecisionItem) => {
+    const generation = sequence.current;
+    const request = ++requestReadSequence.current;
     sourceReadSequence.current += 1;
     setSourceReview(null);
-    if (item.kind === 'card') {
-      setNotice(onOpenCard(item.cardId, item.id) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
-      return;
+    setNotice('Prüfe den aktuellen Antrag …');
+    const current = () => sequence.current === generation && requestReadSequence.current === request && !document.hidden;
+    try {
+      const workspace = await window.studio.teamWorkspace(workspaceId);
+      if (!current()) return;
+      const project = workspace.projects.find((entry) => entry.id === projectId);
+      if (!['owner', 'admin'].includes(workspace.member.role) || !project?.canAcceptPlan ||
+        (item.kind === 'card' && !project.canManageTask)) throw new Error(RIGHTS_ERROR);
+      const pending = item.kind === 'card'
+        ? (await window.studio.pendingCardPlanningDecisions({ workspaceId, projectId })).items
+          .some((entry) => entry.requestId === item.id && entry.cardId === item.cardId)
+        : item.kind === 'task'
+          ? (await window.studio.listTeamPlanRequests({ workspaceId, projectId }))
+            .some((entry) => entry.id === item.id && entry.projectId === projectId && entry.status === 'pending' &&
+              entry.nodeId === item.sourceNodeId)
+          : (await window.studio.listTeamPlanBundles({ workspaceId, projectId }))
+            .some((entry) => entry.id === item.id && entry.projectId === projectId && entry.status === 'pending' &&
+              entry.preview.sourceNodeId === item.sourceNodeId);
+      if (!current()) return;
+      const latest = await window.studio.teamWorkspace(workspaceId);
+      if (!current()) return;
+      const latestProject = latest.projects.find((entry) => entry.id === projectId);
+      if (!['owner', 'admin'].includes(latest.member.role) || !latestProject?.canAcceptPlan ||
+        (item.kind === 'card' && !latestProject.canManageTask)) throw new Error(RIGHTS_ERROR);
+      // A polling read started while this click was in flight must not restore older rows.
+      requestReadSequence.current += 1;
+      if (!pending) {
+        setItems((previous) => previous.filter((entry) => entry.kind !== item.kind || entry.id !== item.id));
+        setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
+        return;
+      }
+      if (item.kind === 'card') {
+        setNotice(onOpenCard(item.cardId, item.id) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
+        return;
+      }
+      const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
+      const target = document.getElementById(id);
+      if (target) { setNotice(''); target.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }
+      else setNotice('Der Antrag ist nicht mehr in der geladenen Prüfungsliste. Aktualisiere das Teamprojekt.');
+    } catch (reason) {
+      if (!current()) return;
+      requestReadSequence.current += 1;
+      setItems([]); setLimited(false); setObservedAt('');
+      setError(messageOf(reason)); setNotice('');
     }
-    const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
-    const target = document.getElementById(id);
-    if (target) { setNotice(''); target.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }
-    else setNotice('Der Antrag ist nicht mehr in der geladenen Prüfungsliste. Aktualisiere das Teamprojekt.');
   };
   const inspectCardSource = async (item: Extract<TeamManagerDecisionItem, { kind: 'card' }>) => {
     const generation = sequence.current;
+    requestReadSequence.current += 1;
     const request = ++sourceReadSequence.current;
     setNotice(''); setSourceReview(null);
     try {
@@ -124,7 +170,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       items.length ? <><ol>{items.slice(0, MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
         <div><small>{item.kind === 'card' ? 'Kartenplanung' : item.kind === 'task' ? 'Eine Aufgabenbox' : 'Zwei Aufgabenboxen'} · von {item.requesterName}</small>
           <strong>{item.title}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
-        <div className="team-manager-decision-actions"><button type="button" onClick={() => openRequest(item)}>Antrag prüfen</button>
+        <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>Antrag prüfen</button>
           {item.kind === 'card' ? item.hasSource ? <button type="button" onClick={() => void inspectCardSource(item)}>Quelle prüfen</button> : null
             : <button type="button" onClick={() => onOpenNode(item.sourceNodeId)}>Quelle öffnen</button>}</div>
         {item.kind === 'card' && sourceReview?.requestId === item.id ? <div className="team-manager-decision-source">
