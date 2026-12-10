@@ -71,10 +71,10 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}
     {loading ? <p role="status">Planvorschläge werden geladen…</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id} id={`team-plan-bundle-request-${request.id}`}>
       <div className="team-plan-bundle-inbox-heading"><strong>{request.preview.source.title} → {request.preview.target.title}</strong><span>von {request.requesterName}</span></div>
-      <p><b>{request.preview.source.title}</b> · Revision {request.preview.source.revision} · {columnName(request.preview.sourceColumnId)}
-        {request.preview.source.description ? <span className="team-plan-bundle-source-detail">{request.preview.source.description}</span> : null}</p>
-      <p><b>{request.preview.target.title}</b> · Revision {request.preview.target.revision} · {columnName(request.preview.targetColumnId)}
-        {request.preview.target.description ? <span className="team-plan-bundle-source-detail">{request.preview.target.description}</span> : null}</p>
+      <p><b>{request.preview.source.cardTitle ?? request.preview.source.title}</b> · {request.preview.source.cardId ? `Vorhandene Karte ${request.preview.source.cardId}` : 'Neue Board-Karte'} · Revision {request.preview.source.revision} · {columnName(request.preview.sourceColumnId)}
+        {request.preview.source.description ? <span className="team-plan-bundle-source-detail">{request.preview.source.cardId ? 'Plantext: ' : ''}{request.preview.source.description}</span> : null}</p>
+      <p><b>{request.preview.target.cardTitle ?? request.preview.target.title}</b> · {request.preview.target.cardId ? `Vorhandene Karte ${request.preview.target.cardId}` : 'Neue Board-Karte'} · Revision {request.preview.target.revision} · {columnName(request.preview.targetColumnId)}
+        {request.preview.target.description ? <span className="team-plan-bundle-source-detail">{request.preview.target.cardId ? 'Plantext: ' : ''}{request.preview.target.description}</span> : null}</p>
       <p>Verbindung Revision {request.preview.edge.revision}{request.preview.edge.label ? ` · ${request.preview.edge.label}` : ''} · {request.preview.dependency === 'none' ? 'nur visuell' :
         request.preview.dependency === 'source-before-target' ? `${request.preview.source.title} zuerst` : `${request.preview.target.title} zuerst`}</p>
       <div className="team-plan-bundle-inbox-actions"><button type="button" onClick={() => onOpenNode(request.preview.sourceNodeId)}>Erste Box ansehen</button>

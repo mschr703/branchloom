@@ -17,16 +17,20 @@ const snapshot = { projectId: 'p', revision: 1,
   nodes: ['a', 'b'].map((id) => ({ id, title: id.toUpperCase(), description: `${id} detail`, revision: 2, planState: 'draft', shape: 'card', reference: null })),
   edges: [{ id: 'edge', sourceId: 'a', targetId: 'b', label: 'Flow', revision: 3, planState: 'draft', cardId: null }],
 } as unknown as TeamWhiteboardSnapshot;
-const board = { columns: [{ id: 'todo', name: 'To Do' }, { id: 'plan', name: 'Planning' }] } as unknown as CollaborativeTeamBoard;
+const board = { columns: [{ id: 'todo', name: 'To Do' }, { id: 'plan', name: 'Planning' }],
+  cards: [{ id: 'existing', columnId: 'todo', title: 'Canonical task' }] } as unknown as CollaborativeTeamBoard;
 
 function setup(canAccept: boolean) {
-  const preview = vi.fn().mockImplementation(async (input) => ({ ...input, source: { nodeId: 'a', revision: 2, title: 'A', description: 'a detail', targetColumnId: 'todo' },
+  const preview = vi.fn().mockImplementation(async (input) => ({ ...input, source: { nodeId: 'a', revision: 2, title: 'A', description: 'a detail', targetColumnId: 'todo',
+      ...(input.sourceExistingCardId ? { cardId: input.sourceExistingCardId, cardTitle: 'Canonical task', columnName: 'To Do' } : {}) },
     target: { nodeId: 'b', revision: 2, title: 'B', description: 'b detail', targetColumnId: 'plan' },
     edge: { id: 'edge', revision: 3, sourceId: 'a', targetId: 'b', label: 'Flow' }, previewToken: 'checked' }));
   const submit = vi.fn().mockImplementation(async (input) => ({ request: { requestMutationId: input.mutationId,
-    preview: { ...input, previewToken: input.previewToken } }, repeated: false }));
+    preview: { ...input, source: { cardId: input.sourceExistingCardId },
+      target: { cardId: input.targetExistingCardId }, previewToken: input.previewToken } }, repeated: false }));
   const accept = vi.fn().mockImplementation(async (input) => ({ request: { requestMutationId: input.mutationId,
-    preview: { ...input, previewToken: input.previewToken } }, repeated: false }));
+    preview: { ...input, source: { cardId: input.sourceExistingCardId },
+      target: { cardId: input.targetExistingCardId }, previewToken: input.previewToken } }, repeated: false }));
   Object.defineProperty(window, 'studio', { configurable: true, value: { previewTeamPlanBundle: preview,
     submitTeamPlanBundle: submit, acceptTeamPlanBundle: accept } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,5 +100,26 @@ it('hides an old preview when a selected source revision changes', async () => {
     await view.render({ ...snapshot, nodes: snapshot.nodes.map((node) => node.id === 'a' ? { ...node, revision: 3 } : node) });
     expect(view.host.textContent).not.toContain('Zur Admin-Prüfung einreichen');
     expect(view.submit).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('previews a canonical existing card without changing its content or choosing a dependency', async () => {
+  const view = setup(false);
+  try {
+    await view.render();
+    await view.choose('Gespeicherte Verbindung', 'edge');
+    await view.choose('Aufgabe für A', 'existing');
+    await view.choose('Spalte für B', 'plan');
+    await view.choose('Was soll der Pfeil bedeuten?', 'none');
+    await view.click('Planvorschau prüfen');
+    expect(view.preview).toHaveBeenCalledWith(expect.objectContaining({ sourceExistingCardId: 'existing',
+      sourceColumnId: 'todo', dependency: 'none' }));
+    expect(view.host.textContent).toContain('Vorhandene Karte existing');
+    expect(view.host.textContent).toContain('Canonical task');
+    expect(view.host.textContent).toContain('Neue Board-Karte');
+    await view.click('Zur Admin-Prüfung einreichen');
+    expect(view.submit).toHaveBeenCalledWith(expect.objectContaining({ sourceExistingCardId: 'existing',
+      previewToken: 'checked' }));
+    expect(view.accept).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });

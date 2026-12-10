@@ -39,6 +39,8 @@ function planBundlePayload(value: Record<string, unknown>): TeamPlanBundleInput 
   return { sourceNodeId: value.sourceNodeId as string, targetNodeId: value.targetNodeId as string,
     edgeId: value.edgeId as string, sourceColumnId: value.sourceColumnId as string,
     targetColumnId: value.targetColumnId as string,
+    ...(value.sourceExistingCardId == null ? {} : { sourceExistingCardId: value.sourceExistingCardId as string }),
+    ...(value.targetExistingCardId == null ? {} : { targetExistingCardId: value.targetExistingCardId as string }),
     dependency: value.dependency as TeamPlanBundleInput['dependency'] };
 }
 const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;

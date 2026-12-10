@@ -198,6 +198,10 @@ function checkedPromotionPreview(value: unknown, input: { projectId: string; nod
 function checkedPlanBundleInput(input: TeamPlanBundleInput): void {
   if (!input || ['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId']
     .some((key) => !UUID.test(String(input[key as keyof TeamPlanBundleInput]))) ||
+    ['sourceExistingCardId', 'targetExistingCardId'].some((key) =>
+      input[key as keyof TeamPlanBundleInput] != null && !UUID.test(String(input[key as keyof TeamPlanBundleInput]))) ||
+    (input.sourceExistingCardId && input.sourceExistingCardId === input.targetExistingCardId) ||
+    ((input.sourceExistingCardId || input.targetExistingCardId) && input.dependency !== 'none') ||
     input.sourceNodeId === input.targetNodeId ||
     !['none', 'source-before-target', 'target-before-source'].includes(input.dependency))
     throw new Error('Invalid team plan bundle.');
@@ -220,6 +224,11 @@ function checkedTeamPlanBundlePreview(value: unknown, projectId: string): TeamPl
     [source.title, target.title].some((text) => typeof text !== 'string' || !text.trim() || text.length > 200) ||
     [source.description, target.description, edge.label].some((text) =>
       typeof text !== 'string' || text.length > 2_000) ||
+    [source, target].some((part) => part.cardId !== undefined &&
+      (!UUID.test(String(part.cardId)) || typeof part.cardTitle !== 'string' ||
+        part.cardTitle.length > 200 || typeof part.columnName !== 'string' || part.columnName.length > 200)) ||
+    (source.cardId ?? null) !== (item.sourceExistingCardId ?? null) ||
+    (target.cardId ?? null) !== (item.targetExistingCardId ?? null) ||
     typeof item.previewToken !== 'string' || !SHA256.test(item.previewToken))
     throw new Error('Coordinator returned an invalid team plan bundle.');
   return item as unknown as TeamPlanBundlePreview;
@@ -770,8 +779,10 @@ export class TeamRemoteClient {
     const value = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/plan-bundles/preview`, { ...input });
     const preview = checkedTeamPlanBundlePreview(value, input.projectId);
-    if (['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency']
-      .some((key) => preview[key as keyof TeamPlanBundleInput] !== input[key as keyof TeamPlanBundleInput]))
+    if (['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency',
+      'sourceExistingCardId', 'targetExistingCardId']
+      .some((key) => (preview[key as keyof TeamPlanBundleInput] ?? null) !==
+        (input[key as keyof TeamPlanBundleInput] ?? null)))
       throw new Error('Coordinator returned an unrelated team plan bundle.');
     return preview;
   }

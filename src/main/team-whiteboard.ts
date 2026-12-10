@@ -601,12 +601,18 @@ function checkedBundleInput(input: unknown): TeamPlanBundleInput {
   const value = input as Record<string, unknown>;
   if (!['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId']
     .every((key) => typeof value[key] === 'string' && UUID.test(value[key] as string)) ||
+    ['sourceExistingCardId', 'targetExistingCardId'].some((key) =>
+      value[key] != null && (typeof value[key] !== 'string' || !UUID.test(value[key] as string))) ||
     value.sourceNodeId === value.targetNodeId ||
+    (value.sourceExistingCardId && value.sourceExistingCardId === value.targetExistingCardId) ||
+    ((value.sourceExistingCardId || value.targetExistingCardId) && value.dependency !== 'none') ||
     !['none', 'source-before-target', 'target-before-source'].includes(String(value.dependency)))
     throw new Error('Invalid team plan bundle.');
   return { sourceNodeId: value.sourceNodeId as string, targetNodeId: value.targetNodeId as string,
     edgeId: value.edgeId as string, sourceColumnId: value.sourceColumnId as string,
     targetColumnId: value.targetColumnId as string,
+    ...(value.sourceExistingCardId ? { sourceExistingCardId: value.sourceExistingCardId as string } : {}),
+    ...(value.targetExistingCardId ? { targetExistingCardId: value.targetExistingCardId as string } : {}),
     dependency: value.dependency as TeamPlanBundleInput['dependency'] };
 }
 
@@ -623,9 +629,11 @@ function bundlePreview(store: StudioStore, workspaceId: string, projectId: strin
   input: TeamPlanBundleInput): TeamPlanBundlePreview {
   const selected = checkedBundleInput(input);
   const source = promotionPreview(store, { workspaceId, projectId,
-    nodeId: input.sourceNodeId, targetColumnId: input.sourceColumnId });
+    nodeId: selected.sourceNodeId, targetColumnId: selected.sourceColumnId,
+    existingCardId: selected.sourceExistingCardId });
   const target = promotionPreview(store, { workspaceId, projectId,
-    nodeId: input.targetNodeId, targetColumnId: input.targetColumnId });
+    nodeId: selected.targetNodeId, targetColumnId: selected.targetColumnId,
+    existingCardId: selected.targetExistingCardId });
   const edge = store.db.prepare(`SELECT id, source_id, target_id, label, content_revision, plan_state
     FROM whiteboard_edges WHERE id = ? AND project_id = ?`).get(input.edgeId, projectId) as
     { id: string; source_id: string; target_id: string; label: string;
@@ -636,12 +644,18 @@ function bundlePreview(store: StudioStore, workspaceId: string, projectId: strin
     throw new Error('Only a draft connection between the selected task boxes can be proposed.');
   const preview = { ...selected, projectId,
     source: { nodeId: source.nodeId, revision: source.sourceRevision, title: source.title,
-      description: source.description, targetColumnId: source.targetColumnId },
+      description: source.description, targetColumnId: source.targetColumnId,
+      ...(source.cardId ? { cardId: source.cardId, cardTitle: source.cardTitle,
+        columnName: source.columnName } : {}) },
     target: { nodeId: target.nodeId, revision: target.sourceRevision, title: target.title,
-      description: target.description, targetColumnId: target.targetColumnId },
+      description: target.description, targetColumnId: target.targetColumnId,
+      ...(target.cardId ? { cardId: target.cardId, cardTitle: target.cardTitle,
+        columnName: target.columnName } : {}) },
     edge: { id: edge.id, revision: edge.content_revision, sourceId: edge.source_id,
       targetId: edge.target_id, label: edge.label } };
-  return { ...preview, previewToken: digest({ workspaceId, ...preview }) };
+  return { ...preview, previewToken: digest({ workspaceId, ...preview,
+    ...(source.cardId || target.cardId ? { sourcePromotionToken: source.previewToken,
+      targetPromotionToken: target.previewToken } : {}) }) };
 }
 
 function matchingBundle(row: BundleRow, actorId: string, projectId: string,
@@ -649,8 +663,10 @@ function matchingBundle(row: BundleRow, actorId: string, projectId: string,
   const saved = bundleRequest(row).preview;
   return row.requester_id === actorId && row.project_id === projectId && row.request_kind === kind &&
     row.preview_token === token &&
-    ['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency']
-      .every((key) => saved[key as keyof TeamPlanBundleInput] === input[key as keyof TeamPlanBundleInput]);
+    ['sourceNodeId', 'targetNodeId', 'edgeId', 'sourceColumnId', 'targetColumnId', 'dependency',
+      'sourceExistingCardId', 'targetExistingCardId']
+      .every((key) => (saved[key as keyof TeamPlanBundleInput] ?? null) ===
+        (input[key as keyof TeamPlanBundleInput] ?? null));
 }
 
 function assertNoPendingPlan(store: StudioStore, projectId: string, sourceId: string, targetId: string): void {
@@ -666,10 +682,10 @@ function promoteBundle(store: StudioStore, preview: TeamPlanBundlePreview):
   { sourceCardId: string; targetCardId: string } {
   if (store.projectQueue(preview.projectId).state === 'running')
     throw new Error('Pause the project queue before promoting a Whiteboard draft.');
-  const sourceCard = store.createCard({ projectId: preview.projectId,
+  const sourceCard = preview.sourceExistingCardId ? store.card(preview.sourceExistingCardId) : store.createCard({ projectId: preview.projectId,
     columnId: preview.sourceColumnId, title: preview.source.title,
     description: preview.source.description });
-  const targetCard = store.createCard({ projectId: preview.projectId,
+  const targetCard = preview.targetExistingCardId ? store.card(preview.targetExistingCardId) : store.createCard({ projectId: preview.projectId,
     columnId: preview.targetColumnId, title: preview.target.title,
     description: preview.target.description });
   const stamp = new Date().toISOString();

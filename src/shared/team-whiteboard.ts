@@ -86,13 +86,17 @@ export interface TeamPlanBundleInput {
   edgeId: string;
   sourceColumnId: string;
   targetColumnId: string;
+  sourceExistingCardId?: string | null;
+  targetExistingCardId?: string | null;
   dependency: TeamPlanBundleDependency;
 }
 
 export interface TeamPlanBundlePreview extends TeamPlanBundleInput {
   projectId: string;
-  source: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string };
-  target: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string };
+  source: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string;
+    cardId?: string; cardTitle?: string; columnName?: string };
+  target: { nodeId: string; revision: number; title: string; description: string; targetColumnId: string;
+    cardId?: string; cardTitle?: string; columnName?: string };
   edge: { id: string; revision: number; sourceId: string; targetId: string; label: string };
   previewToken: string;
 }
