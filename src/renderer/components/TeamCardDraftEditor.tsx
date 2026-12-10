@@ -1,10 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import './team-workspace-view.css';
 
 type PendingUpdate = { mutationId: string; update: string };
 type PresentMember = { memberId: string; displayName: string; editing?: true };
+type SelectionAnchor = { doc: Y.Doc; start: Y.RelativePosition; end: Y.RelativePosition;
+  direction: HTMLTextAreaElement['selectionDirection'] };
+type CompositionDraft = { doc: Y.Doc; original: string };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+
+function changedText(previous: string, value: string): { start: number; end: number; inserted: string } {
+  let start = 0;
+  while (start < previous.length && start < value.length && previous[start] === value[start]) start++;
+  let suffix = 0;
+  while (suffix < previous.length - start && suffix < value.length - start &&
+    previous[previous.length - 1 - suffix] === value[value.length - 1 - suffix]) suffix++;
+  return { start, end: previous.length - suffix, inserted: value.slice(start, value.length - suffix) };
+}
 
 /** Collaborative text is still a proposal; this editor never changes the accepted card. */
 export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged }: {
@@ -12,6 +24,10 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   onCardChanged?: () => void;
 }) {
   const documentRef = useRef<Y.Doc | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionRestoreRef = useRef<SelectionAnchor | null>(null);
+  const compositionRef = useRef<CompositionDraft | null>(null);
+  const ignoreComposedInputRef = useRef<string | null>(null);
   const retrySyncRef = useRef<() => void>(() => undefined);
   const [text, setText] = useState('');
   const [ready, setReady] = useState(false);
@@ -21,8 +37,42 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'live' | 'interrupted'>('connecting');
   const [error, setError] = useState('');
   const [retryToken, setRetryToken] = useState(0);
+  const documentScope = `${workspaceId}:${projectId}:${cardId}:${retryToken}`;
+  const visibleScopeRef = useRef(documentScope);
+
+  useLayoutEffect(() => {
+    const anchor = selectionRestoreRef.current;
+    if (!anchor || anchor.doc !== documentRef.current) return;
+    selectionRestoreRef.current = null;
+    const field = textareaRef.current;
+    if (!field || document.activeElement !== field || compositionRef.current) return;
+    const start = Y.createAbsolutePositionFromRelativePosition(anchor.start, anchor.doc);
+    const end = Y.createAbsolutePositionFromRelativePosition(anchor.end, anchor.doc);
+    if (start && end) field.setSelectionRange(start.index, end.index, anchor.direction);
+  }, [text]);
+
+  useLayoutEffect(() => {
+    if (canEdit || !compositionRef.current) return;
+    compositionRef.current.doc.destroy(); compositionRef.current = null;
+    selectionRestoreRef.current = null;
+    setText(documentRef.current?.getText('body').toString() ?? '');
+  }, [canEdit]);
+
+  useLayoutEffect(() => {
+    if (visibleScopeRef.current === documentScope) return;
+    visibleScopeRef.current = documentScope;
+    compositionRef.current?.doc.destroy(); compositionRef.current = null;
+    documentRef.current = null;
+    selectionRestoreRef.current = null;
+    ignoreComposedInputRef.current = null;
+    setText(''); setReady(false);
+  }, [documentScope]);
 
   useEffect(() => {
+    selectionRestoreRef.current = null;
+    compositionRef.current?.doc.destroy(); compositionRef.current = null;
+    ignoreComposedInputRef.current = null;
+    setText('');
     setReady(false);
     setError('');
     setStatus('Lade Entwurf…');
@@ -39,8 +89,20 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     documentRef.current = ydoc;
     const source = { workspaceId, projectId, cardId };
     const applyRemote = (update: string) => {
+      const body = ydoc.getText('body');
+      const before = body.toString();
+      const field = textareaRef.current;
+      const anchor = selectionRestoreRef.current?.doc === ydoc ? selectionRestoreRef.current :
+        field && document.activeElement === field && !compositionRef.current ? {
+          doc: ydoc, start: Y.createRelativePositionFromTypeIndex(body, field.selectionStart),
+          end: Y.createRelativePositionFromTypeIndex(body, field.selectionEnd), direction: field.selectionDirection,
+        } : null;
       if (update) Y.applyUpdate(ydoc, Uint8Array.from(atob(update), (character) => character.charCodeAt(0)), 'remote');
-      if (active) setText(ydoc.getText('body').toString());
+      if (active && visibleScopeRef.current === documentScope && !compositionRef.current) {
+        const next = body.toString();
+        if (next !== before && anchor) selectionRestoreRef.current = anchor;
+        setText(next);
+      }
     };
     const flush = async () => {
       if (!active || sending || !pending.length) return;
@@ -91,7 +153,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     void (async () => {
       const pendingOnDisk = await window.studio.pendingTeamCardDraftUpdates(source);
       const draft = await window.studio.teamCardDraft(source);
-      if (!active) return;
+      if (!active || visibleScopeRef.current !== documentScope) return;
       applyRemote(draft.update);
       for (const item of pendingOnDisk) applyRemote(item.update);
       setRevision((current) => Math.max(current, draft.revision)); loaded = true; setReady(true);
@@ -142,6 +204,9 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       ydoc.off('update', onUpdate);
       ydoc.destroy();
       documentRef.current = null;
+      selectionRestoreRef.current = null;
+      compositionRef.current?.doc.destroy(); compositionRef.current = null;
+      ignoreComposedInputRef.current = null;
       retrySyncRef.current = () => undefined;
     };
   }, [workspaceId, projectId, cardId, retryToken]);
@@ -149,18 +214,54 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const edit = (value: string) => {
     const document = documentRef.current;
     if (!document || !ready || !canEdit) return;
+    selectionRestoreRef.current = null;
     const shared = document.getText('body');
-    const previous = shared.toString();
-    let prefix = 0;
-    while (prefix < previous.length && prefix < value.length && previous[prefix] === value[prefix]) prefix++;
-    let suffix = 0;
-    while (suffix < previous.length - prefix && suffix < value.length - prefix &&
-      previous[previous.length - 1 - suffix] === value[value.length - 1 - suffix]) suffix++;
+    const change = changedText(shared.toString(), value);
     document.transact(() => {
-      shared.delete(prefix, previous.length - prefix - suffix);
-      shared.insert(prefix, value.slice(prefix, value.length - suffix));
+      shared.delete(change.start, change.end - change.start);
+      shared.insert(change.start, change.inserted);
     });
     setText(value);
+  };
+
+  const startComposition = () => {
+    const document = documentRef.current;
+    if (!document || !ready || !canEdit || compositionRef.current) return;
+    const base = new Y.Doc();
+    Y.applyUpdate(base, Y.encodeStateAsUpdate(document));
+    compositionRef.current = { doc: base, original: base.getText('body').toString() };
+    selectionRestoreRef.current = null;
+  };
+
+  const endComposition = (field: HTMLTextAreaElement) => {
+    const composition = compositionRef.current;
+    compositionRef.current = null;
+    if (!composition) return;
+    const value = field.value;
+    ignoreComposedInputRef.current = value;
+    const document = documentRef.current;
+    if (!document || !ready || !canEdit) {
+      composition.doc.destroy();
+      setText(document?.getText('body').toString() ?? '');
+      return;
+    }
+    const shared = composition.doc.getText('body');
+    const before = Y.encodeStateVector(composition.doc);
+    if (value !== composition.original) {
+      const change = changedText(composition.original, value);
+      composition.doc.transact(() => {
+        shared.delete(change.start, change.end - change.start);
+        shared.insert(change.start, change.inserted);
+      });
+    }
+    const anchor: SelectionAnchor = { doc: document,
+      start: Y.createRelativePositionFromTypeIndex(shared, field.selectionStart),
+      end: Y.createRelativePositionFromTypeIndex(shared, field.selectionEnd), direction: field.selectionDirection };
+    if (value !== composition.original) Y.applyUpdate(document, Y.encodeStateAsUpdate(composition.doc, before), 'composition');
+    composition.doc.destroy();
+    const merged = document.getText('body').toString();
+    selectionRestoreRef.current = merged === value ? null : anchor;
+    setText(merged);
   };
 
   const editors = members.filter((member) => member.editing);
@@ -176,7 +277,14 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       {streamStatus === 'live' && viewers.length ? <span>Geöffnet von: {viewers.map((member) => member.displayName).join(', ')}</span> : null}
       {streamStatus === 'interrupted' ? <span>Der regelmäßige Abgleich versucht weiter zu verbinden.</span> : null}
     </div>
-    <textarea value={text} onChange={(event) => edit(event.currentTarget.value)} disabled={!ready} readOnly={!canEdit} maxLength={20_000}
+    <textarea ref={textareaRef} value={text} onChange={(event) => {
+      const value = event.currentTarget.value;
+      if (compositionRef.current) { setText(value); return; }
+      if (ignoreComposedInputRef.current === value) { ignoreComposedInputRef.current = null; return; }
+      ignoreComposedInputRef.current = null;
+      edit(value);
+    }} onCompositionStart={startComposition} onCompositionEnd={(event) => endComposition(event.currentTarget)}
+      disabled={!ready} readOnly={!canEdit} maxLength={20_000}
       aria-label={canEdit ? 'Gemeinsamen Kartenentwurf bearbeiten' : 'Gemeinsamen Kartenentwurf lesen'}
       placeholder="Was soll das Team an dieser Karte planen?" />
     {!canEdit ? <p className="team-workspace-muted">Für dieses Projekt ist dein Zugang auf Lesen begrenzt.</p> : null}

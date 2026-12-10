@@ -45,6 +45,24 @@ it('merges concurrent member text without changing the authoritative card and su
       projectId: project.id, cardId: card.id }).update, 'base64'));
     expect(merged.getText('body').toString()).toContain('Review copy.');
     expect(merged.getText('body').toString()).toContain('Check errors.');
+    const sharedText = merged.getText('body').toString();
+    const sharedState = Y.encodeStateAsUpdate(merged);
+    const beginning = new Y.Doc(); const ending = new Y.Doc();
+    Y.applyUpdate(beginning, sharedState); Y.applyUpdate(ending, sharedState);
+    const beginningBase = Y.encodeStateVector(beginning);
+    const endingBase = Y.encodeStateVector(ending);
+    beginning.getText('body').insert(0, 'Start: ');
+    ending.getText('body').insert(ending.getText('body').length, ' :End');
+    expect(applyTeamCardDraftUpdate(store.db, { credential: owner.credential, projectId: project.id,
+      cardId: card.id, mutationId: randomUUID(),
+      update: Buffer.from(Y.encodeStateAsUpdate(beginning, beginningBase)).toString('base64') }).revision).toBe(3);
+    expect(applyTeamCardDraftUpdate(store.db, { credential: editor.credential, projectId: project.id,
+      cardId: card.id, mutationId: randomUUID(),
+      update: Buffer.from(Y.encodeStateAsUpdate(ending, endingBase)).toString('base64') }).revision).toBe(4);
+    const disjoint = new Y.Doc();
+    Y.applyUpdate(disjoint, Buffer.from(readTeamCardDraft(store.db, { credential: owner.credential,
+      projectId: project.id, cardId: card.id }).update, 'base64'));
+    expect(disjoint.getText('body').toString()).toBe(`Start: ${sharedText} :End`);
     expect(store.snapshot(project.id).cards.find((item) => item.id === card.id)?.description).toBe('Accepted work stays separate');
     expect(() => applyTeamCardDraftUpdate(store.db, { credential: viewer.credential, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: firstUpdate })).toThrow('not permitted');
@@ -59,8 +77,13 @@ it('merges concurrent member text without changing the authoritative card and su
       .toThrow('credential');
     store.close();
     store = new StudioStore(join(root, 'studio.sqlite'));
-    expect(readTeamCardDraft(store.db, { credential: owner.credential, projectId: project.id, cardId: card.id }).revision).toBe(2);
-    left.destroy(); right.destroy(); merged.destroy();
+    const afterRestart = new Y.Doc();
+    const restored = readTeamCardDraft(store.db, { credential: owner.credential,
+      projectId: project.id, cardId: card.id });
+    expect(restored.revision).toBe(4);
+    Y.applyUpdate(afterRestart, Buffer.from(restored.update, 'base64'));
+    expect(afterRestart.getText('body').toString()).toBe(`Start: ${sharedText} :End`);
+    left.destroy(); right.destroy(); merged.destroy(); beginning.destroy(); ending.destroy(); disjoint.destroy(); afterRestart.destroy();
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });

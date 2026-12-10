@@ -736,9 +736,38 @@ try {
   await waitForText(member.page, 'Owner idea.');
   await typeDraft(member.page, 'Member addition. ');
   await waitForText(owner.page, 'Member addition.');
+  const memberCursor = await member.page.evaluate(`(() => {
+    const field = document.querySelector('.team-card-draft textarea');
+    const index = field?.value.indexOf('Member addition.');
+    if (!(field instanceof HTMLTextAreaElement) || index < 0) throw new Error('Member text is not ready for cursor check.');
+    field.focus(); field.setSelectionRange(index, index);
+    return index;
+  })()`);
+  await owner.page.evaluate(`(() => {
+    const field = document.querySelector('.team-card-draft textarea');
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Owner draft is unavailable.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(field, 'Lead. ' + field.value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitForText(member.page, 'Lead. ');
+  const shiftedCursor = await member.page.evaluate(`(() => {
+    const field = document.querySelector('.team-card-draft textarea');
+    return field instanceof HTMLTextAreaElement ? field.selectionStart : -1;
+  })()`);
+  if (shiftedCursor !== memberCursor + 'Lead. '.length)
+    throw new Error(`Member cursor did not follow its text after a live insertion: ${memberCursor} -> ${shiftedCursor}`);
+  await member.page.evaluate(`(() => {
+    const field = document.querySelector('.team-card-draft textarea');
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Member draft is unavailable.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(field, field.value.slice(0, field.selectionStart) + 'Shared ' + field.value.slice(field.selectionEnd));
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitForText(owner.page, 'Shared Member addition.');
   const saved = await owner.page.evaluate(`window.studio.teamCardDraft({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} })`);
-  if (!draftText(saved).includes('Owner idea.') || !draftText(saved).includes('Member addition.')) {
+  if (draftText(saved) !== 'Lead. Owner idea. Shared Member addition. ') {
     throw new Error('The two clients did not save both draft edits.');
   }
   const accepted = await owner.page.evaluate(`window.studio.snapshot(${JSON.stringify(project.id)})`);
