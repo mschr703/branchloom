@@ -317,6 +317,9 @@ describe('ideas room', () => {
       synthesisSources: [{ id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt },
         { id: second.id, title: 'Updated source' }] });
     expect(saveIdeaSynthesis(store, { ...currentRequest, previewToken: currentPreview.previewToken }).id).toBe(saved.id);
+    expect(() => saveIdeaSynthesis(store, { ...currentRequest,
+      selectionPreviewToken: foreignSelection.previewToken, previewToken: currentPreview.previewToken }))
+      .toThrow('seit der Vorschau geändert');
     saveIdea(store, { projectId: project.id, id: first.id, title: 'Source changed after confirmation',
       body: first.body, category: first.category, turns: first.turns });
     expect(saveIdeaSynthesis(store, { ...currentRequest, previewToken: currentPreview.previewToken }).id).toBe(saved.id);

@@ -174,9 +174,13 @@ export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { 
     const existing = store.db.prepare('SELECT * FROM ideas WHERE project_id = ? AND synthesis_review_token = ?')
       .get(input.projectId, input.previewToken) as IdeaRow | undefined;
     if (existing) {
-      const sourceIds = (JSON.parse(existing.synthesis_sources_json ?? '[]') as Array<{ id: string }>).map((item) => item.id);
+      const sourceIdeas = JSON.parse(existing.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>;
+      const replayToken = createHash('sha256').update(JSON.stringify({ projectId: existing.project_id,
+        sourceIdeas, title: existing.title, body: existing.body, category: existing.category,
+        selectionPreviewToken: input.selectionPreviewToken })).digest('hex');
       if (typeof input.selectionPreviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.selectionPreviewToken) ||
-        !Array.isArray(input.ideaIds) || JSON.stringify(input.ideaIds) !== JSON.stringify(sourceIds) ||
+        replayToken !== input.previewToken || !Array.isArray(input.ideaIds) ||
+        JSON.stringify(input.ideaIds) !== JSON.stringify(sourceIdeas.map((item) => item.id)) ||
         checkedText(input.title, 'Draft title', 160, true) !== existing.title ||
         checkedText(input.body, 'Draft notes', 8_000, false) !== existing.body ||
         checkedCategory(input.category) !== existing.category)
