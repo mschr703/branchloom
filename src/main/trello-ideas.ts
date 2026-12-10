@@ -3,7 +3,7 @@ import type { IdeaCategory } from '../shared/ideas';
 import type { TrelloIdeaComparison, TrelloIdeaImportResult, TrelloImportPreview } from '../shared/types';
 import type { ParsedTrelloCard } from './trello-import';
 import type { StudioStore } from './store';
-import { saveIdea } from './ideas';
+import { listIdeas, saveIdea } from './ideas';
 
 function ideaNotes(card: ParsedTrelloCard): string {
   const source = [`Trello-Liste: ${card.listName ?? 'Unbekannt'}`];
@@ -67,6 +67,8 @@ export function compareTrelloIdea(store: StudioStore, input: { projectId: string
   const local = store.db.prepare('SELECT id, title, body, category, turns_json, card_id, updated_at FROM ideas WHERE project_id = ? AND id = ?')
     .get(input.projectId, mapping.idea_id) as { id: string; title: string; body: string; category: IdeaCategory; turns_json: string; card_id: string | null; updated_at: string } | undefined;
   if (!local) throw new Error('Die vorgemerkte Idee ist nicht mehr verfügbar.');
+  const processed = listIdeas(store, input.projectId).some((idea) => idea.id === local.id
+    && Boolean(idea.cardId || idea.acceptedPlanNodeId || idea.mergedIntoIdeaId));
   const sourceBody = ideaNotes(source);
   return {
     fingerprint: preview.fingerprint, sourceId: input.sourceId, ideaId: local.id, ideaCardId: local.card_id,
@@ -76,7 +78,8 @@ export function compareTrelloIdea(store: StudioStore, input: { projectId: string
     sourceChange: source.sourceChange ?? 'unknown',
     localChange: mapping.source_title === null || mapping.source_body === null ? 'unknown'
       : mapping.source_title === local.title && mapping.source_body === local.body ? 'same' : 'changed',
-    eligible: source.eligible, reason: source.reason,
+    eligible: source.eligible && !processed,
+    reason: processed ? 'Diese übernommene Notiz bleibt als ursprüngliche Quelle unverändert.' : source.reason,
   };
 }
 

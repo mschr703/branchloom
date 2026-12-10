@@ -81,6 +81,27 @@ it('offers only manual-start columns when turning an idea into a card', async ()
   }
 });
 
+it('shows a processed note as its preserved source while leaving new-note capture available', async () => {
+  const flow = await renderFlow(false, snapshot, undefined, { ...idea, cardId: card.id });
+  try {
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-stage-filter button')]
+      .find((button) => button.textContent?.includes('Verarbeitet'))!.click(); });
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    expect(flow.host.querySelector('.ideas-editor-head h3')?.textContent).toBe('Übernommene Notiz');
+    expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.disabled).toBe(true);
+    expect(flow.host.querySelector<HTMLButtonElement>('.ideas-editor-foot button[type="submit"]')?.disabled).toBe(true);
+    expect(flow.host.querySelector('.ideas-dirty')?.textContent).toContain('Quelle bleibt unverändert');
+    expect(flow.host.querySelector('.ideas-note-foot')?.textContent).not.toContain('Weiterdenken');
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-editor-head button')]
+      .find((button) => button.textContent?.includes('Neue Notiz'))!.click(); });
+    expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.disabled).toBe(false);
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
 it('previews the actual existing card identity and column before a separate confirmation', async () => {
   const flow = await renderFlow(false);
   try {
