@@ -59,6 +59,20 @@ function fixture(spawnFailures = 0, failureKind: 'spawn' | 'other' = 'spawn') {
 }
 
 describe('explicit durable project queue', () => {
+  it('requires a bounded end time before an opted-in idle reconnect queue can start', () => {
+    const { store, project, template, first, started, queue } = fixture();
+    store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
+    expect(() => queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id }))
+      .toThrow('Netzrückkehr ist eine Queue-Endzeit nötig');
+    expect(store.projectQueue(project.id).state).toBe('off');
+    expect(started).toHaveLength(0);
+    const runUntil = new Date(Date.now() + 60_000).toISOString();
+    queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id, runUntil });
+    expect(store.projectQueue(project.id)).toMatchObject({ state: 'running', runUntil });
+    expect(started.map((session) => session.cardId)).toEqual([first.id]);
+    queue.dispose(); store.close();
+  });
+
   it('migrates an existing queue database with restart opt-in disabled', () => {
     const { store, dbPath, project, template, queue } = fixture();
     store.approveStep(template.id, 0);
