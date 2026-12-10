@@ -154,7 +154,7 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
   </button>;
 }
 
-export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, focusPlanRequest, focusDiscussion, focusCalendar, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; onSelectedProject?: (projectId: string | null) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; chatOverlayProjectId?: string | null }) {
+export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, focusPlanRequest, focusDiscussion, focusCalendar, focusWhiteboard, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; onSelectedProject?: (projectId: string | null) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; focusWhiteboard?: { workspaceId: string; projectId: string; nodeId: string; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const lastCalendarScrollToken = useRef<number | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -191,6 +191,13 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
     setRemoteProjectId(focusCalendar.projectId);
     setWorkArea('calendar');
   }, [focusCalendar?.token]);
+  useEffect(() => {
+    if (!focusWhiteboard) return;
+    setWorkspaceId(focusWhiteboard.workspaceId);
+    setRemoteProjectId(focusWhiteboard.projectId);
+    setFocusNodeId(focusWhiteboard.nodeId);
+    setWorkArea('whiteboard');
+  }, [focusWhiteboard?.token]);
   useEffect(() => {
     if (!focusCalendar || workArea !== 'calendar' ||
       workspaceId !== focusCalendar.workspaceId || remoteProjectId !== focusCalendar.projectId ||
