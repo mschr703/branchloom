@@ -616,6 +616,31 @@ it('restores a pending card-topic send in its original thread without automatic 
   } finally { await view.unmount(); }
 });
 
+it('opens a requested run after its earlier local send is deliberately discarded', async () => {
+  const saved = [{ workspaceId, projectId, memberId, mutationId: 'pending-card',
+    body: 'Unconfirmed draft', topicCardId: 'card-old' }];
+  const pendingTeamProjectMessages = vi.fn(async () => [...saved]);
+  const discardTeamProjectMessage = vi.fn(async () => { saved.length = 0; });
+  const teamCardRunEvents = vi.fn(async () => ({ events: [], checkpoints: [], systemMessages: [],
+    hasMore: false, observedAt: new Date().toISOString() }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]),
+    pendingTeamProjectMessages, discardTeamProjectMessage, teamCardRunEvents }, true,
+    [{ id: 'card-old', title: 'Old task' }, { id: 'card-new', title: 'New task' }]);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId,
+      { cardId: 'card-new', runId: 'run-new', token: 1 })); });
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe('card-old');
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.disabled).toBe(true);
+    await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+      .find((button) => button.textContent?.includes('Lokal verwerfen'))!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-discard')!.click(); });
+    expect(discardTeamProjectMessage).toHaveBeenCalledOnce();
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe('card-new');
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId,
+      cardId: 'card-new', runId: 'run-new' });
+  } finally { await view.unmount(); }
+});
+
 async function typeInto(textarea: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
   await act(async () => { setter!.call(textarea, value); textarea.dispatchEvent(new Event('input', { bubbles: true })); });

@@ -61,7 +61,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     setManagerSelected(null);
     setPlanningSource(null);
     setTopicCardId(focusTopic.cardId);
-  }, [focusTopic?.token, focusTopic?.cardId]);
+  }, [focusTopic?.token, focusTopic?.cardId, pending]);
 
   const load = useCallback(async () => {
     const scope = generation.current;
