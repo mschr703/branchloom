@@ -76,3 +76,36 @@ it('keeps member questions off until the owner explicitly saves the grant', asyn
     }));
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('keeps the newly opened team settings after an older team save completes late', async () => {
+  const first = { workspaceId: 'first', agentId: 'codex', agentName: 'First manager', model: null,
+    effort: null, initiative: 'attentive', memberQuestionsEnabled: false, revision: 1, updatedAt: null };
+  const second = { ...first, workspaceId: 'second', agentName: 'Second manager', initiative: 'quiet', revision: 7 };
+  let finishFirst!: (value: typeof first) => void;
+  const pendingFirst = new Promise<typeof first>((resolve) => { finishFirst = resolve; });
+  const saveTeamManagerSettings = vi.fn(() => pendingFirst);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn(async (workspaceId: string) => workspaceId === 'first' ? first : second),
+    saveTeamManagerSettings,
+    agents: vi.fn().mockResolvedValue([{ id: 'codex', name: 'Codex', kind: 'codex',
+      command: 'codex', args: [], model: null, enabled: true }]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const saveButton = () => [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find((button) => button.textContent === 'Auswahl speichern');
+  try {
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="first" isOwner />); });
+    await act(async () => { saveButton()!.click(); });
+    expect(saveTeamManagerSettings).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'first', expectedRevision: 1 }));
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="second" isOwner />); });
+    expect(host.querySelector('summary')?.textContent).toContain('Second manager');
+    expect(saveButton()?.disabled).toBe(false);
+    await act(async () => { finishFirst({ ...first, revision: 2 }); });
+    expect(host.querySelector('summary')?.textContent).toContain('Second manager');
+    expect(host.textContent).not.toContain('First manager');
+    expect(host.textContent).not.toContain('Auswahl gespeichert');
+    expect(saveButton()?.disabled).toBe(false);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
