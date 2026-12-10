@@ -78,3 +78,17 @@ it('requires an explicit admin action to approve and never starts an agent', asy
     expect(view.host.textContent).toContain('nicht gestartet');
   } finally { await view.cleanup(); }
 });
+
+it('distinguishes an existing canonical card from the Whiteboard plan text in admin review', async () => {
+  const linked: TeamPlanBundleRequest = { ...request, preview: { ...preview,
+    sourceExistingCardId: 'existing', source: { ...preview.source,
+      cardId: 'existing', cardTitle: 'Canonical task', columnName: 'To Do' } } };
+  const view = setup(true, [linked]);
+  try {
+    await view.render();
+    expect(view.host.textContent).toContain('Vorhandene Karte existing');
+    expect(view.host.textContent).toContain('Canonical task');
+    expect(view.host.textContent).toContain('Plantext: Check account access');
+    expect(view.host.textContent).toContain('Neue Board-Karte');
+  } finally { await view.cleanup(); }
+});

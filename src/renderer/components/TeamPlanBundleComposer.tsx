@@ -19,6 +19,8 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
   const [edgeId, setEdgeId] = useState('');
   const [sourceColumnId, setSourceColumnId] = useState('');
   const [targetColumnId, setTargetColumnId] = useState('');
+  const [sourceCardId, setSourceCardId] = useState('');
+  const [targetCardId, setTargetCardId] = useState('');
   const [dependency, setDependency] = useState<TeamPlanBundleDependency | ''>('');
   const [preview, setPreview] = useState<TeamPlanBundlePreview | null>(null);
   const [mutationId, setMutationId] = useState('');
@@ -28,7 +30,7 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
 
   // A changed pair must never inherit the previous pair's token or mutation ID.
   useEffect(() => {
-    setEdgeId(''); setSourceColumnId(''); setTargetColumnId(''); setDependency('');
+    setEdgeId(''); setSourceColumnId(''); setTargetColumnId(''); setSourceCardId(''); setTargetCardId(''); setDependency('');
     setPreview(null); setMutationId(''); onPendingChange(false); setError(''); setNotice('');
   }, [workspaceId, projectId, selectedIds.join(':')]);
 
@@ -38,15 +40,25 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
   const eligible = [first, second].every((node) => node && node.planState === 'draft' && !node.reference &&
     (node.shape === 'card' || node.shape === 'step'));
   const input: TeamPlanBundleInput | null = edge && source && target && sourceColumnId && targetColumnId && dependency
-    ? { sourceNodeId: source.id, targetNodeId: target.id, edgeId: edge.id, sourceColumnId, targetColumnId, dependency }
+    ? { sourceNodeId: source.id, targetNodeId: target.id, edgeId: edge.id, sourceColumnId, targetColumnId,
+      ...(sourceCardId ? { sourceExistingCardId: sourceCardId } : {}),
+      ...(targetCardId ? { targetExistingCardId: targetCardId } : {}), dependency }
     : null;
   const previewCurrent = Boolean(input && preview && preview.projectId === projectId &&
     preview.source.nodeId === source?.id && preview.source.revision === source.revision &&
     preview.target.nodeId === target?.id && preview.target.revision === target.revision &&
     preview.edge.id === edge?.id && preview.edge.revision === edge.revision &&
     preview.sourceColumnId === sourceColumnId && preview.targetColumnId === targetColumnId &&
+    (preview.sourceExistingCardId ?? '') === sourceCardId &&
+    (preview.targetExistingCardId ?? '') === targetCardId &&
+    (preview.source.cardId ?? '') === sourceCardId &&
+    (preview.target.cardId ?? '') === targetCardId &&
+    (!sourceCardId || preview.source.cardTitle === board?.cards.find((card) => card.id === sourceCardId)?.title) &&
+    (!targetCardId || preview.target.cardTitle === board?.cards.find((card) => card.id === targetCardId)?.title) &&
     preview.dependency === dependency && board?.columns.some((column) => column.id === sourceColumnId) &&
-    board?.columns.some((column) => column.id === targetColumnId));
+    board?.columns.some((column) => column.id === targetColumnId) &&
+    (!sourceCardId || board?.cards.some((card) => card.id === sourceCardId && card.columnId === sourceColumnId)) &&
+    (!targetCardId || board?.cards.some((card) => card.id === targetCardId && card.columnId === targetColumnId)));
   const canAct = (canAccept || canPropose) && eligible && !unavailable && Boolean(board?.columns.length);
   const invalidate = () => { setPreview(null); setMutationId(''); onPendingChange(false); setError(''); setNotice(''); };
   const columnName = (id: string) => board?.columns.find((column) => column.id === id)?.name ?? 'Spalte nicht mehr verfügbar';
@@ -59,6 +71,10 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
       if (checked.projectId !== projectId || checked.sourceNodeId !== input.sourceNodeId ||
         checked.targetNodeId !== input.targetNodeId || checked.edgeId !== input.edgeId ||
         checked.sourceColumnId !== input.sourceColumnId || checked.targetColumnId !== input.targetColumnId ||
+        (checked.sourceExistingCardId ?? '') !== sourceCardId ||
+        (checked.targetExistingCardId ?? '') !== targetCardId ||
+        (checked.source.cardId ?? '') !== sourceCardId ||
+        (checked.target.cardId ?? '') !== targetCardId ||
         checked.dependency !== input.dependency) throw new Error('Die Vorschau gehört zu einer anderen Auswahl.');
       setPreview(checked);
     } catch (reason) { setError(messageOf(reason)); }
@@ -76,10 +92,14 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
       if (result.request.requestMutationId !== attemptId ||
         result.request.preview.previewToken !== preview.previewToken ||
         result.request.preview.sourceNodeId !== input.sourceNodeId ||
-        result.request.preview.targetNodeId !== input.targetNodeId)
+        result.request.preview.targetNodeId !== input.targetNodeId ||
+        (result.request.preview.sourceExistingCardId ?? '') !== sourceCardId ||
+        (result.request.preview.targetExistingCardId ?? '') !== targetCardId ||
+        (result.request.preview.source.cardId ?? '') !== sourceCardId ||
+        (result.request.preview.target.cardId ?? '') !== targetCardId)
         throw new Error('Die Bestätigung gehört zu einem anderen Plan.');
       setMutationId(''); onPendingChange(false); setPreview(null);
-      setNotice(canAccept ? 'Zwei Karten und die ausdrücklich gewählte Beziehung wurden übernommen. Kein Agent wurde gestartet.' :
+      setNotice(canAccept ? 'Die Aufgaben und die ausdrücklich gewählte Beziehung wurden übernommen. Kein Agent wurde gestartet.' :
         'Planungsantrag eingereicht. Noch keine Karten oder Agenten gestartet.');
       await onApplied();
     } catch (reason) {
@@ -108,28 +128,43 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
             {snapshot.nodes.find((node) => node.id === item.sourceId)?.title} → {snapshot.nodes.find((node) => node.id === item.targetId)?.title}{item.label ? ` · ${item.label}` : ''}
           </option>)}</select></label>
         {edge ? <div className="team-plan-bundle-route">
-          <label>Spalte für {source?.title}<select value={sourceColumnId} disabled={busy} onChange={(event) => { setSourceColumnId(event.currentTarget.value); invalidate(); }}>
+          <label>Aufgabe für {source?.title}<select value={sourceCardId} disabled={busy} onChange={(event) => {
+            const card = board?.cards.find((item) => item.id === event.currentTarget.value);
+            setSourceCardId(card?.id ?? ''); setSourceColumnId(card?.columnId ?? '');
+            if (card?.id && dependency !== 'none') setDependency(''); invalidate(); }}>
+            <option value="">Neue Board-Karte</option>{board?.cards.filter((card) => card.id !== targetCardId).map((card) =>
+              <option key={card.id} value={card.id}>{card.title} · {columnName(card.columnId)}</option>)}
+          </select></label>
+          <label>Spalte für {source?.title}<select value={sourceColumnId} disabled={busy || Boolean(sourceCardId)} onChange={(event) => { setSourceColumnId(event.currentTarget.value); invalidate(); }}>
             <option value="">Spalte wählen</option>{board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
           </select></label>
-          <label>Spalte für {target?.title}<select value={targetColumnId} disabled={busy} onChange={(event) => { setTargetColumnId(event.currentTarget.value); invalidate(); }}>
+          <label>Aufgabe für {target?.title}<select value={targetCardId} disabled={busy} onChange={(event) => {
+            const card = board?.cards.find((item) => item.id === event.currentTarget.value);
+            setTargetCardId(card?.id ?? ''); setTargetColumnId(card?.columnId ?? '');
+            if (card?.id && dependency !== 'none') setDependency(''); invalidate(); }}>
+            <option value="">Neue Board-Karte</option>{board?.cards.filter((card) => card.id !== sourceCardId).map((card) =>
+              <option key={card.id} value={card.id}>{card.title} · {columnName(card.columnId)}</option>)}
+          </select></label>
+          <label>Spalte für {target?.title}<select value={targetColumnId} disabled={busy || Boolean(targetCardId)} onChange={(event) => { setTargetColumnId(event.currentTarget.value); invalidate(); }}>
             <option value="">Spalte wählen</option>{board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
           </select></label>
           <label>Was soll der Pfeil bedeuten?<select value={dependency} disabled={busy} onChange={(event) => { setDependency(event.currentTarget.value as TeamPlanBundleDependency | ''); invalidate(); }}>
             <option value="">Bedeutung wählen</option>
             <option value="none">Nur visuelle Verbindung</option>
-            <option value="source-before-target">{source?.title} vor {target?.title}</option>
-            <option value="target-before-source">{target?.title} vor {source?.title}</option>
+            <option value="source-before-target" disabled={Boolean(sourceCardId || targetCardId)}>{source?.title} vor {target?.title}</option>
+            <option value="target-before-source" disabled={Boolean(sourceCardId || targetCardId)}>{target?.title} vor {source?.title}</option>
           </select></label>
+          {sourceCardId || targetCardId ? <small>Vorhandene Karten bleiben unverändert. Eine Startabhängigkeit ist für diese Auswahl nicht verfügbar.</small> : null}
         </div> : null}
         <button type="button" className="team-plan-bundle-preview-action" disabled={!canAct || !input || busy}
           onClick={() => void loadPreview()}>{busy && !preview ? 'Prüft…' : 'Planvorschau prüfen'}</button>
       </>}
     {preview && previewCurrent ? <div className="team-plan-bundle-preview" aria-label="Quellengebundene Planvorschau">
       <strong>Was übernommen wird</strong>
-      <ol><li><b>{preview.source.title}</b><span>Revision {preview.source.revision} · {columnName(preview.sourceColumnId)}</span>
-        {preview.source.description ? <p>{preview.source.description}</p> : null}</li>
-        <li><b>{preview.target.title}</b><span>Revision {preview.target.revision} · {columnName(preview.targetColumnId)}</span>
-          {preview.target.description ? <p>{preview.target.description}</p> : null}</li></ol>
+      <ol><li><b>{preview.source.cardTitle ?? preview.source.title}</b><span>{preview.source.cardId ? `Vorhandene Karte ${preview.source.cardId}` : 'Neue Board-Karte'} · Revision {preview.source.revision} · {columnName(preview.sourceColumnId)}</span>
+        {preview.source.description ? <p>{preview.source.cardId ? 'Plantext: ' : ''}{preview.source.description}</p> : null}</li>
+        <li><b>{preview.target.cardTitle ?? preview.target.title}</b><span>{preview.target.cardId ? `Vorhandene Karte ${preview.target.cardId}` : 'Neue Board-Karte'} · Revision {preview.target.revision} · {columnName(preview.targetColumnId)}</span>
+          {preview.target.description ? <p>{preview.target.cardId ? 'Plantext: ' : ''}{preview.target.description}</p> : null}</li></ol>
       <p>Verbindung, Revision {preview.edge.revision}: {preview.dependency === 'none' ? 'keine Aufgabenabhängigkeit' :
         preview.dependency === 'source-before-target' ? `${preview.source.title} muss vor ${preview.target.title} fertig sein` :
           `${preview.target.title} muss vor ${preview.source.title} fertig sein`}.</p>
