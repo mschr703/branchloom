@@ -29,11 +29,12 @@ const whiteboard = process.argv.includes('--whiteboard');
 const ideaSelection = process.argv.includes('--idea-selection');
 const cardLifecycle = process.argv.includes('--card-lifecycle');
 const chatCanvas = process.argv.includes('--chat-canvas');
+const chatIdea = process.argv.includes('--chat-idea');
 const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
 const teamAiSuccess = teamWorkspace && Boolean(process.env.BRANCHLOOM_TEAM_AI_SUCCESS_MODEL);
 const designPreview = process.argv.includes('--design-preview');
-if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(ideaSelection) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
+if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(ideaSelection) + Number(cardLifecycle) + Number(chatCanvas) + Number(chatIdea) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
 const ideaSelectionDirectory = ideaSelection ? mkdtempSync(join(tmpdir(), 'branchloom-idea-selection-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
@@ -43,7 +44,7 @@ const executable = explicitExecutable ?? (packaged
   : require('electron'));
 if (!existsSync(executable)) throw new Error(`Electron-Binary fehlt: ${executable}`);
 const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02' : g02Staged ? '--studio-smoke-g02-staged'
-  : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : ideaSelection ? '--studio-smoke-idea-selection' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
+  : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : ideaSelection ? '--studio-smoke-idea-selection' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : chatIdea ? '--studio-smoke-chat-idea' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
 const child = spawn(executable, args, {
@@ -78,7 +79,7 @@ child.on('error', (error) => {
 child.on('exit', (code) => {
   clearTimeout(timeout);
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
-    : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : ideaSelection ? 'STUDIO_SMOKE_IDEA_SELECTION_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
+    : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : ideaSelection ? 'STUDIO_SMOKE_IDEA_SELECTION_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : chatIdea ? 'STUDIO_SMOKE_CHAT_IDEA_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
   const ideaCaptures = ideaSelection ? ['desktop-light.png', 'desktop-dark.png', 'narrow-light.png', 'narrow-dark.png']
     .every((name) => existsSync(join(ideaSelectionDirectory, name))) : true;
@@ -103,6 +104,7 @@ child.on('exit', (code) => {
       : whiteboard ? `${packaged ? 'Package' : 'Source build'}: saved Whiteboard, tracked-source preview, keyboard evidence, free note and checklist drafts, explicit acceptance, section creation and idea-to-card flow passed.`
       : cardLifecycle ? `${packaged ? 'Package' : 'Source build'}: card deletion cancel/confirm, history rejection, archive and reload persistence passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: project chat history after reload, explicit canvas save and persisted Whiteboard node passed.`
+      : chatIdea ? `${packaged ? 'Package' : 'Source build'}: synthetic idea agent reply, editable private Project Chat preview, explicit save, exact saved idea link and similarity panel passed; no real model call, card, queue or agent run.`
       : memoryLink ? `${packaged ? 'Package' : 'Source build'}: saved run, same-project Memory note, graph edge, provenance inspector and note navigation passed.`
       : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned card controls, shared Whiteboard drafts and selection, local Ollama missing-model error without team write or agent start, ${teamAiSuccess ? 'grounded local model answer, source-bound follow-up without team write, and explicit human Share visible in Teamgespräch, ' : ''}owner promotion, member plan request and two-box bundle with visible admin approval and no agent run, two-member human project discussion with encrypted offline send, reload, no automatic replay, explicit single retry, protected Whiteboard outbox after reload with explicit retry, offline card-draft replay, coordinator reconnect and retained owner credential passed.`
       : `${packaged ? 'Paket' : 'Quellbuild'}: Renderer, IPC, SQLite, Terminal/Agenten-PTY, Board, Ideenraum, Aufgabenklärung, Whiteboard, Kartenkontext mit bestätigtem Anhang-, Whiteboard-Dateibox- und Design-Beleg-Drop, lokale Karten-QA mit mehreren Routen, DOM-Hinweisen und Screenshots, visueller Vergleich, gespeicherte Prüfgrößenansicht, Design-Aufnahmen in drei Größen, Changelog-Quellwahl und Memory-Übernahme erfolgreich.`);
