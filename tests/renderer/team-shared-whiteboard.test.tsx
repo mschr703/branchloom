@@ -16,7 +16,7 @@ vi.mock('@xyflow/react', () => ({
     onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
     onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void;
     children: unknown;
-  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} data-selected={node.selected ? 'true' : 'false'}
+  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
     <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>,
@@ -116,6 +116,31 @@ it('keeps a local text edit while rebasing an unrelated live position change', a
     expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
       kind: 'update-node', id: 'draft', expectedRevision: 1,
       description: 'Local context', base: { description: '' },
+    } }));
+  } finally { await view.cleanup(); }
+});
+
+it('keeps typing queued before the live refresh paints', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    view.load.mockResolvedValueOnce({ projectId: 'p', revision: 2,
+      nodes: [{ ...node('draft'), x: 220, revision: 2 }, node('accepted', 'accepted')], edges: [] });
+    await act(async () => {
+      view.emit({ type: 'connected' });
+      await Promise.resolve();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Queued typing');
+      description.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(description.value).toBe('Queued typing');
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-coordinates input')?.value).toBe('220');
+    expect(view.host.querySelector('[data-node="draft"]')?.getAttribute('data-x')).toBe('220');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
+      kind: 'update-node', id: 'draft', expectedRevision: 2,
+      description: 'Queued typing', base: { description: '' },
     } }));
   } finally { await view.cleanup(); }
 });
