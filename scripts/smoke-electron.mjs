@@ -88,7 +88,7 @@ child.on('exit', (code) => {
       return;
     }
     if (ideaSelection) {
-      console.log(`Source build: saved idea selection, explicit source preview, four visual captures, and no card, plan, agent session, or model call passed. Captures: ${ideaSelectionDirectory}`);
+      console.log(`Source build: reviewed synthesis with durable sources, visible Whiteboard draft lineage, explicit plan acceptance with sources intact, eight visual captures, and no card, agent session, or model call passed. Captures: ${ideaSelectionDirectory}`);
       return;
     }
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`

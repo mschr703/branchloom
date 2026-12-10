@@ -533,14 +533,23 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
-  it('keeps the original idea reachable after a Whiteboard item becomes a Board card', async () => {
+  it('keeps a promoted synthesis and its reviewed inputs reachable without accepting the inputs', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const linked = makeNode({ shape: 'card', title: 'Build login view', reference: { kind: 'card', cardId: 'card-1' }, sourceIdeaId: 'idea-1', planState: 'accepted' });
     const onOpenIdea = vi.fn();
-    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => ({ nodes: [linked], edges: [], sections: [] })), whiteboardFreeLines: vi.fn(async () => []) } });
+    const ideas = vi.fn(async () => [
+      { id: 'idea-1', projectId: 'p', synthesisSources: [
+        { id: 'source-a', title: 'First input', reviewedUpdatedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'source-b', title: 'Second input', reviewedUpdatedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'source-c', title: 'Removed input', reviewedUpdatedAt: '2026-01-01T00:00:00.000Z' },
+      ] },
+      { id: 'source-a', projectId: 'p', updatedAt: '2026-01-01T00:00:00.000Z', cardId: null, acceptedPlanNodeId: null },
+      { id: 'source-b', projectId: 'p', updatedAt: '2026-01-02T00:00:00.000Z', cardId: null, acceptedPlanNodeId: null },
+    ]);
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => ({ nodes: [linked], edges: [], sections: [] })), whiteboardFreeLines: vi.fn(async () => []), ideas } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} onOpenIdea={onOpenIdea} />); });
@@ -551,6 +560,22 @@ describe('Whiteboard planning surface', () => {
       expect(source).toBeDefined();
       await act(async () => { source!.click(); });
       expect(onOpenIdea).toHaveBeenCalledWith('idea-1');
+      const lineage = host.querySelector<HTMLDetailsElement>('.wb-idea-lineage')!;
+      expect(lineage.open).toBe(false);
+      await act(async () => { lineage.querySelector('summary')!.click(); });
+      expect(lineage.open).toBe(true);
+      expect(lineage.textContent).toContain('First input');
+      expect(lineage.textContent).toContain('Stand beim Syntheseentwurf');
+      expect(lineage.textContent).toContain('Second input');
+      expect(lineage.textContent).toContain('Seit dem Syntheseentwurf geändert');
+      expect(lineage.textContent).toContain('Removed input');
+      expect(lineage.textContent).toContain('Quelle nicht mehr vorhanden');
+      expect(lineage.textContent).toContain('Die Ursprünge bleiben eigene Ideen');
+      const inputLink = [...lineage.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Second input'))!;
+      await act(async () => { inputLink.click(); });
+      expect(onOpenIdea).toHaveBeenCalledWith('source-b');
+      expect([...lineage.querySelectorAll('button')]).toHaveLength(2);
+      expect(ideas).toHaveBeenCalledWith('p');
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');

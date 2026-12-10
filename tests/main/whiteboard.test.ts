@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { saveIdea } from '../../src/main/ideas';
+import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from '../../src/main/whiteboard';
@@ -327,6 +327,38 @@ describe('project whiteboard', () => {
     const reopened = new StudioStore(file);
     expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === placed.id))
       .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'accepted' });
+    reopened.close();
+  });
+
+  it('retains reviewed synthesis source IDs through a deliberate plan and canonical card', () => {
+    const { store, file, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const first = saveIdea(store, { projectId: project.id, title: 'Review layout', body: 'Check the first screen', category: 'idea', turns: [] });
+    const second = saveIdea(store, { projectId: project.id, title: 'Review setup', body: 'Check the installation', category: 'idea', turns: [] });
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const input = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+      title: 'Review release', body: 'Combine both checks', category: 'idea' as const };
+    const synthesis = previewIdeaSynthesis(store, input);
+    const saved = saveIdeaSynthesis(store, { ...input, previewToken: synthesis.previewToken });
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: saved.title, description: saved.body,
+      x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: saved.id }, planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    const preview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: preview.previewToken });
+    expect(store.snapshot(project.id).cards.filter((item) => item.id === card.id)).toHaveLength(1);
+    expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === draft.id))
+      .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: saved.id, planState: 'accepted' });
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listIdeas(reopened, project.id).find((item) => item.id === saved.id)?.synthesisSources).toEqual([
+      { id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt },
+      { id: second.id, title: second.title, reviewedUpdatedAt: second.updatedAt },
+    ]);
+    expect(listIdeas(reopened, project.id).filter((item) => item.id === first.id || item.id === second.id)
+      .every((item) => !item.cardId && !item.acceptedPlanNodeId)).toBe(true);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === draft.id)?.reference)
+      .toEqual({ kind: 'card', cardId: card.id });
     reopened.close();
   });
 
