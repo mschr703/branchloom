@@ -15,6 +15,7 @@ const event: TeamCalendarEvent = {
   updatedAt: '2026-12-04T12:00:00.000Z',
 };
 const now = new Date('2026-12-05T12:00:00.000Z');
+const noQuiet = { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' };
 
 function installStudio(events: TeamCalendarEvent[] = [event]) {
   const api = {
@@ -33,7 +34,7 @@ afterEach(() => { Reflect.deleteProperty(window, 'studio'); window.localStorage.
 describe('authorized team calendar notices', () => {
   it('derives a due reminder from a fresh coordinator read without persisting event text', async () => {
     const api = installStudio();
-    const page = await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    const page = await loadTeamCalendarNotices(projectId, noQuiet,
       window.localStorage, now);
     expect(api.teamCalendarEvents).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(page.items).toHaveLength(1);
@@ -45,14 +46,14 @@ describe('authorized team calendar notices', () => {
 
   it('removes visible event text when the authorized read fails or project access disappears', async () => {
     const api = installStudio();
-    expect((await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    expect((await loadTeamCalendarNotices(projectId, noQuiet,
       window.localStorage, now)).items).toHaveLength(1);
     api.teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable'));
-    const offline = await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    const offline = await loadTeamCalendarNotices(projectId, noQuiet,
       window.localStorage, now);
     expect(offline).toEqual({ items: [], limited: true });
     api.teamWorkspace.mockResolvedValueOnce({ member: { id: memberId }, projects: [] });
-    const revoked = await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    const revoked = await loadTeamCalendarNotices(projectId, noQuiet,
       window.localStorage, now);
     expect(revoked).toEqual({ items: [], limited: false });
     expect(window.localStorage.length).toBe(0);
@@ -64,5 +65,22 @@ describe('authorized team calendar notices', () => {
     const page = await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
       window.localStorage, now);
     expect(page.items).toEqual([]);
+  });
+
+  it('keeps an authorized overdue event out of the bell during current quiet hours', async () => {
+    const start = new Date(2026, 11, 5, 22, 5);
+    const confirmed = { ...event, startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 30 * 60_000).toISOString() };
+    const api = installStudio([confirmed]);
+    // The first authorized read establishes a baseline before this meeting.
+    await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES,
+      window.localStorage, new Date(2026, 11, 5, 20, 0));
+    const returnedDuringQuiet = await loadTeamCalendarNotices(projectId,
+      DEFAULT_TEAM_REMINDER_PREFERENCES, window.localStorage, new Date(2026, 11, 5, 23, 0));
+    expect(api.teamCalendarEvents).toHaveBeenCalledTimes(2);
+    expect(returnedDuringQuiet).toEqual({ items: [], limited: false });
+    const nextMorning = await loadTeamCalendarNotices(projectId,
+      DEFAULT_TEAM_REMINDER_PREFERENCES, window.localStorage, new Date(2026, 11, 6, 8, 0));
+    expect(nextMorning.items.map((item) => item.event.id)).toEqual([confirmed.id]);
   });
 });

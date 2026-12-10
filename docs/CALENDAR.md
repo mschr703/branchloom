@@ -24,6 +24,8 @@ The notification bell checks current authorized team calendars for the active pr
 
 In **Mitteilungen anpassen → Teamkalender-Erinnerungen**, each person can turn reminders off, choose 0, 5, 15, 30, or 60 minutes or one day of lead time, and set local quiet hours. A due reminder during quiet hours waits until the quiet period ends. The notification can be deferred by ten minutes or dismissed; both decisions survive an app restart. When Branchloom was closed, a reminder for a previously seen upcoming event can be caught up for up to 24 hours after its start. The first authorized read sets a baseline to avoid suddenly notifying about old meetings.
 
+A catch-up reminder that became due before quiet hours also stays hidden if Branchloom first resumes during the quiet period. It appears after quiet hours only when the coordinator still returns the confirmed event, the member still participates, and the 24-hour catch-up limit has not expired. This is checked at the actual delivery time, not just at the original scheduled reminder time.
+
 This delivery is in-app and per device; it is not an operating-system push or a server-side scheduler. It cannot notify while Branchloom is closed. Separate devices signed in as the same member do not share dismissal state. Events without an explicit participant do not trigger personal reminders, since an empty participant list can also result from revoked members being filtered on read. Project-wide reminder audiences, AI-extracted commitments, preparation summaries and an actual two-device test are still open.
 
 ## Assigned card due notices
