@@ -66,6 +66,8 @@ export function installTeamManagerReplies(db: Database.Database): void {
     UNIQUE(workspace_id, mutation_id));
     CREATE INDEX IF NOT EXISTS team_manager_replies_by_topic
       ON team_manager_replies(project_id, topic_card_id, created_at, id);
+    CREATE INDEX IF NOT EXISTS team_manager_replies_by_member
+      ON team_manager_replies(workspace_id, requested_by, created_at);
     CREATE TABLE IF NOT EXISTS team_manager_reply_attempts (
       workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
       mutation_id TEXT NOT NULL,
@@ -158,7 +160,14 @@ function reserveMemberAttempt(store: StudioStore, input: { workspaceId: string; 
     const count = (store.db.prepare(`SELECT COUNT(*) AS count FROM team_manager_reply_attempts
       WHERE workspace_id = ? AND requested_by = ? AND started_at >= ?`)
       .get(input.workspaceId, input.memberId, since) as { count: number }).count;
-    if (count >= MAX_MEMBER_REPLIES_PER_DAY)
+    // Replies saved before this table existed also represent completed model handoffs.
+    const legacy = (store.db.prepare(`SELECT COUNT(*) AS count FROM team_manager_replies AS reply
+      LEFT JOIN team_manager_reply_attempts AS attempt
+        ON attempt.workspace_id = reply.workspace_id AND attempt.mutation_id = reply.mutation_id
+      WHERE reply.workspace_id = ? AND reply.requested_by = ? AND reply.created_at >= ?
+        AND attempt.mutation_id IS NULL`)
+      .get(input.workspaceId, input.memberId, since) as { count: number }).count;
+    if (count + legacy >= MAX_MEMBER_REPLIES_PER_DAY)
       throw new Error('Daily team manager request limit reached for this member (20 started attempts per 24 hours).');
     store.db.prepare(`INSERT INTO team_manager_reply_attempts
       (workspace_id, mutation_id, requested_by, request_hash, started_at) VALUES (?, ?, ?, ?, ?)`)

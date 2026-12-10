@@ -289,6 +289,31 @@ it('counts failed member handoffs across restart, binds mutation IDs, and checks
   } finally { reopened?.close(); f.dispose(); }
 });
 
+it('counts saved member replies from before attempt reservations toward the handoff limit', async () => {
+  const f = fixture();
+  const execute = vi.fn(async () => { throw new Error('Synthetic CLI failure'); });
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const insert = f.store.db.prepare(`INSERT INTO team_manager_replies
+      (id, workspace_id, project_id, mutation_id, requested_by, source_message_id,
+      source_created_at, topic_card_id, question, body, cited_message_ids, agent_id,
+      agent_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`);
+    for (let index = 0; index < 19; index++) insert.run(randomUUID(), f.owner.workspaceId,
+      f.project.id, randomUUID(), f.member.member.id, f.first.id, f.first.createdAt,
+      'Earlier question', 'Earlier answer', JSON.stringify([f.first.id]),
+      f.agent.id, f.agent.name, new Date().toISOString());
+    const base = { credential: f.member.credential, projectId: f.project.id,
+      sourceMessageId: f.first.id, question: 'What next?' };
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('Synthetic CLI failure');
+    await expect(requestTeamManagerReply(f.store, { ...base, mutationId: randomUUID() }, execute))
+      .rejects.toThrow('Daily team manager request limit');
+    expect(execute).toHaveBeenCalledTimes(1);
+  } finally { f.dispose(); }
+});
+
 it('rechecks the member reply limit after the CLI finishes', async () => {
   const f = fixture();
   try {
