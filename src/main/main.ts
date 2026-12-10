@@ -2524,8 +2524,8 @@ function createWindow(): void {
               ideasNavAfterReload.click();
               for (let attempt = 0; attempt < 200 && (document.querySelector('.ideas-page') === null ||
                 document.querySelector('.ideas-shelf')?.textContent?.includes('Notizen werden geladen…') ||
-                ![...document.querySelectorAll('.ideas-stage-filter button')].some((item) => item.textContent?.includes('Im Board') && Number(item.querySelector('span')?.textContent) > 0)); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const boardIdeasFilter = [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Im Board'));
+                ![...document.querySelectorAll('.ideas-stage-filter button')].some((item) => item.textContent?.includes('Verarbeitet') && Number(item.querySelector('span')?.textContent) > 0)); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const boardIdeasFilter = [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Verarbeitet'));
               if (!(boardIdeasFilter instanceof HTMLButtonElement)) throw new Error('Statusfilter für übernommene Ideen fehlt.');
               boardIdeasFilter.click();
               for (let attempt = 0; attempt < 200 && ![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2598,7 +2598,7 @@ function createWindow(): void {
               ideaDialog.querySelector('button[aria-label="Schließen"]')?.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.trello-import-dialog'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('.trello-import-dialog') || (await window.studio.ideas(boardProject.id)).length !== 2) throw new Error('Abbruch im Trello-Ideen-Dialog veränderte den Ideenraum.');
-              [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Im Board'))?.click();
+              [...document.querySelectorAll('.ideas-stage-filter button')].find((item) => item.textContent?.includes('Verarbeitet'))?.click();
               for (let attempt = 0; attempt < 100 && ![...document.querySelectorAll('.ideas-note-open')].some((item) => item.textContent?.includes('Smoke-Idee')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const localIdeaButton = [...document.querySelectorAll('.ideas-note-open')].find((item) => item.textContent?.includes('Smoke-Idee'));
               if (!(localIdeaButton instanceof HTMLButtonElement)) throw new Error('Lokale Idee für Duplikatvergleich fehlt.');
