@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { StudioStore } from './store';
+import { whiteboardSnapshot } from './whiteboard';
 
 /** A visible, synthetic intake review. It deliberately stops before any model request. */
 export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store: StudioStore, projectPath: string): Promise<void> {
@@ -150,8 +151,73 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.hide(); }
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Synthesis lineage smoke timed out: ' + label);
+    };
+    const note = await wait(() => [...document.querySelectorAll('.ideas-note')]
+      .find((item) => item.textContent?.includes(${JSON.stringify(saved.title)})), 'saved synthesis note');
+    const place = [...note.querySelectorAll('button')].find((button) => button.textContent?.includes('Auf Whiteboard'));
+    if (!place) throw new Error('Synthesis note has no Whiteboard action.');
+    place.click();
+    const lineage = await wait(() => document.querySelector('.wb-idea-lineage'), 'Whiteboard source disclosure');
+    const summary = lineage.querySelector('summary');
+    if (!summary?.textContent?.includes('2 ausgewählte Eingangsnotizen')) throw new Error('Whiteboard source count is wrong.');
+    summary.click();
+    if (!lineage.open || !lineage.textContent.includes(${JSON.stringify(first.id)}) ||
+      !lineage.textContent.includes(${JSON.stringify(second.id)}) ||
+      !lineage.textContent.includes('Stand beim Syntheseentwurf'))
+      throw new Error('Whiteboard synthesis sources are not visibly retrievable.');
+    return true;
+  })()`);
+  const placed = whiteboardSnapshot(store, project.id).nodes.find((item) => item.sourceIdeaId === saved.id);
+  if (!placed || placed.planState !== 'draft' || placed.reference?.kind !== 'idea')
+    throw new Error('Placing the synthesis implicitly accepted its draft.');
+  window.showInactive();
+  try {
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'synthesis-whiteboard-desktop-light.png'],
+      ['dark', 430, 760, 'synthesis-whiteboard-narrow-dark.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle is unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        document.querySelector('.wb-idea-lineage')?.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = document.querySelector('.wb-idea-lineage')?.getBoundingClientRect();
+        return { right: bounds?.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (!layout.right || layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Whiteboard synthesis lineage overflows ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.hide(); }
+  await window.webContents.executeJavaScript(`(async () => {
+    const accept = [...document.querySelectorAll('.wb-inspector button')]
+      .find((button) => button.textContent?.trim() === 'In Plan übernehmen');
+    if (!(accept instanceof HTMLButtonElement) || accept.disabled) throw new Error('Explicit plan acceptance is unavailable.');
+    accept.click();
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const nodes = await window.studio.whiteboard(${JSON.stringify(project.id)});
+      if (nodes.nodes.find((node) => node.id === ${JSON.stringify(placed.id)})?.planState === 'accepted') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (attempt === 159) throw new Error('Accepted synthesis plan did not persist.');
+    }
+    const lineage = document.querySelector('.wb-idea-lineage');
+    if (!lineage?.textContent?.includes(${JSON.stringify(first.id)}) || !lineage.textContent.includes(${JSON.stringify(second.id)}))
+      throw new Error('Accepted synthesis plan lost its reviewed inputs.');
+    return true;
+  })()`);
+  if (whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id)?.planState !== 'accepted')
+    throw new Error('Explicit synthesis plan acceptance was not stored.');
   if (store.snapshot(project.id).cards.length || store.snapshot(project.id).sessions.length
     || listIdeas(store, project.id).filter((item) => item.id === first.id || item.id === second.id)
       .some((item) => item.cardId || item.acceptedPlanNodeId))
-    throw new Error('Saved synthesis changed original ideas, cards, plan, or agent sessions.');
+    throw new Error('Synthesis plan acceptance changed original ideas, created a card, or started an agent.');
 }

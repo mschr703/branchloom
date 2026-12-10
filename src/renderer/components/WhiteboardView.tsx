@@ -5,6 +5,7 @@ import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, 
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
 import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/whiteboard-impact';
 import type { WhiteboardDiscussionReply, WhiteboardDiscussionDraft } from '../../shared/whiteboard-discussion';
+import type { Idea } from '../../shared/ideas';
 import type { Mutate } from './shared';
 import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../../shared/whiteboard-geometry';
 import { RepoMapPreview } from './RepoMapPreview';
@@ -124,6 +125,34 @@ function ChecklistEditor({ items, onChange, disabled }: { items: ChecklistItem[]
     <button className="wb-checklist-add" data-wb-field="checklist-add" type="button" disabled={disabled || items.length >= 50} onClick={add}><Plus size={14} aria-hidden="true" /> Aufgabe hinzufügen</button>
     {!items.length ? <small>Beginne mit einem Schritt. Die Liste startet keinen Agenten.</small> : null}
   </section>;
+}
+
+/** A placed synthesis keeps its reviewed inputs readable without accepting them as tasks. */
+function IdeaLineage({ projectId, sourceIdeaId, onOpenIdea }: { projectId: string; sourceIdeaId: string; onOpenIdea?: (id: string) => void }) {
+  const [ideas, setIdeas] = useState<Idea[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    setIdeas(null);
+    if (typeof window.studio?.ideas !== 'function') { setIdeas([]); return () => { active = false; }; }
+    void window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
+      .catch(() => { if (active) setIdeas([]); });
+    return () => { active = false; };
+  }, [projectId, sourceIdeaId]);
+  const source = ideas?.find((item) => item.projectId === projectId && item.id === sourceIdeaId);
+  if (!source?.synthesisSources?.length) return null;
+  const current = new Map(ideas?.filter((item) => item.projectId === projectId).map((item) => [item.id, item]));
+  return <details className="wb-idea-lineage" aria-label="Ausgewählte Eingangsnotizen dieser Synthese">
+    <summary>Herkunft · {source.synthesisSources.length} ausgewählte Eingangsnotizen</summary>
+    <ol>{source.synthesisSources.map((item) => {
+      const saved = current.get(item.id);
+      return <li key={item.id}>
+        {saved && onOpenIdea ? <button className="text-button" type="button" onClick={() => onOpenIdea(item.id)}>{item.title}<ExternalLink size={13} aria-hidden="true" /></button>
+          : <span>{item.title}</span>}
+        <small>{!saved ? 'Quelle nicht mehr vorhanden' : saved.updatedAt === item.reviewedUpdatedAt ? 'Stand beim Syntheseentwurf' : 'Seit dem Syntheseentwurf geändert'} · ID {item.id}</small>
+      </li>;
+    })}</ol>
+    <p>Die Ursprünge bleiben eigene Ideen; diese Anzeige übernimmt sie nicht in den Plan.</p>
+  </details>;
 }
 
 export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId }: { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null }) {
@@ -1113,6 +1142,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {sourceIdeaId ? <div className="wb-source-origin">Ursprung: Idee aus dem Ideenraum · {sourceIdeaId.slice(0, 8)}{selectedNode.reference?.kind === 'card' ? ' · mit Board-Karte verbunden' : ''}</div>
             : <label>Verknüpfung<select value={draft.referenceKind} onChange={(event) => setDraft({ ...draft, referenceKind: event.target.value as EditDraft['referenceKind'] })}><option value="none">Keine</option><option value="card">Karte</option><option value="folder">Projektordner</option><option value="file">Projektdatei</option></select></label>}
           {sourceIdeaId && onOpenIdea ? <button className="text-button wb-open-material" type="button" onClick={() => onOpenIdea(sourceIdeaId)}><ExternalLink size={14} aria-hidden="true" /> Ursprung im Ideenraum öffnen</button> : null}
+          {sourceIdeaId ? <IdeaLineage key={`${projectId}:${sourceIdeaId}`} projectId={projectId} sourceIdeaId={sourceIdeaId} onOpenIdea={onOpenIdea} /> : null}
           {draft.referenceKind === 'card' && !sourceIdeaId ? <label>Karte<select value={draft.cardId} onChange={(event) => setDraft({ ...draft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
           {draft.referenceKind === 'folder' || draft.referenceKind === 'file' ? <label>Relativer {draft.referenceKind === 'file' ? 'Datei' : 'Ordner'}pfad<input value={draft.folderPath} onChange={(event) => setDraft({ ...draft, folderPath: event.target.value })} placeholder={draft.referenceKind === 'file' ? 'src/renderer/App.tsx' : 'src/renderer'} /></label> : null}
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !draft.title.trim() || draft.checklistItems.some((item) => !item.text.trim()) || !validMaterialUrl(draft.materialUrl) || geometryPending} onClick={saveNode}>Änderungen speichern</button>
