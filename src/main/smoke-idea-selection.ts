@@ -312,6 +312,9 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     const board = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Board');
     if (!(board instanceof HTMLButtonElement)) throw new Error('Board navigation unavailable.');
+    // The persisted card can be visible through IPC before IdeasView finishes its save state.
+    await wait(() => [...document.querySelectorAll('.ideas-convert button')]
+      .some((button) => button.textContent?.includes('Karte öffnen')), 'settled conversion controls');
     board.click();
     await wait(() => document.getElementById(${JSON.stringify(`board-card-${inserted}`)}), 'same card on Board');
     const table = [...document.querySelectorAll('.board-layout-switch button')]
