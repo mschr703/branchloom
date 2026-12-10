@@ -13,6 +13,7 @@ import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeam
   teamBoardAssigneeMatches, type TeamBoardAssigneeFilter } from '../team-board-assignee-filter';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
+import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
@@ -32,7 +33,7 @@ const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailab
 
 /** A member's board reads the host's canonical cards; it never writes a local project copy. */
 export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTeam, focusCardId, focusToken }: {
-  workspaceId: string; projectId: string; projectName: string; onTeam: () => void;
+  workspaceId: string; projectId: string; projectName: string; onTeam: (nodeId?: string) => void;
   focusCardId?: string; focusToken?: number;
 }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
@@ -336,14 +337,14 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
-      <button className="text-button" type="button" onClick={onTeam}>Team &amp; Rechte</button></div>
+      <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button></div>
     {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
       {running.slice(0, 2).map((card) => <button type="button" key={card.id} onClick={() => setSelectedId(card.id)}>{card.title}</button>)}</div> : null}
     {!offline && board?.projectPauseState !== 'active' && board ? <p className="remote-team-board-pause" role="status">
       {board.projectPauseState === 'requested'
         ? 'Projektpause angefordert · laufende Arbeit bleibt sichtbar, neue Agentenstarts sind gesperrt.'
         : 'Projekt sicher angehalten · neue Agentenstarts sind gesperrt.'}</p> : null}
-    <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={onTeam}>Team</button></nav>
+    <div className="board-toolbar board-header-actions"><nav className="board-view-tabs" aria-label="Projektansichten"><span className="is-active" aria-current="page">Board</span><button type="button" onClick={() => onTeam()}>Team</button></nav>
       <div className="board-layout-switch" role="group" aria-label="Boarddarstellung"><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>Kanban</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>Tabelle</button></div></div>
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
       <label className="board-table-sort remote-team-assignee-filter">Verantwortung<select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label="Teamkarten nach Verantwortung filtern" title="Persönliche Ansicht; gemeinsame Karten bleiben unverändert"><option value="all">Alle Karten</option>{board && rights && ownMemberId ? <option value={`member:${ownMemberId}`}>Meine Karten</option> : null}<option value="unassigned">Nicht zugewiesen</option>{board && rights && ownMemberId ? members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>) : null}</select></label>
@@ -376,6 +377,8 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
+      <TeamCardPlanLinks workspaceId={workspaceId} projectId={projectId} cardId={selected.id} offline={offline}
+        onOpenNode={(nodeId) => onTeam(nodeId)} />
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
       <TeamCardPlanningControl key={`planning:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
