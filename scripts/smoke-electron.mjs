@@ -37,6 +37,7 @@ const designPreview = process.argv.includes('--design-preview');
 if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(ideaSelection) + Number(cardLifecycle) + Number(chatCanvas) + Number(chatIdea) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
 const ideaSelectionDirectory = ideaSelection ? mkdtempSync(join(tmpdir(), 'branchloom-idea-selection-')) : null;
+const chatIdeaDirectory = chatIdea ? mkdtempSync(join(tmpdir(), 'branchloom-chat-idea-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
 const mobilePreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT ?? join(previewDirectory, 'narrow.png') : null;
 const executable = explicitExecutable ?? (packaged
@@ -50,7 +51,8 @@ const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
 const child = spawn(executable, args, {
   cwd: process.cwd(), windowsHide: true,
   env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', ...(designPreview ? { BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT: desktopPreview, BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT: mobilePreview } : {}),
-    ...(ideaSelection ? { BRANCHLOOM_IDEA_SELECTION_OUTPUT: ideaSelectionDirectory } : {}) },
+    ...(ideaSelection ? { BRANCHLOOM_IDEA_SELECTION_OUTPUT: ideaSelectionDirectory } : {}),
+    ...(chatIdea ? { BRANCHLOOM_CHAT_IDEA_OUTPUT: chatIdeaDirectory } : {}) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let stdout = '';
@@ -85,7 +87,9 @@ child.on('exit', (code) => {
     'placement-desktop-light.png', 'placement-narrow-dark.png',
     'idea-disclosure-desktop-light.png', 'idea-disclosure-narrow-dark.png']
     .every((name) => existsSync(join(ideaSelectionDirectory, name))) : true;
-  if (code === 0 && stdout.includes(marker) && ideaCaptures && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
+  const chatIdeaCaptures = chatIdea ? ['setup-short-light.png', 'setup-short-dark.png']
+    .every((name) => existsSync(join(chatIdeaDirectory, name))) : true;
+  if (code === 0 && stdout.includes(marker) && ideaCaptures && chatIdeaCaptures && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
     if (designPreview) {
       console.log(`Hidden design preview passed. Desktop: ${desktopPreview} · Narrow: ${mobilePreview}`);
       return;
@@ -106,7 +110,7 @@ child.on('exit', (code) => {
       : whiteboard ? `${packaged ? 'Package' : 'Source build'}: saved Whiteboard, tracked-source preview, keyboard evidence, free note and checklist drafts, explicit acceptance, section creation and idea-to-card flow passed.`
       : cardLifecycle ? `${packaged ? 'Package' : 'Source build'}: card deletion cancel/confirm, history rejection, archive and reload persistence passed.`
       : chatCanvas ? `${packaged ? 'Package' : 'Source build'}: project chat history after reload, explicit canvas save and persisted Whiteboard node passed.`
-      : chatIdea ? `${packaged ? 'Package' : 'Source build'}: synthetic idea agent reply, structured position after a canonical card, editable private preview, explicit idea save, exact idea link, fresh placement preview and similarity panel passed; no real model call, new card, queue change or agent run.`
+      : chatIdea ? `${packaged ? 'Package' : 'Source build'}: unconfigured workflow-agent guidance with retained question and two short-window captures, synthetic idea agent reply, structured position after a canonical card, editable private preview, explicit idea save, exact idea link, fresh placement preview and similarity panel passed; no real model call, new card, queue change or agent run. Captures: ${chatIdeaDirectory}`
       : memoryLink ? `${packaged ? 'Package' : 'Source build'}: saved run, same-project Memory note, graph edge, provenance inspector and note navigation passed.`
       : teamWorkspace ? `${packaged ? 'Package' : 'Source build'}: visible team setup, separate member credentials, presence, revisioned card controls, shared Whiteboard drafts and selection, local Ollama missing-model error without team write or agent start, ${teamAiSuccess ? 'grounded local model answer, source-bound follow-up without team write, and explicit human Share visible in Teamgespräch, ' : ''}owner promotion, member plan request and two-box bundle with visible admin approval and no agent run, source-bound manager calendar link to the current team event, two-member human project discussion with encrypted offline send, reload, no automatic replay, explicit single retry, protected Whiteboard outbox after reload with explicit retry, offline card-draft replay, coordinator reconnect and retained owner credential passed.`
       : `${packaged ? 'Paket' : 'Quellbuild'}: Renderer, IPC, SQLite, Terminal/Agenten-PTY, Board, Ideenraum, Aufgabenklärung, Whiteboard, Kartenkontext mit bestätigtem Anhang-, Whiteboard-Dateibox- und Design-Beleg-Drop, lokale Karten-QA mit mehreren Routen, DOM-Hinweisen und Screenshots, visueller Vergleich, gespeicherte Prüfgrößenansicht, Design-Aufnahmen in drei Größen, Changelog-Quellwahl und Memory-Übernahme erfolgreich.`);

@@ -27,6 +27,8 @@ it('saves an edited, source-backed chat canvas only after the visible click and 
   actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     const project = store.createProject({ name: 'Synthetic review project', path: repoPath });
+    const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
     const snapshot = store.snapshot(project.id);
     const card = store.createCard({ projectId: project.id, columnId: snapshot.columns[0]!.id,
       title: 'Queue boundary', description: 'Review the recorded queue boundary.' });
@@ -40,7 +42,9 @@ it('saves an edited, source-backed chat canvas only after the visible click and 
       suggestion: { kind: 'canvas', title: 'Initial outline', body: 'Review the queue.', steps: ['Inspect card'] },
     };
     const discussProject = vi.fn(async () => reply);
-    Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      discussProject, workflowAgentSettings: async () => store.workflowAgentSettings(),
+    } });
     const api = {
       whiteboard: async (projectId: string) => whiteboardSnapshot(store, projectId),
       createWhiteboardNode: async (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => createWhiteboardNode(store, input),

@@ -6,7 +6,9 @@ import { ProjectChat } from '../../src/renderer/components/ProjectChat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { project: { id: 'project-idea', name: 'Synthetic project', path: '/synthetic', createdAt: '' },
-  columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+  columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
+  sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+const workflowAgentSettings = () => Promise.resolve({ agentId: 'codex', model: null, effort: null });
 const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 afterEach(() => {
@@ -21,6 +23,41 @@ function typeIn(element: HTMLTextAreaElement | HTMLInputElement, text: string) {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, text);
   element.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+it('explains agent setup before either project-chat action while preserving the typed idea', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const discussIdea = vi.fn(async () => ({ reply: 'A draft thought.', suggestedTitle: '', suggestedBody: '', suggestedCategory: null }));
+  const discussProject = vi.fn();
+  const saveIdea = vi.fn();
+  const saveWorkflowAgentSettings = vi.fn(async (value) => value);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings: async () => ({ agentId: null, model: null, effort: null }),
+    saveWorkflowAgentSettings, discussIdea, discussProject, saveIdea,
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} />); });
+    const field = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    await act(async () => { typeIn(field, 'My new idea'); });
+    expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('Projektfragen und Ideengespräche');
+    const ideaButton = [...host.querySelectorAll<HTMLButtonElement>('.project-chat-compose-actions button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')!;
+    expect(ideaButton.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.project-chat-compose-actions button[type="submit"]')?.disabled).toBe(true);
+    expect(field.value).toBe('My new idea');
+    expect(discussIdea).not.toHaveBeenCalled();
+    expect(discussProject).not.toHaveBeenCalled();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!.click(); });
+    expect(saveWorkflowAgentSettings).toHaveBeenCalledWith({ agentId: 'codex', model: null, effort: null });
+    expect(field.value).toBe('My new idea');
+    expect(ideaButton.disabled).toBe(false);
+    expect(saveIdea).not.toHaveBeenCalled();
+    await act(async () => { ideaButton.click(); });
+    expect(discussIdea).toHaveBeenCalledOnce();
+    expect(saveIdea).not.toHaveBeenCalled();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
 
 it('discusses the current text as a private editable idea and saves only after a separate click', async () => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
@@ -38,7 +75,7 @@ it('discusses the current text as a private editable idea and saves only after a
   const discussProject = vi.fn();
   const onOpenIdea = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    discussIdea, saveIdea, createCard, discussProject,
+    discussIdea, saveIdea, createCard, discussProject, workflowAgentSettings,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -96,6 +133,7 @@ it('keeps an AI discussion unsaved when the preview is discarded', async () => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const saveIdea = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: { saveIdea,
+    workflowAgentSettings,
     discussIdea: vi.fn().mockResolvedValue({ reply: 'Consider a small scope.',
       suggestedTitle: '', suggestedBody: '', suggestedCategory: null }),
   } });
@@ -129,7 +167,7 @@ it('retries an uncertain idea save with the same token and locked payload', asyn
     return result;
   });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    saveIdea, discussIdea: vi.fn().mockResolvedValue({ reply: 'Try a narrower scope.',
+    saveIdea, workflowAgentSettings, discussIdea: vi.fn().mockResolvedValue({ reply: 'Try a narrower scope.',
       suggestedTitle: 'Review first screen', suggestedBody: 'Compare two views.', suggestedCategory: 'idea' }),
   } });
   const host = document.createElement('div'); document.body.append(host);
@@ -160,6 +198,7 @@ it('blocks deleting a saved conversation while its idea preview is unsaved', asy
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const deleteProjectChatThread = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings,
     listProjectChatThreads: vi.fn().mockResolvedValue([{ id: 'thread-1', title: 'Earlier chat' }]),
     getProjectChatThread: vi.fn().mockResolvedValue({ id: 'thread-1', turns: [] }),
     deleteProjectChatThread, discussIdea: vi.fn().mockResolvedValue({ reply: 'Name one constraint.',
@@ -192,7 +231,7 @@ it('does not show an old project idea reply after switching projects', async () 
   const pending = new Promise<Parameters<typeof resolve>[0]>((done) => { resolve = done; });
   const saveIdea = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    discussIdea: vi.fn(() => pending), saveIdea,
+    discussIdea: vi.fn(() => pending), saveIdea, workflowAgentSettings,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);

@@ -7,7 +7,9 @@ import type { ProjectChatReply } from '../../src/shared/project-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { project: { id: 'project-1', name: 'Synthetic project', path: '/synthetic', createdAt: '' },
-  columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+  columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
+  sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+const workflowAgentSettings = () => Promise.resolve({ agentId: 'codex', model: null, effort: null });
 
 function answer(cardId: string, kind: 'task' | 'canvas'): ProjectChatReply {
   return { answer: `Answer from ${cardId}`,
@@ -34,7 +36,7 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
     .mockResolvedValueOnce(answer('second-card', 'task'));
   const onOpenCard = vi.fn();
   const onSaveTask = vi.fn(async (_title: string, _description: string) => undefined);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject, workflowAgentSettings } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onOpenCard={onOpenCard} onSaveTask={onSaveTask} />); });
     const question = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
@@ -87,7 +89,7 @@ it('saves a retained canvas with the evidence from its original answer', async (
   const discussProject = vi.fn().mockResolvedValueOnce(answer('first-card', 'canvas'))
     .mockResolvedValueOnce(answer('second-card', 'canvas'));
   const onSaveCanvas = vi.fn(async () => undefined);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject, workflowAgentSettings } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onSaveCanvas={onSaveCanvas} />); });
     const question = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;

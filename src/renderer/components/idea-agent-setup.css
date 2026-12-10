@@ -1,0 +1,10 @@
+.ideas-agent-setup { display: grid; gap: 8px; margin: 14px 0; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); color: var(--soft); font-size: 13px; line-height: 1.45; }
+.ideas-agent-setup strong { color: var(--text); font-weight: 600; }
+.ideas-agent-setup p { margin: 0; }
+.ideas-agent-setup small { color: var(--muted); line-height: 1.4; }
+.ideas-agent-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.ideas-agent-controls label { display: grid; flex: 1 1 150px; gap: 5px; }
+.ideas-agent-controls select { width: 100%; min-height: 36px; }
+.ideas-agent-controls button { min-height: 36px; }
+.ideas-agent-setup > .text-button { justify-self: start; }
+.ideas-agent-setup .ideas-feedback { margin: 0; padding: 10px 12px; border-left: 3px solid var(--danger); background: var(--surface-2); color: var(--danger); }
