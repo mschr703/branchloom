@@ -6,6 +6,7 @@ import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage,
   TeamActiveMemberRunPage, TeamActiveMemberRunReport } from './team-workspace';
+import { TEAM_RUN_SYSTEM_MESSAGE_BODY } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
@@ -502,7 +503,28 @@ export function checkedTeamCardRunEvents(value: unknown, projectId: string, card
       (beforeSequence !== 0 && event.sequence >= beforeSequence)) ||
     (checked.hasMore && checked.events.length === 0))
     throw new Error('Coordinator returned invalid card run events.');
-  return { ...checked, observedAt: page.observedAt };
+  if (page.systemMessages === undefined) return { ...checked, observedAt: page.observedAt };
+  if (!Array.isArray(page.systemMessages) || page.systemMessages.length > checked.events.length)
+    throw new Error('Coordinator returned invalid card run system messages.');
+  const sources = new Map(checked.events.map((event) => [event.sequence, event]));
+  let previous = 0;
+  const systemMessages = page.systemMessages.map((raw) => {
+    const item = record(raw);
+    const source = item && typeof item.sourceSequence === 'number' ? sources.get(item.sourceSequence) : undefined;
+    if (!item || !source || typeof item.sourceSequence !== 'number' ||
+      !Number.isSafeInteger(item.sourceSequence) || item.sourceSequence <= previous ||
+      typeof item.kind !== 'string' ||
+      !Object.prototype.hasOwnProperty.call(TEAM_RUN_SYSTEM_MESSAGE_BODY, item.kind) ||
+      item.kind !== source.kind || item.projectId !== projectId || item.cardId !== cardId ||
+      item.cardTitle !== source.cardTitle || item.runId !== source.runId ||
+      item.actorId !== source.actorId || item.actorName !== source.actorName ||
+      item.createdAt !== source.occurredAt ||
+      item.body !== TEAM_RUN_SYSTEM_MESSAGE_BODY[item.kind as keyof typeof TEAM_RUN_SYSTEM_MESSAGE_BODY])
+      throw new Error('Coordinator returned invalid card run system messages.');
+    previous = item.sourceSequence as number;
+    return item as unknown as NonNullable<TeamCardRunEventPage['systemMessages']>[number];
+  });
+  return { ...checked, observedAt: page.observedAt, systemMessages };
 }
 
 export function checkedTeamActiveMemberRunPage(value: unknown): TeamActiveMemberRunPage {

@@ -10,6 +10,7 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   listTeamCardRunEvents, listTeamMemberRunEvents, revokeTeamMember } from '../../src/main/team-workspace';
+import { TEAM_RUN_SYSTEM_MESSAGE_BODY } from '../../src/main/team-workspace';
 
 it('keeps older card facts available when unrelated project events fill the global feed, with bounded cursor pages', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-card-run-events-'));
@@ -58,6 +59,10 @@ it('keeps older card facts available when unrelated project events fill the glob
 
     store.db.transaction(() => {
       for (let index = 0; index < 101; index++) addEvent(target.id, target.title);
+      store.db.exec(`INSERT OR IGNORE INTO team_run_system_messages
+        (event_sequence, project_id, card_id, run_id, created_at)
+        SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+        WHERE kind = 'succeeded'`);
     })();
     const base = await coordinator.start();
     const connection = { get: async () => ({ coordinatorUrl: base, credential: viewer.credential,
@@ -83,10 +88,16 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect(latest.events).toHaveLength(100);
     expect(latest.events.every((event) => event.cardId === target.id)).toBe(true);
     expect(latest.events[0]!.cardTitle).toBe('[Sensitive title hidden]');
+    expect(latest.systemMessages).toHaveLength(100);
+    expect(latest.systemMessages?.[0]).toMatchObject({
+      sourceSequence: latest.events[0]!.sequence, cardTitle: '[Sensitive title hidden]',
+      body: TEAM_RUN_SYSTEM_MESSAGE_BODY.succeeded });
     expect(new Date(latest.observedAt).toISOString()).toBe(latest.observedAt);
     const older = await remote.cardRunEvents({ ...input, beforeSequence: latest.events[0]!.sequence });
     expect(older).toMatchObject({ hasMore: false });
     expect(older.events).toHaveLength(2);
+    expect(older.systemMessages?.map((message) => message.sourceSequence))
+      .toEqual(older.events.map((event) => event.sequence));
     expect(older.events.every((event) => event.sequence < latest.events[0]!.sequence)).toBe(true);
     expect(new Set([...latest.events, ...older.events].map((event) => event.sequence)).size).toBe(102);
     expect(JSON.stringify(latest)).not.toContain('base_commit');
@@ -135,4 +146,52 @@ it('rejects mismatched card IDs, malformed times and cursor overlap at the clien
     .toEqual([event]);
   expect(() => checkedMemberRunEvents({ events: [{ ...event, sequence: 13 }], hasMore: false },
     0, projectId, 13)).toThrow();
+  const post = { sourceSequence: event.sequence, projectId, cardId, cardTitle: event.cardTitle,
+    runId: event.runId, actorId: event.actorId, actorName: event.actorName, kind: event.kind,
+    body: TEAM_RUN_SYSTEM_MESSAGE_BODY.succeeded, createdAt: event.occurredAt };
+  expect(checkedTeamCardRunEvents({ ...page, systemMessages: [post] }, projectId, cardId).systemMessages)
+    .toEqual([post]);
+  for (const invalid of [
+    { ...post, sourceSequence: 11 }, { ...post, cardId: randomUUID() },
+    { ...post, body: 'Agent finished and changed files.' },
+    { ...post, kind: 'running' }, { ...post, actorId: randomUUID() },
+    { ...post, createdAt: '2026-12-10T00:00:02.000Z' },
+  ]) expect(() => checkedTeamCardRunEvents({ ...page, systemMessages: [invalid] }, projectId, cardId)).toThrow();
+  expect(() => checkedTeamCardRunEvents({ ...page, systemMessages: [post, post] }, projectId, cardId)).toThrow();
+});
+
+it('backfills historical terminal facts once when an existing coordinator database opens', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-run-system-upgrade-'));
+  const path = join(root, 'studio.sqlite');
+  const store = new StudioStore(path);
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const card = store.createCard({ projectId: project.id,
+      columnId: store.snapshot(project.id).columns[0]!.id, title: 'Review setup' });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team',
+      projectId: project.id, ownerName: 'Owner' });
+    const runId = randomUUID();
+    const stamp = '2026-12-10T00:00:00.000Z';
+    store.db.prepare(`INSERT INTO team_member_runs
+      (id, workspace_id, project_id, card_id, actor_id, device_id, mutation_id, card_revision,
+        base_commit, card_title, card_brief, state, created_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', 'failed', ?, ?, ?)`).run(runId,
+      owner.workspaceId, project.id, card.id, owner.owner.id, randomUUID(), randomUUID(),
+      '0'.repeat(40), card.title, stamp, stamp, stamp);
+    store.db.prepare(`INSERT INTO team_member_run_events
+      (project_id, card_id, run_id, actor_id, kind, occurred_at)
+      VALUES (?, ?, ?, ?, 'failed', ?)`).run(project.id, card.id, runId, owner.owner.id, stamp);
+    expect(listTeamCardRunEvents(store.db, owner.credential, project.id, card.id).systemMessages).toEqual([]);
+    store.close();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const reopened = new StudioStore(path);
+      try {
+        expect(listTeamCardRunEvents(reopened.db, owner.credential, project.id, card.id)
+          .systemMessages).toMatchObject([{ kind: 'failed', runId }]);
+        expect((reopened.db.prepare('SELECT COUNT(*) AS count FROM team_run_system_messages')
+          .get() as { count: number }).count).toBe(1);
+      } finally { reopened.close(); }
+    }
+  } finally { try { store.close(); } catch { /* Reopened above. */ }
+    rmSync(root, { recursive: true, force: true }); }
 });

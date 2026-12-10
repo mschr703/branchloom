@@ -59,7 +59,21 @@ export interface TeamMemberRunEvent {
   sequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
   actorId: string; actorName: string; kind: TeamMemberRunEventKind; occurredAt: string;
 }
-export interface TeamCardRunEventPage { events: TeamMemberRunEvent[]; hasMore: boolean; observedAt: string }
+/** A coordinator-authored card-topic post, permanently keyed to its source event. */
+export interface TeamRunSystemMessage {
+  sourceSequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
+  actorId: string; actorName: string; kind: 'succeeded' | 'failed' | 'cancelled' | 'stop_requested' | 'owner_resolved';
+  body: string; createdAt: string;
+}
+export const TEAM_RUN_SYSTEM_MESSAGE_BODY: Record<TeamRunSystemMessage['kind'], string> = {
+  succeeded: 'Das Mitglied hat den Agentenlauf als erfolgreich gemeldet.',
+  failed: 'Das Mitglied hat den Agentenlauf als fehlgeschlagen gemeldet.',
+  cancelled: 'Die reservierte Aufgabe wurde vor dem Start abgebrochen.',
+  stop_requested: 'Ein Projekt-Admin hat den Stopp angefordert. Das Prozessende ist nicht bestätigt.',
+  owner_resolved: 'Der Team-Owner hat den ungewissen Lauf nach eigener Prüfung aufgelöst.',
+};
+export interface TeamCardRunEventPage { events: TeamMemberRunEvent[]; hasMore: boolean; observedAt: string;
+  systemMessages?: TeamRunSystemMessage[] }
 export interface TeamActiveMemberRunReport {
   runId: string; cardId: string; cardTitle: string; actorId: string; actorName: string;
   state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null;
@@ -194,6 +208,15 @@ export function installTeamWorkspaces(db: Database.Database): void {
     ON team_member_run_events(project_id, sequence);
   CREATE INDEX IF NOT EXISTS idx_team_member_run_events_card
     ON team_member_run_events(project_id, card_id, sequence);
+  CREATE TABLE IF NOT EXISTS team_run_system_messages (
+    event_sequence INTEGER PRIMARY KEY REFERENCES team_member_run_events(sequence) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_run_system_messages_card
+    ON team_run_system_messages(project_id, card_id, event_sequence);
   CREATE TABLE IF NOT EXISTS team_card_drafts (
     card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -267,6 +290,11 @@ export function installTeamWorkspaces(db: Database.Database): void {
   if (!runColumns.some((column) => column.name === 'card_plan_context'))
     db.exec("ALTER TABLE team_member_runs ADD COLUMN card_plan_context TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
+  // Existing source events gain exactly one durable system post on upgrade.
+  db.exec(`INSERT OR IGNORE INTO team_run_system_messages
+    (event_sequence, project_id, card_id, run_id, created_at)
+    SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+    WHERE kind IN ('succeeded','failed','cancelled','stop_requested','owner_resolved')`);
 }
 
 type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
@@ -297,6 +325,12 @@ function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
   db.prepare(`INSERT OR IGNORE INTO team_member_run_events
     (project_id, card_id, run_id, actor_id, kind, occurred_at) VALUES (?, ?, ?, ?, ?, ?)`)
     .run(row.project_id, row.card_id, row.id, actorId, kind, occurredAt);
+  if (['succeeded', 'failed', 'cancelled', 'stop_requested', 'owner_resolved'].includes(kind)) {
+    db.prepare(`INSERT OR IGNORE INTO team_run_system_messages
+      (event_sequence, project_id, card_id, run_id, created_at)
+      SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+      WHERE run_id = ? AND kind = ?`).run(row.id, kind);
+  }
 }
 
 /** Read bounded transition facts: latest, newer after a cursor, or older before one.
@@ -341,9 +375,23 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
     WHERE event.project_id = ? AND event.card_id = ? AND (? = 0 OR event.sequence < ?)
     ORDER BY event.sequence DESC LIMIT 101`)
     .all(projectId, cardId, beforeSequence, beforeSequence) as TeamMemberRunEvent[];
-  return { events: rows.slice(0, 100).reverse().map((event) => ({ ...event,
-    cardTitle: sharedTeamTitle(event.cardTitle) })), hasMore: rows.length > 100,
-    observedAt: new Date().toISOString() };
+  const events = rows.slice(0, 100).reverse().map((event) => ({ ...event,
+    cardTitle: sharedTeamTitle(event.cardTitle) }));
+  const systemMessages = events.length ? db.prepare(`SELECT post.event_sequence AS sourceSequence,
+      event.project_id AS projectId, event.card_id AS cardId, card.title AS cardTitle,
+      event.run_id AS runId, event.actor_id AS actorId, member.display_name AS actorName,
+      event.kind, post.created_at AS createdAt
+    FROM team_run_system_messages post
+    JOIN team_member_run_events event ON event.sequence = post.event_sequence
+    JOIN cards card ON card.id = event.card_id AND card.project_id = event.project_id
+    JOIN team_members member ON member.id = event.actor_id
+    WHERE post.project_id = ? AND post.card_id = ?
+      AND post.event_sequence >= ? AND post.event_sequence <= ?
+    ORDER BY post.event_sequence ASC`).all(projectId, cardId, events[0]!.sequence,
+      events.at(-1)!.sequence) as Array<Omit<TeamRunSystemMessage, 'body'>> : [];
+  return { events, hasMore: rows.length > 100, observedAt: new Date().toISOString(),
+    systemMessages: systemMessages.map((post) => ({ ...post,
+      cardTitle: sharedTeamTitle(post.cardTitle), body: TEAM_RUN_SYSTEM_MESSAGE_BODY[post.kind] })) };
 }
 
 function expireMemberReservations(db: Database.Database, now: string): void {
