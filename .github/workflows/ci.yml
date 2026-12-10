@@ -110,8 +110,16 @@ jobs:
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
-      - name: Install iPhone dependencies when mobile tests can be affected
-        if: needs.scope.outputs.mobile_changed == 'true' || needs.scope.outputs.base_sha == ''
+      - name: Detect selected iPhone tests
+        id: mobile-tests
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          CI_SHARD_INDEX: ${{ matrix.shard }}
+          CI_SHARD_COUNT: 3
+        run: node scripts/ci-mobile-test-needed.mjs
+      - name: Install iPhone dependencies when selected tests need them
+        if: steps.mobile-tests.outputs.selected == 'true'
         run: npm ci --prefix mobile
       - name: Run affected tests (shard ${{ matrix.shard }}/3)
         shell: pwsh
