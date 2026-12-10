@@ -62,6 +62,9 @@ it('keeps member questions off until the owner explicitly saves the grant', asyn
     await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="workspace" isOwner />); });
     const checkbox = host.querySelector<HTMLInputElement>('.team-manager-member-questions input')!;
     expect(checkbox.checked).toBe(false);
+    expect(host.textContent).toContain('höchstens 20 gespeicherte Antworten je 24 Stunden');
+    expect(host.textContent).toContain('Modellkosten verursachen');
+    expect(host.textContent).toContain('lokale Dateien lesen');
     await act(async () => { checkbox.click(); });
     expect(checkbox.checked).toBe(true);
     expect(saveTeamManagerSettings).not.toHaveBeenCalled();
