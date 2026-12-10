@@ -1179,7 +1179,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   const dependencyCapturePath = process.env.BRANCHLOOM_WHITEBOARD_DEPENDENCY_CAPTURE;
   if (dependencyCapturePath) {
-    window.setSize(1440, 900);
+    const narrowCapture = process.env.BRANCHLOOM_WHITEBOARD_DEPENDENCY_WIDTH === '430';
+    window.setSize(narrowCapture ? 430 : 1440, narrowCapture ? 760 : 900);
     window.showInactive();
     await runRenderer(`(async () => {
       if (${JSON.stringify(process.env.BRANCHLOOM_WHITEBOARD_DEPENDENCY_DARK === '1')} && document.documentElement.dataset.theme !== 'dark')
