@@ -605,40 +605,51 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== 320)
     throw new Error('Direct resize persisted before acceptance.');
-  const secondHandle = await runRenderer(`(async () => {
-    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-    node?.click();
-    let previous = '';
-    let stableSince = Date.now();
-    for (let attempt = 0; attempt < 80; attempt++) {
-      const handle = node?.querySelector('.wb-resize-handle.bottom.left');
-      const corner = handle?.getBoundingClientRect();
-      if (corner && handle && getComputedStyle(handle).visibility === 'visible') {
-        const x = Math.round(corner.left + corner.width / 2), y = Math.round(corner.top + corner.height / 2);
-        const key = String(x) + ':' + String(y);
+  const findSecondHandle = async () => {
+    const handle = await runRenderer(`(async () => {
+      let previous = '';
+      let stableSince = Date.now();
+      let lastGeometry = null;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+        const handle = node?.querySelector('.wb-resize-handle.bottom.left');
+        const corner = handle?.getBoundingClientRect();
+        const canvas = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
+        const visible = Boolean(handle && getComputedStyle(handle).visibility === 'visible');
+        if (!visible && attempt % 20 === 0) node?.click();
+        const x = corner && Math.round(corner.left + corner.width / 2);
+        const y = corner && Math.round(corner.top + corner.height / 2);
+        const key = x != null && y != null && canvas ? [x, y, Math.round(canvas.x), Math.round(canvas.y)].join(':') : '';
         if (key !== previous) stableSince = Date.now();
         previous = key;
-        if (Date.now() - stableSince > 400 && document.elementFromPoint(x, y)?.closest('.wb-resize-handle'))
+        const reachable = x != null && y != null && document.elementFromPoint(x, y)?.closest('.wb-resize-handle');
+        lastGeometry = { x, y, visible, reachable: Boolean(reachable), stableMs: Date.now() - stableSince };
+        if (visible && reachable && Date.now() - stableSince > 600 && canvas
+          && x > canvas.left && y > canvas.top && x < canvas.right && y < canvas.bottom)
           return { x, y, hit: 'wb-resize-handle' };
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { x: 0, y: 0, hit: 'missing or unreachable', lastGeometry };
+    })()`);
+    if (!String(handle.hit).includes('wb-resize-handle'))
+      throw new Error('Saved box has no reachable direct resize handle: ' + JSON.stringify(handle));
+    return handle;
+  };
+  const dragSecondHandle = async (handle: { x: number; y: number }) => {
+    window.webContents.sendInputEvent({ type: 'mouseMove', x: handle.x, y: handle.y, movementX: 0, movementY: 0 });
+    await pause(120);
+    window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: handle.x, y: handle.y, clickCount: 1 });
+    await pause(120);
+    for (let step = 1; step <= 5; step++) {
+      const x = handle.x - step * 8;
+      const y = handle.y + step * 5;
+      window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -8, movementY: 5 });
+      await pause(70);
     }
-    return { x: 0, y: 0, hit: 'missing or unreachable' };
-  })()`);
-  if (!String(secondHandle.hit).includes('wb-resize-handle')) throw new Error(`Saved box has no reachable direct resize handle: ${JSON.stringify(secondHandle)}`);
-  window.webContents.sendInputEvent({ type: 'mouseMove', x: secondHandle.x, y: secondHandle.y, movementX: 0, movementY: 0 });
-  await pause(120);
-  window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: secondHandle.x, y: secondHandle.y, clickCount: 1 });
-  await pause(120);
-  for (let step = 1; step <= 5; step++) {
-    const x = secondHandle.x - step * 8;
-    const y = secondHandle.y + step * 5;
-    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -8, movementY: 5 });
-    await pause(70);
-  }
-  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: secondHandle.x - 40, y: secondHandle.y + 25, clickCount: 1 });
-  await pause(250);
-  await runRenderer(`(async () => {
+    window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: handle.x - 40, y: handle.y + 25, clickCount: 1 });
+    await pause(250);
+  };
+  const inspectSecondResize = (handle: { x: number; y: number }) => runRenderer(`(async () => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
       const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
@@ -646,18 +657,40 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
         && (Number(inputs[0].value) !== 320 || Number(inputs[1].value) !== 160)
         && accept && !accept.disabled) {
         accept.click();
-        return true;
+        return { state: 'accepted' };
       }
+      const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+      const size = node && getComputedStyle(node);
+      const unchanged = inputs[0]?.value === '320' && inputs[1]?.value === '160' && !accept
+        && size && Math.abs(parseFloat(size.width) - 320) <= 2 && Math.abs(parseFloat(size.height) - 160) <= 2;
+      if (attempt >= 20 && unchanged) return { state: 'unchanged', fields: inputs.map((input) => input.value) };
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-    throw new Error('Second direct resize did not reach its save action: ' + JSON.stringify({
+    const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
+    return { state: 'invalid',
       fields: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
       nodeClass: node?.getAttribute('class'),
       renderedSize: node && [getComputedStyle(node).width, getComputedStyle(node).height],
-      handleHit: document.elementFromPoint(${secondHandle.x}, ${secondHandle.y})?.getAttribute('class'),
-    }));
+      acceptDisabled: accept?.disabled ?? null,
+      handleHit: document.elementFromPoint(${handle.x}, ${handle.y})?.getAttribute('class') };
   })()`);
+  let secondHandle = await findSecondHandle();
+  await dragSecondHandle(secondHandle);
+  let secondResult = await inspectSecondResize(secondHandle);
+  let resizeAttempts = 1;
+  if (secondResult.state === 'unchanged') {
+    const savedAfterFirst = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
+    if (savedAfterFirst?.width !== 320 || savedAfterFirst.height !== 160)
+      throw new Error('Second direct resize changed saved geometry before retry.');
+    // Retry one real drag only after the previous attempt left no invalid or pending draft.
+    secondHandle = await findSecondHandle();
+    await dragSecondHandle(secondHandle);
+    secondResult = await inspectSecondResize(secondHandle);
+    resizeAttempts++;
+  }
+  if (secondResult.state !== 'accepted')
+    throw new Error('Second direct resize did not reach its save action: ' + JSON.stringify({ resizeAttempts, result: secondResult }));
   let handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   for (let attempt = 0; attempt < 80 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
     await pause(50);
