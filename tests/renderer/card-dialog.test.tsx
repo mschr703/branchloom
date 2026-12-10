@@ -61,6 +61,9 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('<dt>Stand</dt><dd>To Do · Agent läuft</dd>');
     expect(html).toContain('Lauf und aktuelle Ausgabe prüfen.');
     expect(html).toContain('Keine Person zugewiesen');
+    expect(html.indexOf('<summary>Auftrag ändern')).toBeGreaterThan(html.indexOf('<h3>Terminal</h3>'));
+    expect(html.indexOf('<summary>Auftrag ändern')).toBeLessThan(html.indexOf('Terminal wird geladen'));
+    expect(html).toContain('Bestätigen pausiert weitere Workflow- und Queue-Schritte');
   });
 
   it('does not present a finished agent process as a finished card', () => {

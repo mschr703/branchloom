@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TaskRevisionCleanupPreview, TaskRevisionHistory } from '../../shared/task-revisions';
 import type { Card, Session } from '../../shared/types';
+import type { SessionInputMode } from '../session-input-mode';
 import type { Mutate } from './shared';
 import './task-revisions.css';
 
@@ -32,7 +33,7 @@ export function TaskCleanupPreview({ preview }: { preview: TaskRevisionCleanupPr
   </section>;
 }
 
-export function TaskRevisionPanel({ card, session, mutate }: { card: Card; session: Session | null; mutate: Mutate }) {
+export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate }) {
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<TaskRevisionHistory | null>(null);
   const [cleanup, setCleanup] = useState<TaskRevisionCleanupPreview | null>(null);
@@ -43,12 +44,18 @@ export function TaskRevisionPanel({ card, session, mutate }: { card: Card; sessi
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
+  const titleRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     generation.current += 1;
     setOpen(false); setHistory(null); setCleanup(null); setTitle(card.title); setDescription(card.description);
     setReason(''); setError(''); setBusy(false); setCleanupBusy(false);
   }, [card.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    titleRef.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -100,15 +107,20 @@ export function TaskRevisionPanel({ card, session, mutate }: { card: Card; sessi
   }
 
   const current = history?.revisions[0];
-  const canSubmit = Boolean(current && current.delivery === 'prepared' && current.committedContentRevision === history?.contentRevision
+  const canSubmit = Boolean(inputMode === 'interactive' && current && current.delivery === 'prepared' && current.committedContentRevision === history?.contentRevision
     && current.sourceSessionId && current.sourceSessionId === session?.id && session?.state === 'running');
 
   return <details className="task-revisions" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Auftrag ändern {history?.total ? `· ${history.total} Revisionen` : ''}</summary>
     <div className="task-revisions-content">
       <p className="section-copy">Eine bestätigte Änderung ersetzt den Kartentext und bleibt mit altem Umfang und Grund erhalten. Bestehender Code wird nicht automatisch entfernt.</p>
+      {session?.state === 'running' ? <p className="section-copy">Bestätigen pausiert weitere Workflow- und Queue-Schritte. {inputMode === 'interactive'
+        ? 'Danach kannst du die Revision ausdrücklich an diese interaktive PTY-Sitzung senden. Die Eingabe belegt keine inhaltliche Übernahme.'
+        : inputMode === 'one-shot'
+          ? 'Dieser laufende One-Shot nimmt keine Eingabe an. Die Revision wird beim nächsten geeigneten Agentenstart als Kontext angeboten.'
+          : 'Direkte Eingabe für diesen Lauf ist nicht belegt. Die Revision wird beim nächsten geeigneten Agentenstart als Kontext angeboten.'} Laufende Team-Worker lassen sich hier nicht live umsteuern.</p> : null}
       <form className="stacked-form" onSubmit={(event) => void confirm(event)}>
-        <label>Neuer Titel<input value={title} maxLength={160} required disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label>Neuer Titel<input ref={titleRef} value={title} maxLength={160} required disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setTitle(event.target.value)} /></label>
         <label>Neuer Umfang<textarea value={description} maxLength={6000} rows={4} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setDescription(event.target.value)} /></label>
         <label>Warum ändert sich der Auftrag?<textarea value={reason} maxLength={1000} rows={2} required disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setReason(event.target.value)} /></label>
         <div className="task-revisions-actions"><button className="secondary-button small" type="submit" disabled={!history || busy || cleanupBusy || Boolean(card.archivedAt) || !reason.trim() || title.trim() === card.title && description === card.description}>Neue Revision bestätigen</button>

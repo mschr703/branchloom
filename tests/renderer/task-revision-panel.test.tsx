@@ -1,17 +1,22 @@
-import { createElement } from 'react';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TaskRevisionPanel } from '../../src/renderer/components/TaskRevisionPanel';
-import type { Card } from '../../src/shared/types';
+import type { Card, Session } from '../../src/shared/types';
+import type { TaskRevisionHistory } from '../../src/shared/task-revisions';
 
 const card: Card = { id: 'synthetic-card', projectId: 'synthetic-project', columnId: 'todo',
   title: 'Export CSV and PDF', description: 'Build both formats.', priority: 'none', labels: [],
   wireframeRequired: false, position: 0, createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z', archivedAt: null };
+const session: Session = { id: 'run', projectId: card.projectId, cardId: card.id, agentId: 'agent',
+  state: 'running', startedAt: card.createdAt, endedAt: null, exitCode: null, output: '' };
 
 describe('task revision entry point', () => {
   it('offers a compact explicit scope-and-reason draft without claiming delivery', () => {
-    const html = renderToStaticMarkup(createElement(TaskRevisionPanel, { card, session: null,
+    const html = renderToStaticMarkup(createElement(TaskRevisionPanel, { card, session: null, inputMode: 'unknown',
       mutate: async () => null }));
     expect(html).toContain('<summary>Auftrag ändern');
     expect(html).toContain('Export CSV and PDF');
@@ -19,5 +24,72 @@ describe('task revision entry point', () => {
     expect(html).toContain('Neue Revision bestätigen');
     expect(html).not.toContain('An diesen laufenden Agenten senden');
     expect(html).not.toContain('In neuen Startkontext aufgenommen');
+  });
+
+  it('opens the actual revision draft from its visible summary and focuses the title without writing a revision', async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const oldStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const history = vi.fn(async () => ({ cardId: card.id, projectId: card.projectId, contentRevision: 1, total: 0, revisions: [] }));
+    const confirm = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { taskRevisionHistory: history, confirmTaskRevision: confirm } });
+    const mount = document.createElement('div'); document.body.append(mount);
+    const root = createRoot(mount);
+    try {
+      await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="interactive" mutate={async () => null} />); });
+      const details = mount.querySelector<HTMLDetailsElement>('.task-revisions')!;
+      expect(details.open).toBe(false);
+      await act(async () => { details.querySelector('summary')!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(details.open).toBe(true);
+      expect(document.activeElement).toBe(mount.querySelector('input'));
+      expect(history).toHaveBeenCalledExactlyOnceWith({ projectId: card.projectId, cardId: card.id });
+      expect(confirm).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      mount.remove();
+      if (oldStudio) Object.defineProperty(window, 'studio', oldStudio); else Reflect.deleteProperty(window, 'studio');
+    }
+  });
+
+  it('explains the live boundary without offering a one-shot or unknown run direct delivery', () => {
+    const oneShot = renderToStaticMarkup(<TaskRevisionPanel card={card} session={session} inputMode="one-shot" mutate={async () => null} />);
+    expect(oneShot).toContain('Bestätigen pausiert weitere Workflow- und Queue-Schritte');
+    expect(oneShot).toContain('Dieser laufende One-Shot nimmt keine Eingabe an');
+    expect(oneShot).toContain('Laufende Team-Worker lassen sich hier nicht live umsteuern');
+    const interactive = renderToStaticMarkup(<TaskRevisionPanel card={card} session={session} inputMode="interactive" mutate={async () => null} />);
+    expect(interactive).toContain('interaktive PTY-Sitzung');
+    expect(interactive).toContain('Die Eingabe belegt keine inhaltliche Übernahme');
+    const unknown = renderToStaticMarkup(<TaskRevisionPanel card={card} session={session} inputMode="unknown" mutate={async () => null} />);
+    expect(unknown).toContain('Direkte Eingabe für diesen Lauf ist nicht belegt');
+  });
+
+  it('only offers direct delivery for a prepared revision with proven interactive input', async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const oldStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const revision: TaskRevisionHistory = { contentRevision: 2, total: 1, revisions: [{
+      id: 'revision', projectId: card.projectId, cardId: card.id, number: 1,
+      baseContentRevision: 1, committedContentRevision: 2,
+      fromTitle: card.title, fromDescription: card.description,
+      toTitle: 'CSV only', toDescription: 'Build CSV only.', reason: 'PDF is no longer needed.',
+      createdAt: card.createdAt, sourceSessionId: session.id, delivery: 'prepared',
+      targetSessionId: null, deliveredAt: null,
+    }] };
+    const submit = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: { taskRevisionHistory: vi.fn(async () => revision), submitTaskRevision: submit } });
+    const mount = document.createElement('div'); document.body.append(mount);
+    const root = createRoot(mount);
+    try {
+      await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="interactive" mutate={async () => null} />); });
+      await act(async () => { mount.querySelector('summary')!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(mount.textContent).toContain('An diesen laufenden Agenten senden');
+      await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="one-shot" mutate={async () => null} />); });
+      expect(mount.textContent).not.toContain('An diesen laufenden Agenten senden');
+      await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="unknown" mutate={async () => null} />); });
+      expect(mount.textContent).not.toContain('An diesen laufenden Agenten senden');
+      expect(submit).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      mount.remove();
+      if (oldStudio) Object.defineProperty(window, 'studio', oldStudio); else Reflect.deleteProperty(window, 'studio');
+    }
   });
 });
