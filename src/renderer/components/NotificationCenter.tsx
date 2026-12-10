@@ -693,7 +693,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                 window.studio.teamWorkspace(item.workspaceId),
                 window.studio.listTeamTopicMutes({ workspaceId: item.workspaceId, projectId: item.projectId }),
                 window.studio.teamCardRunEvents({ workspaceId: item.workspaceId, projectId: item.projectId,
-                  cardId: item.event.cardId, runId: item.event.runId }),
+                  cardId: item.event.cardId, runId: item.event.runId,
+                  beforeSequence: item.event.sequence + 1 }),
               ]).then(([connections, workspace, muted, page]) => {
                 if (currentTeamProject.current !== item.projectId) return;
                 if (!connections.some((connection) => connection.workspaceId === item.workspaceId &&
