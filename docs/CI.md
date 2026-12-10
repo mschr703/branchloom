@@ -46,6 +46,8 @@ The newer [Fast CI on `e8e4af45`](https://github.com/mschr703/branchloom/actions
 
 On `f790a04d`, [Fast CI](https://github.com/mschr703/branchloom/actions/runs/48563491901) passed five affected-test shards, code checks and required verify in **11m59s**. The manually dispatched [Full CI](https://github.com/mschr703/branchloom/actions/runs/48563498923) passed Full Verify, both complete test shards, installer and portable in **17m31s**. This covered the S05 member-manager, notification and decision routes plus the P01/F06 source changes at that exact SHA. The new private Project Chat idea click smoke passed locally with a synthetic model reply; it is not part of this Full CI workflow. No release was published.
 
+On `149a8783`, [Fast CI](https://github.com/mschr703/branchloom/actions/runs/48573507754) passed code checks, five affected-test shards and required verify in **8m20s**. The manually dispatched [Full CI](https://github.com/mschr703/branchloom/actions/runs/48573517074) passed Full Verify, both complete test shards, installer and portable in **17m20s**. These checks cover the second P01/S05 source slice at that exact SHA. The fast timing covered a different changed-file set from the preceding run; it does not prove a controlled speed gain. No release was published.
+
 To run the full workflow without publishing a release, open **Actions → Full CI → Run workflow** on `main`, or use:
 
 ```powershell
