@@ -9,6 +9,7 @@ const scope: TeamReminderScope = { workspaceId: '11111111-1111-4111-8111-1111111
   projectId: '22222222-2222-4222-8222-222222222222', memberId: '33333333-3333-4333-8333-333333333333' };
 const otherMember = '44444444-4444-4444-8444-444444444444';
 const at = (value: string) => new Date(value);
+const noQuiet = { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' };
 const meeting = (patch: Partial<TeamCalendarEvent> = {}): TeamCalendarEvent => ({
   id: '55555555-5555-4555-8555-555555555555', projectId: scope.projectId,
   kind: 'meeting', title: 'Synthetic meeting', startsAt: '2026-12-05T10:00:00.000Z',
@@ -55,7 +56,7 @@ describe('team calendar reminder state', () => {
       cancelledAt: '2026-12-05T09:00:00.000Z' }), meeting({ id: '99999999-9999-4999-8999-999999999999',
       projectId: otherMember }), meeting({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       startsAt: '2026-12-05T07:00:00.000Z' })];
-    const found = dueTeamReminders(all, scope, DEFAULT_TEAM_REMINDER_PREFERENCES, state,
+    const found = dueTeamReminders(all, scope, noQuiet, state,
       at('2026-12-05T09:50:00.000Z'));
     // An empty roster may mean all original participants were revoked; it is not project-wide consent.
     expect(found.map((item) => item.event.id)).toEqual(['55555555-5555-4555-8555-555555555555']);
@@ -86,22 +87,39 @@ describe('team calendar reminder state', () => {
       state, new Date(new Date(nightEvent.startsAt).getTime() + 24 * 60 * 60 * 1000))).toEqual([]);
   });
 
+  it('does not deliver an overdue authorized reminder when the app returns during quiet hours', () => {
+    const state = loadTeamReminderState(window.localStorage, scope, new Date(2026, 11, 5, 20, 0));
+    const start = new Date(2026, 11, 5, 22, 5);
+    const event = meeting({ startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 30 * 60_000).toISOString() });
+    // The source is due at 21:50, before quiet hours. A late app poll at 23:00
+    // must not bypass the member's 22:00–08:00 delivery preference.
+    expect(dueTeamReminders([event], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+      state, new Date(2026, 11, 5, 21, 55))).toHaveLength(1);
+    expect(dueTeamReminders([event], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+      state, new Date(2026, 11, 5, 23, 0))).toEqual([]);
+    const afterQuiet = dueTeamReminders([event], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+      state, new Date(2026, 11, 6, 8, 0));
+    expect(afterQuiet).toHaveLength(1);
+    expect(afterQuiet[0]?.late).toBe(true);
+  });
+
   it('snoozes an event and treats a changed start as a new schedule without reusing the old dismissal', () => {
     const state = loadTeamReminderState(window.localStorage, scope, at('2026-12-05T08:00:00.000Z'));
-    const first = dueTeamReminders([meeting()], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    const first = dueTeamReminders([meeting()], scope, noQuiet,
       state, at('2026-12-05T09:50:00.000Z'));
     expect(first).toHaveLength(1);
     const snoozed = snoozeTeamReminder(window.localStorage, scope, state, first[0]!.key,
       at('2026-12-05T10:05:00.000Z'));
-    expect(dueTeamReminders([meeting()], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    expect(dueTeamReminders([meeting()], scope, noQuiet,
       snoozed, at('2026-12-05T10:00:00.000Z'))).toEqual([]);
-    expect(dueTeamReminders([meeting()], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    expect(dueTeamReminders([meeting()], scope, noQuiet,
       loadTeamReminderState(window.localStorage, scope, at('2026-12-05T10:05:00.000Z')),
       at('2026-12-05T10:05:00.000Z'))[0]?.late).toBe(true);
     const dismissed = dismissTeamReminder(window.localStorage, scope, snoozed, first[0]!.key);
     const rescheduled = meeting({ startsAt: '2026-12-05T11:00:00.000Z',
       endsAt: '2026-12-05T12:00:00.000Z', revision: 2 });
-    expect(dueTeamReminders([rescheduled], scope, DEFAULT_TEAM_REMINDER_PREFERENCES,
+    expect(dueTeamReminders([rescheduled], scope, noQuiet,
       dismissed, at('2026-12-05T10:50:00.000Z'))).toHaveLength(1);
   });
 

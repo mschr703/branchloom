@@ -132,6 +132,9 @@ export function dueTeamReminders(events: TeamCalendarEvent[], scope: TeamReminde
   const selected = cleanPreferences(preferences);
   if (!selected.enabled || !canonicalInstant(state.activatedAt)) return [];
   const currentMs = now.getTime();
+  // A reminder may have become due before quiet hours while this app was closed.
+  // Recheck the actual delivery time as well as the scheduled reminder time.
+  if (currentMs < quietUntil(now, selected).getTime()) return [];
   const baselineMs = new Date(state.activatedAt).getTime();
   const dismissed = new Set(state.dismissed);
   const due: DueTeamReminder[] = [];
