@@ -167,9 +167,32 @@ function checkedTeamPlanRequest(value: unknown, projectId: string): TeamPlanRequ
     (item.decidedByName !== null && (typeof item.decidedByName !== 'string' || item.decidedByName.length > 200)) ||
     (item.decidedAt !== null && (typeof item.decidedAt !== 'string' || item.decidedAt.length > 40)) ||
     (item.reason !== null && (typeof item.reason !== 'string' || item.reason.length > 1000)) ||
-    (item.cardId !== null && !UUID.test(String(item.cardId))))
+    (item.cardId !== null && !UUID.test(String(item.cardId))) ||
+    (item.existingCardId != null && !UUID.test(String(item.existingCardId))) ||
+    (item.previewToken !== undefined && !SHA256.test(String(item.previewToken))) ||
+    (item.existingCardId != null && item.previewToken === undefined))
     throw new Error('Coordinator returned an invalid team plan request.');
-  return item as unknown as TeamPlanRequest;
+  return { ...item, existingCardId: item.existingCardId ?? null } as unknown as TeamPlanRequest;
+}
+
+function checkedPromotionPreview(value: unknown, input: { projectId: string; nodeId: string;
+  targetColumnId: string; existingCardId?: string | null }): TeamWhiteboardPromotionPreview {
+  const item = record(value);
+  if (!item || item.projectId !== input.projectId || item.nodeId !== input.nodeId ||
+    item.targetColumnId !== input.targetColumnId || !Number.isSafeInteger(item.sourceRevision) ||
+    Number(item.sourceRevision) < 0 || !['create', 'link'].includes(String(item.mode)) ||
+    item.cardId !== (input.existingCardId ?? null) ||
+    typeof item.title !== 'string' || item.title.length > 200 ||
+    typeof item.description !== 'string' || item.description.length > 2000 ||
+    typeof item.cardTitle !== 'string' || !item.cardTitle.trim() || item.cardTitle.length > 200 ||
+    Object.hasOwn(item, 'cardDescription') ||
+    typeof item.columnName !== 'string' || !item.columnName.trim() || item.columnName.length > 200 ||
+    typeof item.archived !== 'boolean' ||
+    (item.mode === 'create' && item.cardId !== null) ||
+    (item.mode === 'link' && !UUID.test(String(item.cardId))) ||
+    typeof item.previewToken !== 'string' || !SHA256.test(item.previewToken))
+    throw new Error('Coordinator returned an invalid Whiteboard promotion preview.');
+  return item as unknown as TeamWhiteboardPromotionPreview;
 }
 
 function checkedPlanBundleInput(input: TeamPlanBundleInput): void {
@@ -891,35 +914,35 @@ export class TeamRemoteClient {
   }
 
   async previewPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string }): Promise<TeamWhiteboardPromotionPreview> {
-    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)))
+    targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
+    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
+      (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request preview.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/plan-requests/preview`,
-      { nodeId: input.nodeId, targetColumnId: input.targetColumnId }));
-    if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
-      value.targetColumnId !== input.targetColumnId || !Number.isSafeInteger(value.sourceRevision) ||
-      Number(value.sourceRevision) < 0 || typeof value.title !== 'string' || typeof value.description !== 'string' ||
-      typeof value.previewToken !== 'string' || !SHA256.test(value.previewToken))
-      throw new Error('Coordinator returned an invalid team plan request preview.');
-    return value as unknown as TeamWhiteboardPromotionPreview;
+      { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
+        existingCardId: input.existingCardId ?? null }));
+    return checkedPromotionPreview(value, input);
   }
 
   async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
-    mutationId: string }): Promise<TeamPlanRequestResult> {
+    mutationId: string; existingCardId?: string | null }): Promise<TeamPlanRequestResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
-      !Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 || !SHA256.test(input.previewToken))
+      !Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 || !SHA256.test(input.previewToken) ||
+      (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/plan-requests`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
-        sourceRevision: input.sourceRevision, previewToken: input.previewToken, mutationId: input.mutationId }));
+        sourceRevision: input.sourceRevision, previewToken: input.previewToken, mutationId: input.mutationId,
+        existingCardId: input.existingCardId ?? null }));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team plan request result.');
     const request = checkedTeamPlanRequest(value.request, input.projectId);
     if (request.nodeId !== input.nodeId || request.targetColumnId !== input.targetColumnId ||
-      request.sourceRevision !== input.sourceRevision || request.requestMutationId !== input.mutationId)
+      request.sourceRevision !== input.sourceRevision || request.requestMutationId !== input.mutationId ||
+      request.existingCardId !== (input.existingCardId ?? null))
       throw new Error('Coordinator returned a different team plan request.');
     return { request, repeated: value.repeated };
   }
@@ -999,28 +1022,28 @@ export class TeamRemoteClient {
   }
 
   async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string }): Promise<TeamWhiteboardPromotionPreview> {
-    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)))
+    targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
+    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
+      (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid Whiteboard promotion.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/whiteboard/promotions/preview`,
-      { nodeId: input.nodeId, targetColumnId: input.targetColumnId }));
-    if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
-      value.targetColumnId !== input.targetColumnId || !Number.isSafeInteger(value.sourceRevision) ||
-      typeof value.title !== 'string' || typeof value.description !== 'string' ||
-      typeof value.previewToken !== 'string' || !SHA256.test(value.previewToken))
-      throw new Error('Coordinator returned an invalid Whiteboard promotion preview.');
-    return value as unknown as TeamWhiteboardPromotionPreview;
+      { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
+        existingCardId: input.existingCardId ?? null }));
+    return checkedPromotionPreview(value, input);
   }
 
   async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string; previewToken: string; mutationId: string }): Promise<TeamWhiteboardPromotionResult> {
+    targetColumnId: string; previewToken: string; mutationId: string;
+    existingCardId?: string | null }): Promise<TeamWhiteboardPromotionResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
-      !SHA256.test(input.previewToken)) throw new Error('Invalid Whiteboard promotion.');
+      !SHA256.test(input.previewToken) ||
+      (input.existingCardId != null && !UUID.test(input.existingCardId))) throw new Error('Invalid Whiteboard promotion.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/whiteboard/promotions`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         previewToken: input.previewToken, mutationId: input.mutationId,
+        existingCardId: input.existingCardId ?? null,
       }));
     if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
       typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||

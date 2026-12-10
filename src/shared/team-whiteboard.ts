@@ -35,6 +35,11 @@ export interface TeamWhiteboardPromotionPreview {
   nodeId: string;
   sourceRevision: number;
   targetColumnId: string;
+  mode: 'create' | 'link';
+  cardId: string | null;
+  cardTitle: string;
+  columnName: string;
+  archived: boolean;
   title: string;
   description: string;
   previewToken: string;
@@ -55,6 +60,8 @@ export interface TeamPlanRequest {
   nodeId: string;
   sourceRevision: number;
   targetColumnId: string;
+  existingCardId?: string | null;
+  previewToken?: string;
   title: string;
   description: string;
   requesterId: string;

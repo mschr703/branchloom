@@ -52,6 +52,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const [edgeDraft, setEdgeDraft] = useState<{ sourceId: string; targetId: string } | null>(null);
   const [edgeAppearance, setEdgeAppearance] = useState({ label: '', lineStyle: 'solid' as 'solid' | 'dashed', endMarker: 'arrow' as 'none' | 'arrow' });
   const [promotionColumnId, setPromotionColumnId] = useState('');
+  const [promotionMode, setPromotionMode] = useState<'create' | 'link'>('create');
+  const [promotionExistingCardId, setPromotionExistingCardId] = useState('');
   const [promotionPreview, setPromotionPreview] = useState<TeamWhiteboardPromotionPreview | null>(null);
   const [promotionMutationId, setPromotionMutationId] = useState('');
   const [promotionBusy, setPromotionBusy] = useState(false);
@@ -156,7 +158,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     selectedIdsRef.current = [];
     setSnapshot(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
-    setPromotionColumnId(''); setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
+    setPromotionColumnId(''); setPromotionMode('create'); setPromotionExistingCardId('');
+    setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
     setPlanRequests([]); setRequestMutationId(''); setRequestBusy(false); setRequestError(''); setRequestPreview(null);
     setBundlePending(false);
     setLoading(true); setStale(false); setConnection('connecting');
@@ -201,7 +204,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     if (!requestMutationId || !requestPreview) return;
     const confirmed = planRequests.find((request) => request.requestMutationId === requestMutationId &&
       request.nodeId === requestPreview.nodeId && request.sourceRevision === requestPreview.sourceRevision &&
-      request.targetColumnId === requestPreview.targetColumnId);
+      request.targetColumnId === requestPreview.targetColumnId &&
+      request.existingCardId === requestPreview.cardId);
     if (confirmed) { setRequestMutationId(''); setRequestPreview(null); setRequestError('');
       setNotice(confirmed.status === 'approved' ? 'Der Antrag wurde vom Projekt-Admin freigegeben.'
         : confirmed.status === 'rejected' ? 'Der Antrag wurde vom Projekt-Admin abgelehnt. Die Begründung steht im Team-Bereich.'
@@ -224,10 +228,13 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const selected = snapshot?.nodes.find((node) => node.id === selectedId);
   const selectedEdge = snapshot?.edges.find((edge) => edge.id === selectedEdgeId);
   const linkedCardId = selected?.reference?.kind === 'card' ? selected.reference.cardId : null;
+  const existingCard = promotionMode === 'link' ? board?.cards.find((card) => card.id === promotionExistingCardId) : null;
+  const selectedTargetColumnId = promotionMode === 'link' ? existingCard?.columnId ?? '' : promotionColumnId;
+  const selectedExistingCardId = promotionMode === 'link' ? promotionExistingCardId : null;
   const remoteForSelected = selections.filter((member) => member.nodeIds.includes(selectedId));
   const writable = canEdit && !stale;
   const selectedEditable = writable && selected?.planState === 'draft';
-  promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${promotionColumnId}`;
+  promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${selectedTargetColumnId}:${selectedExistingCardId ?? ''}`;
   const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale);
   const existingRequest = planRequests.find((request) => request.nodeId === selectedId && request.status === 'pending');
@@ -238,10 +245,12 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const dirtyDraft = Boolean(draft && selected && (draft.title !== selected.title || draft.description !== selected.description ||
     draft.x !== selected.x || draft.y !== selected.y || draft.shape !== selected.shape));
   const requestPreviewCurrent = Boolean(requestPreview && selected && requestPreview.nodeId === selected.id &&
-    requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === promotionColumnId &&
+    requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === selectedTargetColumnId &&
+    requestPreview.cardId === selectedExistingCardId &&
     !pending && !dirtyDraft);
   const promotionCurrent = Boolean(promotionPreview && selected && promotionPreview.nodeId === selected.id &&
-    promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === promotionColumnId &&
+    promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === selectedTargetColumnId &&
+    promotionPreview.cardId === selectedExistingCardId &&
     !pending && !dirtyDraft);
   const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   function mayLeave() {
@@ -258,21 +267,24 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice('');
     setDraft({ id: node.id, expectedRevision: node.revision, title: node.title, description: node.description,
       x: node.x, y: node.y, shape: node.shape });
-    setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId(''); setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
+    setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
+    setPromotionMode('create'); setPromotionExistingCardId('');
+    setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
   }
 
   async function submitPlanRequest() {
-    if (!canRequestPlan || !requestPreviewCurrent || !requestPreview || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
+    if (!canRequestPlan || !requestPreviewCurrent || !requestPreview || !selected || !selectedTargetColumnId || requestBusy || pending || dirtyDraft) return;
     const scope = generation.current;
     const nodeId = selected.id;
     const revision = selected.revision;
-    const targetColumnId = promotionColumnId;
+    const targetColumnId = selectedTargetColumnId;
     const previewToken = requestPreview.previewToken;
     const mutationId = requestMutationId || crypto.randomUUID();
     setRequestMutationId(mutationId); setRequestBusy(true); setRequestError('');
     try {
       const result = await window.studio.submitTeamPlanRequest({ workspaceId, projectId, nodeId,
-        targetColumnId, sourceRevision: revision, previewToken, mutationId });
+        targetColumnId, sourceRevision: revision, previewToken, mutationId,
+        existingCardId: requestPreview.cardId });
       if (generation.current !== scope) return;
       if (result.request.nodeId !== nodeId || result.request.sourceRevision !== revision) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
       setRequestMutationId(''); setRequestPreview(null); setPlanRequests((current) => [result.request, ...current.filter((item) => item.id !== result.request.id)]);
@@ -286,19 +298,21 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   }
 
   async function previewPlanRequest() {
-    if (!canRequestPlan || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
+    if (!canRequestPlan || !selected || !selectedTargetColumnId || requestBusy || pending || dirtyDraft) return;
     const scope = generation.current;
     const expectedContext = promotionContextRef.current;
     const nodeId = selected.id;
     const sourceRevision = selected.revision;
-    const targetColumnId = promotionColumnId;
+    const targetColumnId = selectedTargetColumnId;
+    const existingCardId = selectedExistingCardId;
     setRequestBusy(true); setRequestError(''); setRequestPreview(null); setRequestMutationId('');
     try {
       const preview = await window.studio.previewTeamPlanRequest({ workspaceId, projectId,
-        nodeId, targetColumnId });
+        nodeId, targetColumnId, existingCardId });
       if (generation.current !== scope || promotionContextRef.current !== expectedContext) return;
       if (preview.projectId !== projectId || preview.nodeId !== nodeId ||
-        preview.targetColumnId !== targetColumnId || preview.sourceRevision !== sourceRevision)
+        preview.targetColumnId !== targetColumnId || preview.sourceRevision !== sourceRevision ||
+        preview.cardId !== existingCardId)
         throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.');
       setRequestPreview(preview);
     } catch (reason) {
@@ -308,17 +322,21 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   }
 
   async function previewPromotion() {
-    if (!canPromote || !selected || !promotionColumnId || promotionBusy || pending || dirtyDraft) return;
+    if (!canPromote || !selected || !selectedTargetColumnId || promotionBusy || pending || dirtyDraft) return;
     const currentGeneration = generation.current;
     const nodeId = selected.id;
     const sourceRevision = selected.revision;
-    const targetColumnId = promotionColumnId;
+    const targetColumnId = selectedTargetColumnId;
+    const existingCardId = selectedExistingCardId;
     const expectedContext = promotionContextRef.current;
     setPromotionBusy(true); setPromotionError(''); setPromotionPreview(null); setPromotionMutationId('');
     try {
-      const preview = await window.studio.previewTeamWhiteboardPromotion({ workspaceId, projectId, nodeId, targetColumnId });
+      const preview = await window.studio.previewTeamWhiteboardPromotion({ workspaceId, projectId, nodeId,
+        targetColumnId, existingCardId });
       if (generation.current !== currentGeneration || promotionContextRef.current !== expectedContext) return;
-      if (preview.sourceRevision !== sourceRevision) throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.');
+      if (preview.sourceRevision !== sourceRevision || preview.cardId !== existingCardId ||
+        preview.targetColumnId !== targetColumnId)
+        throw new Error('Die Skizze oder Karte wurde geändert. Bitte neu laden und erneut prüfen.');
       setPromotionPreview(preview);
     } catch (reason) { if (generation.current === currentGeneration) setPromotionError(messageOf(reason)); }
     finally { if (generation.current === currentGeneration) setPromotionBusy(false); }
@@ -332,10 +350,11 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     try {
       const result = await window.studio.acceptTeamWhiteboardPromotion({ workspaceId, projectId,
         nodeId: promotionPreview.nodeId, targetColumnId: promotionPreview.targetColumnId,
-        previewToken: promotionPreview.previewToken, mutationId });
+        previewToken: promotionPreview.previewToken, mutationId,
+        existingCardId: promotionPreview.cardId });
       if (generation.current !== currentGeneration) return;
       setPromotionPreview(null); setPromotionMutationId(''); setPromotionError('');
-      setNotice(`Karte erstellt (#${result.cardId.slice(0, 8)}). Kein Agent wurde gestartet.`);
+      setNotice(`${promotionPreview.mode === 'link' ? 'Bestehende Karte verknüpft' : 'Karte erstellt'} (#${result.cardId.slice(0, 8)}). Kein Agent wurde gestartet.`);
       await refresh();
     } catch (reason) {
       if (generation.current !== currentGeneration) return;
@@ -343,6 +362,25 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       setPromotionError(`${message} ${/changed|reload|409/i.test(message) ? 'Stand neu laden und Vorschau erneut prüfen.' : 'Bei unklarer Antwort kann dieselbe Freigabe erneut gesendet werden.'}`);
       if (/changed|reload|409/i.test(message)) { setPromotionPreview(null); setPromotionMutationId(''); }
     } finally { if (generation.current === currentGeneration) setPromotionBusy(false); }
+  }
+
+  function promotionTargetFields(disabled: boolean) {
+    const invalidate = () => { setPromotionPreview(null); setPromotionMutationId(''); setPromotionError('');
+      setRequestPreview(null); setRequestMutationId(''); setRequestError(''); };
+    return <><label>Board-Ziel<select value={promotionMode} disabled={disabled} onChange={(event) => {
+      setPromotionMode(event.currentTarget.value as 'create' | 'link'); invalidate(); }}>
+      <option value="create">Neue Karte anlegen</option><option value="link">Bestehende Karte verknüpfen</option>
+    </select></label>
+      {promotionMode === 'create' ? <label>Zielspalte<select value={promotionColumnId} disabled={disabled}
+        onChange={(event) => { setPromotionColumnId(event.currentTarget.value); invalidate(); }}><option value="">Spalte wählen</option>
+        {board?.columns.filter((column) => !column.startsAgent).map((column) =>
+          <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
+        : <label>Vorhandene Karte<select value={promotionExistingCardId} disabled={disabled}
+          onChange={(event) => { setPromotionExistingCardId(event.currentTarget.value); invalidate(); }}>
+          <option value="">Karte wählen</option>{board?.cards.map((card) => <option key={card.id} value={card.id}>
+            {card.title} · #{card.id.slice(0, 8)}</option>)}</select></label>}
+      {promotionMode === 'link' && board?.truncated ? <small>Der Board-Ausschnitt ist begrenzt. Weitere Karten können hier fehlen.</small> : null}
+    </>;
   }
 
   async function retryOutbox(item: OutboxItem) {
@@ -489,7 +527,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
             {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
             <label>Titel<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
               disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={120} onChange={(event) => setDraft({ ...draft, title: event.currentTarget.value })} /></label>
-            <label>Beschreibung<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
+            <label>{selected.reference?.kind === 'card' ? 'Whiteboard-Plantext' : 'Beschreibung'}<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
               onChange={(event) => setDraft({ ...draft, description: event.currentTarget.value })} /></label>
             <div className="team-wb-coordinates"><label>X<input type="number" value={draft.x} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => setDraft({ ...draft, x: Number(event.currentTarget.value) })} /></label>
               <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => setDraft({ ...draft, y: Number(event.currentTarget.value) })} /></label></div>
@@ -497,29 +535,30 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
               {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <button type="button" className="team-wb-danger" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })}><Trash2 size={15} />Löschen</button> : null}</div>
             {canPromote ? <section className="team-wb-promotion" aria-label="Skizze als Aufgabe freigeben"><h5>Als Aufgabe übernehmen</h5>
-              <p>Nur diese Skizze wird nach deiner Bestätigung zur Board-Karte. Der Agent startet nicht automatisch.</p>
-              <label>Zielspalte<select value={promotionColumnId} disabled={promotionBusy || Boolean(promotionMutationId)} onChange={(event) => {
-                setPromotionColumnId(event.currentTarget.value); setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); }}><option value="">Spalte wählen</option>
-                {board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-              <button type="button" className="team-wb-preview-button" disabled={!promotionColumnId || promotionBusy || Boolean(pending) || dirtyDraft} onClick={() => void previewPromotion()}>Vorschau prüfen</button>
-              {promotionPreview && promotionCurrent ? <div className="team-wb-promotion-preview"><strong>{promotionPreview.title}</strong>
-                {promotionPreview.description ? <p>{promotionPreview.description}</p> : null}
-                <small>→ {board?.columns.find((column) => column.id === promotionPreview.targetColumnId)?.name}</small>
-                <button type="button" disabled={promotionBusy} onClick={() => void acceptPromotion()}>{promotionBusy ? 'Übernimmt…' : promotionMutationId ? 'Dieselbe Freigabe erneut senden' : 'Als Karte übernehmen'}</button></div> : null}
+              <p>Prüfe, ob eine neue Aufgabe entsteht oder diese Skizze mit einer bestehenden Karte verbunden wird. Es startet kein Agent.</p>
+              {promotionTargetFields(promotionBusy || Boolean(promotionMutationId))}
+              <button type="button" className="team-wb-preview-button" disabled={!selectedTargetColumnId || promotionBusy || Boolean(pending) || dirtyDraft} onClick={() => void previewPromotion()}>Vorschau prüfen</button>
+              {promotionPreview && promotionCurrent ? <div className="team-wb-promotion-preview">
+                <strong>{promotionPreview.mode === 'link' ? `Bestehende Karte · #${promotionPreview.cardId?.slice(0, 8)}` : 'Neue Karte'}</strong>
+                <p>{promotionPreview.cardTitle}</p>
+                <small>Spalte: {promotionPreview.columnName}{promotionPreview.archived ? ' · archiviert' : ''}</small>
+                <p tabIndex={0}>Whiteboard-Plantext bleibt getrennt: {promotionPreview.description || 'Kein Plantext'}</p>
+                <button type="button" disabled={promotionBusy} onClick={() => void acceptPromotion()}>{promotionBusy ? 'Übernimmt…' : promotionMutationId ? 'Dieselbe Freigabe erneut senden' : promotionPreview.mode === 'link' ? 'Mit Karte verbinden' : 'Als Karte übernehmen'}</button></div> : null}
               {promotionError ? <p className="team-wb-promotion-error" role="alert">{promotionError}</p> : null}
             </section> : null}
             {existingRequest && !canAcceptPlan ? <section className="team-wb-promotion" aria-label="Eingereichter Planungsantrag">
-              <h5>Zur Entscheidung eingereicht</h5><p>{existingRequest.requesterName} hat diese Box für eine Karte in „{board?.columns.find((column) => column.id === existingRequest.targetColumnId)?.name ?? 'unbekannter Spalte'}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.</p>
+              <h5>Zur Entscheidung eingereicht</h5><p>{existingRequest.requesterName} hat diese Box {existingRequest.existingCardId ? `zur Verknüpfung mit Karte #${existingRequest.existingCardId.slice(0, 8)}` : 'als neue Karte'} in „{board?.columns.find((column) => column.id === existingRequest.targetColumnId)?.name ?? 'unbekannter Spalte'}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.</p>
             </section> : null}
             {canRequestPlan ? <section className="team-wb-promotion" aria-label="Skizze zur Freigabe einreichen"><h5>Als Aufgabe vorschlagen</h5>
-              <p>Nur diese gespeicherte Box und die gewählte Zielspalte gehen an einen Projekt-Admin. Der Antrag erstellt noch keine Karte.</p>
-              <label>Zielspalte<select value={promotionColumnId} disabled={requestBusy || Boolean(requestMutationId)} onChange={(event) => { setPromotionColumnId(event.currentTarget.value); setRequestPreview(null); setRequestMutationId(''); setRequestError(''); }}><option value="">Spalte wählen</option>
-                {board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-              <button type="button" className="team-wb-preview-button" disabled={!promotionColumnId || requestBusy || Boolean(requestMutationId) || Boolean(pending) || dirtyDraft}
+              <p>Ein Projekt-Admin prüft den Antrag. Bis dahin bleibt die Box ein Entwurf; es entsteht keine Karte.</p>
+              {promotionTargetFields(requestBusy || Boolean(requestMutationId))}
+              <button type="button" className="team-wb-preview-button" disabled={!selectedTargetColumnId || requestBusy || Boolean(requestMutationId) || Boolean(pending) || dirtyDraft}
                 onClick={() => void previewPlanRequest()}>{requestBusy ? 'Prüft…' : 'Antrag prüfen'}</button>
-              {requestPreview && requestPreviewCurrent ? <div className="team-wb-promotion-preview"><strong>{requestPreview.title}</strong>
-                {requestPreview.description ? <p>{requestPreview.description}</p> : null}
-                <small>Bestätigter Host-Stand · Revision {requestPreview.sourceRevision} · neue Karte in {board?.columns.find((column) => column.id === requestPreview.targetColumnId)?.name}</small>
+              {requestPreview && requestPreviewCurrent ? <div className="team-wb-promotion-preview">
+                <strong>{requestPreview.mode === 'link' ? `Bestehende Karte · #${requestPreview.cardId?.slice(0, 8)}` : 'Neue Karte'}</strong>
+                <p>{requestPreview.cardTitle}</p>
+                <small>Host-Stand · Box-Revision {requestPreview.sourceRevision} · {requestPreview.columnName}{requestPreview.archived ? ' · archiviert' : ''}</small>
+                <p tabIndex={0}>Whiteboard-Plantext bleibt getrennt: {requestPreview.description || 'Kein Plantext'}</p>
                 <button type="button" disabled={requestBusy} onClick={() => void submitPlanRequest()}>
                   {requestBusy ? 'Reicht ein…' : requestMutationId ? 'Denselben Antrag erneut senden' : 'Zur Admin-Prüfung einreichen'}</button></div> : null}
               {requestError ? <p className="team-wb-promotion-error" role="alert">{requestError}</p> : null}

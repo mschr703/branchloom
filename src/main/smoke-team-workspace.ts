@@ -862,7 +862,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       node.click();
       let selection;
       for (let attempt = 0; attempt < 100; attempt += 1) {
-        selection = document.querySelector('.team-wb-promotion select');
+        selection = document.querySelector('.team-wb-promotion label:nth-of-type(2) select');
         if (selection) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -938,6 +938,64 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       if (attempt === 99) throw new Error('Admin plan approval did not create the requested task.');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    // A member links a second shared sketch to an already accepted task. The
+    // owner's visible inbox must show the fresh host preview before approval.
+    const existing = store.snapshot(project.id).cards.find((card) => card.title === 'Shared product direction');
+    if (!existing) throw new Error('Existing Board task for link smoke is missing.');
+    store.updateCard({ id: existing.id, description: 'Canonical card brief remains separate' });
+    const cardCountBeforeLink = store.snapshot(project.id).cards.length;
+    const linkNode = await guest.mutateWhiteboard({ workspaceId: result.workspaceId, projectId: project.id,
+      mutationId: randomUUID(), operation: { kind: 'create-node', title: 'Link existing Board task',
+        description: 'Separate Whiteboard plan text', x: 520, y: 240, shape: 'card' } });
+    if (!linkNode.node || linkNode.node.planState !== 'draft') throw new Error('Member link source was not saved as a draft.');
+    const linkChoice = { workspaceId: result.workspaceId, projectId: project.id,
+      nodeId: linkNode.node.id, targetColumnId: existing.columnId, existingCardId: existing.id };
+    const linkPreview = await guest.previewPlanRequest(linkChoice);
+    if (linkPreview.mode !== 'link' || linkPreview.cardId !== existing.id ||
+      linkPreview.cardTitle !== existing.title || linkPreview.columnName !== store.column(existing.columnId).name ||
+      JSON.stringify(linkPreview).includes('Canonical card brief remains separate'))
+      throw new Error('Member link preview did not preserve the shared card projection.');
+    const linkRequest = await guest.submitPlanRequest({ ...linkChoice,
+      sourceRevision: linkPreview.sourceRevision, previewToken: linkPreview.previewToken,
+      mutationId: randomUUID() });
+    if (linkRequest.request.status !== 'pending' || store.snapshot(project.id).cards.length !== cardCountBeforeLink)
+      throw new Error('Member link request changed the Board before approval.');
+    await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const item = document.getElementById(${JSON.stringify(`team-plan-request-${linkRequest.request.id}`)});
+        if (item?.textContent?.includes(${JSON.stringify(existing.id.slice(0, 8))})) {
+          const summary = item.querySelector('.team-plan-decision summary');
+          if (!(summary instanceof HTMLElement)) throw new Error('Link approval preview is missing.');
+          summary.click();
+          for (let ready = 0; ready < 80; ready += 1) {
+            const reviewed = item.querySelector('.team-plan-link-review');
+            const approve = item.querySelector('.team-plan-decision-actions button');
+            if (reviewed?.textContent?.includes('Frische Hostvorschau') &&
+              reviewed.textContent.includes(${JSON.stringify(existing.id.slice(0, 8))}) &&
+              approve instanceof HTMLButtonElement && !approve.disabled) { approve.click(); return true; }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error('Fresh existing-card host preview did not enable explicit approval.');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Member existing-card request did not reach the owner inbox.');
+    })()`);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const requests = await guest.listPlanRequests({ workspaceId: result.workspaceId, projectId: project.id });
+      if (requests.some((request) => request.id === linkRequest.request.id &&
+        request.status === 'approved' && request.cardId === existing.id)) break;
+      if (attempt === 99) throw new Error('Admin did not approve the existing-card link.');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const linkedBoard = store.snapshot(project.id);
+    const linkedNode = (await guest.whiteboard({ workspaceId: result.workspaceId, projectId: project.id }))
+      .nodes.find((node) => node.id === linkNode.node!.id);
+    if (linkedBoard.cards.length !== cardCountBeforeLink ||
+      linkedBoard.cards.find((card) => card.id === existing.id)?.description !== 'Canonical card brief remains separate' ||
+      linkedNode?.reference?.kind !== 'card' || linkedNode.reference.cardId !== existing.id ||
+      linkedNode.description !== 'Separate Whiteboard plan text' || store.activeSessionForProject(project.id))
+      throw new Error('Existing-card link changed task identity, card text, card count or agent state.');
   }
   // A second synthetic plan crosses the new two-box boundary: the member's
   // immutable preview reaches the visible owner inbox before any cards exist.
