@@ -683,6 +683,18 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       x2: Math.round(left + width * .60), y2: Math.round(top + height * .58) };
   })()`);
   if (whiteboardFreeLines(store, project.id).length) throw new Error('Entering line mode wrote to the database.');
+  await runRenderer(`(() => {
+    window.__whiteboardPointerTrace = [];
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'mouseup']) {
+      document.addEventListener(type, (event) => {
+        const trace = window.__whiteboardPointerTrace;
+        if (trace.length >= 30) return;
+        trace.push({ type, pointerId: event.pointerId ?? null, buttons: event.buttons,
+          target: event.target?.className?.baseVal ?? event.target?.className ?? null });
+      }, true);
+    }
+    return true;
+  })()`);
   window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: freeLineDrag.x1, y: freeLineDrag.y1, clickCount: 1 });
   await pause(70);
   for (let step = 1; step <= 6; step++) {
@@ -697,18 +709,21 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     for (let attempt = 0; attempt < 80; attempt++) {
       const draft = document.querySelector('.wb-free-line.is-draft .wb-free-line-stroke');
       const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Linie übernehmen'));
-      if (draft && save && !save.disabled) {
+      if (draft) {
         if (!/^M[^MLCQZ]+L[^MLCQZ]+$/i.test(draft.getAttribute('d') ?? '')) throw new Error('Free line is not straight.');
         const box = draft.getBoundingClientRect();
         lastBounds = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
-        if (Math.abs(box.left - ${freeLineDrag.x1}) <= 18 && Math.abs(box.top - ${freeLineDrag.y1}) <= 18
-          && Math.abs(box.right - ${freeLineDrag.x2}) <= 18 && Math.abs(box.bottom - ${freeLineDrag.y2}) <= 18) return lastBounds;
+      }
+      if (draft && save && !save.disabled) {
+        if (Math.abs(lastBounds.left - ${freeLineDrag.x1}) <= 18 && Math.abs(lastBounds.top - ${freeLineDrag.y1}) <= 18
+          && Math.abs(lastBounds.right - ${freeLineDrag.x2}) <= 18 && Math.abs(lastBounds.bottom - ${freeLineDrag.y2}) <= 18) return lastBounds;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Pointer drag did not produce an aligned free-line draft: ' + JSON.stringify({ expected: ${JSON.stringify(freeLineDrag)}, lastBounds,
       path: document.querySelector('.wb-free-line.is-draft .wb-free-line-stroke')?.getAttribute('d'),
-      inspector: document.querySelector('.wb-inspector')?.textContent?.slice(0, 300) }));
+      inspector: document.querySelector('.wb-inspector')?.textContent?.slice(0, 300),
+      pointerTrace: window.__whiteboardPointerTrace }));
   })()`);
   if (Math.abs(draftBounds.left - freeLineDrag.x1) > 18 || Math.abs(draftBounds.top - freeLineDrag.y1) > 18
     || Math.abs(draftBounds.right - freeLineDrag.x2) > 18 || Math.abs(draftBounds.bottom - freeLineDrag.y2) > 18)
