@@ -48,6 +48,14 @@ it('keeps new notes separate from converted and merged notes while preserving th
       .toBe('Planstelle von „Accepted plan source“ öffnen');
     await act(async () => { planNote.querySelector<HTMLButtonElement>('.ideas-note-foot button:last-child')!.click(); });
     expect(onOpenWhiteboard).toHaveBeenCalledWith('node-one');
+    await act(async () => { planNote.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    expect(host.querySelector<HTMLElement>('.ideas-convert')?.textContent).toContain('akzeptierte Fassung');
+    expect(host.querySelector<HTMLElement>('.ideas-convert')?.textContent).not.toContain('Übernahme prüfen');
+    const planReview = [...host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Planstelle prüfen'))!;
+    await act(async () => { planReview.click(); });
+    expect(onOpenWhiteboard).toHaveBeenLastCalledWith('node-one');
+    expect(onOpenWhiteboard).toHaveBeenCalledTimes(2);
     await act(async () => { status('Offen').click(); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
     const body = host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')!;
@@ -62,10 +70,10 @@ it('keeps new notes separate from converted and merged notes while preserving th
       .querySelector<HTMLButtonElement>('.ideas-note-foot button:last-child')!;
     await act(async () => { planAction.click(); });
     expect(confirm).toHaveBeenCalledOnce();
-    expect(onOpenWhiteboard).toHaveBeenCalledTimes(1);
+    expect(onOpenWhiteboard).toHaveBeenCalledTimes(2);
     confirm.mockReturnValue(true);
     await act(async () => { planAction.click(); });
-    expect(onOpenWhiteboard).toHaveBeenCalledTimes(2);
+    expect(onOpenWhiteboard).toHaveBeenCalledTimes(3);
     await act(async () => { status('Verbunden').click(); });
     expect(titles()).toEqual(['Duplicate source']);
     await act(async () => { status('Alle').click(); });

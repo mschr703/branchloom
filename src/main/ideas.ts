@@ -134,6 +134,9 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
     throw new Error('Diese Idee wurde bereits mit einer anderen Idee verknüpft. Öffne die Hauptidee für die Board-Übernahme.');
   const card = row.card_id ? store.card(row.card_id) : null;
   if (card && card.projectId !== input.projectId) throw new Error('Linked card belongs to another project');
+  if (!card && store.db.prepare("SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND idea_id = ? AND reference_kind = 'idea' AND plan_state = 'accepted' AND card_id IS NULL")
+    .get(input.projectId, row.id))
+    throw new Error('Diese Idee hat bereits eine akzeptierte Planstelle. Öffne sie im Whiteboard und prüfe dort die Aufgabenübernahme.');
   const requestedColumn = input.columnId ? store.column(input.columnId) : null;
   if (requestedColumn && requestedColumn.projectId !== input.projectId) throw new Error('Column belongs to another project');
   if (!card && !requestedColumn) throw new Error('Choose a column without automatic agent start when converting an idea.');

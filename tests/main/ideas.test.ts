@@ -114,6 +114,31 @@ describe('ideas room', () => {
     store.close();
   });
 
+  it('uses the accepted Whiteboard note as the review source before creating a card', () => {
+    const { store, project, columns } = fixture();
+    const source = create(store, project.id);
+    const columnId = columns[0]!.id;
+    const oldPreview = previewIdeaCardConversion(store, { projectId: project.id, ideaId: source.id, columnId });
+    const note = createWhiteboardNode(store, { projectId: project.id, title: 'Accepted plan title',
+      description: 'Accepted plan details', x: 0, y: 0, shape: 'note',
+      reference: { kind: 'idea', ideaId: source.id }, planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: note.id,
+      expectedUpdatedAt: note.updatedAt });
+    expect(() => previewIdeaCardConversion(store, { projectId: project.id, ideaId: source.id, columnId }))
+      .toThrow('akzeptierte Planstelle');
+    expect(() => convertIdeaToCard(store, { projectId: project.id, ideaId: source.id, columnId,
+      previewToken: oldPreview.previewToken })).toThrow('akzeptierte Planstelle');
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    const planPreview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    expect(planPreview).toMatchObject({ title: 'Accepted plan title', description: 'Accepted plan details',
+      sourceIdeaId: source.id, mode: 'create' });
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: planPreview.previewToken });
+    expect(card).toMatchObject({ title: 'Accepted plan title', description: 'Accepted plan details' });
+    expect(listIdeas(store, project.id)[0]?.cardId).toBe(card.id);
+    store.close();
+  });
+
   it('rejects a stale idea, card, column or queue review before changing a card', () => {
     const { store, project, columns } = fixture();
     const saved = create(store, project.id);
