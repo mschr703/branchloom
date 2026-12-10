@@ -32,6 +32,7 @@ import { CardTeamDraftSection } from './CardTeamDraftSection';
 import { CardMemberRunSection } from './CardMemberRunSection';
 import { CardOverview } from './CardOverview';
 import { CardWhiteboardLinks } from './CardWhiteboardLinks';
+import { CardIdeaSources } from './CardIdeaSources';
 import { HostedCardAssigneeControl } from './HostedCardAssigneeControl';
 import { ManualRevisionPanel } from './ManualRevisionPanel';
 import { DevAccountPanel } from './DevAccountPanel';
@@ -46,9 +47,9 @@ import './card-panel.css';
 const SessionTerminal = lazy(() => import('./SessionTerminal').then((module) => ({ default: module.SessionTerminal })));
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
 
-interface Props { card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaReport?: { id: string; token: number } | null }
+interface Props { card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaReport?: { id: string; token: number } | null }
 
-export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport }: Props) {
+export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport }: Props) {
   const [title, setTitle] = useState(card.title);
   const [description, setDescription] = useState(card.description);
   const [priority, setPriority] = useState<CardPriority>(card.priority);
@@ -301,7 +302,8 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenW
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId} />}
-          whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null} />
+          whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
+          sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardPlanningEditor card={card} mutate={mutate} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title} />

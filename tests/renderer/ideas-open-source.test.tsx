@@ -47,6 +47,30 @@ it('opens a saved source note from the whiteboard without changing it', async ()
   }
 });
 
+it('opens a card source in Verarbeitet with its original text locked', async () => {
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const processed = { ...saved, cardId: 'card-one' };
+  const saveIdea = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn(async () => [processed]), saveIdea } });
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<IdeasView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
+      onOpenCard={() => undefined} openIdeaId={processed.id} />); });
+    expect(host.querySelector<HTMLButtonElement>('.ideas-stage-filter button[aria-current="true"]')?.textContent).toContain('Verarbeitet');
+    expect(host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.value).toBe(processed.body);
+    expect(host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.disabled).toBe(true);
+    expect(host.querySelector('.ideas-note-open strong')?.textContent).toBe(processed.title);
+    expect(saveIdea).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => { root.unmount(); });
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
 it('rejects a stale or foreign source id without saving anything', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const saveIdea = vi.fn();

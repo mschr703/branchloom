@@ -358,10 +358,24 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.textContent?.trim() === 'Tabelle');
     if (!(table instanceof HTMLButtonElement)) throw new Error('Table switch unavailable.');
     table.click();
-    await wait(() => document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(inserted)}]'), 'same card in Table');
+    const row = await wait(() => document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(inserted)}]'), 'same card in Table');
+    const open = row.querySelector('.planner-table-task button');
+    if (!(open instanceof HTMLButtonElement)) throw new Error('Task details unavailable in Table.');
+    open.click();
+    const source = await wait(() => [...document.querySelectorAll('.card-overview-whiteboard-link button')]
+      .find((button) => button.textContent?.includes(${JSON.stringify(placementIdea.title)})), 'card source link');
+    if (!(source instanceof HTMLButtonElement) || !source.closest('.card-overview')?.textContent?.includes('Ursprung im Eingang'))
+      throw new Error('Exact intake source is missing from card details.');
+    source.click();
+    const processed = await wait(() => document.querySelector('.ideas-stage-filter button[aria-current="true"]')?.textContent?.includes('Verarbeitet')
+      && document.querySelector('.ideas-note-field textarea')?.value === ${JSON.stringify(placementIdea.body)}, 'processed intake source');
+    if (!processed || !document.querySelector('.ideas-note-field textarea')?.disabled)
+      throw new Error('Card source did not open the preserved processed note.');
     return true;
   })()`);
-  if (store.snapshot(project.id).sessions.length) throw new Error('Board/Table review started an agent.');
+  if (store.snapshot(project.id).sessions.length || store.snapshot(project.id).cards.length !== 3
+    || listIdeas(store, project.id).find((idea) => idea.id === placementIdea.id)?.cardId !== inserted)
+    throw new Error('Card source navigation changed the board, intake source, or agent state.');
   await window.webContents.executeJavaScript(`(() => {
     const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch');

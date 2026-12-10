@@ -171,7 +171,9 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       setPlacement('end');
       setNotice(openPlacement ? 'Der Platzierungsentwurf passt nicht mehr zum aktuellen Board. Wähle eine Position und prüfe sie erneut.' : '');
     }
-    setError(''); setStage('all'); setFilter('all'); setQuery(''); setPage(Math.floor(ideas.indexOf(item) / NOTES_PER_PAGE) + 1);
+    const targetStage = stageOf(item) === 'processed' ? 'processed' : 'all';
+    setError(''); setStage(targetStage); setFilter('all'); setQuery('');
+    setPage(Math.floor((targetStage === 'processed' ? ideas.filter((entry) => stageOf(entry) === 'processed') : ideas).indexOf(item) / NOTES_PER_PAGE) + 1);
     onIdeaOpened?.();
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
   }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns,

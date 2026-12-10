@@ -90,6 +90,22 @@ describe('ideas room', () => {
     reopened.close();
   });
 
+  it('keeps the exact card to intake source relation after restart', () => {
+    const { file, store, project, other, columns } = fixture();
+    const original = create(store, project.id);
+    const preview = previewIdeaCardConversion(store, { projectId: project.id, ideaId: original.id, columnId: columns[0]!.id });
+    const card = convertIdeaToCard(store, { projectId: project.id, ideaId: original.id,
+      columnId: columns[0]!.id, previewToken: preview.previewToken });
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listIdeas(reopened, project.id).filter((idea) => idea.cardId === card.id))
+      .toMatchObject([{ id: original.id, title: original.title, body: original.body }]);
+    expect(listIdeas(reopened, other.id).filter((idea) => idea.cardId === card.id)).toEqual([]);
+    expect(reopened.card(card.id).projectId).toBe(project.id);
+    reopened.close();
+  });
+
   it('keeps a linked source note intact until its idea link is removed', () => {
     const { store, project } = fixture();
     const primary = create(store, project.id);
