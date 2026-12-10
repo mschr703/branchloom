@@ -151,12 +151,22 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     const sources = await wait(() => document.querySelector('.ideas-synthesis-sources'), 'source provenance');
     if (!sources.textContent?.includes(${JSON.stringify(first.id)}) || !sources.textContent.includes(${JSON.stringify(second.id)})
       || !sources.textContent.includes('Stand beim Entwurf')) throw new Error('Source IDs and revision state are not visible after reload.');
+    const review = [...document.querySelectorAll('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'));
+    if (!(review instanceof HTMLButtonElement)) throw new Error('Synthesis card review is unavailable.');
+    review.click();
+    const conversion = await wait(() => document.querySelector('.ideas-conversion-sources'), 'synthesis card sources');
+    if (!conversion.textContent?.includes('Review the first screen') || !conversion.textContent.includes('Explain the setup path')
+      || !conversion.textContent.includes('Stand wie beim Entwurf') || !conversion.textContent.includes('bleiben offen'))
+      throw new Error('Card acceptance preview did not show the reviewed synthesis sources.');
     return true;
   })()`);
+  if (store.snapshot(project.id).cards.length || store.snapshot(project.id).sessions.length)
+    throw new Error('Synthesis card preview created work or started an agent.');
   window.showInactive();
   try {
     for (const [theme, width, height, file] of [
-      ['light', 1440, 900, 'synthesis-desktop-light.png'], ['dark', 430, 760, 'synthesis-narrow-dark.png'],
+      ['light', 1440, 900, 'synthesis-card-preview-desktop-light.png'], ['dark', 430, 760, 'synthesis-card-preview-narrow-dark.png'],
     ] as const) {
       window.setSize(width, height);
       const layout = await window.webContents.executeJavaScript(`(async () => {
@@ -166,13 +176,13 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
         if (document.documentElement.dataset.theme !== wanted) toggle.click();
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
-        document.querySelector('.ideas-synthesis-sources')?.scrollIntoView({ block: 'center' });
+        document.querySelector('.ideas-conversion-sources')?.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));
-        const bounds = document.querySelector('.ideas-synthesis-sources')?.getBoundingClientRect();
+        const bounds = document.querySelector('.ideas-conversion-sources')?.getBoundingClientRect();
         return { right: bounds?.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
       })()`);
       if (!layout.right || layout.right > layout.width + 2 || layout.overflow > 2)
-        throw new Error(`Synthesis sources overflow ${file}: ${JSON.stringify(layout)}`);
+        throw new Error(`Synthesis card sources overflow ${file}: ${JSON.stringify(layout)}`);
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.hide(); }
@@ -183,6 +193,9 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     };
     const note = await wait(() => [...document.querySelectorAll('.ideas-note')]
       .find((item) => item.textContent?.includes(${JSON.stringify(saved.title)})), 'saved synthesis note');
+    const back = document.querySelector('.ideas-conversion-preview .ideas-conversion-actions .secondary-button');
+    if (!(back instanceof HTMLButtonElement)) throw new Error('Synthesis review cannot be dismissed.');
+    back.click();
     const place = [...note.querySelectorAll('button')].find((button) => button.textContent?.includes('Auf Whiteboard'));
     if (!place) throw new Error('Synthesis note has no Whiteboard action.');
     place.click();

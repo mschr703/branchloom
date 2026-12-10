@@ -364,12 +364,17 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
     throw new Error('Die gewählte Vorgängerkarte ist nicht mehr in dieser Spalte. Prüfe die Platzierung erneut.');
   const placementLabel = card ? undefined : input.afterCardId === null ? 'Am Anfang der Spalte'
     : predecessor ? `Nach „${predecessor.title}“` : 'Am Ende der Spalte';
+  const synthesisSources = (JSON.parse(row.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>).map((source) => {
+    const current = store.db.prepare('SELECT updated_at FROM ideas WHERE id = ? AND project_id = ?')
+      .get(source.id, input.projectId) as { updated_at: string } | undefined;
+    return { ...source, currentUpdatedAt: current?.updated_at ?? null };
+  });
   const details = { projectId: input.projectId, ideaId: row.id, ideaUpdatedAt: row.updated_at,
     requestedColumnId: input.columnId, mode: card ? 'link' as const : 'create' as const,
     title: card?.title ?? row.title, description: card?.description ?? row.body,
     cardId: card?.id ?? null, columnId: actualColumn.id, columnName: actualColumn.name,
     archived: Boolean(card?.archivedAt), afterCardId: card ? undefined : input.afterCardId,
-    placementLabel };
+    placementLabel, synthesisSources };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details,
     cardUpdatedAt: card?.updatedAt ?? null, requestedColumnAutoStart: requestedColumn?.autoStart ?? null,
     requestedColumnName: requestedColumn?.name ?? null, queueState,
