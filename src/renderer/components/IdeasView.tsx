@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, GripVertical, MessageCircle, Plus, Send } from 'lucide-react';
 import type { DraftTurn } from '../../shared/task-draft';
 import type { Idea, IdeaCategory, IdeaReply } from '../../shared/ideas';
@@ -38,9 +38,9 @@ export function ideaFromDrop(ideas: Idea[], projectId: string, id: string): Idea
   return ideas.find((item) => item.id === id && item.projectId === projectId) ?? null;
 }
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
+interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; registerLeaveGuard?: (guard: () => boolean) => () => void; language?: LanguagePreference }
 
-export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, language }: Props) {
+export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, registerLeaveGuard, language }: Props) {
   const projectId = snapshot.project.id;
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -71,6 +71,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const activeProject = useRef(true);
   const handledOpenId = useRef<string | null>(null);
   const dirty = signature(draft) !== baseline;
+  useLayoutEffect(() => registerLeaveGuard?.(() => !busy && (!dirty || window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?'))), [registerLeaveGuard, busy, dirty]);
   const manualColumns = snapshot.columns.filter((column) => !column.autoStart);
   const selectedColumnId = manualColumns.some((column) => column.id === columnId) ? columnId : manualColumns[0]?.id ?? '';
   const columnCards = snapshot.cards.filter((card) => card.columnId === selectedColumnId && !card.archivedAt);
@@ -170,7 +171,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
 
   function navigateTo(view: PlanningView) {
     if (busy || !onNavigate) return;
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?')) return;
+    if (!registerLeaveGuard && dirty && !window.confirm('Nicht gespeicherte Änderungen an dieser Idee verwerfen?')) return;
     onNavigate(view);
   }
 
