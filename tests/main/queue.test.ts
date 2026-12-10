@@ -322,6 +322,35 @@ describe('explicit durable project queue', () => {
     }
   });
 
+  it('pauses an opted-in idle reconnect start if its deadline changes while running', () => {
+    const { store, project, template, started, queue } = fixture();
+    try {
+      store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
+      queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+        runUntil: new Date(Date.now() + 60_000).toISOString() });
+      expect(started).toHaveLength(1);
+      store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+        .run(new Date(Date.now() + 2 * 60_000).toISOString(), project.id);
+      queue.onBoardChanged(project.id);
+      expect(store.projectQueue(project.id).state).toBe('paused');
+      expect(store.projectQueue(project.id).pauseReason).toContain('freigegebenen Start');
+      expect(started).toHaveLength(1);
+    } finally { queue.dispose(); store.close(); }
+  });
+
+  it('pauses a legacy running idle reconnect queue without a deadline', () => {
+    const { store, project, template, started, queue } = fixture();
+    try {
+      store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
+      store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+        activeWorkflowId: null, pauseReason: null, runUntil: null });
+      queue.onBoardChanged(project.id);
+      expect(store.projectQueue(project.id).state).toBe('paused');
+      expect(store.projectQueue(project.id).pauseReason).toContain('Endzeit fehlt');
+      expect(started).toHaveLength(0);
+    } finally { queue.dispose(); store.close(); }
+  });
+
   it('does not start a later step of the same workflow after the deadline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T02:00:00.000Z'));
