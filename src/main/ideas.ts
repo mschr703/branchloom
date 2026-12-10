@@ -294,6 +294,11 @@ export function saveIdea(store: StudioStore, input: {
     if (!existing) throw new Error('Idea not found in this project');
     if (existing.title === title && existing.body === body && existing.category === category
       && existing.turns_json === JSON.stringify(turns)) return idea(existing);
+    if (existing.card_id || store.db.prepare(`SELECT 1 FROM whiteboard_nodes
+      WHERE project_id = ? AND idea_id = ? AND reference_kind = 'idea' AND plan_state = 'accepted'`).get(input.projectId, existing.id)
+      || store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?")
+        .get(input.projectId, existing.id))
+      throw new Error('Diese übernommene Notiz bleibt als ursprüngliche Quelle unverändert. Lege für weitere Gedanken eine neue Notiz an.');
     const updated = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
     store.db.prepare('UPDATE ideas SET title = ?, body = ?, category = ?, turns_json = ?, placement_draft_json = NULL, updated_at = ? WHERE id = ?')
       .run(title, body, category, JSON.stringify(turns), updated, existing.id);

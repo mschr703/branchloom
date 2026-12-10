@@ -62,12 +62,16 @@ describe('ideas room', () => {
     expect(listIdeas(store, other.id)).toEqual([]);
     acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: note.id, expectedUpdatedAt: note.updatedAt });
     expect(listIdeas(store, project.id)[0]).toMatchObject({ cardId: null, acceptedPlanNodeId: note.id });
+    expect(() => saveIdea(store, { projectId: project.id, id: source.id, title: 'Rewritten source',
+      body: source.body, category: source.category, turns: source.turns })).toThrow('Quelle unverändert');
     expect(store.snapshot(project.id).cards).toHaveLength(0);
     store.close();
     const reopened = new StudioStore(file);
     expect(listIdeas(reopened, project.id)[0]?.acceptedPlanNodeId).toBe(note.id);
     deleteWhiteboardNode(reopened, { projectId: project.id, id: note.id });
     expect(listIdeas(reopened, project.id)[0]?.acceptedPlanNodeId).toBeNull();
+    expect(saveIdea(reopened, { projectId: project.id, id: source.id, title: 'Rewritten source',
+      body: source.body, category: source.category, turns: source.turns }).title).toBe('Rewritten source');
     reopened.close();
   });
 
@@ -84,6 +88,23 @@ describe('ideas room', () => {
     const reopened = new StudioStore(file);
     expect(listIdeas(reopened, project.id)[0]).toMatchObject({ title: 'Better reviews', body: 'Visual and code diff.', category: 'roadmap', turns: saved.turns });
     reopened.close();
+  });
+
+  it('keeps a linked source note intact until its idea link is removed', () => {
+    const { store, project } = fixture();
+    const primary = create(store, project.id);
+    const source = saveIdea(store, { projectId: project.id, title: 'Linked thought', body: 'Original wording', category: 'idea', turns: [] });
+    store.db.prepare('INSERT INTO idea_match_links VALUES (?, ?, ?, ?, ?)')
+      .run(project.id, primary.id, 'idea', source.id, '2026-12-10T00:00:00.000Z');
+    expect(listIdeas(store, project.id).find((item) => item.id === source.id)?.mergedIntoIdeaId).toBe(primary.id);
+    expect(() => saveIdea(store, { projectId: project.id, id: source.id, title: 'Rewritten source',
+      body: source.body, category: source.category, turns: source.turns })).toThrow('Quelle unverändert');
+    expect(listIdeas(store, project.id).find((item) => item.id === source.id)?.title).toBe(source.title);
+    store.db.prepare('DELETE FROM idea_match_links WHERE project_id = ? AND source_kind = ? AND source_id = ?')
+      .run(project.id, 'idea', source.id);
+    expect(saveIdea(store, { projectId: project.id, id: source.id, title: 'Rewritten source',
+      body: source.body, category: source.category, turns: source.turns }).title).toBe('Rewritten source');
+    store.close();
   });
 
   it('creates one idea for a retried token and rejects another project or payload', () => {
@@ -117,6 +138,8 @@ describe('ideas room', () => {
     expect(() => convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: foreignColumn.id })).toThrow('another project');
     const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[0]!.id });
     expect(card).toMatchObject({ title: saved.title, description: saved.body, columnId: columns[0]!.id });
+    expect(() => saveIdea(store, { projectId: project.id, id: saved.id, title: 'Rewritten source',
+      body: saved.body, category: saved.category, turns: saved.turns })).toThrow('Quelle unverändert');
     expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: saved.id, columnId: columns[1]!.id }).id).toBe(card.id);
     expect(store.snapshot(project.id).cards).toHaveLength(1);
     expect(listIdeas(store, project.id)[0]?.cardId).toBe(card.id);

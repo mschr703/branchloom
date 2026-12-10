@@ -97,12 +97,11 @@ describe('Trello ideas staging', () => {
     store.close();
   });
 
-  it('shows source and local changes, copies only chosen fields, and leaves a converted board card untouched', () => {
+  it('copies selected Trello fields only while a note is open and preserves its source after conversion', () => {
     const { store, project, column } = fixture();
     const original = board();
     const firstPreview = previewTrelloIdeas(store, { projectId: project.id, json: original });
     const imported = acceptTrelloIdeas(store, { projectId: project.id, json: original, fingerprint: firstPreview.fingerprint, sourceIds: [first], category: 'backlog' }).created[0]!;
-    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: imported.id, columnId: column.id });
     saveIdea(store, { projectId: project.id, id: imported.id, title: 'Eigener Titel', body: 'Eigene Notizen', category: 'roadmap', turns: [] });
     const changed = board({ cards: [
       { id: first, idList: list, name: 'Navigation neu prüfen', desc: 'Neue Trello-Anforderung', closed: false, labels: [{ id: 'dddddddddddddddddddddddd', name: 'UX' }] },
@@ -110,7 +109,7 @@ describe('Trello ideas staging', () => {
     ] });
     expect(previewTrelloIdeas(store, { projectId: project.id, json: changed }).cards[0]?.sourceChange).toBe('changed');
     const comparison = compareTrelloIdea(store, { projectId: project.id, json: changed, sourceId: first });
-    expect(comparison).toMatchObject({ sourceChange: 'changed', localChange: 'changed', localTitle: 'Eigener Titel', ideaCardId: card.id });
+    expect(comparison).toMatchObject({ sourceChange: 'changed', localChange: 'changed', localTitle: 'Eigener Titel', ideaCardId: null });
     const titleOnly = applyTrelloIdeaSource(store, { projectId: project.id, json: changed, sourceId: first,
       fingerprint: comparison.fingerprint, localSignature: comparison.localSignature, copyTitle: true, copyBody: false });
     expect(titleOnly).toMatchObject({ localTitle: 'Navigation neu prüfen', localBody: 'Eigene Notizen', sourceChange: 'changed' });
@@ -118,7 +117,14 @@ describe('Trello ideas staging', () => {
       fingerprint: titleOnly.fingerprint, localSignature: titleOnly.localSignature, copyTitle: false, copyBody: true });
     expect(completed).toMatchObject({ sourceChange: 'same', localChange: 'same' });
     expect(completed.localBody).toContain('Neue Trello-Anforderung');
-    expect(store.card(card.id).title).toBe('Navigation prüfen');
+    const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: imported.id, columnId: column.id });
+    const locked = compareTrelloIdea(store, { projectId: project.id, json: changed, sourceId: first });
+    expect(locked).toMatchObject({ eligible: false, ideaCardId: card.id });
+    expect(locked.reason).toContain('Quelle unverändert');
+    expect(() => applyTrelloIdeaSource(store, { projectId: project.id, json: changed, sourceId: first,
+      fingerprint: locked.fingerprint, localSignature: locked.localSignature, copyTitle: true, copyBody: false }))
+      .toThrow('Quelle unverändert');
+    expect(store.card(card.id).title).toBe('Navigation neu prüfen');
     expect(listIdeas(store, project.id)[0]).toMatchObject({ category: 'roadmap', cardId: card.id });
     store.close();
   });
