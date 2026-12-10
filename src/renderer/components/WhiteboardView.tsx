@@ -189,6 +189,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const impactReturnFocus = useRef<HTMLButtonElement | null>(null);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const fittedCanvas = useRef<string | null>(null);
+  const focusedOpenNode = useRef<string | null>(null);
+  const [flowReady, setFlowReady] = useState(false);
   const linePointer = useRef<number | null>(null);
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
@@ -333,6 +335,17 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const frame = requestAnimationFrame(() => { void flowApi.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 0 }); });
     return () => cancelAnimationFrame(frame);
   }, [projectId, showRepository, overview, board.nodes, board.sections, flowNodes]);
+
+  useEffect(() => {
+    if (!openNodeId || !flowReady || canvasMode !== 'board' || loading || focusedOpenNode.current === openNodeId) return;
+    if (!flowNodes.some((node) => node.id === openNodeId)) return;
+    const frame = requestAnimationFrame(() => {
+      if (!flowApi.current) return;
+      void flowApi.current.fitView({ nodes: [{ id: openNodeId }], padding: 0.7, maxZoom: 1.15, duration: 0 });
+      focusedOpenNode.current = openNodeId;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openNodeId, flowReady, canvasMode, loading, flowNodes]);
 
   const canvasNodes = useMemo<Node[]>(() => newNodeDraft && !showRepository ? [...flowNodes, { id: 'whiteboard-unsaved-draft', position: { x: newNodeDraft.x, y: newNodeDraft.y },
     style: draftSizeStyle(newNodeDraft.widthText, newNodeDraft.heightText),
@@ -943,7 +956,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
       <div className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche" onDragOver={(event) => { if (!showRepository && (event.dataTransfer.types.includes(shapeDragType) || event.dataTransfer.types.includes('text/uri-list') || event.dataTransfer.types.includes('text/plain'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={dropOnCanvas}>
         {loading ? <div className="wb-loading">Whiteboard wird geladen…</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={whiteboardNodeTypes} onNodesChange={onNodesChange} onConnect={connect}
-          onInit={(instance) => { flowApi.current = instance; }}
+          onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
           onNodeDragStop={(_event, node) => { if (!mayLeaveChecklist(node.id)) { const original = node.id.startsWith('whiteboard-section:') ? board.sections?.find((item) => `whiteboard-section:${item.id}` === node.id) : board.nodes.find((item) => item.id === node.id); if (original) setFlowNodes((nodes) => nodes.map((item) => item.id === node.id ? { ...item, position: { x: original.x, y: original.y }, selected: false } : { ...item, selected: item.id === selectedNode?.id })); return; } if (node.id.startsWith('whiteboard-section:')) { const section = board.sections?.find((item) => `whiteboard-section:${item.id}` === node.id); if (section) void run(() => window.studio.updateWhiteboardSection({ projectId, id: section.id, x: Math.round(node.position.x), y: Math.round(node.position.y), expectedUpdatedAt: section.updatedAt })); return; }
             if (node.id === 'whiteboard-unsaved-draft') setNewNodeDraft((current) => current ? { ...current, x: node.position.x, y: node.position.y } : null);
             else if (!showRepository) { const original = board.nodes.find((item) => item.id === node.id); if (original) { if (moveDraft?.id !== node.id) discardMoveDraft(); setSelected(node.id); setSelectedSectionId(null); setMoveDraft({ projectId, id: node.id, x: node.position.x, y: node.position.y, sectionId: sectionAt(node.position.x, node.position.y), expectedUpdatedAt: original.updatedAt }); } } }}

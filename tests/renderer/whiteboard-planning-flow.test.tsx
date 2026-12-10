@@ -40,6 +40,30 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 };
 
 describe('Whiteboard planning surface', () => {
+  it('selects and centers the requested plan box opened from a card', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const board: WhiteboardSnapshot = { nodes: [makeNode(), makeNode({ id: 'target', title: 'Linked task plan', x: 2400 })], edges: [], sections: [] };
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
+      whiteboardFreeLines: vi.fn(async () => []), previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })) } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockFitView.mockClear();
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
+        onOpenCard={() => undefined} openNodeId="target" />); });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+      expect(mockFitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: 'target' }] }));
+      expect(host.querySelector('.wb-inspector')?.textContent).toContain('Linked task plan');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('keeps dragged position and edited size visible until the geometry draft is discarded', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

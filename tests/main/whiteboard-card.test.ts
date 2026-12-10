@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, whiteboardCardNodeLinks, whiteboardSnapshot } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -25,6 +25,26 @@ function fixture() {
 }
 
 describe('deliberate board card from whiteboard connection', () => {
+  it('finds only direct card-linked plan boxes, with their own draft state and a bounded result', () => {
+    const { store, project, existing, target, edge, column } = fixture();
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: 'Separate draft', x: 400, y: 0,
+      planState: 'draft', reference: { kind: 'card', cardId: existing.id } });
+    const edgeCard = createCardFromWhiteboardEdge(store, { projectId: project.id, edgeId: edge.id,
+      columnId: column.id, title: 'Edge task', description: '' });
+    expect(whiteboardCardNodeLinks(store, existing.id)).toEqual({ nodes: expect.arrayContaining([
+      { id: target.id, planState: 'accepted' }, { id: draft.id, planState: 'draft' },
+    ]), total: 2 });
+    expect(whiteboardCardNodeLinks(store, edgeCard.id)).toEqual({ nodes: [], total: 0 });
+    for (let index = 0; index < 8; index++) createWhiteboardNode(store, { projectId: project.id,
+      title: `Extra ${index}`, x: index * 10, y: 200, reference: { kind: 'card', cardId: existing.id } });
+    expect(whiteboardCardNodeLinks(store, existing.id)).toMatchObject({ total: 10, nodes: expect.any(Array) });
+    expect(whiteboardCardNodeLinks(store, existing.id).nodes).toHaveLength(8);
+    store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ?').run(draft.id);
+    expect(whiteboardCardNodeLinks(store, existing.id).total).toBe(9);
+    expect(() => whiteboardCardNodeLinks(store, 'unknown-card')).toThrow();
+    store.close();
+  });
+
   it('persists the edge/card relation and readable source references across restart; repeated creation is idempotent', () => {
     const { file, store, project, column, edge, existing } = fixture();
     const input = { projectId: project.id, edgeId: edge.id, columnId: column.id, title: 'Build renderer', description: 'Implement a testable change.' };
