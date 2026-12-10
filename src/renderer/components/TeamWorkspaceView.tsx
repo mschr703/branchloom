@@ -156,6 +156,8 @@ export function TeamWorkspaceCardRow({ card, observedAt, members, selected, onSe
 
 export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, focusPlanRequest, focusDiscussion, focusCalendar, focusWhiteboard, chatOverlayProjectId }: { projectId?: string; onOpenBoard?: (target: { workspaceId: string; projectId: string; projectName: string }) => void; onSelectedProject?: (projectId: string | null) => void; focusPlanRequest?: { workspaceId: string; projectId: string; requestId: string } | null; focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; runId?: string; token: number } | null; focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null; focusWhiteboard?: { workspaceId: string; projectId: string; nodeId: string; token: number } | null; chatOverlayProjectId?: string | null }) {
   const settingsRef = useRef<HTMLDetailsElement>(null);
+  const managerRef = useRef<HTMLDivElement>(null);
+  const discussionRef = useRef<HTMLDivElement>(null);
   const lastCalendarScrollToken = useRef<number | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [connections, setConnections] = useState<SavedTeamConnection[]>([]);
@@ -180,6 +182,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
     token: number } | null>(null);
 
   useEffect(() => { setPlanningReviewFocus(null); }, [workspaceId, remoteProjectId]);
+  useEffect(() => { if (managerRunFocus && workArea === 'discussion')
+    discussionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }, [managerRunFocus]);
 
   useEffect(() => {
     onSelectedProject?.(workspace?.projects.some((item) => item.id === remoteProjectId) ? remoteProjectId : null);
@@ -358,7 +362,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   return <div className="team-workspace-page standard-page">
     <TeamPresenceReporter projectId={remoteProjectId || null} workspaceId={workspaceId || null} view="team" />
     <header className="team-workspace-header"><div><h2>Team</h2><p>Mitglieder, Projektrechte und gemeinsame Entwürfe.</p></div>
-      {connections.length ? <button type="button" className="secondary-button" onClick={() => { if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }}>Einladen &amp; Rechte</button> : null}</header>
+      {connections.length ? <div className="team-workspace-header-actions">
+        {workspace && remoteProjectId ? <button type="button" className="text-button"
+          onClick={() => managerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}>Manager &amp; Agenten</button> : null}
+        <button type="button" className="secondary-button" onClick={() => { if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }}>Einladen &amp; Rechte</button>
+      </div> : null}</header>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {connections.length ? <div className="team-workspace-content">
       <div className="team-workspace-switches"><label>Workspace<select value={workspaceId} onChange={(event) => {
@@ -381,8 +389,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
               token: (current?.token ?? 0) + 1 }));
             setCardId(targetCardId); setWorkArea('cards'); return true;
           }} /> : null}
-      {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
-      {workspace && remoteProjectId ? <TeamManagerActivity key={`activity:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
+      {workspace ? <div ref={managerRef}><TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} />
+      {remoteProjectId ? <TeamManagerActivity key={`activity:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
         projectId={remoteProjectId} visibleCards={board?.cards.map((card) => card.id) ?? []}
         isOwner={workspace.member.role === 'owner'}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }}
@@ -391,7 +399,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             cardId: targetCardId, runId, token: (current?.token ?? 0) + 1 }));
           setWorkArea('discussion');
         }}
-        onOpenCalendar={() => setWorkArea('calendar')} /> : null}
+        onOpenCalendar={() => setWorkArea('calendar')} /> : null}</div> : null}
       {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`requests:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
         focusRequestId={focusPlanRequest?.workspaceId === workspaceId && focusPlanRequest?.projectId === remoteProjectId ? focusPlanRequest.requestId : null}
@@ -416,7 +424,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title, completedAt: card.completedAt })) ?? []}
         boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }} /> : null}
-      {workspace && remoteProjectId ? <div hidden={workArea !== 'discussion'}>
+      {workspace && remoteProjectId ? <div ref={discussionRef} hidden={workArea !== 'discussion'}>
         <TeamProjectDiscussion key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`} workspaceId={workspaceId} projectId={remoteProjectId}
           memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}
           canPost={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
