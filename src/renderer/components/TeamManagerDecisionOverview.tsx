@@ -5,11 +5,12 @@ import './team-manager-decisions.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const MAX_VISIBLE = 5;
+const RIGHTS_ERROR = 'Current project approval rights are unavailable.';
 
 /** A small, source-backed project view. The existing inboxes remain responsible for decisions. */
 export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode, onOpenCard }: {
   workspaceId: string; projectId: string; onOpenNode: (nodeId: string) => void;
-  onOpenCard: (cardId: string) => boolean;
+  onOpenCard: (cardId: string, requestId: string) => boolean;
 }) {
   const [items, setItems] = useState<TeamManagerDecisionItem[]>([]);
   const [limited, setLimited] = useState(false);
@@ -24,18 +25,20 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   useEffect(() => {
     let active = true;
     let pending = false;
+    let rerunWhenIdle = false;
     const generation = ++sequence.current;
     sourceReadSequence.current += 1;
     setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
     const load = async () => {
-      if (!active || pending || document.hidden) return;
+      if (!active || document.hidden) return;
+      if (pending) { rerunWhenIdle = true; return; }
       pending = true;
-      const current = () => active && sequence.current === generation;
+      const current = () => active && sequence.current === generation && !document.hidden;
       try {
         const workspace = await window.studio.teamWorkspace(workspaceId);
         const project = workspace.projects.find((item) => item.id === projectId);
         if (!['owner', 'admin'].includes(workspace.member.role) || !project?.canAcceptPlan)
-          throw new Error('Current project approval rights are unavailable.');
+          throw new Error(RIGHTS_ERROR);
         const [tasks, bundles, cards] = await Promise.all([
           window.studio.listTeamPlanRequests({ workspaceId, projectId }),
           window.studio.listTeamPlanBundles({ workspaceId, projectId }),
@@ -46,7 +49,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         const latest = await window.studio.teamWorkspace(workspaceId);
         if (!['owner', 'admin'].includes(latest.member.role) ||
           !latest.projects.some((item) => item.id === projectId && item.canAcceptPlan))
-          throw new Error('Current project approval rights are unavailable.');
+          throw new Error(RIGHTS_ERROR);
         if (current()) {
           const canReviewCards = latest.projects.some((item) => item.id === projectId && item.canManageTask);
           setItems(teamManagerDecisionItems(projectId, tasks, bundles, canReviewCards ? cards.items : []));
@@ -56,11 +59,19 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       } catch (reason) {
         if (current()) { setItems([]); setLimited(false); setObservedAt('');
           setError(messageOf(reason)); setLoading(false); }
-      } finally { pending = false; }
+      } finally {
+        pending = false;
+        if (rerunWhenIdle && active && !document.hidden) { rerunWhenIdle = false; void load(); }
+      }
     };
     void load();
     const timer = setInterval(() => { void load(); }, 8_000);
-    const visible = () => { if (!document.hidden) void load(); };
+    const visible = () => {
+      if (document.hidden) {
+        sourceReadSequence.current += 1;
+        setItems([]); setLimited(false); setObservedAt(''); setSourceReview(null); setLoading(true);
+      } else void load();
+    };
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; sequence.current += 1; sourceReadSequence.current += 1; clearInterval(timer);
       document.removeEventListener('visibilitychange', visible); };
@@ -70,7 +81,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     sourceReadSequence.current += 1;
     setSourceReview(null);
     if (item.kind === 'card') {
-      setNotice(onOpenCard(item.cardId) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
+      setNotice(onOpenCard(item.cardId, item.id) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
       return;
     }
     const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
@@ -86,12 +97,21 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       const source = await window.studio.teamCardPlanningSource({ workspaceId, projectId,
         cardId: item.cardId, requestId: item.id });
       if (sequence.current !== generation || sourceReadSequence.current !== request) return;
+      const workspace = await window.studio.teamWorkspace(workspaceId);
+      if (sequence.current !== generation || sourceReadSequence.current !== request || document.hidden) return;
+      if (!['owner', 'admin'].includes(workspace.member.role) ||
+        !workspace.projects.some((project) => project.id === projectId &&
+          project.canAcceptPlan && project.canManageTask))
+        throw new Error(RIGHTS_ERROR);
       if (source.requestId !== item.id || !source.available)
         throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
       setSourceReview(source);
     } catch (reason) {
-      if (sequence.current === generation && sourceReadSequence.current === request)
-        setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`);
+      if (sequence.current === generation && sourceReadSequence.current === request && !document.hidden) {
+        if (messageOf(reason) === RIGHTS_ERROR) {
+          setItems([]); setLimited(false); setObservedAt(''); setError(messageOf(reason));
+        } else setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`);
+      }
     }
   };
   return <section className="team-manager-decisions" aria-label="Meine Teamentscheidungen">
@@ -114,7 +134,8 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       </li>)}</ol>
         {items.length > MAX_VISIBLE ? <p>{items.length - MAX_VISIBLE} weitere geladene Anträge stehen in den Prüfbereichen.</p> : null}
         {limited ? <p>Die Koordinatorlisten sind begrenzt; weitere Anträge können fehlen.</p> : null}
-      </> : <p>Keine offenen Anträge in den geladenen Koordinatorlisten.</p>}
+      </> : <p>{limited ? 'In den geladenen Koordinatorlisten liegen keine offenen Anträge; weitere können wegen der Listengrenze fehlen.'
+        : 'Keine offenen Anträge in den geladenen Koordinatorlisten.'}</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;
 }

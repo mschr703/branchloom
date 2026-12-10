@@ -18,7 +18,12 @@ vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDr
   <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
 vi.mock('../../src/renderer/components/TeamCardPlanLinks', () => ({ TeamCardPlanLinks: () => null }));
 vi.mock('../../src/renderer/components/TeamCardAssigneeControl', () => ({ TeamCardAssigneeControl: () => null }));
-vi.mock('../../src/renderer/components/TeamCardPlanningRequests', () => ({ TeamCardPlanningRequests: () => null }));
+vi.mock('../../src/renderer/components/TeamCardPlanningRequests', () => ({ TeamCardPlanningRequests: ({ focusRequestId, focusToken }: {
+  focusRequestId?: string | null; focusToken?: number;
+}) => <div data-testid="focused-card-request" data-request={focusRequestId ?? ''} data-token={focusToken ?? 0} /> }));
+vi.mock('../../src/renderer/components/TeamManagerDecisionOverview', () => ({ TeamManagerDecisionOverview: ({ onOpenCard }: {
+  onOpenCard: (cardId: string, requestId: string) => boolean;
+}) => <button type="button" data-testid="open-card-request" onClick={() => onOpenCard('card', 'proposal')}>Open card proposal</button> }));
 vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId }: {
   workspaceId: string; projectId: string; focusRequestId: string | null;
 }) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId} /> }));
@@ -49,6 +54,38 @@ it('opens a plan request in its linked workspace when another saved workspace is
     const selectors = [...host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')];
     expect(selectors[0]?.value).toBe('second');
     expect(selectors[1]?.value).toBe('project-2');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it('routes a manager decision to the exact card proposal review, including repeat clicks', async () => {
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
+      role: 'owner', memberId: 'owner' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
+      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
+        canProposePlan: true, canAcceptPlan: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
+      columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
+      cards: [{ id: 'card', title: 'Source card', columnId: 'todo', priority: 'none',
+        runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
+      observedAt: '2026-12-10T00:00:00.000Z', truncated: false }),
+    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
+    const open = host.querySelector<HTMLButtonElement>('[data-testid="open-card-request"]')!;
+    await act(async () => open.click());
+    expect(host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
+      .toMatchObject({ request: 'proposal', token: '1' });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
+      .toBe('Karten');
+    await act(async () => open.click());
+    expect(host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
+      .toMatchObject({ request: 'proposal', token: '2' });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
