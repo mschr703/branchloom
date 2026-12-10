@@ -19,7 +19,7 @@ it('keeps a large imported ideas list searchable and bounded to one page', async
   const ideas: Idea[] = Array.from({ length: 55 }, (_, index) => ({
     id: `note-${index}`, projectId: snapshot.project.id, title: index === 50 ? 'Trello deadline' : `Note ${index}`,
     body: index === 50 ? 'Imported source needs a reply.' : `Body ${index}`,
-    category: 'idea', turns: [], cardId: null, mergedIntoIdeaId: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
   }));
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn().mockResolvedValue(ideas) } });

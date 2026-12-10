@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { convertIdeaToCard, discussIdea, listIdeas, previewIdeaCardConversion, saveIdea, validateIdeaReply } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
-import { acceptWhiteboardNodeDraft, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
 const roots: string[] = [];
@@ -32,6 +32,24 @@ const create = (store: StudioStore, projectId: string) => saveIdea(store, {
 });
 
 describe('ideas room', () => {
+  it('treats only an accepted idea plan note as processed and restores open after source deletion', () => {
+    const { file, store, project, other } = fixture();
+    const source = create(store, project.id);
+    const note = createWhiteboardNode(store, { projectId: project.id, title: source.title, description: source.body,
+      x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: source.id }, planState: 'draft' });
+    expect(listIdeas(store, project.id)[0]).toMatchObject({ cardId: null, acceptedPlanNodeId: null });
+    expect(listIdeas(store, other.id)).toEqual([]);
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: note.id, expectedUpdatedAt: note.updatedAt });
+    expect(listIdeas(store, project.id)[0]).toMatchObject({ cardId: null, acceptedPlanNodeId: note.id });
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listIdeas(reopened, project.id)[0]?.acceptedPlanNodeId).toBe(note.id);
+    deleteWhiteboardNode(reopened, { projectId: project.id, id: note.id });
+    expect(listIdeas(reopened, project.id)[0]?.acceptedPlanNodeId).toBeNull();
+    reopened.close();
+  });
+
   it('migrates existing databases, saves edits and conversation locally, and separates projects', () => {
     const { file, store, project, other } = fixture();
     const saved = create(store, project.id);

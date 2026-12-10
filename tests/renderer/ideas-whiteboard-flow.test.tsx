@@ -14,7 +14,7 @@ const snapshot = {
 } satisfies ProjectSnapshot;
 const idea: Idea = {
   id: 'saved-idea', projectId: snapshot.project.id, title: 'Onboarding', body: 'Sketch the path',
-  category: 'idea', turns: [], cardId: null, mergedIntoIdeaId: null,
+  category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
 const card: Card = { id: 'existing-card', projectId: snapshot.project.id, columnId: 'review', title: 'Board title',

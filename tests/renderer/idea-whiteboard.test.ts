@@ -5,7 +5,7 @@ import type { StudioAPI, WhiteboardNode } from '../../src/shared/types';
 
 const idea: Idea = {
   id: 'idea-one', projectId: 'project-one', title: 'Plan the onboarding', body: 'Sketch the first-run path',
-  category: 'idea', turns: [], cardId: null, mergedIntoIdeaId: null,
+  category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
 const node = {
