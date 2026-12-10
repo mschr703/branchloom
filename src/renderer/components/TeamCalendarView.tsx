@@ -70,8 +70,6 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const mutationId = useRef<string | null>(null);
-  const lastFocusToken = useRef<number | string | null>(null);
-  const lastFocusRefreshToken = useRef<number | string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -100,36 +98,30 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   }, [workspaceId, projectId]);
 
   useEffect(() => {
-    if (!focusEvent || !snapshot || lastFocusToken.current === focusEvent.token) return;
-    const target = snapshot.events.find((event) => event.id === focusEvent.id &&
-      event.startsAt === focusEvent.startsAt && !event.cancelledAt);
-    if (!target) {
-      if (lastFocusRefreshToken.current === focusEvent.token) return;
-      lastFocusRefreshToken.current = focusEvent.token;
-      let active = true;
-      void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
-        if (!active) return;
-        setSnapshot(current);
-        if (!current.events.some((event) => event.id === focusEvent.id &&
-          event.startsAt === focusEvent.startsAt && !event.cancelledAt)) {
-          lastFocusToken.current = focusEvent.token;
-          setError(STALE_FOCUS_ERROR);
-        }
-      }).catch((reason: unknown) => { if (active) {
-        if (accessLost(reason)) {
-          setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
-        }
-        setError(messageOf(reason));
-      } });
-      return () => { active = false; };
-    }
-    lastFocusToken.current = focusEvent.token;
-    const start = new Date(target.startsAt);
-    setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
-    setSelectedDay(eventDay(target));
-    setEditing(target); setForm(fromEvent(target)); setConfirmCancel(false);
-    mutationId.current = null; setNotice('Verknüpften Termin geöffnet.'); setError('');
-  }, [focusEvent?.token, snapshot, workspaceId, projectId]);
+    if (!focusEvent) return;
+    let active = true;
+    // A cached calendar row cannot prove that the linked source still exists at this time.
+    setEditing(null); setForm(emptyForm()); setConfirmCancel(false);
+    mutationId.current = null; setNotice(''); setError('');
+    void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
+      if (!active) return;
+      setSnapshot(current); setStale(false);
+      const target = current.events.find((event) => event.id === focusEvent.id &&
+        event.startsAt === focusEvent.startsAt && !event.cancelledAt);
+      if (!target) { setError(STALE_FOCUS_ERROR); return; }
+      const start = new Date(target.startsAt);
+      setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+      setSelectedDay(eventDay(target));
+      setEditing(target); setForm(fromEvent(target));
+      setNotice('Verknüpften Termin geöffnet.'); setError('');
+    }).catch((reason: unknown) => { if (active) {
+      if (accessLost(reason)) {
+        setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
+      } else setStale(true);
+      setError(messageOf(reason));
+    } });
+    return () => { active = false; };
+  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>

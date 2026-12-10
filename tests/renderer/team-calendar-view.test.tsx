@@ -187,6 +187,28 @@ it('rejects a manager link when the calendar event has changed', async () => {
   expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
 });
 
+it.each([
+  ['changed', [{ ...event, startsAt: new Date(Date.parse(event.startsAt) + 60_000).toISOString() }]],
+  ['deleted', []],
+])('revalidates a %s manager source even when the old event is cached', async (_label, events) => {
+  const { teamCalendarEvents } = setup(false);
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  expect(mount?.textContent).toContain(event.title);
+  let resolveSource!: (value: TeamCalendarSnapshot) => void;
+  teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveSource = resolve; }));
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:cached' }} />); });
+  expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
+  expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).not.toBe(event.title);
+  expect(mount?.textContent).not.toContain('Verknüpften Termin geöffnet');
+  await act(async () => { resolveSource({ ...snapshot, events }); });
+  expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
+  expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).not.toBe(event.title);
+  expect(mount?.textContent).not.toContain('Verknüpften Termin geöffnet');
+});
+
 it('clears calendar data when a manager source refresh loses access', async () => {
   const { teamCalendarEvents } = setup(false);
   teamCalendarEvents.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new Error('Access was revoked'));
