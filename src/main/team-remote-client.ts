@@ -5,7 +5,7 @@ import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage,
-  TeamActiveMemberRunPage, TeamActiveMemberRunReport } from './team-workspace';
+  TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
@@ -527,7 +527,7 @@ export function checkedTeamCardRunEvents(value: unknown, projectId: string, card
   return { ...checked, observedAt: page.observedAt, systemMessages };
 }
 
-export function checkedTeamActiveMemberRunPage(value: unknown): TeamActiveMemberRunPage {
+export function checkedTeamActiveMemberRunPage(value: unknown, projectId?: string): TeamActiveMemberRunPage {
   const page = record(value);
   const validTime = (time: unknown): time is string => typeof time === 'string' &&
     Number.isFinite(Date.parse(time)) && new Date(time).toISOString() === time;
@@ -553,7 +553,31 @@ export function checkedTeamActiveMemberRunPage(value: unknown): TeamActiveMember
     previous = { updatedAt: run.updatedAt, runId: run.runId as string };
     return run as unknown as TeamActiveMemberRunReport;
   });
-  return { runs, truncated: page.truncated, observedAt: page.observedAt };
+  if (page.checkpoints === undefined && page.checkpointsTruncated === undefined)
+    return { runs, truncated: page.truncated, observedAt: page.observedAt };
+  if (!Array.isArray(page.checkpoints) || page.checkpoints.length > 100 ||
+    typeof page.checkpointsTruncated !== 'boolean')
+    throw new Error('Coordinator returned invalid member checkpoints.');
+  const observedAt = page.observedAt as string;
+  const seenSources = new Set<number>();
+  let last: { reportedAt: string; sourceId: number } | null = null;
+  const checkpoints = page.checkpoints.map((raw) => {
+    const item = record(raw);
+    if (!item || typeof item.sourceId !== 'number' || !Number.isSafeInteger(item.sourceId) || item.sourceId <= 0 ||
+      (projectId !== undefined && item.projectId !== projectId) ||
+      ![item.projectId, item.cardId, item.runId, item.actorId].every((id) => typeof id === 'string' && UUID.test(id)) ||
+      typeof item.cardTitle !== 'string' || !item.cardTitle.trim() || item.cardTitle.length > 200 ||
+      typeof item.actorName !== 'string' || !item.actorName.trim() || item.actorName.length > 80 ||
+      !validTime(item.reportedAt) || item.reportedAt > observedAt || seenSources.has(item.sourceId) ||
+      (last !== null && (last.reportedAt < item.reportedAt ||
+        (last.reportedAt === item.reportedAt && last.sourceId <= item.sourceId))))
+      throw new Error('Coordinator returned invalid member checkpoints.');
+    seenSources.add(item.sourceId);
+    last = { reportedAt: item.reportedAt as string, sourceId: item.sourceId };
+    return item as unknown as TeamMemberRunCheckpoint;
+  });
+  return { runs, truncated: page.truncated, observedAt,
+    checkpoints, checkpointsTruncated: page.checkpointsTruncated };
 }
 
 export function checkedTeamManagerSettings(value: unknown, workspaceId: string): TeamManagerSettings {
@@ -1162,7 +1186,7 @@ export class TeamRemoteClient {
   async activeMemberRuns(input: { workspaceId: string; projectId: string }): Promise<TeamActiveMemberRunPage> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     return checkedTeamActiveMemberRunPage(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/member-runs/active`));
+      `/v1/projects/${input.projectId}/member-runs/active`), input.projectId);
   }
 
   async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {

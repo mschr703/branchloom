@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { TeamActiveMemberRunPage, TeamActiveMemberRunReport } from '../../main/team-workspace';
+import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { MEMBER_RUN_STALE_AFTER_MS, memberRunFreshness } from '../member-run-freshness';
 import './team-active-member-runs.css';
 
@@ -18,8 +19,9 @@ function reportLabel(run: TeamActiveMemberRunReport, observedAt: string, current
 }
 
 /** Host-received member reports; never an independent view of a remote process. */
-export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard }: {
+export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard, initiative = 'attentive' }: {
   workspaceId: string; projectId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
+  initiative?: TeamManagerInitiative;
 }) {
   const [page, setPage] = useState<ReceivedPage | null>(null);
   const [tick, setTick] = useState(() => performance.now());
@@ -60,6 +62,7 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
   const currentRead = page !== null && tick >= page.receivedAt &&
     tick - page.receivedAt <= MEMBER_RUN_STALE_AFTER_MS;
   const visible = new Set(visibleCards);
+  const checkpoints = initiative === 'attentive' && currentRead ? page?.value.checkpoints ?? [] : [];
   const renderRun = (run: TeamActiveMemberRunReport) => <li key={run.runId}>
     <span className="team-active-run-identity"><strong>{run.actorName}</strong>
       {visible.has(run.cardId) ? <button type="button" className="text-button"
@@ -80,6 +83,19 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
         <ol>{page.value.runs.slice(5).map(renderRun)}</ol></details> : null}</>
       : <p>Keine aktiven Mitgliederläufe beim letzten Host-Abruf gemeldet.</p>}
       {page.value.truncated ? <p>Mehr als 50 aktive Läufe; weitere Host-Meldungen sind in diesem Ausschnitt nicht enthalten.</p> : null}</> : null}
+    {checkpoints.length ? <details className="team-active-run-checkpoints"><summary>
+      Gespeicherte 15-Minuten-Gerätemeldungen ({checkpoints.length})</summary>
+      <p>Nur tatsächlich empfangene Meldungen; fehlende Zeitfenster werden nicht ergänzt. Keine unabhängige Prozessprüfung.</p>
+      <ol>{checkpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
+        <span className="team-active-run-identity"><strong>{checkpoint.actorName}</strong>
+          {visible.has(checkpoint.cardId) ? <button type="button" className="text-button"
+            onClick={() => onOpenCard(checkpoint.cardId)}>{checkpoint.cardTitle}</button> : <span>{checkpoint.cardTitle}</span>}</span>
+        <span className="team-active-run-state">Gerät meldete lokalen Lauf · Quelle G#{checkpoint.sourceId}</span>
+        <time dateTime={checkpoint.reportedAt}>{new Date(checkpoint.reportedAt).toLocaleString('de-DE',
+          { dateStyle: 'short', timeStyle: 'short' })}</time>
+      </li>)}</ol>
+      {page?.value.checkpointsTruncated ? <p>Weitere ältere Gerätemeldungen sind in diesem 24-Stunden-Ausschnitt nicht enthalten.</p> : null}
+    </details> : null}
     {error ? <p role="status">Aktuelle Host-Meldungen nicht erreichbar.</p> : null}
     {!page && !error ? <p role="status">Prüfe Host-Meldungen …</p> : null}
     {error ? <button type="button" className="text-button" onClick={() => setRefreshKey((key) => key + 1)}>

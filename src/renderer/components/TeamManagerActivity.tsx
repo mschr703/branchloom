@@ -159,6 +159,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
     <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
     <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
+      initiative={settings?.initiative ?? 'quiet'}
       onOpenCard={onOpenCard} />
     {loaded && !error ? <div className="team-member-run-counts" aria-label="Gemeldete Läufe je Mitglied">
       <div className="team-member-run-counts-heading"><strong>Läufe je Mitglied</strong><span>Letzte 24 Stunden · bis zu 100 neueste Ereignisse</span></div>
