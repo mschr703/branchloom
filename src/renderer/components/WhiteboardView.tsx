@@ -197,6 +197,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [areaOmitted, setAreaOmitted] = useState(0);
   const [areaFilter, setAreaFilter] = useState('');
+  const [nodeQuery, setNodeQuery] = useState('');
+  const [nodeFocusId, setNodeFocusId] = useState<string | null>(null);
   const [areaQuestion, setAreaQuestion] = useState('Wie hängen diese Boxen zusammen, und was ist noch offen?');
   const [areaReply, setAreaReply] = useState<WhiteboardDiscussionReply | null>(null);
   const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
@@ -230,12 +232,24 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const impactTitleRef = useRef<HTMLInputElement | null>(null);
   const impactReturnFocus = useRef<HTMLButtonElement | null>(null);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const nodeIndexRef = useRef<HTMLDetailsElement | null>(null);
   const fittedCanvas = useRef<string | null>(null);
   const focusedOpenNode = useRef<string | null>(null);
   const [flowReady, setFlowReady] = useState(false);
   const linePointer = useRef<number | null>(null);
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
+
+  const nodeMatches = useMemo(() => {
+    const query = nodeQuery.trim().toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '');
+    if (!query) return [];
+    const cardTitles = new Map(snapshot.cards.map((card) => [card.id, card.title]));
+    return board.nodes.map((node) => {
+      const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
+      const cardTitle = cardId ? cardTitles.get(cardId) : undefined;
+      return { id: node.id, title: cardTitle ?? node.title, planState: node.planState };
+    }).filter((node) => node.title.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '').includes(query));
+  }, [board.nodes, nodeQuery, snapshot.cards]);
 
   useEffect(() => { areaRequest.current++; setAreaReply(null); setAreaFocusId(null); setAreaError(''); },
     [areaQuestion, newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
@@ -250,6 +264,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     let live = true;
     setLoading(true);
     setSelected(null); setSelectedSectionId(null); setAreaHistory([]); setPendingRevision(null); setRevisionNotice(false);
+    setNodeQuery(''); setNodeFocusId(null);
     setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setFreeLineEdit(null); setLineMode(false); linePointer.current = null;
     setSelectedEdge(null);
     connectionIndexFocus.current = false;
@@ -364,9 +379,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         {item.reference?.kind === 'card' ? <small>{item.linkedTask ? `Board · ${item.linkedTask.columnName}${item.linkedTask.archived ? ' · Archiviert' : ''}` : linkedCard ? `Board · ${linkedColumn?.name ?? 'Spalte unbekannt'}${linkedCard.archivedAt ? ' · Archiviert' : ''}` : 'Karte entfernt'}</small> : null}
         {item.materialUrl ? <small className="wb-node-material">{materialHost(item.materialUrl)} <ExternalLink size={12} aria-hidden="true" /></small> : null}
         {item.reference?.kind === 'folder' || item.reference?.kind === 'file' ? <small>{item.reference.path}</small> : null}</div></>,
-    }, className: `wb-node wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}` };
+    }, className: `wb-node wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}${nodeFocusId === item.id ? ' wb-node-search-focus' : ''}` };
     })]);
-  }, [board.nodes, board.edges, board.sections, overview, showRepository, snapshot.cards, selected, selectedSectionId, busy, selectArea, hasNodeDraft, areaIds, areaFocusId, draft, moveDraft, sizeFields, imageUrls, imageErrors]);
+  }, [board.nodes, board.edges, board.sections, overview, showRepository, snapshot.cards, selected, selectedSectionId, busy, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, sizeFields, imageUrls, imageErrors]);
 
   useEffect(() => {
     if (!flowNodes.length) { fittedCanvas.current = null; return; }
@@ -842,6 +857,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: 280 });
   }
 
+  function focusFoundNode(id: string) {
+    if (!board.nodes.some((node) => node.id === id)) return;
+    setNodeFocusId(id);
+    if (nodeIndexRef.current) nodeIndexRef.current.open = false;
+    nodeIndexRef.current?.querySelector<HTMLElement>('summary')?.focus();
+    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: 180 });
+  }
+
   function stageDiscussionNote(reply: WhiteboardDiscussionReply) {
     if (newNodeDraft || newEdgeDraft || !reply.suggestedTitle.trim() || !areaIds.length) return;
     const position = discussionNotePosition(board.nodes, areaIds);
@@ -1026,6 +1049,20 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   return <div className="wb-view">
     <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
+        {!loading && !showRepository && board.nodes.length > 0 ? <details ref={nodeIndexRef} className="wb-node-index" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector<HTMLElement>('summary')?.focus(); } }}>
+          <summary>Box finden</summary>
+          <div className="wb-node-index-panel">
+            <label>Boxentitel<input type="search" value={nodeQuery} onChange={(event) => { setNodeQuery(event.target.value); setNodeFocusId(null); }} placeholder="Titel suchen" /></label>
+            {nodeQuery.trim() ? <>
+              <div className="wb-node-index-results" role="group" aria-label="Gefundene Boxen">
+                {nodeMatches.slice(0, 12).map((node) => <button key={node.id} type="button" onClick={() => focusFoundNode(node.id)}>
+                  <span>{node.title}</span><small>{node.planState === 'draft' ? 'Entwurf' : 'Plan'} · #{node.id.slice(0, 8)}</small>
+                </button>)}
+              </div>
+              {nodeMatches.length === 0 ? <small>Keine Box gefunden.</small> : nodeMatches.length > 12 ? <small>{nodeMatches.length - 12} weitere Treffer. Suche genauer.</small> : null}
+            </> : <small>Suche nach einer gespeicherten Box oder einem verknüpften Kartentitel.</small>}
+          </div>
+        </details> : null}
         {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span></button>)}</div></details> : null}
         <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? 'Arbeitsfläche ansehen' : 'Git-Struktur ansehen'}</button>
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? 'Auswahl beenden' : 'Bereich wählen'}</button> : null}
