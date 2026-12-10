@@ -47,7 +47,7 @@
 .team-wb-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 270px; border: 1px solid var(--border, #dedcd6); border-radius: 10px; overflow: hidden; background: var(--surface, #fff); }
 .team-wb-canvas { height: min(68vh, 690px); min-height: 390px; position: relative; background: var(--canvas, #fbfaf8); }
 .team-wb-canvas-message { position: absolute; left: 24px; top: 24px; margin: 0; color: var(--muted, #74747d); }
-.team-wb-node { border: 1px solid #b8b6b8; border-radius: 8px; background: #fff; box-shadow: 0 2px 8px #2623310e; min-width: 155px; font-size: 13px; text-align: left; }
+.team-wb-node { border: 1px solid #b8b6b8; border-radius: 8px; background: #fff; color: #292a30; box-shadow: 0 2px 8px #2623310e; min-width: 155px; font-size: 13px; text-align: left; }
 .team-wb-node.shape-note, .team-wb-node.shape-text { border-style: dashed; background: #fffdf2; }
 .team-wb-node.shape-decision { border-color: #b49f79; }
 .team-wb-node.state-draft { border-style: dashed; }
