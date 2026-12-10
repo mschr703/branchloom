@@ -364,19 +364,19 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       {workspace ? <TeamMemberOverview hosted={hosted} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} /> : null}
       {workspace && remoteProjectId && ['owner', 'admin'].includes(workspace.member.role) &&
         workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true ?
-        <TeamManagerDecisionOverview key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
+        <TeamManagerDecisionOverview key={`decisions:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
           projectId={remoteProjectId} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }}
           onOpenCard={(targetCardId) => {
             if (!board?.cards.some((card) => card.id === targetCardId)) return false;
             setCardId(targetCardId); setWorkArea('cards'); return true;
           }} /> : null}
       {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
-      {workspace && remoteProjectId ? <TeamManagerActivity key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
+      {workspace && remoteProjectId ? <TeamManagerActivity key={`activity:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
         projectId={remoteProjectId} visibleCards={board?.cards.map((card) => card.id) ?? []}
         isOwner={workspace.member.role === 'owner'}
         onOpenCard={(id) => { setCardId(id); setWorkArea('cards'); }}
         onOpenCalendar={() => setWorkArea('calendar')} /> : null}
-      {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
+      {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`requests:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
         focusRequestId={focusPlanRequest?.workspaceId === workspaceId && focusPlanRequest?.projectId === remoteProjectId ? focusPlanRequest.requestId : null}
         onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }} /> : null}
@@ -390,7 +390,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         <button type="button" aria-current={workArea === 'discussion' ? 'page' : undefined} onClick={() => setWorkArea('discussion')}>Teamgespräch</button>
         <button type="button" aria-current={workArea === 'calendar' ? 'page' : undefined} onClick={() => setWorkArea('calendar')}>Kalender</button>
       </nav> : null}
-      {workArea === 'calendar' && workspace && remoteProjectId ? <TeamCalendarView key={`${workspaceId}:${remoteProjectId}`}
+      {workArea === 'calendar' && workspace && remoteProjectId ? <TeamCalendarView key={`calendar:${workspaceId}:${remoteProjectId}`}
         workspaceId={workspaceId} projectId={remoteProjectId}
         focusEvent={focusCalendar?.workspaceId === workspaceId && focusCalendar.projectId === remoteProjectId &&
           focusCalendar.eventId && focusCalendar.startsAt ? { id: focusCalendar.eventId,
@@ -419,7 +419,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         openNodeId={focusNodeId} onOpenCard={(targetCardId) => { setCardId(targetCardId); setWorkArea('cards'); }} /> : null}
       {workArea === 'cards' ? <>
       {hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ?
-        <TeamMemberReviewInbox key={`${workspaceId}:${remoteProjectId}`} hosted={hosted} board={board} /> : null}
+        <TeamMemberReviewInbox key={`review:${workspaceId}:${remoteProjectId}`} hosted={hosted} board={board} /> : null}
       {workspace && remoteProjectId ? <section className="team-live-location" aria-label="Zuletzt gemeldete Projektansichten">
         <h3>Zuletzt gemeldete Ansichten</h3>
         {presenceState === 'live' ? presence.length ? <ul>{presence.map((member) => <li key={member.memberId}>
