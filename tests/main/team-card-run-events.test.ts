@@ -38,11 +38,13 @@ it('keeps older card facts available when unrelated project events fill the glob
     insertRun.run(id, owner.workspaceId, project.id, cardId, viewer.member.id, randomUUID(),
       randomUUID(), '0'.repeat(40), title, stamp, stamp, stamp);
     insertEvent.run(project.id, cardId, id, viewer.member.id, stamp);
+    return id;
   };
   const coordinator = new TeamCoordinatorHttp(store);
   try {
+    let targetRunId = '';
     store.db.transaction(() => {
-      addEvent(target.id, target.title);
+      targetRunId = addEvent(target.id, target.title);
       for (let index = 0; index < 101; index++) addEvent(noise.id, noise.title);
     })();
     const global = listTeamMemberRunEvents(store.db, viewer.credential, project.id);
@@ -103,12 +105,34 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect(JSON.stringify(latest)).not.toContain('base_commit');
     expect(JSON.stringify(latest)).not.toContain('changedPaths');
 
+    // One run can have events separated by other runs on the same card.
+    store.db.prepare(`INSERT INTO team_member_run_events
+      (project_id, card_id, run_id, actor_id, kind, occurred_at)
+      VALUES (?, ?, ?, ?, 'owner_resolved', ?)`).run(project.id, target.id, targetRunId,
+      viewer.member.id, stamp);
+    store.db.exec(`INSERT OR IGNORE INTO team_run_system_messages
+      (event_sequence, project_id, card_id, run_id, created_at)
+      SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+      WHERE kind = 'owner_resolved'`);
+    const runPage = await remote.cardRunEvents({ ...input, runId: targetRunId });
+    expect(runPage.events.map((event) => event.kind)).toEqual(['succeeded', 'owner_resolved']);
+    expect(runPage.systemMessages?.map((message) => message.sourceSequence))
+      .toEqual(runPage.events.map((event) => event.sequence));
+    expect(runPage.events.every((event) => event.runId === targetRunId)).toBe(true);
+    expect((await remote.cardRunEvents({ ...input, runId: targetRunId,
+      beforeSequence: runPage.events[1]!.sequence })).events.map((event) => event.sequence))
+      .toEqual([runPage.events[0]!.sequence]);
+
     const route = `/v1/projects/${project.id}/cards/${target.id}/member-run-events`;
     const request = (path: string) => fetch(`${base}${path}`, {
       headers: { Authorization: `Bearer ${viewer.credential}` },
     });
     expect((await request(`${route}?before=oops`)).status).toBe(400);
     expect((await request(`${route}?before=-1`)).status).toBe(400);
+    expect((await request(`${route}?run=invalid`)).status).toBe(400);
+    expect((await request(`${route}?run=${randomUUID()}`)).ok).toBe(false);
+    expect((await request(`/v1/projects/${project.id}/cards/${noise.id}/member-run-events?run=${targetRunId}`)).ok)
+      .toBe(false);
     const projectRoute = `/v1/projects/${project.id}/member-runs/events`;
     expect(await (await request(route)).text()).not.toContain(secretToken);
     expect(await (await request(projectRoute)).text()).not.toContain(secretToken);
@@ -120,6 +144,7 @@ it('keeps older card facts available when unrelated project events fill the glob
     expect((await request(`/v1/projects/${project.id}/cards/${otherCard.id}/member-run-events`)).ok).toBe(false);
     revokeTeamMember(store.db, owner.credential, viewer.member.id);
     expect((await request(route)).status).toBe(401);
+    expect((await request(`${route}?run=${targetRunId}`)).status).toBe(401);
     await expect(remote.cardRunEvents(input)).rejects.toThrow();
     await expect(remote.memberRunEvents({ workspaceId: owner.workspaceId,
       projectId: project.id, beforeSequence: latestGlobal.events[0]!.sequence })).rejects.toThrow();
@@ -133,6 +158,8 @@ it('rejects mismatched card IDs, malformed times and cursor overlap at the clien
     actorId: randomUUID(), actorName: 'Member', kind: 'succeeded', occurredAt: '2026-12-10T00:00:00.000Z' };
   const page = { events: [event], hasMore: false, observedAt: '2026-12-10T00:00:01.000Z' };
   expect(checkedTeamCardRunEvents(page, projectId, cardId)).toEqual(page);
+  expect(checkedTeamCardRunEvents(page, projectId, cardId, 0, event.runId)).toEqual(page);
+  expect(() => checkedTeamCardRunEvents(page, projectId, cardId, 0, randomUUID())).toThrow();
   for (const invalid of [
     { ...page, events: [{ ...event, cardId: randomUUID() }] },
     { ...page, events: [{ ...event, sequence: 13 }] },

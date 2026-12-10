@@ -181,7 +181,8 @@ export interface StudioAPI {
   teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number;
     beforeSequence?: number }):
     Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
-  teamCardRunEvents(input: { workspaceId: string; projectId: string; cardId: string; beforeSequence?: number }):
+  teamCardRunEvents(input: { workspaceId: string; projectId: string; cardId: string; beforeSequence?: number;
+    runId?: string }):
     Promise<import('../main/team-workspace').TeamCardRunEventPage>;
   teamActiveMemberRuns(input: { workspaceId: string; projectId: string }):
     Promise<import('../main/team-workspace').TeamActiveMemberRunPage>;

@@ -19,6 +19,56 @@ const sample = (overrides: Partial<TeamProjectMessage> = {}): TeamProjectMessage
 const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
+it('opens one sourced run from the card topic and keeps its cursor scoped to that run', async () => {
+  const cardId = 'card-run';
+  const runId = 'run-selected';
+  const now = new Date().toISOString();
+  const event = { sequence: 17, projectId, runId, cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed', occurredAt: now };
+  const post = { sourceSequence: 17, projectId, runId, cardId, cardTitle: 'Review setup',
+    actorId: 'member-a', actorName: 'Ada', kind: 'failed',
+    body: 'Das Mitglied hat den Agentenlauf als fehlgeschlagen gemeldet.', createdAt: now };
+  const cardPage = { events: [event], systemMessages: [post], hasMore: false, observedAt: now };
+  const runPage = { ...cardPage, hasMore: true };
+  const olderPage = { ...cardPage, events: [{ ...event, sequence: 7, kind: 'running' }],
+    systemMessages: [], hasMore: false };
+  const teamCardRunEvents = vi.fn().mockResolvedValueOnce(cardPage).mockResolvedValueOnce(runPage)
+    .mockResolvedValueOnce(olderPage).mockResolvedValueOnce(runPage)
+    .mockRejectedValueOnce(new Error('Access revoked'));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamCardRunEvents },
+    false, [{ id: cardId, title: 'Review setup' }]);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-link')!.click(); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
+    expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
+    expect(view.host.textContent).toContain('Quelle #17');
+    await act(async () => {
+      [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-run-more')]
+        .find((button) => button.textContent === 'Ältere Meldungen anzeigen')!.click();
+    });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+      runId, beforeSequence: 17 });
+    expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(2);
+    expect(view.host.textContent).toContain('Quelle #7');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
+    expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
+    expect(view.host.textContent).toContain('Quelle #17');
+    expect(view.host.textContent).not.toContain('Quelle #7');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain('Quelle #17');
+    expect(view.host.textContent).not.toContain('Quelle #7');
+    expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
+  } finally { await view.unmount(); }
+});
+
 function mount(api: Record<string, unknown>, canPost = true,
   topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
