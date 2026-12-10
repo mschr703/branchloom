@@ -41,7 +41,7 @@ describe('ideas room surface', () => {
 
   it('accepts a dragged note only from the currently selected project', () => {
     const item: Idea = { id: 'a', projectId: 'synthetic-project', title: 'Note', body: 'Body', category: 'idea', turns: [], cardId: null,
-      mergedIntoIdeaId: null, createdAt: '', updatedAt: '' };
+      acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: '', updatedAt: '' };
     expect(ideaFromDrop([item], 'synthetic-project', 'a')).toBe(item);
     expect(ideaFromDrop([item], 'other-project', 'a')).toBeNull();
     expect(ideaFromDrop([item], 'synthetic-project', 'missing')).toBeNull();

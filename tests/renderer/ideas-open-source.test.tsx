@@ -14,7 +14,7 @@ const snapshot = {
 } satisfies ProjectSnapshot;
 const saved: Idea = {
   id: 'idea-one', projectId: 'project-one', title: 'Source note', body: 'Plan the first screen',
-  category: 'idea', turns: [], cardId: null, mergedIntoIdeaId: null,
+  category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
 

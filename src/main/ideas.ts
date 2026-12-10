@@ -50,7 +50,7 @@ function idea(row: IdeaRow): Idea {
   return {
     id: row.id, projectId: row.project_id, title: row.title, body: row.body,
     category: row.category, turns: JSON.parse(row.turns_json) as DraftTurn[],
-    cardId: row.card_id, mergedIntoIdeaId: null, createdAt: row.created_at, updatedAt: row.updated_at,
+    cardId: row.card_id, acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -87,8 +87,15 @@ export function installIdeas(db: Database.Database): void {
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
   store.project(projectId);
   const linked = new Map((store.db.prepare("SELECT source_id, idea_id FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea'").all(projectId) as Array<{ source_id: string; idea_id: string }>).map((row) => [row.source_id, row.idea_id]));
-  return (store.db.prepare('SELECT * FROM ideas WHERE project_id = ? ORDER BY updated_at DESC, id DESC').all(projectId) as IdeaRow[])
-    .map((row) => ({ ...idea(row), mergedIntoIdeaId: linked.get(row.id) ?? null }));
+  const rows = store.db.prepare(`SELECT i.*, (
+    SELECT n.id FROM whiteboard_nodes n
+    WHERE n.project_id = i.project_id AND n.idea_id = i.id AND n.reference_kind = 'idea'
+      AND n.plan_state = 'accepted' AND n.card_id IS NULL
+    ORDER BY n.updated_at DESC, n.id DESC LIMIT 1
+  ) AS accepted_plan_node_id FROM ideas i WHERE i.project_id = ? ORDER BY i.updated_at DESC, i.id DESC`)
+    .all(projectId) as Array<IdeaRow & { accepted_plan_node_id: string | null }>;
+  return rows.map((row) => ({ ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id,
+    mergedIntoIdeaId: linked.get(row.id) ?? null }));
 }
 
 export function saveIdea(store: StudioStore, input: {
