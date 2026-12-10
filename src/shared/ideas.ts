@@ -14,6 +14,7 @@ export interface Idea {
   mergedIntoIdeaId: string | null;
   createdAt: string;
   updatedAt: string;
+  synthesisSources?: Array<{ id: string; title: string; reviewedUpdatedAt: string }>;
 }
 
 export interface IdeaReply {
@@ -26,5 +27,14 @@ export interface IdeaReply {
 export interface IdeaSelectionPreview {
   projectId: string;
   ideas: Array<Pick<Idea, 'id' | 'title' | 'body' | 'category' | 'updatedAt'>>;
+  previewToken: string;
+}
+
+export interface IdeaSynthesisPreview {
+  projectId: string;
+  sourceIdeas: Array<{ id: string; title: string; reviewedUpdatedAt: string }>;
+  title: string;
+  body: string;
+  category: IdeaCategory;
   previewToken: string;
 }

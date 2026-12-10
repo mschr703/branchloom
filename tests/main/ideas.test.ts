@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, saveIdea, validateIdeaReply } from '../../src/main/ideas';
+import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis, validateIdeaReply } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard } from '../../src/main/whiteboard';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
@@ -55,6 +55,7 @@ describe('ideas room', () => {
     const saved = create(store, project.id);
     const edited = saveIdea(store, { projectId: project.id, id: saved.id, title: 'Better reviews', body: 'Visual and code diff.', category: 'roadmap', turns: saved.turns });
     expect(edited.id).toBe(saved.id);
+    expect(edited.updatedAt > saved.updatedAt).toBe(true);
     expect(edited.category).toBe('roadmap');
     expect(listIdeas(store, other.id)).toEqual([]);
     expect(() => saveIdea(store, { projectId: other.id, id: saved.id, title: 'Wrong project', body: '', category: 'idea', turns: [] })).toThrow('not found');
@@ -261,6 +262,51 @@ describe('ideas room', () => {
     acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: accepted.id, expectedUpdatedAt: accepted.updatedAt });
     expect(() => previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] })).toThrow('bereits übernommene');
     store.close();
+  });
+
+  it('saves an explicitly reviewed synthesis as one open note with durable source revisions', () => {
+    const { file, store, project, other } = fixture();
+    const first = create(store, project.id);
+    const second = saveIdea(store, { projectId: project.id, title: 'Release notes', body: 'Keep source links.', category: 'roadmap', turns: [] });
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const request = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+      title: 'Combined review', body: 'Compare both sources before implementation.', category: 'idea' as const };
+    const preview = previewIdeaSynthesis(store, request);
+    expect(preview).toMatchObject({ title: request.title, body: request.body,
+      sourceIdeas: [{ id: first.id, reviewedUpdatedAt: first.updatedAt }, { id: second.id, reviewedUpdatedAt: second.updatedAt }] });
+    expect(listIdeas(store, project.id)).toHaveLength(2);
+    const foreignFirst = create(store, other.id);
+    const foreignSecond = create(store, other.id);
+    const foreignSelection = previewIdeaSelection(store, { projectId: other.id, ideaIds: [foreignFirst.id, foreignSecond.id] });
+    const foreignPreview = previewIdeaSynthesis(store, { ...request, projectId: other.id,
+      ideaIds: [foreignFirst.id, foreignSecond.id], selectionPreviewToken: foreignSelection.previewToken });
+    expect(() => previewIdeaSynthesis(store, { ...request, selectionPreviewToken: foreignSelection.previewToken }))
+      .toThrow('seit dem Gespräch geändert');
+    expect(() => saveIdeaSynthesis(store, { ...request, previewToken: foreignPreview.previewToken }))
+      .toThrow('seit der Vorschau geändert');
+    expect(() => saveIdeaSynthesis(store, { ...request, title: 'Unreviewed change', previewToken: preview.previewToken }))
+      .toThrow('seit der Vorschau geändert');
+    saveIdea(store, { projectId: project.id, id: second.id, title: 'Updated source', body: second.body,
+      category: second.category, turns: second.turns });
+    expect(() => saveIdeaSynthesis(store, { ...request, previewToken: preview.previewToken })).toThrow('seit dem Gespräch geändert');
+    expect(listIdeas(store, project.id)).toHaveLength(2);
+    const currentSelection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const currentRequest = { ...request, selectionPreviewToken: currentSelection.previewToken };
+    const currentPreview = previewIdeaSynthesis(store, currentRequest);
+    const saved = saveIdeaSynthesis(store, { ...currentRequest, previewToken: currentPreview.previewToken });
+    expect(saved).toMatchObject({ title: 'Combined review', cardId: null,
+      synthesisSources: [{ id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt },
+        { id: second.id, title: 'Updated source' }] });
+    expect(saveIdeaSynthesis(store, { ...currentRequest, previewToken: currentPreview.previewToken }).id).toBe(saved.id);
+    expect(listIdeas(store, project.id)).toHaveLength(3);
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listIdeas(reopened, project.id).find((item) => item.id === saved.id)?.synthesisSources).toEqual(saved.synthesisSources);
+    expect(listIdeas(reopened, project.id).filter((item) => item.id === first.id || item.id === second.id)
+      .every((item) => !item.cardId && !item.acceptedPlanNodeId)).toBe(true);
+    reopened.close();
   });
 
   it('rejects malformed ideas, agent replies, unsupported agents, and invalid conversation bounds', async () => {

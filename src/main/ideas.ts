@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
-import type { Idea, IdeaCategory, IdeaReply, IdeaSelectionPreview } from '../shared/ideas';
+import type { Idea, IdeaCategory, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './cli';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
@@ -15,6 +15,7 @@ import { assertSafeModelContext } from './sensitive-content';
 interface IdeaRow {
   id: string; project_id: string; title: string; body: string; category: IdeaCategory;
   turns_json: string; card_id: string | null; created_at: string; updated_at: string;
+  synthesis_sources_json?: string; synthesis_review_token?: string | null;
 }
 
 const schema = {
@@ -51,6 +52,7 @@ function idea(row: IdeaRow): Idea {
     id: row.id, projectId: row.project_id, title: row.title, body: row.body,
     category: row.category, turns: JSON.parse(row.turns_json) as DraftTurn[],
     cardId: row.card_id, acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: row.created_at, updatedAt: row.updated_at,
+    synthesisSources: JSON.parse(row.synthesis_sources_json ?? '[]') as NonNullable<Idea['synthesisSources']>,
   };
 }
 
@@ -82,6 +84,12 @@ export function installIdeas(db: Database.Database): void {
   const sourceColumns = db.pragma('table_info(trello_idea_imports)') as Array<{ name: string }>;
   if (!sourceColumns.some((column) => column.name === 'source_title')) db.exec('ALTER TABLE trello_idea_imports ADD COLUMN source_title TEXT');
   if (!sourceColumns.some((column) => column.name === 'source_body')) db.exec('ALTER TABLE trello_idea_imports ADD COLUMN source_body TEXT');
+  const ideaColumns = db.pragma('table_info(ideas)') as Array<{ name: string }>;
+  if (!ideaColumns.some((column) => column.name === 'synthesis_sources_json'))
+    db.exec("ALTER TABLE ideas ADD COLUMN synthesis_sources_json TEXT NOT NULL DEFAULT '[]'");
+  if (!ideaColumns.some((column) => column.name === 'synthesis_review_token'))
+    db.exec('ALTER TABLE ideas ADD COLUMN synthesis_review_token TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_synthesis_review_token ON ideas(synthesis_review_token) WHERE synthesis_review_token IS NOT NULL');
 }
 
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
@@ -137,6 +145,49 @@ export async function discussIdeaSelection(
   }, execute, true);
 }
 
+type SynthesisInput = { projectId: string; ideaIds: string[]; selectionPreviewToken: string;
+  title: string; body: string; category: IdeaCategory };
+
+/** Review the exact draft and source revisions before saving a new, still-open note. */
+export function previewIdeaSynthesis(store: StudioStore, input: SynthesisInput): IdeaSynthesisPreview {
+  if (!input || typeof input.selectionPreviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.selectionPreviewToken))
+    throw new Error('Prüfe die Quellen vor dem Speichern des Entwurfs.');
+  const selection = previewIdeaSelection(store, input);
+  if (selection.previewToken !== input.selectionPreviewToken)
+    throw new Error('Eine Quelle hat sich seit dem Gespräch geändert. Bitte Auswahl und Vorschlag erneut prüfen.');
+  const title = checkedText(input.title, 'Draft title', 160, true);
+  const body = checkedText(input.body, 'Draft notes', 8_000, false);
+  const category = checkedCategory(input.category);
+  const sourceIdeas = selection.ideas.map((item) => ({ id: item.id, title: item.title, reviewedUpdatedAt: item.updatedAt }));
+  const details = { projectId: input.projectId, sourceIdeas, title, body, category };
+  const previewToken = createHash('sha256').update(JSON.stringify({ ...details, selectionPreviewToken: selection.previewToken })).digest('hex');
+  return { ...details, previewToken };
+}
+
+/** Explicitly saves one sourced intake draft. Replaying a confirmed review returns the same note. */
+export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { previewToken: string }): Idea {
+  if (!input || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
+    throw new Error('Der Entwurf braucht eine aktuelle Übernahmevorschau.');
+  return store.db.transaction(() => {
+    const preview = previewIdeaSynthesis(store, input);
+    if (preview.previewToken !== input.previewToken)
+      throw new Error('Entwurf oder Quellen haben sich seit der Vorschau geändert. Bitte erneut prüfen.');
+    const existing = store.db.prepare('SELECT * FROM ideas WHERE project_id = ? AND synthesis_review_token = ?')
+      .get(input.projectId, preview.previewToken) as IdeaRow | undefined;
+    if (existing) return idea(existing);
+    const now = stamp();
+    const row: IdeaRow = { id: randomUUID(), project_id: input.projectId, title: preview.title,
+      body: preview.body, category: preview.category, turns_json: '[]', card_id: null,
+      created_at: now, updated_at: now, synthesis_sources_json: JSON.stringify(preview.sourceIdeas),
+      synthesis_review_token: preview.previewToken };
+    store.db.prepare(`INSERT INTO ideas (id, project_id, title, body, category, turns_json, card_id,
+      created_at, updated_at, synthesis_sources_json, synthesis_review_token) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`).run(
+      row.id, row.project_id, row.title, row.body, row.category, row.turns_json,
+      row.created_at, row.updated_at, row.synthesis_sources_json, row.synthesis_review_token);
+    return idea(row);
+  }).immediate();
+}
+
 export function saveIdea(store: StudioStore, input: {
   projectId: string; id?: string; title: string; body: string; category: IdeaCategory; turns: DraftTurn[];
 }): Idea {
@@ -145,14 +196,15 @@ export function saveIdea(store: StudioStore, input: {
   const body = checkedText(input.body, 'Idea notes', 8_000, false);
   const category = checkedCategory(input.category);
   const turns = checkedTurns(input.turns);
-  const updated = stamp();
   if (input.id !== undefined) {
     const existing = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.id, input.projectId) as IdeaRow | undefined;
     if (!existing) throw new Error('Idea not found in this project');
+    const updated = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
     store.db.prepare('UPDATE ideas SET title = ?, body = ?, category = ?, turns_json = ?, updated_at = ? WHERE id = ?')
       .run(title, body, category, JSON.stringify(turns), updated, existing.id);
     return idea({ ...existing, title, body, category, turns_json: JSON.stringify(turns), updated_at: updated });
   }
+  const updated = stamp();
   const row: IdeaRow = {
     id: randomUUID(), project_id: input.projectId, title, body, category,
     turns_json: JSON.stringify(turns), card_id: null, created_at: updated, updated_at: updated,

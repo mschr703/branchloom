@@ -1,8 +1,8 @@
 import type { BrowserWindow } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { listIdeas, saveIdea } from './ideas';
-import type { StudioStore } from './store';
+import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
+import { StudioStore } from './store';
 
 /** A visible, synthetic intake review. It deliberately stops before any model request. */
 export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store: StudioStore, projectPath: string): Promise<void> {
@@ -86,4 +86,72 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   }
   if (store.snapshot(project.id).cards.length || store.snapshot(project.id).sessions.length)
     throw new Error('Review capture created a card or started an agent.');
+
+  // A synthetic suggestion exercises the explicit review and stored provenance without invoking a model.
+  const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+  const request = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+    title: 'Review setup and documentation together', body: 'Keep both original thoughts linked in one new draft.', category: 'idea' as const };
+  const synthesis = previewIdeaSynthesis(store, request);
+  if (listIdeas(store, project.id).length !== 3) throw new Error('Synthesis preview saved a note without confirmation.');
+  const saved = saveIdeaSynthesis(store, { ...request, previewToken: synthesis.previewToken });
+  const reopened = new StudioStore(join(projectPath, 'studio.sqlite'));
+  try {
+    const persisted = listIdeas(reopened, project.id).find((item) => item.id === saved.id);
+    if (persisted?.synthesisSources?.map((source) => source.id).join('|') !== [first.id, second.id].join('|')
+      || persisted.synthesisSources.some((source, index) => source.reviewedUpdatedAt !== [first, second][index]?.updatedAt))
+      throw new Error('Source IDs or reviewed revisions did not survive a fresh SQLite store.');
+  } finally { reopened.close(); }
+  await new Promise<void>((resolve, reject) => {
+    window.webContents.once('did-finish-load', () => resolve());
+    window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    window.webContents.reload();
+  });
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Synthesis smoke timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector is unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'intake navigation');
+    nav.click();
+    const note = await wait(() => [...document.querySelectorAll('.ideas-note-open')]
+      .find((button) => button.textContent?.includes(${JSON.stringify(saved.title)})), 'saved synthesis');
+    note.click();
+    const sources = await wait(() => document.querySelector('.ideas-synthesis-sources'), 'source provenance');
+    if (!sources.textContent?.includes(${JSON.stringify(first.id)}) || !sources.textContent.includes(${JSON.stringify(second.id)})
+      || !sources.textContent.includes('Stand beim Entwurf')) throw new Error('Source IDs and revision state are not visible after reload.');
+    return true;
+  })()`);
+  window.showInactive();
+  try {
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'synthesis-desktop-light.png'], ['dark', 430, 760, 'synthesis-narrow-dark.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle is unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        document.querySelector('.ideas-synthesis-sources')?.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = document.querySelector('.ideas-synthesis-sources')?.getBoundingClientRect();
+        return { right: bounds?.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (!layout.right || layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Synthesis sources overflow ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.hide(); }
+  if (store.snapshot(project.id).cards.length || store.snapshot(project.id).sessions.length
+    || listIdeas(store, project.id).filter((item) => item.id === first.id || item.id === second.id)
+      .some((item) => item.cardId || item.acceptedPlanNodeId))
+    throw new Error('Saved synthesis changed original ideas, cards, plan, or agent sessions.');
 }

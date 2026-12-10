@@ -20,22 +20,31 @@ const idea = (id: string, title: string, cardId: string | null = null): Idea => 
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-it('reviews two saved notes before a joint discussion without creating a card or accepting a proposal', async () => {
+it('reviews two sources and saves an edited synthesis only after a second preview', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const first = idea('one', 'First note');
   const second = idea('two', 'Second note');
   const processed = idea('three', 'Processed note', 'card-one');
+  const synthesis: Idea = { ...idea('four', 'Reviewed synthesis'), body: 'Keep both source links.',
+    synthesisSources: [{ id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt },
+      { id: second.id, title: second.title, reviewedUpdatedAt: second.updatedAt }] };
+  let savedIdeas = [first, second, processed];
   const previewIdeaSelection = vi.fn(async () => ({ projectId: 'project-one',
     ideas: [first, second].map(({ id, title, body, category, updatedAt }) => ({ id, title, body, category, updatedAt })),
     previewToken: 'a'.repeat(64) }));
   const discussIdeaSelection = vi.fn(async () => ({ reply: 'Compare the two notes.', suggestedTitle: 'Draft synthesis',
     suggestedBody: 'Keep both source links.', suggestedCategory: 'idea' as const }));
+  const previewIdeaSynthesis = vi.fn(async (input: { title: string; body: string; category: 'idea' }) => ({
+    projectId: 'project-one', sourceIdeas: synthesis.synthesisSources!, title: input.title, body: input.body,
+    category: input.category, previewToken: (input.title === 'Draft synthesis' ? 'b' : 'c').repeat(64) }));
+  const saveIdeaSynthesis = vi.fn(async () => { savedIdeas = [synthesis, ...savedIdeas]; return synthesis; });
   const saveIdea = vi.fn();
   const convertIdeaToCard = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    ideas: vi.fn(async () => [first, second, processed]), previewIdeaSelection, discussIdeaSelection,
-    saveIdea, convertIdeaToCard,
+    ideas: vi.fn(async () => savedIdeas), previewIdeaSelection, discussIdeaSelection,
+    previewIdeaSynthesis, saveIdeaSynthesis, saveIdea, convertIdeaToCard,
   } });
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -67,6 +76,32 @@ it('reviews two saved notes before a joint discussion without creating a card or
     expect(discussIdeaSelection).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'],
       previewToken: 'a'.repeat(64), turns: [{ role: 'user', text: 'How do they fit?' }] });
     expect(host.querySelector('.ideas-selection-suggestion')?.textContent).toContain('nicht gespeichert');
+    expect(previewIdeaSynthesis).not.toHaveBeenCalled();
+    expect(saveIdeaSynthesis).not.toHaveBeenCalled();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-selection-suggestion button')]
+      .find((button) => button.textContent?.includes('Entwurf prüfen'))!.click(); });
+    expect(previewIdeaSynthesis).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'],
+      selectionPreviewToken: 'a'.repeat(64), title: 'Draft synthesis', body: 'Keep both source links.', category: 'idea' });
+    expect(host.querySelector('.ideas-synthesis-preview')?.textContent).toContain('Die Ursprünge bleiben offen');
+    expect(saveIdeaSynthesis).not.toHaveBeenCalled();
+    const title = host.querySelector<HTMLInputElement>('.ideas-selection-suggestion input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Reviewed synthesis');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('.ideas-synthesis-preview')).toBeNull();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-selection-suggestion button')]
+      .find((button) => button.textContent?.includes('Entwurf prüfen'))!.click(); });
+    expect(previewIdeaSynthesis).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('.ideas-synthesis-preview')?.textContent).toContain('Reviewed synthesis');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-synthesis-preview button')]
+      .find((button) => button.textContent?.includes('Als neue Notiz speichern'))!.click(); });
+    expect(saveIdeaSynthesis).toHaveBeenCalledWith({ projectId: 'project-one', ideaIds: ['one', 'two'],
+      selectionPreviewToken: 'a'.repeat(64), title: 'Reviewed synthesis', body: 'Keep both source links.',
+      category: 'idea', previewToken: 'c'.repeat(64) });
+    expect(host.querySelector('.ideas-synthesis-sources')?.textContent).toContain('First note');
+    expect(host.querySelector('.ideas-synthesis-sources')?.textContent).toContain('Second note');
+    expect(host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.value).toBe('Keep both source links.');
     expect(saveIdea).not.toHaveBeenCalled();
     expect(convertIdeaToCard).not.toHaveBeenCalled();
   } finally {

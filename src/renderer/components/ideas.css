@@ -99,8 +99,24 @@
 .ideas-selection-preview li p { max-height: 140px; overflow: auto; margin: 7px 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .ideas-selection-preview small { color: var(--muted); overflow-wrap: anywhere; }
 .ideas-selection-preview > p { margin: 13px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.ideas-selection-suggestion { width: 100%; padding-left: 12px; border-left: 2px solid var(--accent); font-size: 13px; }
+.ideas-selection-suggestion { display: grid; width: 100%; gap: 9px; padding-left: 12px; border-left: 2px solid var(--accent); font-size: 13px; }
 .ideas-selection-suggestion p { margin: 7px 0 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+.ideas-selection-suggestion label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.ideas-selection-suggestion input, .ideas-selection-suggestion textarea, .ideas-selection-suggestion select { width: 100%; font-size: 13px; }
+.ideas-selection-suggestion textarea { resize: vertical; }
+.ideas-selection-suggestion > button { justify-self: start; }
+.ideas-synthesis-preview { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.ideas-synthesis-preview h4 { margin: 0; font-size: 13px; }
+.ideas-synthesis-preview p { margin: 0; }
+.ideas-synthesis-preview small { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.ideas-synthesis-preview button { justify-self: start; }
+.ideas-synthesis-sources { padding: 15px 0; border-bottom: 1px solid var(--border); }
+.ideas-synthesis-sources h4 { margin: 0 0 9px; font-size: 13px; }
+.ideas-synthesis-sources ol { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 0; padding-left: 20px; }
+.ideas-synthesis-sources li { font-size: 13px; }
+.ideas-synthesis-sources li small { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.ideas-synthesis-sources li button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; font-size: 13px; }
+.ideas-synthesis-sources p { margin: 11px 0 0; color: var(--muted); font-size: 12px; }
 
 .ideas-suggestion { display: grid; gap: 8px; margin-top: 18px; max-width: 65ch; border-left: 2px solid var(--accent); padding-left: 14px; }
 .ideas-suggestion strong { font-size: 13px; }

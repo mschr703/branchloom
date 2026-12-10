@@ -382,6 +382,8 @@ export interface StudioAPI {
   discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSelection(input: { projectId: string; ideaIds: string[] }): Promise<import('./ideas').IdeaSelectionPreview>;
   discussIdeaSelection(input: { projectId: string; ideaIds: string[]; previewToken: string; turns: DraftTurn[] }): Promise<import('./ideas').IdeaReply>;
+  previewIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaSynthesisPreview>;
+  saveIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory; previewToken: string }): Promise<import('./ideas').Idea>;
   previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string }): Promise<IdeaCardConversionPreview>;
   convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; previewToken: string }): Promise<Card>;
   previewTrelloIdeas(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;
