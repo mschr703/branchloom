@@ -57,6 +57,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const cancelTeamMemberResultShare = vi.fn().mockResolvedValue(undefined);
   const pendingCardPlanningDecisions = vi.fn().mockResolvedValue({ items: [], truncated: false });
   const teamCardPlanningRequests = vi.fn().mockResolvedValue([]);
+  const teamWhiteboard = vi.fn().mockResolvedValue({ projectId, revision: 0, nodes: [], edges: [] });
   Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers,
@@ -66,20 +67,41 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     teamConnections, previewTeamMemberResult,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
-    pendingCardPlanningDecisions, teamCardPlanningRequests,
+    pendingCardPlanningDecisions, teamCardPlanningRequests, teamWhiteboard,
     onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), startTeamMemberAgent,
     chooseTeamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     stopTeamMemberAgent: vi.fn().mockResolvedValue(true) } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
+  return { host, root, teamBoard, teamMemberRunEvents, teamWorkspace, teamWhiteboard, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, localTeamMemberActivity, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     pendingCardPlanningDecisions, teamCardPlanningRequests,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('opens a directly linked shared plan box from the member board card', async () => {
+  const view = setup(false);
+  const nodeId = uuid('000000000022');
+  const onTeam = vi.fn();
+  view.teamWhiteboard.mockResolvedValue({ projectId, revision: 1, edges: [], nodes: [
+    { id: nodeId, planState: 'accepted', reference: { kind: 'card', cardId } },
+    { id: uuid('000000000023'), planState: 'draft', reference: { kind: 'card', cardId: uuid('000000000099') } },
+  ] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={onTeam} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const link = view.host.querySelector<HTMLButtonElement>('.team-card-plan-links button');
+    expect(link?.textContent).toContain('Planbox öffnen');
+    expect(view.host.querySelector('.team-card-plan-links')?.textContent).toContain('Übernommen');
+    await act(async () => { link!.click(); });
+    expect(onTeam).toHaveBeenCalledWith(nodeId);
+    expect(view.teamWhiteboard).toHaveBeenCalledWith({ workspaceId, projectId });
+  } finally { await view.cleanup(); }
+});
 
 it('opens the canonical remote board but does not expose task controls to a read-only member', async () => {
   const view = setup(false);
