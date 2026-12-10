@@ -191,11 +191,15 @@ export class ProjectQueueEngine {
     for (const { project_id: projectId } of rows) {
       const current = this.store.projectQueue(projectId);
       if (this.store.activeSessionForProject(projectId) || projectPauseRequested(this.store, projectId)) continue;
+      const previous = this.store.db.prepare(`SELECT run_until AS runUntil, end_state AS endState, end_reason AS endReason
+        FROM queue_activations WHERE project_id = ? ORDER BY rowid DESC LIMIT 1`)
+        .get(projectId) as { runUntil: string | null; endState: string | null; endReason: string | null } | undefined;
       const deadline = current.runUntil ? Date.parse(current.runUntil) : NaN;
-      if (!Number.isFinite(deadline) || new Date(deadline).toISOString() !== current.runUntil
+      if (!previous || previous.endState !== 'paused' || previous.endReason !== IDLE_RECONNECT_PAUSE_REASON
+        || previous.runUntil !== current.runUntil || !Number.isFinite(deadline) || new Date(deadline).toISOString() !== current.runUntil
         || deadline - Date.now() < 1_000 || deadline - Date.now() > 24 * 60 * 60 * 1_000) {
         this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
-          activeWorkflowId: null, pauseReason: 'Gültige Queue-Endzeit für automatische Netzrückkehr fehlt oder ist erreicht. Ergebnisse prüfen und bewusst neu starten.' });
+          activeWorkflowId: null, pauseReason: 'Freigegebene Queue-Endzeit für automatische Netzrückkehr fehlt, wurde geändert oder ist erreicht. Ergebnisse prüfen und bewusst neu starten.' });
         continue;
       }
       try {
@@ -265,7 +269,7 @@ export class ProjectQueueEngine {
     if (current.state !== 'running') return false;
     const until = current.runUntil ?? null;
     const deadline = until ? Date.parse(until) : null;
-    const unattended = current.autoResumeAfterRestart || current.autoApproveRouteSteps || current.autoIntegrateUnreviewed;
+    const unattended = current.autoResumeIdle || current.autoResumeAfterRestart || current.autoApproveRouteSteps || current.autoIntegrateUnreviewed;
     const unbound = unattended && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
     if (!unbound && (deadline === null || deadline > Date.now())) return false;
     const activeId = current.activeWorkflowId;

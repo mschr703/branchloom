@@ -221,9 +221,32 @@ describe('session recovery after a device network signal changes', () => {
       .run(storedDeadline, f.project.id);
     f.queue.resumeIdleAfterReconnect();
     expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
-    expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Gültige Queue-Endzeit');
+    expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Freigegebene Queue-Endzeit');
     expect(f.launches).toHaveLength(0);
     f.monitor.dispose(); f.queue.dispose(); f.store.close();
+  });
+
+  it('does not extend an idle reconnect start beyond its approved deadline', () => {
+    const f = fixture();
+    try {
+      f.store.setCardArchived({ id: f.card.id, archived: true });
+      f.store.setCardArchived({ id: f.second.id, archived: true });
+      f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
+      const approved = new Date(Date.now() + 60_000).toISOString();
+      f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+        runUntil: approved });
+      f.monitor.poll();
+      f.setOnline(false); f.monitor.poll();
+      expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+      f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+        .run(new Date(Date.now() + 2 * 60_000).toISOString(), f.project.id);
+      f.store.createCard({ projectId: f.project.id, columnId: f.store.snapshot(f.project.id).columns[0]!.id,
+        title: 'Must not start after changed deadline' });
+      f.setOnline(true); f.monitor.poll();
+      expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+      expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Freigegebene Queue-Endzeit');
+      expect(f.launches).toHaveLength(0);
+    } finally { f.monitor.dispose(); f.queue.dispose(); f.store.close(); }
   });
 
   it('does not override a deliberate pause made during the outage', () => {
