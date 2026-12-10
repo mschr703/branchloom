@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot, WhiteboardNode, WhiteboardSnapshot } from '../../src/shared/types';
 
 const mockFitView = vi.hoisted(() => vi.fn(async () => true));
+const mockResizeCallbacks = vi.hoisted(() => ({
+  shouldResize: null as null | ((event: unknown, params: { x: number; y: number; width: number; height: number }) => boolean),
+  onResizeEnd: null as null | ((event: unknown, params: { x: number; y: number; width: number; height: number }) => void),
+}));
 
 vi.mock('@xyflow/react', async () => {
   const React = await import('react');
@@ -25,7 +29,11 @@ vi.mock('@xyflow/react', async () => {
         {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}
         {edges?.map((edge) => <button key={edge.id} type="button" data-edge-id={edge.id} onClick={(event) => onEdgeClick?.(event, edge)} />)}{children}</div>;
     },
-    NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null,
+    NodeResizer: ({ isVisible, shouldResize, onResizeEnd }: { isVisible: boolean; shouldResize: typeof mockResizeCallbacks.shouldResize;
+      onResizeEnd: typeof mockResizeCallbacks.onResizeEnd }) => {
+      if (isVisible) { mockResizeCallbacks.shouldResize = shouldResize; mockResizeCallbacks.onResizeEnd = onResizeEnd; }
+      return null;
+    }, Background: () => null, Controls: () => null, MiniMap: () => null,
     ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
   };
 });
@@ -44,6 +52,36 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 };
 
 describe('Whiteboard planning surface', () => {
+  it('rejects invalid direct-resize geometry without showing an unsavable draft', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const saved = makeNode({ width: 320, height: 160 });
+    const updateWhiteboardNode = vi.fn(async () => saved);
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => ({ nodes: [saved], edges: [], sections: [] })),
+      whiteboardFreeLines: vi.fn(async () => []), updateWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      const invalid = { x: 120, y: 120, width: -92, height: -44 };
+      expect(mockResizeCallbacks.shouldResize?.(null, invalid)).toBe(false);
+      await act(async () => { mockResizeCallbacks.onResizeEnd?.(null, invalid); await Promise.resolve(); });
+      const sizeInputs = [...host.querySelectorAll<HTMLInputElement>('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
+      expect(sizeInputs.map((input) => input.value)).toEqual(['320', '160']);
+      expect(host.querySelector<HTMLElement>('[data-node-id="n1"]')?.parentElement?.dataset).toMatchObject({ width: '320', height: '160' });
+      expect(host.querySelector('.wb-inspector')?.textContent).not.toContain('Größe und Position übernehmen');
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+    } finally {
+      mockResizeCallbacks.shouldResize = null; mockResizeCallbacks.onResizeEnd = null;
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('keeps every form available through the compact property field without saving a change on selection', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

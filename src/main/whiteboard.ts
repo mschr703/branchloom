@@ -3,7 +3,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
-import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
+import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 
@@ -140,7 +140,7 @@ function label(value: unknown, field: string, max: number, allowEmpty = false): 
 }
 
 function position(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 100_000) throw new Error('Whiteboard-Position ist ungültig.');
+  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > WHITEBOARD_MAX_POSITION) throw new Error('Whiteboard-Position ist ungültig.');
   return Math.round(value * 100) / 100;
 }
 

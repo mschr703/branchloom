@@ -7,7 +7,7 @@ import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/wh
 import type { WhiteboardDiscussionReply, WhiteboardDiscussionDraft } from '../../shared/whiteboard-discussion';
 import type { Idea } from '../../shared/ideas';
 import type { Mutate } from './shared';
-import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../../shared/whiteboard-geometry';
+import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, validWhiteboardResizeGeometry } from '../../shared/whiteboard-geometry';
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
@@ -366,8 +366,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         style: { ...(pendingWidth !== null && pendingWidth !== undefined ? { width: pendingWidth } : {}), ...(pendingHeight !== null && pendingHeight !== undefined ? { height: pendingHeight } : {}) },
         selected: (selectArea || hasNodeDraft) ? areaIds.includes(item.id) : selected === item.id, data: {
       label: <><NodeResizer nodeId={item.id} isVisible={selected === item.id && !busy && !selectArea} minWidth={WHITEBOARD_MIN_WIDTH} maxWidth={WHITEBOARD_MAX_WIDTH} minHeight={WHITEBOARD_MIN_HEIGHT} maxHeight={WHITEBOARD_MAX_HEIGHT}
-        handleClassName="wb-resize-handle" lineClassName="wb-resize-outline" onResizeEnd={(_event, params) => {
+        handleClassName="wb-resize-handle" lineClassName="wb-resize-outline" shouldResize={(_event, params) => validWhiteboardResizeGeometry(params)} onResizeEnd={(_event, params) => {
+          if (!validWhiteboardResizeGeometry(params)) {
+            // A viewport change during a drag can leave React Flow with invalid dimensions.
+            // Restore the existing draft after its final internal resize event; never offer an invalid save.
+            queueMicrotask(() => setFlowNodes((nodes) => nodes.map((node) => node.id === item.id ? { ...node,
+              position: pendingPosition, width: pendingWidth ?? undefined, height: pendingHeight ?? undefined,
+              style: { ...node.style, width: pendingWidth ?? undefined, height: pendingHeight ?? undefined } } : node)));
+            return;
+          }
           const width = Math.round(params.width); const height = Math.round(params.height);
+          if (width === pendingWidth && height === pendingHeight
+            && Math.abs(params.x - pendingPosition.x) < 0.01 && Math.abs(params.y - pendingPosition.y) < 0.01) return;
           setMoveDraft({ projectId, id: item.id, x: params.x, y: params.y, sectionId: item.sectionId ?? null, expectedUpdatedAt: item.updatedAt });
           setSizeFields({ width: String(width), height: String(height) });
           setFlowNodes((nodes) => nodes.map((node) => node.id === item.id ? { ...node, position: { x: params.x, y: params.y }, width, height,
