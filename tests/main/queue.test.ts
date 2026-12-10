@@ -506,6 +506,34 @@ describe('explicit durable project queue', () => {
     engine.dispose(); store.close();
   });
 
+  it('rechecks the new start instead of accepting a late npm-test success from the old one', async () => {
+    const { store, project, template, first, started, workflows, queue } = fixture();
+    queue.dispose();
+    writeFileSync(join(project.path, 'package.json'), JSON.stringify({
+      name: 'synthetic-queue', version: '1.0.0', scripts: { verify: 'node -e "process.exit(0)"' },
+    }));
+    setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+    store.setQueueAutoTest({ projectId: project.id, enabled: true, confirm: true });
+    let resolveOldTest!: () => void;
+    const postCheck = vi.fn(() => new Promise<void>((resolve) => { resolveOldTest = resolve; }));
+    const engine = new ProjectQueueEngine(store, workflows, () => true, postCheck);
+    engine.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id });
+    const firstActivation = queueResults(store, project.id).latestActivation!.id;
+    const finished = store.finishSession(started[0]!.id, 'exited', 0);
+    workflows.onSessionFinished(finished, `Done\n${DONE_MARKER}`);
+    engine.onSessionFinished(finished);
+    expect(postCheck).toHaveBeenCalledTimes(1);
+
+    engine.setState({ projectId: project.id, state: 'paused' });
+    engine.setState({ projectId: project.id, state: 'running' });
+    expect(queueResults(store, project.id).latestActivation!.id).not.toBe(firstActivation);
+    resolveOldTest();
+    await vi.waitFor(() => expect(store.projectQueue(project.id).state).toBe('paused'));
+    expect(store.projectQueue(project.id).pauseReason).toContain('Automatischer npm-Test für die abgeschlossene Karte fehlt');
+    expect(started.map((session) => session.cardId)).toEqual([first.id]);
+    engine.dispose(); store.close();
+  });
+
   it('pauses on a missing completion gate and never starts the next card automatically', () => {
     const { store, project, template, started, workflows, queue } = fixture();
     queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id });
