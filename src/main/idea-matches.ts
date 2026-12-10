@@ -54,8 +54,11 @@ function sources(store: StudioStore, projectId: string): { ideas: SourceRow[]; c
     FROM ideas i LEFT JOIN trello_idea_imports t ON t.project_id = i.project_id AND t.idea_id = i.id
     WHERE i.project_id = ? ORDER BY i.updated_at DESC, i.id LIMIT 2001`).all(projectId) as SourceRow[];
   const cards = store.db.prepare(`SELECT c.id, c.title, c.description AS body, c.updated_at, c.archived_at, t.source_id AS trello_id
-    FROM cards c LEFT JOIN trello_imports t ON t.project_id = c.project_id AND t.card_id = c.id
-    WHERE c.project_id = ? ORDER BY c.updated_at DESC, c.id LIMIT 2001`).all(projectId) as SourceRow[];
+    FROM cards c LEFT JOIN (
+      SELECT project_id, card_id, MIN(source_id) AS source_id FROM trello_imports
+      WHERE project_id = ? GROUP BY project_id, card_id
+    ) t ON t.project_id = c.project_id AND t.card_id = c.id
+    WHERE c.project_id = ? ORDER BY c.updated_at DESC, c.id LIMIT 2001`).all(projectId, projectId) as SourceRow[];
   return { ideas: ideas.slice(0, 2000), cards: cards.slice(0, 2000), limited: ideas.length > 2000 || cards.length > 2000 };
 }
 

@@ -68,6 +68,21 @@ describe('local idea duplicate suggestions', () => {
     reopened.close();
   });
 
+  it('offers one card candidate when two Trello sources point to the same board task', () => {
+    const { store, project } = fixture();
+    const target = idea(store, project.id, 'Review setup flow');
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+      title: 'Review setup flow' });
+    for (const sourceId of ['trello-one', 'trello-two'])
+      store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)')
+        .run(project.id, sourceId, card.id, '2026-01-01T00:00:00.000Z');
+    const preview = previewIdeaMatches(store, { projectId: project.id, ideaId: target.id });
+    expect(preview.candidates.filter((candidate) => candidate.kind === 'card' && candidate.id === card.id))
+      .toMatchObject([{ origin: 'Trello → Board' }]);
+    expect(preview.limited).toBe(false);
+    store.close();
+  });
+
   it('rejects stale previews, foreign sources and duplicate claims while leaving original data intact', () => {
     const { store, project, other } = fixture();
     const target = idea(store, project.id, 'Window Design Editor', 'First note.');

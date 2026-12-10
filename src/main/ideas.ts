@@ -435,9 +435,18 @@ function linkSynthesisSourcesToCard(store: StudioStore, projectId: string, previ
         AND n.reference_kind = 'idea' AND n.plan_state = 'accepted')
       AND NOT EXISTS (SELECT 1 FROM idea_match_links m WHERE m.project_id = ideas.project_id
         AND m.source_kind = 'idea' AND m.source_id = ideas.id)`);
+  const trelloSource = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?');
+  const trelloCard = store.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?');
+  const linkTrello = store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)');
   for (const source of preview.synthesisSources) {
-    if (source.currentDisposition === 'open' && source.currentUpdatedAt === source.reviewedUpdatedAt)
-      attach.run(cardId, source.id, projectId, source.reviewedUpdatedAt);
+    if (source.currentDisposition !== 'open' || source.currentUpdatedAt !== source.reviewedUpdatedAt) continue;
+    const linked = attach.run(cardId, source.id, projectId, source.reviewedUpdatedAt);
+    if (!linked.changes) continue;
+    const imported = trelloSource.get(projectId, source.id) as { source_id: string } | undefined;
+    if (!imported) continue;
+    const prior = trelloCard.get(projectId, imported.source_id) as { card_id: string } | undefined;
+    if (prior && prior.card_id !== cardId) throw new Error('Trello source is already linked to another card. Review its original idea.');
+    if (!prior) linkTrello.run(projectId, imported.source_id, cardId, stamp());
   }
 }
 
