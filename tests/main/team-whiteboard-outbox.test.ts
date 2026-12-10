@@ -99,7 +99,8 @@ it('keeps 409 Whiteboard conflicts in the protected outbox until explicit discar
     await client.mutateWhiteboard({ workspaceId: owner.workspaceId, projectId: project.id,
       mutationId: randomUUID(), operation: { kind: 'update-node', id: nodeId, expectedRevision: 0, title: 'Current' } });
     const stale = { workspaceId: owner.workspaceId, projectId: project.id, mutationId: randomUUID(),
-      operation: { kind: 'update-node' as const, id: nodeId, expectedRevision: 0, title: 'Old edit' } };
+      operation: { kind: 'update-node' as const, id: nodeId, expectedRevision: 0,
+        title: 'Old edit', base: { title: 'Draft' } } };
     await expect(client.mutateWhiteboard(stale)).rejects.toThrow('changed');
     expect((await outbox.list())[0]).toMatchObject({ mutationId: stale.mutationId, state: 'conflict' });
     const restarted = new TeamWhiteboardOutboxStore(guestRoot, secure);

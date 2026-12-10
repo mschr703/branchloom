@@ -14,7 +14,8 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
   { id: 'card', label: 'Bereich' }, { id: 'step', label: 'Schritt' }, { id: 'decision', label: 'Entscheidung' },
   { id: 'document', label: 'Dokument' }, { id: 'note', label: 'Notiz' }, { id: 'text', label: 'Text' },
 ];
-type NodeDraft = { id: string; expectedRevision: number; title: string; description: string; x: number; y: number; shape: WhiteboardNodeShape };
+type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
+type NodeDraft = NodeFields & { id: string; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
 type OutboxItem = Awaited<ReturnType<typeof window.studio.pendingTeamWhiteboardMutations>>[number];
 
@@ -34,6 +35,50 @@ function SharedBox({ data }: NodeProps<Node<{ label: string; description: string
     {data.description ? <small>{data.description}</small> : null}</div><Handle type="source" position={Position.Right} /></>;
 }
 const nodeTypes = { sharedBox: SharedBox };
+
+function nodeFields(node: TeamWhiteboardNode): NodeFields {
+  return { title: node.title, description: node.description, x: node.x, y: node.y, shape: node.shape };
+}
+
+function nodeDraft(node: TeamWhiteboardNode): NodeDraft {
+  return { id: node.id, expectedRevision: node.revision, ...nodeFields(node), base: nodeFields(node) };
+}
+
+function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft {
+  const latest = nodeFields(node);
+  const field = <K extends keyof NodeFields>(key: K) => {
+    // Keep an edited field and its original base so a same-field host change
+    // produces a visible conflict. Refresh every untouched field immediately.
+    const locallyChanged = draft[key] !== draft.base[key] && draft[key] !== latest[key];
+    return { value: locallyChanged ? draft[key] : latest[key], base: locallyChanged ? draft.base[key] : latest[key] };
+  };
+  const title = field('title'); const description = field('description');
+  const x = field('x'); const y = field('y'); const shape = field('shape');
+  const base = { title: title.base, description: description.base, x: x.base, y: y.base, shape: shape.base };
+  const dirty = title.value !== base.title || description.value !== base.description || x.value !== base.x ||
+    y.value !== base.y || shape.value !== base.shape;
+  return { ...draft, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value,
+    base, expectedRevision: dirty ? draft.expectedRevision : node.revision };
+}
+
+function nodeDraftOperation(draft: NodeDraft): TeamWhiteboardOperation {
+  const fields = {
+    ...(draft.title !== draft.base.title ? { title: draft.title } : {}),
+    ...(draft.description !== draft.base.description ? { description: draft.description } : {}),
+    ...(draft.x !== draft.base.x ? { x: draft.x } : {}),
+    ...(draft.y !== draft.base.y ? { y: draft.y } : {}),
+    ...(draft.shape !== draft.base.shape ? { shape: draft.shape } : {}),
+  };
+  const base = {
+    ...(fields.title !== undefined ? { title: draft.base.title } : {}),
+    ...(fields.description !== undefined ? { description: draft.base.description } : {}),
+    ...(fields.x !== undefined ? { x: draft.base.x } : {}),
+    ...(fields.y !== undefined ? { y: draft.base.y } : {}),
+    ...(fields.shape !== undefined ? { shape: draft.base.shape } : {}),
+  };
+  return { kind: 'update-node', id: draft.id, expectedRevision: draft.expectedRevision,
+    ...fields, ...(Object.keys(fields).length ? { base } : {}) };
+}
 
 export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId }: {
   workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
@@ -108,8 +153,17 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       }
       if (openNodeId && openedNode.current !== openNodeId) {
         const target = next.nodes.find((node) => node.id === openNodeId);
-        if (target) { openedNode.current = openNodeId; setSelectedId(target.id); setDraft({ id: target.id, expectedRevision: target.revision,
-          title: target.title, description: target.description, x: target.x, y: target.y, shape: target.shape }); }
+        if (target) { openedNode.current = openNodeId; setSelectedId(target.id);
+          draftRef.current = nodeDraft(target); setDraft(draftRef.current); }
+      }
+      const localDraft = draftRef.current;
+      if (localDraft) {
+        const latest = next.nodes.find((node) => node.id === localDraft.id);
+        if (latest) {
+          const rebased = rebaseNodeDraft(localDraft, latest);
+          draftRef.current = rebased;
+          if (JSON.stringify(rebased) !== JSON.stringify(localDraft)) setDraft(rebased);
+        }
       }
       setNodes(next.nodes.map((node: TeamWhiteboardNode) => { const localDraft = draftRef.current?.id === node.id ? draftRef.current : null;
         const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
@@ -242,8 +296,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale && !existingRequest);
   const edgeAppearanceDirty = Boolean(selectedEdge && (edgeAppearance.label !== selectedEdge.label ||
     edgeAppearance.lineStyle !== selectedEdge.lineStyle || edgeAppearance.endMarker !== selectedEdge.endMarker));
-  const dirtyDraft = Boolean(draft && selected && (draft.title !== selected.title || draft.description !== selected.description ||
-    draft.x !== selected.x || draft.y !== selected.y || draft.shape !== selected.shape));
+  const dirtyDraft = Boolean(draft && selected && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
+    draft.x !== draft.base.x || draft.y !== draft.base.y || draft.shape !== draft.base.shape));
   const requestPreviewCurrent = Boolean(requestPreview && selected && requestPreview.nodeId === selected.id &&
     requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === selectedTargetColumnId &&
     requestPreview.cardId === selectedExistingCardId &&
@@ -265,8 +319,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   function chooseNode(node: TeamWhiteboardNode) {
     if (!mayLeave()) return;
     setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice('');
-    setDraft({ id: node.id, expectedRevision: node.revision, title: node.title, description: node.description,
-      x: node.x, y: node.y, shape: node.shape });
+    setDraft(nodeDraft(node));
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
     setPromotionMode('create'); setPromotionExistingCardId('');
     setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
@@ -491,9 +544,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
           onNodeClick={(_event, node) => { const source = snapshot.nodes.find((item) => item.id === node.id); if (source) chooseNode(source); }}
           onNodeDragStop={(_event, node) => { const source = snapshot.nodes.find((item) => item.id === node.id); if (!source || !writable || pending || busy || source.planState !== 'draft' || !mayLeave()) return;
             setSelectedId(source.id); setSelectedEdgeId(''); setDraft((current) => ({
-              id: source.id, expectedRevision: source.revision, title: current?.id === source.id ? current.title : source.title,
-              description: current?.id === source.id ? current.description : source.description,
-              shape: current?.id === source.id ? current.shape : source.shape, x: node.position.x, y: node.position.y,
+              ...(current?.id === source.id ? current : nodeDraft(source)), x: node.position.x, y: node.position.y,
             })); }}
           onEdgeClick={(_event, edge) => { if (!mayLeave()) return; const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
             setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null);
@@ -528,8 +579,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
             workspaceId={workspaceId} projectId={projectId} snapshot={snapshot} board={board} selectedIds={selectedIds}
             canPropose={canProposePlan} canAccept={canAcceptPlan} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
             onPendingChange={setBundlePending} onApplied={refresh} />
-          : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit({ kind: 'update-node', id: draft.id,
-            expectedRevision: draft.expectedRevision, ...(selected.reference?.kind === 'card' ? {} : { title: draft.title, description: draft.description, shape: draft.shape }), x: draft.x, y: draft.y }); }}>
+          : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit(nodeDraftOperation(draft)); }}>
             <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>
             {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
             <label>Titel<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
