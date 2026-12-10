@@ -9,6 +9,7 @@ import { archiveIntegrationResult, installIntegrationResultHistory } from './int
 import type { StudioStore } from './store';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
+import { queueAgentReviewMatches } from './queue-agent-review';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -390,6 +391,9 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   const approval = store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
     .get(row.project_id) as { hash: string | null } | undefined;
   if (!test || test.activationId !== activation.id || !approval?.hash || test.scriptHash !== approval.hash) return false;
+  if (!queueAgentReviewMatches(store, { projectId: row.project_id, cardId: row.card_id,
+    workflowId: claimed.workflowId, activationId: activation.id, sourceHead: row.source_head,
+    targetHead: row.target_head })) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }

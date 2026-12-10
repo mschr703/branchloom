@@ -26,6 +26,11 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
     throw new Error('Für die automatische Freigabe von Routenschritten zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoIntegrateUnreviewed && (!snapshot.queue.autoTest || integrationPolicy(store, input.projectId).mode !== 'automatic'))
     throw new Error('Unbeaufsichtigte Integration: freigegebenen Queue-Test und separate automatische Integrationsregel erneut prüfen.');
+  if (snapshot.queue.autoIntegrateUnreviewed) {
+    const route = snapshot.workflows.find((workflow) => workflow.id === input.templateWorkflowId);
+    if (!route?.steps.at(-1)?.qualityReview)
+      throw new Error('Unattended integration requires a final independent review step in the selected route. Edit the workflow draft first.');
+  }
   const autoQaPolicy = store.db.prepare('SELECT auto_qa_profile_hash AS hash FROM project_queues WHERE project_id = ?')
     .get(input.projectId) as { hash: string | null } | undefined;
   const qaProfile = devEnvironmentProfile(store, input.projectId);

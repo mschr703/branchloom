@@ -35,7 +35,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
         const preset = step.agentId ? snapshot.agents.find((item) => item.id === step.agentId) : null;
         const agent = step.agentId ? preset?.name ?? 'Entfernter Agent' : 'manuell';
         const model = step.model ?? preset?.model;
-        return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${step.requireApproval ? ' · Freigabe' : ''}`;
+        return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${step.requireApproval ? ' · Freigabe' : ''}${step.qualityReview ? ' · unabhängiger Review' : ''}`;
       }) },
     candidates: candidates.map(({ id, title }) => ({ id, title })),
     gitDependencyWarning: null,

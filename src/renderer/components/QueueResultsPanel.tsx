@@ -52,6 +52,11 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
         Gespeicherter Diff-Review · <time dateTime={item.review.reviewedAt}>{new Date(item.review.reviewedAt).toLocaleString('de-DE')}</time>
         {' · '}{item.review.matchesSavedIntegration ? 'passt zum gespeicherten Integrationsstand' : 'frühere vorbereitete Revision'}
       </small> : null}
+      {item.agentReview ? <small title={`Agentenreview · Quell-Commit ${item.agentReview.sourceHead} · Ziel-Commit ${item.agentReview.targetHead}`}>
+        Unabhängiger Agentenreview · {item.agentReview.agentName}{item.agentReview.model ? ` · ${item.agentReview.model}` : ''}
+        {' · '}{onOpenSession ? <button type="button" className="queue-result-link" onClick={() => onOpenSession(item.agentReview!.sessionId)}>Review-Sitzung</button> : 'Sitzung gespeichert'}
+        {' · '}{item.agentReview.matchesSavedIntegration ? 'passt zum gespeicherten Integrationsstand' : 'frühere Revision'}
+      </small> : null}
       {item.qa ? <small title={`Browser-QA-Beleg ${item.qa.id} · DOM-Prüfung ${item.qa.pageCheck}`}>
         Gespeicherte Browser-QA {item.qa.id.slice(0, 8)} · {qaLabels[item.qa.status]}
         {item.qa.viewportWidth > 0 && item.qa.viewportHeight > 0 ? ` · ${item.qa.viewportWidth} × ${item.qa.viewportHeight} px` : ''}
@@ -65,7 +70,7 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
       {item.integration ? <small title={`Integrationsbeleg #${item.integration.id} · Quell-Commit ${item.integration.sourceHead}${item.integration.integratedHead ? ` · gespeicherter Ziel-Commit ${item.integration.integratedHead}` : ''}`}>
         Gespeicherte Integration #{item.integration.id}: {integrationLabels[item.integration.state]} · Ziel {item.integration.targetBranch}
         {item.integration.approvalMode ? ` · ${item.integration.approvalMode === 'automatic' ? 'Projekt-Automatik' : 'manuell'}` : null}
-        {item.integration.reviewMode === 'queue-unattended' ? ' · ohne Einzelreview' : null}
+        {item.integration.reviewMode === 'queue-unattended' ? ' · mit unabhängigem Agentenreview, ohne menschlichen Einzelreview' : null}
       </small> : null}
     </li>;
   })}</ol>;

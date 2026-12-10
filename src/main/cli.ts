@@ -181,11 +181,15 @@ function codexWorkflowProfileArgs(profileArgs: string[]): string[] {
 }
 
 export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'interactive' | 'one-shot', finalMessagePath?: string,
-  column?: { model: string | null; effort: ColumnEffort | null }, codexAccess: CodexWorkflowAccessMode = 'workspace'): string[] {
+  column?: { model: string | null; effort: ColumnEffort | null }, codexAccess: CodexWorkflowAccessMode = 'workspace', readOnly = false): string[] {
+  if (readOnly && (mode !== 'one-shot' || agent.kind !== 'codex')) throw new Error('Independent review requires a one-shot Codex CLI run.');
   if (agent.kind === 'antigravity') return buildAntigravityArgs(agent.args, prompt, mode, column?.model ?? agent.model, column?.effort ?? null);
+  const profileArgs = agent.kind === 'codex' && mode === 'one-shot' ? codexWorkflowProfileArgs(agent.args) : [];
   const args = mode === 'one-shot' && agent.kind === 'codex'
-    ? ['exec', '--json', codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me',
-      ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []), ...codexWorkflowProfileArgs(agent.args)]
+    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
+      : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
+      ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
+      ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
     : [...agent.args];
   const model = column?.model ?? agent.model;
   if (model) {
@@ -285,7 +289,7 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
     const card = this.store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     assertNoTeamMemberRun(this.store.db, card.id);
@@ -296,6 +300,8 @@ export class SessionRunner {
     if (!agentId) throw new Error('Choose an agent for this card or column');
     const agent = this.store.agent(agentId);
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
+    if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.prompt?.trim()))
+      throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
     const launchOverrides = stepLaunchOverrides(column, agent, input.overrides);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
     if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id)) {
@@ -305,14 +311,14 @@ export class SessionRunner {
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     const taskPrompt = (input.prompt ?? `Work on this card in the selected project.\n\nTitle: ${card.title}\n\n${card.description}`).trim();
-    const planningContext = savedCardPlanningContext(card);
-    const wireframeContext = approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
-    const whiteboardContext = savedWhiteboardCardContext(this.store, card.id);
-    const componentContext = cardComponentChoiceContext(this.store, card.id, project.path);
-    const apiContractContext = cardApiContractContext(this.store, card.id);
-    const taskRevision = currentTaskRevisionContext(this.store, card.id);
-    const metadataInstructions = this.metadataBridge?.instructions(card.projectId) ?? '';
-    const browserInstructions = this.browserBridge?.instructions(card.projectId) ?? '';
+    const planningContext = input.readOnly ? '' : savedCardPlanningContext(card);
+    const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
+    const whiteboardContext = input.readOnly ? '' : savedWhiteboardCardContext(this.store, card.id);
+    const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
+    const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
+    const taskRevision = input.readOnly ? null : currentTaskRevisionContext(this.store, card.id);
+    const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId) ?? '';
+    const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (componentContext ? `\n\n${componentContext}` : '') + metadataInstructions + browserInstructions : '';
@@ -357,12 +363,12 @@ export class SessionRunner {
     let metadataEnv: Record<string, string> = {};
     let browserEnv: Record<string, string> = {};
     try {
-      metadataEnv = this.metadataBridge?.environment(row.id) ?? {};
-      browserEnv = this.browserBridge?.environment(row.id) ?? {};
+      metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id) ?? {};
+      browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
-        ...buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess)];
+        ...buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, input.readOnly === true)];
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);

@@ -88,7 +88,7 @@ console.log('[JARVIS_STEP_DONE]');
   try {
     const success = makeFixture(false);
     try {
-      start(success, true);
+      start(success, false);
       expect(advanceAutomaticIntegrations(success.store)).toEqual([]);
       await vi.waitFor(() => expect(integrationEvidence(success.store, success.card.id).test)
         .toMatchObject({ state: 'passed', current: true }), { timeout: 45_000, interval: 100 });
@@ -99,10 +99,9 @@ console.log('[JARVIS_STEP_DONE]');
       const worktree = success.store.cardWorktree(success.card.id)!;
       expect(readFileSync(join(worktree.path, 'result.txt'), 'utf8')).toBe('implemented\n');
       expect(git(success.repo, 'rev-parse', 'HEAD')).toBe(success.originalHead);
-      expect(advanceAutomaticIntegrations(success.store)).toMatchObject([{ approvalMode: 'automatic', reviewMode: 'queue-unattended' }]);
-      expect(git(success.repo, 'rev-parse', 'HEAD')).toBe(git(worktree.path, 'rev-parse', 'HEAD'));
-      expect(readFileSync(join(success.repo, 'result.txt'), 'utf8').replace(/\r\n/g, '\n')).toBe('implemented\n');
-      evidence(success, 'integrated');
+      expect(advanceAutomaticIntegrations(success.store)).toEqual([]);
+      expect(git(success.repo, 'rev-parse', 'HEAD')).toBe(success.originalHead);
+      evidence(success, 'tested-awaiting-human-review');
     } finally { success.queue.dispose(); success.runner.dispose(); success.store.close(); }
     const failed = makeFixture(true);
     try {

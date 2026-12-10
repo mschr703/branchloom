@@ -31,6 +31,12 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
     FROM integration_items WHERE project_id = ? AND card_id = ?`);
   const savedReview = store.db.prepare(`SELECT source_head, target_head, card_fingerprint, reviewed_at
     FROM integration_reviews WHERE item_id = ?`);
+  const savedAgentReview = store.db.prepare(`SELECT r.session_id, a.name AS agent_name, e.configured_model,
+    r.source_head, r.target_head, r.reviewed_at FROM queue_agent_reviews r
+    JOIN agents a ON a.id = r.reviewer_agent_id
+    LEFT JOIN session_run_evidence e ON e.session_id = r.session_id
+    WHERE r.project_id = ? AND r.card_id = ? AND r.workflow_id = ? AND r.activation_id = ?
+    ORDER BY r.reviewed_at DESC LIMIT 1`);
   const latestTest = store.db.prepare(`SELECT id, state, script_name, source_head, target_head, ended_at, queue_activation_id
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`);
   const latestQa = store.db.prepare(`SELECT id, status, ended_at, viewport_width, viewport_height, page_check
@@ -48,6 +54,10 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       approval_mode: 'manual' | 'automatic' | null; review_mode: 'human' | 'queue-unattended' | null } | undefined;
     const review = integration ? savedReview.get(integration.id) as { source_head: string; target_head: string;
       card_fingerprint: string; reviewed_at: string } | undefined : undefined;
+    const agentReview = row.activation_id ? savedAgentReview.get(projectId, row.card_id, row.workflow_id, row.activation_id) as {
+      session_id: string; agent_name: string; configured_model: string | null; source_head: string;
+      target_head: string; reviewed_at: string;
+    } | undefined : undefined;
     const test = integration ? latestTest.get(integration.id) as { id: number; state: IntegrationTestState;
       script_name: string; source_head: string; target_head: string; ended_at: string | null;
       queue_activation_id: string | null } | undefined : undefined;
@@ -73,6 +83,10 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       review: review ? { sourceHead: review.source_head, targetHead: review.target_head, reviewedAt: review.reviewed_at,
         matchesSavedIntegration: review.source_head === integration?.source_head
           && review.target_head === integration.target_head && review.card_fingerprint === integration.card_fingerprint } : null,
+      agentReview: agentReview ? { sessionId: agentReview.session_id, agentName: agentReview.agent_name,
+        model: agentReview.configured_model, sourceHead: agentReview.source_head, targetHead: agentReview.target_head,
+        reviewedAt: agentReview.reviewed_at, matchesSavedIntegration: agentReview.source_head === integration?.source_head
+          && agentReview.target_head === integration.target_head } : null,
       qa: qa ? { id: qa.id, status: qa.status, endedAt: qa.ended_at, viewportWidth: qa.viewport_width,
         viewportHeight: qa.viewport_height, pageCheck: qa.page_check } : null,
       autoQa: autoQa ? { id: autoQa.id, activationId: autoQa.activation_id, reportId: autoQa.report_id,
