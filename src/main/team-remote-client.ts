@@ -878,16 +878,38 @@ export class TeamRemoteClient {
     } finally { this.messageDiscarding.delete(input.mutationId); }
   }
 
+  async previewPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+    targetColumnId: string }): Promise<TeamWhiteboardPromotionPreview> {
+    if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)))
+      throw new Error('Invalid team plan request preview.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/plan-requests/preview`,
+      { nodeId: input.nodeId, targetColumnId: input.targetColumnId }));
+    if (!value || value.projectId !== input.projectId || value.nodeId !== input.nodeId ||
+      value.targetColumnId !== input.targetColumnId || !Number.isSafeInteger(value.sourceRevision) ||
+      Number(value.sourceRevision) < 0 || typeof value.title !== 'string' || typeof value.description !== 'string' ||
+      typeof value.previewToken !== 'string' || !SHA256.test(value.previewToken))
+      throw new Error('Coordinator returned an invalid team plan request preview.');
+    return value as unknown as TeamWhiteboardPromotionPreview;
+  }
+
   async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
-    targetColumnId: string; mutationId: string }): Promise<TeamPlanRequestResult> {
-    if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)))
+    targetColumnId: string; sourceRevision: number; previewToken: string;
+    mutationId: string }): Promise<TeamPlanRequestResult> {
+    if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
+      !Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 || !SHA256.test(input.previewToken))
       throw new Error('Invalid team plan request.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/plan-requests`, {
-        nodeId: input.nodeId, targetColumnId: input.targetColumnId, mutationId: input.mutationId }));
+        nodeId: input.nodeId, targetColumnId: input.targetColumnId,
+        sourceRevision: input.sourceRevision, previewToken: input.previewToken, mutationId: input.mutationId }));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team plan request result.');
-    return { request: checkedTeamPlanRequest(value.request, input.projectId), repeated: value.repeated };
+    const request = checkedTeamPlanRequest(value.request, input.projectId);
+    if (request.nodeId !== input.nodeId || request.targetColumnId !== input.targetColumnId ||
+      request.sourceRevision !== input.sourceRevision || request.requestMutationId !== input.mutationId)
+      throw new Error('Coordinator returned a different team plan request.');
+    return { request, repeated: value.repeated };
   }
 
   async decidePlanRequest(input: { workspaceId: string; projectId: string; requestId: string;

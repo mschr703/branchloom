@@ -18,7 +18,7 @@ import { assessTeamMemberRunCollisions } from './team-member-collisions';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
-  previewTeamPlanBundle, previewTeamWhiteboardPromotion, readTeamWhiteboard,
+  previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
@@ -371,6 +371,7 @@ export class TeamCoordinatorHttp {
       const whiteboardPromotionPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions\/preview$/.exec(path);
       const whiteboardPromotion = /^\/v1\/projects\/([0-9a-f-]{36})\/whiteboard\/promotions$/.exec(path);
       const planRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests$/.exec(path);
+      const planRequestPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/preview$/.exec(path);
       const planBundles = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles$/.exec(path);
       const planBundlePreviewRoute = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/preview$/.exec(path);
       const planBundleAccept = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-bundles\/accept$/.exec(path);
@@ -510,11 +511,18 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { requests: listTeamPlanRequests(this.store,
           { credential: actorCredential, projectId: planRequests[1]! }) });
       }
+      if (planRequestPreview && request.method === 'POST') {
+        const value = await body(request);
+        return reply(response, 200, previewTeamPlanRequest(this.store, { credential: actorCredential,
+          projectId: planRequestPreview[1]!, nodeId: value.nodeId as string,
+          targetColumnId: value.targetColumnId as string }));
+      }
       if (planRequests && request.method === 'POST') {
         const value = await body(request);
         const result = submitTeamPlanRequest(this.store, { credential: actorCredential,
           projectId: planRequests[1]!, nodeId: value.nodeId as string,
-          targetColumnId: value.targetColumnId as string, mutationId: value.mutationId as string });
+          targetColumnId: value.targetColumnId as string, sourceRevision: value.sourceRevision as number,
+          previewToken: value.previewToken as string, mutationId: value.mutationId as string });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastWhiteboardRevision(planRequests[1]!,
           (this.store.db.prepare('SELECT revision FROM team_whiteboard_state WHERE project_id = ?')

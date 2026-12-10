@@ -10,7 +10,7 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, changeTeamMemberRole, createTeamMemberInvite,
   createTeamWorkspace, revokeTeamMember, setTeamCapabilityGrant } from '../../src/main/team-workspace';
-import type { TeamPlanRequestResult } from '../../src/shared/team-whiteboard';
+import type { TeamPlanRequestResult, TeamWhiteboardPromotionPreview } from '../../src/shared/team-whiteboard';
 
 it('keeps one member plan request pending until a current admin explicitly approves it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-plan-approval-'));
@@ -41,7 +41,16 @@ it('keeps one member plan request pending until a current admin explicitly appro
         description: 'Grounded in the shared sketch', x: 20, y: 30, shape: 'card' } });
     expect(nodeResponse.status).toBe(200);
     const nodeId = (await nodeResponse.json() as { node: { id: string } }).node.id;
-    const requestInput = { nodeId, targetColumnId: columnId, mutationId: randomUUID() };
+    expect((await post(viewer.credential, 'plan-requests/preview',
+      { nodeId, targetColumnId: columnId })).status).toBe(403);
+    const previewResponse = await post(editor.credential, 'plan-requests/preview',
+      { nodeId, targetColumnId: columnId });
+    expect(previewResponse.status).toBe(200);
+    const preview = await previewResponse.json() as TeamWhiteboardPromotionPreview;
+    expect(preview).toMatchObject({ nodeId, sourceRevision: 0,
+      title: 'Ship a useful feature', description: 'Grounded in the shared sketch' });
+    const requestInput = { nodeId, targetColumnId: columnId, sourceRevision: preview.sourceRevision,
+      previewToken: preview.previewToken, mutationId: randomUUID() };
     expect((await post(viewer.credential, 'plan-requests', requestInput)).status).toBe(403);
     const submitted = await post(editor.credential, 'plan-requests', requestInput);
     expect(submitted.status).toBe(200);
@@ -54,6 +63,8 @@ it('keeps one member plan request pending until a current admin explicitly appro
       credential: editor.credential, memberId: editor.member.id }) } as unknown as TeamConnectionStore,
       {} as TeamJoinAttemptStore);
     expect((await editorRemote.workspace(owner.workspaceId)).projects[0]?.canProposePlan).toBe(true);
+    expect(await editorRemote.previewPlanRequest({ workspaceId: owner.workspaceId,
+      projectId: project.id, nodeId, targetColumnId: columnId })).toEqual(preview);
     expect(await editorRemote.listPlanRequests({ workspaceId: owner.workspaceId, projectId: project.id }))
       .toMatchObject([{ id: first.request.id, requestMutationId: requestInput.mutationId, status: 'pending' }]);
     const malformedRemote = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: base,
@@ -93,8 +104,11 @@ it('keeps one member plan request pending until a current admin explicitly appro
     const developerNode = await (await post(developer.credential, 'whiteboard/mutations', {
       mutationId: randomUUID(), operation: { kind: 'create-node', title: 'Developer proposal',
         x: 100, y: 120, shape: 'step' } })).json() as { node: { id: string } };
+    const developerPreview = await (await post(developer.credential, 'plan-requests/preview',
+      { nodeId: developerNode.node.id, targetColumnId: columnId })).json() as TeamWhiteboardPromotionPreview;
     expect((await post(developer.credential, 'plan-requests', { nodeId: developerNode.node.id,
-      targetColumnId: columnId, mutationId: randomUUID() })).status).toBe(200);
+      targetColumnId: columnId, sourceRevision: developerPreview.sourceRevision,
+      previewToken: developerPreview.previewToken, mutationId: randomUUID() })).status).toBe(200);
     expect((await (await get(developer.credential)).json() as { requests: unknown[] }).requests).toHaveLength(1);
 
     await server.close();
@@ -126,8 +140,11 @@ it('rejects stale or revoked approval without a card, while allowing an admin to
     const node = await (await post(editor.credential, 'whiteboard/mutations', { mutationId: randomUUID(),
       operation: { kind: 'create-node', title: 'First version', x: 0, y: 0, shape: 'step' } })).json() as
       { node: { id: string } };
+    const preview = await (await post(editor.credential, 'plan-requests/preview',
+      { nodeId: node.node.id, targetColumnId: columnId })).json() as TeamWhiteboardPromotionPreview;
     const submitted = await (await post(editor.credential, 'plan-requests', {
-      nodeId: node.node.id, targetColumnId: columnId, mutationId: randomUUID() })).json() as TeamPlanRequestResult;
+      nodeId: node.node.id, targetColumnId: columnId, sourceRevision: preview.sourceRevision,
+      previewToken: preview.previewToken, mutationId: randomUUID() })).json() as TeamPlanRequestResult;
     expect((await post(editor.credential, 'whiteboard/mutations', { mutationId: randomUUID(),
       operation: { kind: 'update-node', id: node.node.id, expectedRevision: 0, title: 'Changed by colleague' } })).status).toBe(200);
     const path = `plan-requests/${submitted.request.id}/decision`;
@@ -149,5 +166,62 @@ it('rejects stale or revoked approval without a card, while allowing an admin to
     expect(demoted.role).toBe('editor');
     expect((await post(admin.credential, path,
       { decision: 'reject', reason: 'No admin right', mutationId: randomUUID() })).status).toBe(403);
+  } finally { await server.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('does not save a member request when its shown preview changed before the click', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-plan-preview-race-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic plan', path: root });
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id,
+    ownerName: 'Owner' });
+  const editor = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+  const colleague = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Colleague');
+  const server = new TeamCoordinatorHttp(store);
+  try {
+    const base = await server.start();
+    const post = (credential: string, suffix: string, payload: object) =>
+      fetch(`${base}/v1/projects/${project.id}/${suffix}`, { method: 'POST',
+        headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload) });
+    const created = await (await post(editor.credential, 'whiteboard/mutations', {
+      mutationId: randomUUID(), operation: { kind: 'create-node', title: 'Reviewed text',
+        description: 'First description', x: 0, y: 0, shape: 'card' },
+    })).json() as { node: { id: string } };
+    const nodeId = created.node.id;
+    const preview = await (await post(editor.credential, 'plan-requests/preview',
+      { nodeId, targetColumnId: columnId })).json() as TeamWhiteboardPromotionPreview;
+    expect(preview).toMatchObject({ title: 'Reviewed text', description: 'First description',
+      sourceRevision: 0 });
+    expect((await post(colleague.credential, 'whiteboard/mutations', { mutationId: randomUUID(),
+      operation: { kind: 'update-node', id: nodeId, expectedRevision: 0,
+        title: 'Changed before submit', description: 'Second description' } })).status).toBe(200);
+    const attempted = { nodeId, targetColumnId: columnId, sourceRevision: preview.sourceRevision,
+      previewToken: preview.previewToken, mutationId: randomUUID() };
+    expect((await post(editor.credential, 'plan-requests', attempted)).status).toBe(409);
+    expect((store.db.prepare('SELECT COUNT(*) AS count FROM team_plan_requests WHERE project_id = ?')
+      .get(project.id) as { count: number }).count).toBe(0);
+    expect((store.db.prepare('SELECT COUNT(*) AS count FROM cards WHERE project_id = ?')
+      .get(project.id) as { count: number }).count).toBe(0);
+    const fresh = await (await post(editor.credential, 'plan-requests/preview',
+      { nodeId, targetColumnId: columnId })).json() as TeamWhiteboardPromotionPreview;
+    expect(fresh).toMatchObject({ title: 'Changed before submit', description: 'Second description',
+      sourceRevision: 1 });
+    expect((await post(editor.credential, 'plan-requests', {
+      ...attempted, sourceRevision: fresh.sourceRevision, previewToken: fresh.previewToken,
+    })).status).toBe(200);
+    expect((store.db.prepare('SELECT COUNT(*) AS count FROM team_plan_requests WHERE project_id = ?')
+      .get(project.id) as { count: number }).count).toBe(1);
+    revokeTeamMember(store.db, owner.credential, editor.member.id);
+    expect((await post(editor.credential, 'plan-requests/preview',
+      { nodeId, targetColumnId: columnId })).status).toBe(401);
+    expect((await post(editor.credential, 'plan-requests', {
+      ...attempted, sourceRevision: fresh.sourceRevision, previewToken: fresh.previewToken,
+    })).status).toBe(401);
+    expect((store.db.prepare('SELECT COUNT(*) AS count FROM team_plan_requests WHERE project_id = ?')
+      .get(project.id) as { count: number }).count).toBe(1);
   } finally { await server.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });

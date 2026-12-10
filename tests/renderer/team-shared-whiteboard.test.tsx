@@ -42,6 +42,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const selection = vi.fn().mockResolvedValue(undefined);
   const preview = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1, targetColumnId: 'c',
     title: 'draft', description: '', previewToken: 'token' });
+  const previewRequest = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', sourceRevision: 1,
+    targetColumnId: 'c', title: 'draft', description: '', previewToken: 'request-token' });
   const accept = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: false });
   const listRequests = vi.fn().mockResolvedValue([]);
   const submitRequest = vi.fn().mockResolvedValue({ request: { id: 'r', projectId: 'p', nodeId: 'draft', sourceRevision: 1,
@@ -51,7 +53,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
     teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
     pendingTeamWhiteboardMutations: listOutbox, discardTeamWhiteboardMutation: discardOutbox,
     previewTeamWhiteboardPromotion: preview, acceptTeamWhiteboardPromotion: accept,
-    listTeamPlanRequests: listRequests, submitTeamPlanRequest: submitRequest,
+    listTeamPlanRequests: listRequests, previewTeamPlanRequest: previewRequest,
+    submitTeamPlanRequest: submitRequest,
     startTeamWhiteboardWatch: start, stopTeamWhiteboardWatch: vi.fn().mockResolvedValue(undefined),
     onTeamWhiteboardEvent: (callback: (event: TeamWhiteboardWindowEvent) => void) => { listener = callback; return () => { listener = null; }; },
   } });
@@ -63,7 +66,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
-  return { host, render, emit, cleanup, load, mutate, listOutbox, discardOutbox, selection, preview, accept, listRequests, submitRequest, start };
+  return { host, render, emit, cleanup, load, mutate, listOutbox, discardOutbox, selection,
+    preview, previewRequest, accept, listRequests, submitRequest, start };
 }
 
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
@@ -260,11 +264,45 @@ it('lets a member request admin review without creating a card or starting an ag
     const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
     await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!.click());
+    expect(view.previewRequest).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p',
+      nodeId: 'draft', targetColumnId: 'c' });
     expect(view.submitRequest).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
-    expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', projectId: 'p', nodeId: 'draft', targetColumnId: 'c' }));
+    expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', projectId: 'p',
+      nodeId: 'draft', targetColumnId: 'c', sourceRevision: 1, previewToken: 'request-token' }));
     expect(view.accept).not.toHaveBeenCalled();
     expect(view.host.textContent).toContain('noch keine Karte und kein Agentenstart');
+  } finally { await view.cleanup(); }
+});
+
+it('shows only a host-confirmed member preview and removes it when submission races with an edit', async () => {
+  const view = setup();
+  view.previewRequest.mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', sourceRevision: 2,
+    targetColumnId: 'c', title: 'Changed by colleague', description: 'New text', previewToken: 'stale' })
+    .mockResolvedValueOnce({ projectId: 'p', nodeId: 'draft', sourceRevision: 1,
+      targetColumnId: 'c', title: 'Host-confirmed text', description: 'Reviewed source',
+      previewToken: 'confirmed-token' });
+  view.submitRequest.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 409).'));
+  try { await view.render(true, false, true);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const target = view.host.querySelector<HTMLSelectElement>('[aria-label="Skizze zur Freigabe einreichen"] select')!;
+    await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+    const previewButton = view.host.querySelector<HTMLButtonElement>(
+      '[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')!;
+    await act(async () => previewButton.click());
+    expect(view.host.textContent).toContain('Die Skizze wurde geändert');
+    expect(view.host.querySelector('.team-wb-promotion-preview')).toBeNull();
+    expect(view.submitRequest).not.toHaveBeenCalled();
+    await act(async () => previewButton.click());
+    expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Host-confirmed text');
+    expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Reviewed source');
+    expect(view.host.querySelector('.team-wb-promotion-preview')?.textContent).toContain('Bestätigter Host-Stand');
+    await act(async () => view.host.querySelector<HTMLButtonElement>(
+      '[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!.click());
+    expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({ sourceRevision: 1,
+      previewToken: 'confirmed-token' }));
+    expect(view.host.querySelector('.team-wb-promotion-preview')).toBeNull();
+    expect(view.host.textContent).toContain('Stand neu laden und Antrag erneut prüfen');
   } finally { await view.cleanup(); }
 });
 
@@ -278,6 +316,7 @@ it('retries an uncertain member request with the original mutation ID', async ()
     const button = view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-promotion-preview button')!;
     await act(async () => button.click());
     expect(view.host.textContent).toContain('Antrag noch ungeklärt');
+    expect(view.host.querySelector<HTMLButtonElement>('[aria-label="Skizze zur Freigabe einreichen"] .team-wb-preview-button')?.disabled).toBe(true);
     await act(async () => button.click());
     expect(view.submitRequest).toHaveBeenCalledTimes(2);
     expect(view.submitRequest.mock.calls[1][0].mutationId).toBe(view.submitRequest.mock.calls[0][0].mutationId);

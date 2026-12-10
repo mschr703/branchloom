@@ -307,6 +307,15 @@ export function previewTeamWhiteboardPromotion(store: StudioStore, input: { cred
   })();
 }
 
+/** A member may inspect the exact source to propose, without receiving acceptance rights. */
+export function previewTeamPlanRequest(store: StudioStore, input: { credential: string;
+  projectId: string; nodeId: string; targetColumnId: string }): TeamWhiteboardPromotionPreview {
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
+    return promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
+  })();
+}
+
 /** A repeated accept returns the original card, even after a network reply was lost. */
 export function acceptTeamWhiteboardPromotion(store: StudioStore, input: { credential: string;
   projectId: string; nodeId: string; targetColumnId: string; previewToken: string;
@@ -401,8 +410,12 @@ export function listTeamPlanRequests(store: StudioStore, input: { credential: st
 
 /** Submission freezes the exact task-box contents but makes no accepted business change. */
 export function submitTeamPlanRequest(store: StudioStore, input: { credential: string;
-  projectId: string; nodeId: string; targetColumnId: string; mutationId: string }): TeamPlanRequestResult {
+  projectId: string; nodeId: string; targetColumnId: string; sourceRevision: number;
+  previewToken: string; mutationId: string }): TeamPlanRequestResult {
   if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((value) => UUID.test(value)))
+    throw new Error('Invalid team plan request.');
+  if (!Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 ||
+    typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
     throw new Error('Invalid team plan request.');
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
@@ -411,7 +424,8 @@ export function submitTeamPlanRequest(store: StudioStore, input: { credential: s
       .get(actor.workspaceId, input.mutationId) as PlanRequestRow | undefined;
     if (previous) {
       if (previous.requester_id !== actor.id || previous.project_id !== input.projectId ||
-        previous.node_id !== input.nodeId || previous.target_column_id !== input.targetColumnId)
+        previous.node_id !== input.nodeId || previous.target_column_id !== input.targetColumnId ||
+        previous.source_revision !== input.sourceRevision || previous.preview_token !== input.previewToken)
         throw new Error('Team plan request ID was already used for another proposal.');
       return { request: planRequest(previous), repeated: true };
     }
@@ -424,6 +438,8 @@ export function submitTeamPlanRequest(store: StudioStore, input: { credential: s
       .get(input.projectId, input.nodeId, input.nodeId))
       throw new Error('A plan bundle for this box is already pending.');
     const preview = promotionPreview(store, { ...input, workspaceId: actor.workspaceId });
+    if (preview.sourceRevision !== input.sourceRevision || preview.previewToken !== input.previewToken)
+      throw new Error(CHANGED);
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_plan_requests (id, workspace_id, project_id, node_id,

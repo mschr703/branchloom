@@ -97,6 +97,7 @@ const studio: StudioAPI = {
   postTeamProjectMessage: (input) => invoke('postTeamProjectMessage', input),
   pendingTeamProjectMessages: (input) => invoke('pendingTeamProjectMessages', input),
   discardTeamProjectMessage: (input) => invoke('discardTeamProjectMessage', input),
+  previewTeamPlanRequest: (input) => invoke('previewTeamPlanRequest', input),
   submitTeamPlanRequest: (input) => invoke('submitTeamPlanRequest', input),
   decideTeamPlanRequest: (input) => invoke('decideTeamPlanRequest', input),
   mutateTeamWhiteboard: (input) => invoke('mutateTeamWhiteboard', input),

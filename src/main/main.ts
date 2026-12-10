@@ -529,6 +529,7 @@ function installIpc(): void {
     teamRemoteClient.pendingProjectMessages(input));
   bind('discardTeamProjectMessage', (input: Parameters<StudioAPI['discardTeamProjectMessage']>[0]) =>
     teamRemoteClient.discardProjectMessage(input));
+  bind('previewTeamPlanRequest', (input: Parameters<StudioAPI['previewTeamPlanRequest']>[0]) => teamRemoteClient.previewPlanRequest(input));
   bind('submitTeamPlanRequest', (input: Parameters<StudioAPI['submitTeamPlanRequest']>[0]) => teamRemoteClient.submitPlanRequest(input));
   bind('decideTeamPlanRequest', (input: Parameters<StudioAPI['decideTeamPlanRequest']>[0]) => teamRemoteClient.decidePlanRequest(input));
   bind('mutateTeamWhiteboard', (input: Parameters<StudioAPI['mutateTeamWhiteboard']>[0]) => teamRemoteClient.mutateWhiteboard(input));

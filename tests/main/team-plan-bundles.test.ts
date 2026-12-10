@@ -76,8 +76,11 @@ it('accepts one member bundle as two cards and only the explicitly selected depe
       { ...requestInput, dependency: 'none' })).status).toBe(400);
     expect((await adminClient.listTeamPlanBundles({ workspaceId: owner.workspaceId,
       projectId: project.id })).map((item) => item.id)).toContain(submitted.request.id);
+    const singlePreview = await adminClient.previewPlanRequest({ workspaceId: owner.workspaceId,
+      projectId: project.id, nodeId: sourceNodeId, targetColumnId: columnId });
     expect((await post(admin.credential, 'plan-requests', { nodeId: sourceNodeId,
-      targetColumnId: columnId, mutationId: randomUUID() })).status).toBe(400);
+      targetColumnId: columnId, sourceRevision: singlePreview.sourceRevision,
+      previewToken: singlePreview.previewToken, mutationId: randomUUID() })).status).toBe(400);
     const decision = { workspaceId: owner.workspaceId, projectId: project.id,
       requestId: submitted.request.id, decision: 'approve' as const, reason: '', mutationId: randomUUID() };
     expect((await post(editor.credential, `plan-bundles/${submitted.request.id}/decision`, decision))
