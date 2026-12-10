@@ -85,6 +85,8 @@ function ShapeSelect({ value, onChange }: { value: WhiteboardNodeShape; onChange
   </select></label>;
 }
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
+const visibleNodeTitle = (node: WhiteboardNode, cardTitles: ReadonlyMap<string, string>): string =>
+  node.reference?.kind === 'card' ? cardTitles.get(node.reference.cardId) ?? node.title : node.title;
 const referenceSummary = (node: WhiteboardNode | undefined, snapshot: ProjectSnapshot): string => {
   if (!node) return 'Box fehlt';
   if (node.reference?.kind === 'card') {
@@ -240,16 +242,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
 
+  const cardTitles = useMemo(() => new Map(snapshot.cards.map((card) => [card.id, card.title])), [snapshot.cards]);
+  const nodeTitleById = (id: string) => {
+    const node = board.nodes.find((item) => item.id === id);
+    return node ? visibleNodeTitle(node, cardTitles) : 'Entfernte Box';
+  };
   const nodeMatches = useMemo(() => {
     const query = nodeQuery.trim().toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '');
     if (!query) return [];
-    const cardTitles = new Map(snapshot.cards.map((card) => [card.id, card.title]));
     return board.nodes.map((node) => {
-      const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
-      const cardTitle = cardId ? cardTitles.get(cardId) : undefined;
-      return { id: node.id, title: cardTitle ?? node.title, planState: node.planState };
+      return { id: node.id, title: visibleNodeTitle(node, cardTitles), planState: node.planState };
     }).filter((node) => node.title.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '').includes(query));
-  }, [board.nodes, nodeQuery, snapshot.cards]);
+  }, [board.nodes, nodeQuery, cardTitles]);
 
   useEffect(() => { areaRequest.current++; setAreaReply(null); setAreaFocusId(null); setAreaError(''); },
     [areaQuestion, newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
@@ -1004,7 +1008,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     if (!source || !target) { setError('Die Boxen dieser Verbindung sind nicht mehr vorhanden. Whiteboard neu laden.'); return; }
     const manualColumns = snapshot.columns.filter((item) => !item.autoStart);
     const todo = manualColumns.find((item) => item.name.trim().toLocaleLowerCase('de-DE') === 'to do');
-    setCardDraft({ title: `${source.title} → ${target.title}`.slice(0, 200), description: '', columnId: (todo ?? manualColumns[0])?.id ?? '' });
+    setCardDraft({ title: `${visibleNodeTitle(source, cardTitles)} → ${visibleNodeTitle(target, cardTitles)}`.slice(0, 200), description: '', columnId: (todo ?? manualColumns[0])?.id ?? '' });
   }
 
   async function createCard(event: React.FormEvent<HTMLFormElement>) {
@@ -1036,10 +1040,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
     return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
       <h4>Ausgewählte Quellen · {areaIds.length}</h4>
-      {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node?.title ?? 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
+      {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
         : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
       {areaOmitted > 0 ? <p className="wb-impact-error" role="alert">{areaOmitted} weitere Boxen im Rechteck. Bitte den Bereich auf höchstens 12 Boxen eingrenzen.</p> : null}
-      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => node.title.toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} disabled={!areaIds.includes(node.id) && areaIds.length >= 12} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{node.title}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
+      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} disabled={!areaIds.includes(node.id) && areaIds.length >= 12} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
       {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{areaHistory.slice(0, areaReply ? -2 : undefined).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
       <label>{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
       <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim() || areaOmitted > 0}
@@ -1073,7 +1077,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             </> : <small>Suche nach einer gespeicherten Box oder einem verknüpften Kartentitel.</small>}
           </div>
         </details> : null}
-        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span></button>)}</div></details> : null}
+        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span></button>)}</div></details> : null}
         <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? 'Arbeitsfläche ansehen' : 'Git-Struktur ansehen'}</button>
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? 'Auswahl beenden' : 'Bereich wählen'}</button> : null}
       </div></div>
@@ -1211,7 +1215,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
                 <button type="button" className="primary-button" disabled={busy || promotionBusy || snapshot.queue.state === 'running'} onClick={() => void promoteNode()}>{currentPromotionPreview.mode === 'create' ? 'Aufgabe anlegen' : 'Mit Karte verbinden'}</button></div> : null}
               {promotionError ? <p className="wb-promotion-error" role="alert">{promotionError}</p> : null}</div> : null}
           </div> : null}
-          <div className="wb-connect-from-node"><label>Mit Box verbinden<select value={connectTargetId} onChange={(event) => setConnectTargetId(event.target.value)}><option value="">Zielbox wählen</option>{board.nodes.filter((item) => item.id !== selectedNode.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+          <div className="wb-connect-from-node"><label>Mit Box verbinden<select value={connectTargetId} onChange={(event) => setConnectTargetId(event.target.value)}><option value="">Zielbox wählen</option>{board.nodes.filter((item) => item.id !== selectedNode.id).map((item) => <option key={item.id} value={item.id}>{visibleNodeTitle(item, cardTitles)}</option>)}</select></label>
             <button className="secondary-button" type="button" disabled={!connectTargetId || busy} onClick={() => connect({ source: selectedNode.id, target: connectTargetId, sourceHandle: null, targetHandle: null })}>Verbindung entwerfen</button></div>
           {selectedNode.reference?.kind === 'file' || selectedNode.reference?.kind === 'folder' ? <section className="wb-impact" aria-label="Änderungswirkung">
             <h4>Änderungswirkung</h4><p>Direkte relative Imports zur gespeicherten {selectedNode.reference.kind === 'file' ? 'Datei' : 'Ordnerstruktur'} suchen. Keine Agentenaktion.</p>
