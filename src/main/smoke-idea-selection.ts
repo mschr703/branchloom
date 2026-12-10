@@ -11,6 +11,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   if (!output || !isAbsolute(output)) throw new Error('Idea selection smoke needs an absolute screenshot directory.');
   mkdirSync(output, { recursive: true });
   const project = store.createProject({ name: 'Synthetic idea planning', path: projectPath });
+  if (store.workflowAgentSettings().agentId !== null) throw new Error('Idea setup smoke needs an unconfigured workflow agent.');
   const first = saveIdea(store, { projectId: project.id, title: 'Review the first screen',
     body: 'Check the setup path and keep the result linked to its source.', category: 'idea', turns: [] });
   const second = saveIdea(store, { projectId: project.id, title: 'Explain the setup path',
@@ -35,6 +36,28 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'intake navigation');
     nav.click();
     await wait(() => document.querySelectorAll('.ideas-note-select input').length === 3, 'three open ideas');
+    const setup = await wait(() => [...document.querySelectorAll('.ideas-agent-setup')]
+      .find((item) => item.textContent?.includes('fehlt ein aktiver Codex-Workflow-Agent')), 'workflow-agent guidance');
+    if (!setup.textContent?.includes('fehlt ein aktiver Codex-Workflow-Agent') ||
+      (!setup.textContent.includes('Agenten öffnen') && !setup.textContent.includes('Für Ideengespräche wählen')) ||
+      setup.textContent.includes('Error invoking remote method'))
+      throw new Error('Unconfigured discussion has no clear setup path.');
+    const firstNote = [...document.querySelectorAll('.ideas-note')]
+      .find((item) => item.textContent?.includes('Review the first screen'));
+    const continueButton = [...(firstNote?.querySelectorAll('button') ?? [])]
+      .find((button) => button.textContent?.includes('Weiterdenken'));
+    if (!(continueButton instanceof HTMLButtonElement)) throw new Error('Continue-thinking action is unavailable.');
+    continueButton.click();
+    const question = await wait(() => document.querySelector('.ideas-ask textarea'), 'idea question');
+    const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (!(question instanceof HTMLTextAreaElement) || !questionSetter) throw new Error('Question field is unavailable.');
+    questionSetter.call(question, 'How should this setup work?');
+    question.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (question.value !== 'How should this setup work?' || !document.querySelector('.ideas-ask button[type="submit"]')?.disabled)
+      throw new Error('Unconfigured discussion lost the question or enabled a model request.');
+    questionSetter.call(question, '');
+    question.dispatchEvent(new Event('input', { bubbles: true }));
     const first = document.querySelector('input[aria-label="Idee „Review the first screen“ für gemeinsames Gespräch auswählen"]');
     const second = document.querySelector('input[aria-label="Idee „Explain the setup path“ für gemeinsames Gespräch auswählen"]');
     if (!(first instanceof HTMLInputElement) || !(second instanceof HTMLInputElement)) throw new Error('Saved idea selection is unavailable.');
@@ -59,6 +82,8 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   window.showInactive();
   try {
     for (const [theme, width, height, file] of [
+      ['light', 430, 600, 'setup-short-light.png'],
+      ['dark', 430, 600, 'setup-short-dark.png'],
       ['light', 1440, 900, 'desktop-light.png'], ['light', 430, 760, 'narrow-light.png'],
       ['dark', 1440, 900, 'desktop-dark.png'], ['dark', 430, 760, 'narrow-dark.png'],
     ] as const) {
@@ -71,7 +96,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
-        const preview = document.querySelector('.ideas-selection-preview');
+        const preview = document.querySelector(${JSON.stringify(file)}.startsWith('setup-short-') ? '.ideas-agent-setup' : '.ideas-selection-preview');
         if (!preview) throw new Error('Preview disappeared during resize.');
         preview.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));

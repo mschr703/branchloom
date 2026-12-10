@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { ArrowRight, Send } from 'lucide-react';
 import type { Idea, IdeaCategory, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../../shared/ideas';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -10,11 +10,13 @@ interface Props {
   projectId: string;
   ideaIds: string[];
   dirtySelected: boolean;
+  agentReady: boolean;
+  onMessagePendingChange?: (pending: boolean) => void;
   onClear: () => void;
   onSynthesisSaved: (idea: Idea) => void;
 }
 
-export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, onClear, onSynthesisSaved }: Props) {
+export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, agentReady, onMessagePendingChange, onClear, onSynthesisSaved }: Props) {
   const [preview, setPreview] = useState<IdeaSelectionPreview | null>(null);
   const [turns, setTurns] = useState<DraftTurn[]>([]);
   const [reply, setReply] = useState<IdeaReply | null>(null);
@@ -23,6 +25,8 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, onC
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useLayoutEffect(() => { onMessagePendingChange?.(Boolean(message.trim()));
+    return () => onMessagePendingChange?.(false); }, [message, onMessagePendingChange]);
 
   async function review() {
     if (busy || dirtySelected) return;
@@ -34,7 +38,7 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, onC
 
   async function ask(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || dirtySelected || !preview || !message.trim()) return;
+    if (busy || dirtySelected || !agentReady || !preview || !message.trim()) return;
     const next: DraftTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     setBusy(true); setError('');
@@ -50,7 +54,8 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, onC
     } catch (reason) {
       const detail = messageOf(reason);
       if (detail.includes('seit der Vorschau') || detail.includes('fehlende oder bereits übernommene')) setPreview(null);
-      setError(detail);
+      setError(detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
+        ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail);
     } finally { setBusy(false); }
   }
 
@@ -102,7 +107,7 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, onC
       <button className="secondary-button" type="button" disabled={busy || dirtySelected || !synthesis.title.trim()} onClick={() => void reviewSynthesis()}>Entwurf prüfen</button>
       {synthesisPreview ? <div className="ideas-synthesis-preview" aria-label="Entwurfsvorschau"><h4>Neue offene Notiz</h4><p><strong>{synthesisPreview.title}</strong></p><p>{synthesisPreview.body || 'Keine weiteren Notizen.'}</p><small>{categoryLabels[synthesisPreview.category]} · aus {synthesisPreview.sourceIdeas.length} gespeicherten Quellen: {synthesisPreview.sourceIdeas.map((source) => source.title).join(', ')}</small><small>Die Ursprünge bleiben offen. Es entsteht keine Karte, Planfreigabe oder Agentensitzung.</small><button className="primary-button" type="button" disabled={busy} onClick={() => void saveSynthesis()}>Als neue Notiz speichern</button></div> : null}
     </section> : null}
-    {preview ? <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>{turns.length ? 'Nachfrage' : 'Frage zu dieser Auswahl'}<textarea rows={3} maxLength={4_000} value={message} disabled={busy || dirtySelected} onChange={(event) => setMessage(event.target.value)} placeholder="Was sollen wir gemeinsam klären?" /></label><button className="secondary-button" type="submit" disabled={busy || dirtySelected || !message.trim()}><Send size={16} aria-hidden="true" />{busy ? 'Bitte warten…' : 'Gemeinsam besprechen'}</button></form> : null}
+    {preview ? <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>{turns.length ? 'Nachfrage' : 'Frage zu dieser Auswahl'}<textarea rows={3} maxLength={4_000} value={message} disabled={busy || dirtySelected} onChange={(event) => setMessage(event.target.value)} placeholder="Was sollen wir gemeinsam klären?" /></label><button className="secondary-button" type="submit" disabled={busy || dirtySelected || !agentReady || !message.trim()}><Send size={16} aria-hidden="true" />{busy ? 'Bitte warten…' : 'Gemeinsam besprechen'}</button></form> : null}
     {error ? <p role="alert" className="ideas-feedback error">{error}</p> : null}
     <button className="text-button" type="button" disabled={busy} onClick={onClear}>Auswahl leeren</button>
   </div>;

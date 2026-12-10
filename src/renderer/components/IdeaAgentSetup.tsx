@@ -1,0 +1,68 @@
+import { useEffect, useState } from 'react';
+import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
+
+type Agent = ProjectSnapshot['agents'][number];
+
+export function usableIdeaAgent(agent: Agent | undefined): boolean {
+  return Boolean(agent?.enabled && agent.kind === 'codex');
+}
+
+export function ideaAgentReady(settings: WorkflowAgentSettings | null, agents: Agent[]): boolean {
+  return Boolean(settings?.agentId && usableIdeaAgent(agents.find((agent) => agent.id === settings.agentId)));
+}
+
+export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled = false }: {
+  agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
+}) {
+  const [settings, setSettings] = useState<WorkflowAgentSettings | null>(null);
+  const [choice, setChoice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const available = agents.filter(usableIdeaAgent);
+  const ready = ideaAgentReady(settings, agents);
+
+  useEffect(() => { onReadyChange(ready); }, [ready, onReadyChange]);
+  useEffect(() => {
+    let active = true;
+    if (typeof window.studio?.workflowAgentSettings !== 'function') {
+      setLoading(false);
+      return;
+    }
+    void window.studio.workflowAgentSettings().then((saved) => {
+      if (!active) return;
+      setSettings(saved);
+      setChoice(agents.some((agent) => agent.id === saved.agentId && usableIdeaAgent(agent)) ? saved.agentId! : available[0]?.id ?? '');
+    }).catch(() => { if (active) setError('Die Agenteneinstellung konnte nicht geladen werden. Öffne den Ideenraum erneut.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function save() {
+    const selected = available.find((agent) => agent.id === choice);
+    if (!selected || saving || disabled) return;
+    setSaving(true); setError('');
+    try {
+      const saved = await window.studio.saveWorkflowAgentSettings({
+        agentId: selected.id,
+        model: settings?.agentId === selected.id ? settings.model : null,
+        effort: settings?.agentId === selected.id ? settings.effort : null,
+      });
+      setSettings(saved);
+    } catch { setError('Der Workflow-Agent konnte nicht gespeichert werden. Prüfe das Profil unter Workflows.'); }
+    finally { setSaving(false); }
+  }
+
+  if (loading) return <p className="ideas-agent-setup" role="status">Workflow-Agent wird geprüft…</p>;
+  if (ready) return null;
+  return <section className="ideas-agent-setup" aria-label="Workflow-Agent für Ideengespräche">
+    <strong>Für das Ideengespräch fehlt ein aktiver Codex-Workflow-Agent.</strong>
+    {available.length ? <div className="ideas-agent-controls"><label>Codex-Agent
+      <select aria-label="Codex-Agent für Ideengespräche" value={choice} disabled={disabled || saving} onChange={(event) => setChoice(event.target.value)}>
+        {available.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+      </select></label><button className="secondary-button" type="button" disabled={disabled || saving || !choice} onClick={() => void save()}>{saving ? 'Speichere…' : 'Für Ideengespräche wählen'}</button></div>
+      : <><p>Lege unter „Agenten“ ein aktives Codex-CLI-Profil an. Danach kannst du es hier wählen.</p>{onOpenAgents ? <button className="text-button" type="button" disabled={disabled} onClick={onOpenAgents}>Agenten öffnen</button> : null}</>}
+    <small>Die Auswahl gilt für alle lokalen Projekte. Sie startet keinen Agentenlauf und speichert keine Idee oder Karte.</small>
+    {error ? <p className="ideas-feedback error" role="alert">{error}</p> : null}
+  </section>;
+}
