@@ -97,6 +97,8 @@
 .wb-cited-sources { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .wb-cited-sources button { border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }
 .wb-cited-sources button:hover, .wb-cited-sources button.is-focused { border-color: var(--accent); color: var(--accent); }
+.wb-cited-sources button:disabled { cursor: default; opacity: .7; }
+.wb-discussion-answer .wb-discussion-stale { font-size: 12px; line-height: 1.4; }
 .wb-view .react-flow__node-default.wb-node.wb-node-discussion-focus,
 .wb-view .react-flow__node-default.wb-node.wb-node-search-focus { outline: 2px solid var(--accent); outline-offset: 5px; }
 .wb-view .react-flow__edge.wb-edge-selection .react-flow__edge-path { stroke: var(--accent); stroke-width: 2px; }

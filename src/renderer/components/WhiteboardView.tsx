@@ -11,7 +11,7 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
-import { stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
+import { discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
 import { createWhiteboardSectionNodes, WhiteboardSectionNode } from './WhiteboardSectionLayer';
@@ -203,6 +203,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [nodeFocusId, setNodeFocusId] = useState<string | null>(null);
   const [areaQuestion, setAreaQuestion] = useState('Wie hängen diese Boxen zusammen, und was ist noch offen?');
   const [areaReply, setAreaReply] = useState<WhiteboardDiscussionReply | null>(null);
+  const [ideaSourceCheck, setIdeaSourceCheck] = useState<{ reply: WhiteboardDiscussionReply; states: Record<string, 'current' | 'changed' | 'removed'>; failed: boolean } | null>(null);
+  const [ideaSourceCheckBusy, setIdeaSourceCheckBusy] = useState(false);
   const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
   const [pendingRevision, setPendingRevision] = useState<StagedWhiteboardRevision | null>(null);
   const [revisionNotice, setRevisionNotice] = useState(false);
@@ -243,6 +245,21 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   latestProjectId.current = projectId;
 
   const cardTitles = useMemo(() => new Map(snapshot.cards.map((card) => [card.id, card.title])), [snapshot.cards]);
+  const citedSourceState = (id: string) => {
+    const node = board.nodes.find((item) => item.id === id);
+    const linkedCardId = node?.reference?.kind === 'card' ? node.reference.cardId : null;
+    const card = linkedCardId ? snapshot.cards.find((item) => item.id === linkedCardId) : null;
+    const column = card ? snapshot.columns?.find((item) => item.id === card.columnId) : null;
+    const cardStatus = card ? `${column?.name ?? 'Unknown column'}${card.archivedAt ? ' · archived' : ''}` : null;
+    const savedState = discussionSourceState(areaReply?.sources.find((item) => item.id === id), node,
+      node ? visibleNodeTitle(node, cardTitles) : undefined, cardStatus);
+    return savedState === 'current' && ideaSourceCheck?.reply === areaReply
+      ? ideaSourceCheck.states[id] ?? 'current' : savedState;
+  };
+  const staleAreaSources = areaReply?.sources.some((source) => citedSourceState(source.id) !== 'current') ?? false;
+  const ideaSourceCheckPending = Boolean(areaReply?.sources.some((source) => source.ideaSource) && ideaSourceCheck?.reply !== areaReply);
+  const proposalSourceBlocked = staleAreaSources || ideaSourceCheckPending || ideaSourceCheckBusy
+    || Boolean(ideaSourceCheck && ideaSourceCheck.reply === areaReply && ideaSourceCheck.failed);
   const nodeTitleById = (id: string) => {
     const node = board.nodes.find((item) => item.id === id);
     return node ? visibleNodeTitle(node, cardTitles) : 'Entfernte Box';
@@ -258,6 +275,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   useEffect(() => { areaRequest.current++; setAreaReply(null); setAreaFocusId(null); setAreaError(''); },
     [areaQuestion, newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
   useEffect(() => { setAreaHistory([]); }, [newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
+  useEffect(() => {
+    if (!areaReply?.sources.some((source) => source.ideaSource)) { setIdeaSourceCheckBusy(false); return; }
+    void verifyIdeaSources(areaReply);
+  }, [areaReply, projectId]);
 
   const reload = useCallback(async () => {
     const [next, lines] = await Promise.all([window.studio.whiteboard(projectId), window.studio.whiteboardFreeLines(projectId)]);
@@ -857,6 +878,33 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     finally { if (activeAreaRequest.current === request) { activeAreaRequest.current = null; if (latestProjectId.current === projectId) setAreaBusy(false); } }
   }
 
+  async function verifyIdeaSources(reply: WhiteboardDiscussionReply): Promise<boolean> {
+    const sources = reply.sources.filter((source) => source.ideaSource);
+    if (!sources.length) return true;
+    const request = areaRequest.current;
+    setIdeaSourceCheckBusy(true);
+    try {
+      const ideas = await window.studio.ideas(projectId);
+      if (latestProjectId.current !== projectId || request !== areaRequest.current) return false;
+      const states = Object.fromEntries(sources.map((source) => [source.id,
+        discussionIdeaSourceState(source, board.nodes.find((node) => node.id === source.id), ideas)])) as Record<string, 'current' | 'changed' | 'removed'>;
+      setIdeaSourceCheck({ reply, states, failed: false });
+      return Object.values(states).every((state) => state === 'current');
+    } catch {
+      if (latestProjectId.current === projectId && request === areaRequest.current)
+        setIdeaSourceCheck({ reply, states: {}, failed: true });
+      return false;
+    } finally {
+      if (latestProjectId.current === projectId && request === areaRequest.current) setIdeaSourceCheckBusy(false);
+    }
+  }
+
+  async function stageWithCurrentSources(reply: WhiteboardDiscussionReply, stage: () => void) {
+    if (proposalSourceBlocked) return;
+    const request = areaRequest.current;
+    if (await verifyIdeaSources(reply) && request === areaRequest.current) stage();
+  }
+
   function toggleAreaNode(id: string, checked: boolean) {
     const next = checked ? [...areaIds, id] : areaIds.filter((item) => item !== id);
     if (next.length > 12) return;
@@ -1050,12 +1098,16 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
       <small>Der Agent erhält die ausgewählten gespeicherten Boxen mit ihrem Freigabestatus, ihre Verbindungen, bei verknüpften Ideen einen begrenzten aktuellen Quellausschnitt sowie bis zu vier Projektindex-Treffer. Erst dein Klick startet das Gespräch; keine Änderung wird automatisch übernommen.</small>
       {areaError ? <p className="wb-impact-error" role="alert">{areaError}</p> : null}
-      {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => <button key={id} type="button" className={areaFocusId === id ? 'is-focused' : ''} aria-pressed={areaFocusId === id} onClick={() => focusDiscussionSource(id)} title="Box auf der Arbeitsfläche hervorheben">{areaReply.sources.find((item) => item.id === id)?.title ?? id}</button>) : <small>Keine Box zitiert</small>}</div>
+      {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
+        const state = citedSourceState(id);
+        return <button key={id} type="button" className={areaFocusId === id ? 'is-focused' : ''} aria-pressed={areaFocusId === id} onClick={() => focusDiscussionSource(id)} disabled={state === 'removed'} title="Box auf der Arbeitsfläche hervorheben">{areaReply.sources.find((item) => item.id === id)?.title ?? id}{state !== 'current' ? <small> · {state === 'removed' ? 'Quelle entfernt' : 'Quelle geändert'}</small> : null}</button>;
+      }) : <small>Keine Box zitiert</small>}</div>
+        {staleAreaSources ? <p className="wb-discussion-stale">Eine ausgewählte Quelle hat sich seit der Antwort geändert. Stelle die Frage erneut, bevor du den Vorschlag vorbereitest.</p> : ideaSourceCheckPending || ideaSourceCheckBusy ? <p className="wb-discussion-stale">Ideenquellen werden vor dem Vorschlag geprüft…</p> : ideaSourceCheck?.reply === areaReply && ideaSourceCheck.failed ? <p className="wb-discussion-stale">Ideenquellen konnten nicht geprüft werden. Stelle die Frage erneut.</p> : null}
         {areaReply.citedProjectSourceIds.length ? <small>{areaReply.citedProjectSourceIds.length} Projektindex-Beleg(e)</small> : null}
         {areaReply.citedProjectSourceIds.length ? <details><summary>Projektindex-Belege ansehen</summary><ol>{areaReply.projectSources.filter((source) => areaReply.citedProjectSourceIds.includes(source.id)).map((source) => <li key={source.id}><strong>{source.title}</strong><small>{source.kind} · {source.updatedAt}</small><span>{source.snippet}</span></li>)}</ol></details> : null}
-        {pending?.kind === 'node' && areaReply.suggestedTitle ? <button className="text-button" type="button" onClick={() => setNewNodeDraft((current) => current ? { ...current, title: areaReply.suggestedTitle, description: areaReply.suggestedDescription } : null)}>Vorschlag in Entwurf übernehmen</button> : null}
-        {!pending && stageWhiteboardRevision(areaReply, board.nodes, areaIds) ? <button className="secondary-button" type="button" onClick={() => stageDiscussionRevision(areaReply)}>Änderung an Box vorbereiten</button> : null}
-        {!pending && areaReply.suggestedTitle ? <button className="secondary-button" type="button" onClick={() => stageDiscussionNote(areaReply)}>Vorschlag als Notiz entwerfen</button> : null}
+        {pending?.kind === 'node' && areaReply.suggestedTitle ? <button className="text-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => setNewNodeDraft((current) => current ? { ...current, title: areaReply.suggestedTitle, description: areaReply.suggestedDescription } : null))}>Vorschlag in Entwurf übernehmen</button> : null}
+        {!pending && stageWhiteboardRevision(areaReply, board.nodes, areaIds) ? <button className="secondary-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionRevision(areaReply))}>Änderung an Box vorbereiten</button> : null}
+        {!pending && areaReply.suggestedTitle ? <button className="secondary-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionNote(areaReply))}>Vorschlag als Notiz entwerfen</button> : null}
       </div> : null}
     </section>;
   }

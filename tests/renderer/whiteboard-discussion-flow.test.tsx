@@ -37,16 +37,21 @@ describe('Whiteboard selected-area discussion', () => {
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const createWhiteboardNode = vi.fn().mockResolvedValue(node('created', 800));
+    const idea = { id: 'idea-1', projectId: 'p', title: 'Source idea', body: 'Original source', updatedAt: '2026-01-01' };
+    const ideas = vi.fn().mockImplementation(async () => [idea]);
     const discussWhiteboardSelection = vi.fn().mockResolvedValue({ answer: 'These two boxes need a review note.', citedNodeIds: ['a'], citedProjectSourceIds: [],
-      sources: [{ id: 'a', title: 'Current board title' }, { id: 'b', title: 'b' }], projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
+      sources: [{ id: 'a', title: 'Current board title', updatedAt: '2026-01-01', planState: 'accepted', cardStatus: 'Unknown column' },
+        { id: 'b', title: 'b', updatedAt: '2026-01-01', planState: 'accepted', cardStatus: 'Unknown column',
+          ideaSource: { title: 'Source idea', body: 'Original source', updatedAt: '2026-01-01' } }],
+      projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
     Object.defineProperty(window, 'studio', { configurable: true, value: {
-      whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, node('b', 420)], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
-      whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode,
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, { ...node('b', 420), reference: { kind: 'card', cardId: 'card-2' }, sourceIdeaId: 'idea-1' }], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
+      whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode, ideas,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.wb-connection-index button')?.textContent).toContain('Current board title → b');
       await act(async () => { (host.querySelector('.wb-connection-index button') as HTMLButtonElement).click(); });
       expect(host.querySelector('.wb-inspector > p')?.textContent).toContain('Current board title → b');
@@ -71,6 +76,15 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('Current board title');
       await act(async () => { (host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]') as HTMLButtonElement).click(); });
       expect(host.querySelector('[data-node-id="a"]')?.classList.contains('wb-node-discussion-focus')).toBe(true);
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Renamed board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      expect(host.querySelector('.wb-cited-sources')?.textContent).toContain('Current board title · Quelle geändert');
+      expect(host.querySelector('.wb-discussion-stale')?.textContent).toContain('Stelle die Frage erneut');
+      expect(button('Vorschlag als Notiz entwerfen')?.disabled).toBe(true);
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'Renamed b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      expect(host.querySelector('.wb-cited-sources')?.textContent).not.toContain('Quelle geändert');
+      expect(host.querySelector('.wb-discussion-stale')?.textContent).toContain('ausgewählte Quelle');
+      expect(button('Vorschlag als Notiz entwerfen')?.disabled).toBe(true);
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       const question = host.querySelector<HTMLTextAreaElement>('.wb-discussion textarea')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(question, 'What is the next review step?');
@@ -79,6 +93,12 @@ describe('Whiteboard selected-area discussion', () => {
       await act(async () => { button('Nachfrage stellen')!.click(); });
       expect(discussWhiteboardSelection).toHaveBeenLastCalledWith(expect.objectContaining({ question: 'What is the next review step?',
         history: [{ role: 'user', text: 'Wie hängen diese Boxen zusammen, und was ist noch offen?' }, { role: 'assistant', text: 'These two boxes need a review note.' }] }));
+      ideas.mockImplementation(async () => [{ ...idea, body: 'Changed source', updatedAt: '2026-01-02' }]);
+      await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
+      expect(host.querySelector('.wb-discussion-stale')?.textContent).toContain('ausgewählte Quelle');
+      expect(createWhiteboardNode).not.toHaveBeenCalled();
+      ideas.mockImplementation(async () => [idea]);
+      await act(async () => { button('Nachfrage stellen')!.click(); });
       await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
       expect(host.textContent).toContain('Notiz · Entwurf');
       expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')?.value).toBe('Review the connection\nCheck the handoff.');
