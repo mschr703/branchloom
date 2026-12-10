@@ -55,6 +55,25 @@ describe('public repository guard', () => {
     expect(result.stderr).not.toContain(token);
   });
 
+  it('reports every staged path when files share the same secret blob', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'branchloom-index-paths-'));
+    temporary.push(dir);
+    const token = 'sk-' + 'b'.repeat(24);
+    const git = (...args: string[]) => {
+      const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(result.stderr);
+    };
+    git('init', '-q');
+    writeFileSync(join(dir, 'first.ts'), `export default '${token}';\n`);
+    writeFileSync(join(dir, 'second.ts'), `export default '${token}';\n`);
+    git('add', 'first.ts', 'second.ts');
+    const result = spawnSync(process.execPath, [guard], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('first.ts:1: credential token');
+    expect(result.stderr).toContain('second.ts:1: credential token');
+    expect(result.stderr).not.toContain(token);
+  });
+
   it('rejects a tracked credential file by path', () => {
     expect(checkedFile('.env', 'PLACEHOLDER=yes\n').status).toBe(1);
   });
