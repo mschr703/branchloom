@@ -28,13 +28,18 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const onOpenCard = vi.fn();
+  const onOpenRun = vi.fn();
   try {
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
-      projectId="project" visibleCards={['card']} isOwner onOpenCard={onOpenCard} />); });
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={onOpenCard} onOpenRun={onOpenRun} />); });
     const request = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('Aktivität zusammenfassen'));
     expect(request).toBeTruthy();
     expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
+    const updateRun = [...host.querySelectorAll<HTMLButtonElement>('.team-manager-update-list button')]
+      .find((button) => button.textContent === 'Lauf öffnen');
+    await act(async () => { updateRun!.click(); });
+    expect(onOpenRun).toHaveBeenCalledWith('card', 'run');
     await act(async () => { request!.click(); });
     expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('A member reported a failed run.');
@@ -42,8 +47,13 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     const source = host.querySelector('.team-manager-brief .text-button') as HTMLButtonElement;
     await act(async () => { source.click(); });
     expect(onOpenCard).toHaveBeenCalledWith('card');
+    const briefRun = [...host.querySelectorAll<HTMLButtonElement>('.team-manager-brief button')]
+      .find((button) => button.textContent === 'Lauf öffnen');
+    await act(async () => { briefRun!.click(); });
+    expect(onOpenRun).toHaveBeenCalledTimes(2);
+    expect(onOpenRun).toHaveBeenLastCalledWith('card', 'run');
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
-      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={onOpenCard} />); });
+      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={onOpenCard} onOpenRun={onOpenRun} />); });
     expect(host.querySelector('.team-manager-brief')).toBeNull();
     expect(host.querySelector('.team-manager-brief-action')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
@@ -59,9 +69,11 @@ it('does not offer the model action to a regular project member', async () => {
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
-      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
+      projectId="project" visibleCards={[]} isOwner={false} onOpenCard={() => undefined}
+      onOpenRun={() => undefined} />); });
     expect(host.querySelector('.team-manager-brief-action')).toBeNull();
     expect(host.querySelector('.team-manager-calendar')).toBeNull();
+    expect(host.textContent).not.toContain('Lauf öffnen');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
