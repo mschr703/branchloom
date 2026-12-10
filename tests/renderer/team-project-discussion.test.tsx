@@ -47,12 +47,17 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')).toBeNull();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-link')!.click(); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle #17');
     expect(view.host.querySelectorAll('[aria-label="Gerätequellen dieses Laufs"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle G#25');
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent)
+      .toContain('Neuester Gerätebericht · Ada · gemeldet');
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent)
+      .toContain('Quelle G#25. Kein unabhängiger Prozess- oder Fortschrittsbeleg.');
     expect(view.host.textContent).toContain('Keine unabhängige Prüfung des Prozesses');
     expect(view.host.textContent).toContain('Weitere ältere Gerätemeldungen dieses Laufs');
     await act(async () => {
@@ -73,6 +78,7 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     expect(view.host.textContent).not.toContain('Quelle #17');
     expect(view.host.textContent).not.toContain('Quelle #7');
     expect(view.host.textContent).not.toContain('Quelle G#25');
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')).toBeNull();
     expect(view.host.textContent).toContain('Laufmeldungen derzeit nicht erreichbar.');
   } finally { await view.unmount(); }
 });
@@ -118,11 +124,13 @@ it('opens an externally focused manager run and replaces it with the next exact 
       { cardId, runId: 'run-a', token: 1 })); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-a' });
     expect(view.host.textContent).toContain('Quelle G#31');
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent).toContain('Quelle G#31');
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, runId: 'run-b', token: 2 })); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-b' });
     expect(view.host.textContent).toContain('Quelle G#32');
     expect(view.host.textContent).not.toContain('Quelle G#31');
+    expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent).toContain('Quelle G#32');
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, token: 3 })); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId });

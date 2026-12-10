@@ -97,6 +97,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
   const displayEvents = loadedRunId === selectedRunId ? events : [];
   const displayMessages = loadedRunId === selectedRunId ? systemMessages : [];
   const displayCheckpoints = selectedRunId && loadedRunId === selectedRunId ? checkpoints : [];
+  const latestCheckpoint = displayCheckpoints[0];
   const displayHasMore = loadedRunId === selectedRunId && hasMore;
   const postedSequences = new Set(displayMessages.map((message) => message.sourceSequence));
   const allUpdates = teamManagerUpdates(displayEvents, initiative, Date.now(),
@@ -153,6 +154,11 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
         { dateStyle: 'short', timeStyle: 'short' })}</time>
       <small>Quelle #{event.sequence} · {event.kind}</small>
     </li>)}</ol> : null}
+    {latestCheckpoint ? <p className="team-discussion-run-latest-checkpoint">
+      <strong>Neuester Gerätebericht</strong> · {latestCheckpoint.actorName} · gemeldet <time dateTime={latestCheckpoint.reportedAt}>
+        {new Date(latestCheckpoint.reportedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}
+      </time> · Quelle G#{latestCheckpoint.sourceId}. Kein unabhängiger Prozess- oder Fortschrittsbeleg.
+    </p> : null}
     {selectedRunId && displayCheckpoints.length ? <details className="team-discussion-run-checkpoints">
       <summary>Gespeicherte Gerätemeldungen dieses Laufs ({displayCheckpoints.length}{checkpointsTruncated ? '+' : ''})</summary>
       <p>Nur empfangene Geräteberichte aus höchstens 30 Tagen. Keine unabhängige Prüfung des Prozesses oder seines Fortschritts.</p>
