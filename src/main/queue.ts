@@ -231,7 +231,19 @@ export class ProjectQueueEngine {
           activeWorkflowId: null, pauseReason: 'Automatische Wiederaufnahme nach App-Neustart durch laufende Projektarbeit oder sichere Pause gesperrt. Prüfen und bewusst starten.' });
         continue;
       }
-      if (!current.runUntil || Date.parse(current.runUntil) - Date.now() < 1_000) {
+      const previous = this.store.db.prepare(`SELECT run_until AS runUntil, end_state AS endState, end_reason AS endReason
+        FROM queue_activations WHERE project_id = ? ORDER BY rowid DESC LIMIT 1`)
+        .get(projectId) as { runUntil: string | null; endState: string | null; endReason: string | null } | undefined;
+      const deadline = current.runUntil ? Date.parse(current.runUntil) : NaN;
+      if (!previous || previous.endState !== 'paused' || previous.endReason !== IDLE_QUEUE_RESTART_PAUSE_REASON
+        || previous.runUntil !== current.runUntil || !Number.isFinite(deadline)
+        || new Date(deadline).toISOString() !== current.runUntil
+        || deadline - Date.now() > 24 * 60 * 60 * 1_000) {
+        this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
+          activeWorkflowId: null, pauseReason: 'Freigegebene Queue-Endzeit für automatische Wiederaufnahme nach App-Neustart fehlt, wurde geändert oder ist ungültig. Ergebnisse prüfen und bewusst neu starten.' });
+        continue;
+      }
+      if (deadline - Date.now() < 1_000) {
         this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: current.templateWorkflowId,
           activeWorkflowId: null, pauseReason: 'Queue-Endzeit beim App-Neustart erreicht. Ergebnisse prüfen und bewusst neu starten.' });
         continue;
