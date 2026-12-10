@@ -283,7 +283,7 @@ it('shows member manager questions only while the owner grant remains available'
   const teamManagerSettings = vi.fn(async () => ({ agentId: 'codex',
     memberQuestionsEnabled: allowed }));
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
-    teamManagerSettings }, true, [], false);
+    teamManagerSettings }, true, [], false, true);
   try {
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.textContent).toContain('Manager zu dieser Nachricht fragen');
