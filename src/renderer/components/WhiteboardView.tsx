@@ -87,6 +87,15 @@ function ShapeSelect({ value, onChange }: { value: WhiteboardNodeShape; onChange
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const visibleNodeTitle = (node: WhiteboardNode, cardTitles: ReadonlyMap<string, string>): string =>
   node.reference?.kind === 'card' ? cardTitles.get(node.reference.cardId) ?? node.title : node.title;
+const currentDiscussionSourceState = (source: WhiteboardDiscussionReply['sources'][number],
+  board: WhiteboardSnapshot, snapshot: ProjectSnapshot) => {
+  const node = board.nodes.find((item) => item.id === source.id);
+  const linkedCardId = node?.reference?.kind === 'card' ? node.reference.cardId : null;
+  const card = linkedCardId ? snapshot.cards.find((item) => item.id === linkedCardId) : null;
+  const column = card ? snapshot.columns?.find((item) => item.id === card.columnId) : null;
+  const cardStatus = card ? `${column?.name ?? 'Unknown column'}${card.archivedAt ? ' · archived' : ''}` : null;
+  return discussionSourceState(source, node, node ? card?.title ?? node.title : undefined, cardStatus);
+};
 const referenceSummary = (node: WhiteboardNode | undefined, snapshot: ProjectSnapshot): string => {
   if (!node) return 'Box fehlt';
   if (node.reference?.kind === 'card') {
@@ -243,16 +252,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const linePointer = useRef<number | null>(null);
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
+  const latestDiscussionEvidence = useRef({ board, snapshot });
+  latestDiscussionEvidence.current = { board, snapshot };
 
   const cardTitles = useMemo(() => new Map(snapshot.cards.map((card) => [card.id, card.title])), [snapshot.cards]);
   const citedSourceState = (id: string) => {
-    const node = board.nodes.find((item) => item.id === id);
-    const linkedCardId = node?.reference?.kind === 'card' ? node.reference.cardId : null;
-    const card = linkedCardId ? snapshot.cards.find((item) => item.id === linkedCardId) : null;
-    const column = card ? snapshot.columns?.find((item) => item.id === card.columnId) : null;
-    const cardStatus = card ? `${column?.name ?? 'Unknown column'}${card.archivedAt ? ' · archived' : ''}` : null;
-    const savedState = discussionSourceState(areaReply?.sources.find((item) => item.id === id), node,
-      node ? visibleNodeTitle(node, cardTitles) : undefined, cardStatus);
+    const source = areaReply?.sources.find((item) => item.id === id);
+    const savedState = source ? currentDiscussionSourceState(source, board, snapshot) : 'changed';
     return savedState === 'current' && ideaSourceCheck?.reply === areaReply
       ? ideaSourceCheck.states[id] ?? 'current' : savedState;
   };
@@ -902,7 +908,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   async function stageWithCurrentSources(reply: WhiteboardDiscussionReply, stage: () => void) {
     if (proposalSourceBlocked) return;
     const request = areaRequest.current;
-    if (await verifyIdeaSources(reply) && request === areaRequest.current) stage();
+    if (!await verifyIdeaSources(reply) || request !== areaRequest.current) return;
+    const latest = latestDiscussionEvidence.current;
+    if (reply.sources.some((source) => currentDiscussionSourceState(source, latest.board, latest.snapshot) !== 'current')) return;
+    stage();
   }
 
   function toggleAreaNode(id: string, checked: boolean) {

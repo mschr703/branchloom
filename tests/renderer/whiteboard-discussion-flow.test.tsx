@@ -99,6 +99,14 @@ describe('Whiteboard selected-area discussion', () => {
       expect(createWhiteboardNode).not.toHaveBeenCalled();
       ideas.mockImplementation(async () => [idea]);
       await act(async () => { button('Nachfrage stellen')!.click(); });
+      let finishIdeaCheck!: (items: typeof idea[]) => void;
+      const lateIdeaCheck = new Promise<typeof idea[]>((resolve) => { finishIdeaCheck = resolve; });
+      ideas.mockImplementationOnce(() => lateIdeaCheck);
+      await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Renamed during check', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { finishIdeaCheck([idea]); await lateIdeaCheck; });
+      expect(host.textContent).not.toContain('Notiz · Entwurf');
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
       expect(host.textContent).toContain('Notiz · Entwurf');
       expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')?.value).toBe('Review the connection\nCheck the handoff.');
