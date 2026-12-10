@@ -11,6 +11,7 @@ import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
+import { setProjectRunPause } from '../../src/main/project-pause';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -115,6 +116,26 @@ describe('explicit durable project queue', () => {
     expect(reopened.projectQueue(project.id).state).toBe('running');
     expect(queueResults(reopened, project.id).latestActivation).toMatchObject({ endedAt: null, total: 1 });
     expect(queueResults(reopened, project.id).latestActivation?.id).not.toBe(interruptedStart.id);
+    restored.dispose(); reopened.close();
+  });
+
+  it('clears an idle restart candidate when the project is safely paused before recovery', () => {
+    const { store, dbPath, project, template, queue } = fixture();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
+    queue.dispose(); store.close();
+
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('ruhende Queue darf');
+    setProjectRunPause(reopened, { projectId: project.id, paused: true });
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('Projektweite sichere Pause');
+    setProjectRunPause(reopened, { projectId: project.id, paused: false });
+    const runner = { start: () => { throw new Error('Must not start after safe pause'); },
+      stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id).state).toBe('paused');
     restored.dispose(); reopened.close();
   });
 

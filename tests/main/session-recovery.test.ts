@@ -10,6 +10,7 @@ import { WorkflowEngine } from '../../src/main/workflows';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
 import { npmScriptApprovalHash, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
+import { setProjectRunPause } from '../../src/main/project-pause';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
@@ -188,6 +189,51 @@ describe('session recovery after a device network signal changes', () => {
     expect(f.launches.map((session) => session.cardId)).toEqual([newCard.id]);
     expect(activationCount()).toBe(2);
     expect(() => f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: false })).toThrow('Pause the queue');
+    f.monitor.dispose(); f.queue.dispose(); f.store.close();
+  });
+
+  it.each([['before', true], ['after', false]] as const)(
+    'does not silently resume an offline idle queue when the safe pause is lifted %s reconnect', (_when, liftBeforeReconnect) => {
+      const f = fixture();
+      f.store.setCardArchived({ id: f.card.id, archived: true });
+      f.store.setCardArchived({ id: f.second.id, archived: true });
+      f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
+      f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+        runUntil: new Date(Date.now() + 60_000).toISOString() });
+      f.monitor.poll();
+      f.setOnline(false); f.monitor.poll();
+      const newCard = f.store.createCard({ projectId: f.project.id,
+        columnId: f.store.snapshot(f.project.id).columns[0]!.id, title: 'After safe pause' });
+      expect(setProjectRunPause(f.store, { projectId: f.project.id, paused: true }).state).toBe('paused');
+      expect(f.store.projectQueue(f.project.id).pauseReason).toContain('Projektweite sichere Pause');
+      if (liftBeforeReconnect) setProjectRunPause(f.store, { projectId: f.project.id, paused: false });
+      f.setOnline(true); f.monitor.poll();
+      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
+      if (!liftBeforeReconnect) setProjectRunPause(f.store, { projectId: f.project.id, paused: false });
+      f.queue.resumeIdleAfterReconnect();
+      expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+      expect(f.store.queueCandidates(f.project.id).some((item) => item.id === newCard.id)).toBe(true);
+      expect(f.launches).toHaveLength(0);
+      f.monitor.dispose(); f.queue.dispose(); f.store.close();
+    });
+
+  it('does not retry idle reconnect after another project agent was active at the reconnect', () => {
+    const f = fixture();
+    f.store.setCardArchived({ id: f.card.id, archived: true });
+    f.store.setCardArchived({ id: f.second.id, archived: true });
+    f.store.setQueueAutoResumeIdle({ projectId: f.project.id, enabled: true });
+    f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString() });
+    f.setOnline(false); f.queue.pauseForConnectionLoss(f.project.id);
+    const newCard = f.store.createCard({ projectId: f.project.id,
+      columnId: f.store.snapshot(f.project.id).columns[0]!.id, title: 'After other agent' });
+    const session = f.store.createSession({ cardId: newCard.id, agentId: f.store.agents()[0]!.id });
+    f.setOnline(true); f.queue.resumeIdleAfterReconnect();
+    expect(f.store.projectQueue(f.project.id).pauseReason).toContain('laufende Projektarbeit');
+    f.store.finishSession(session.id, 'exited', 0);
+    f.queue.resumeIdleAfterReconnect();
+    expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+    expect(f.launches).toHaveLength(0);
     f.monitor.dispose(); f.queue.dispose(); f.store.close();
   });
 
