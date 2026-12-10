@@ -150,6 +150,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const promotionRequest = useRef(0);
   const [draft, setDraft] = useState<EditDraft>(emptyDraft);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const connectionIndexFocus = useRef(false);
   const [newNodeDraft, setNewNodeDraft] = useState<NewNodeDraft | null>(null);
   const [newEdgeDraft, setNewEdgeDraft] = useState<NewEdgeDraft | null>(null);
   const [edgeAppearance, setEdgeAppearance] = useState<EdgeAppearanceDraft>({ label: '', lineStyle: 'solid', endMarker: 'none' });
@@ -220,6 +221,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setSelected(null); setSelectedSectionId(null); setAreaHistory([]); setPendingRevision(null); setRevisionNotice(false);
     setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setFreeLineEdit(null); setLineMode(false); linePointer.current = null;
     setSelectedEdge(null);
+    connectionIndexFocus.current = false;
     promotionRequest.current++; setCardDraft(null); setPromoteOpen(false); setPromoteColumnId(''); setPromotionPreview(null); setPromotionError(''); setPromotionBusy(false);
     setNewNodeDraft(null); setNewEdgeDraft(null); setMoveDraft(null); setSelectArea(false); setAreaIds([]); setAreaOmitted(0); setAreaFilter(''); setAreaReply(null); setAreaFocusId(null); setAreaError(''); setAreaBusy(false); areaRequest.current++; activeAreaRequest.current = null; areaSelectionKey.current = '';
     setBoard({ nodes: [], edges: [] });
@@ -384,6 +386,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const sizeDirty = Boolean(selectedNode && (sizeFields.width !== dimensionText(selectedNode.width) || sizeFields.height !== dimensionText(selectedNode.height)));
   const geometryPending = Boolean(selectedNode && (moveDraft?.id === selectedNode.id || sizeDirty));
   const edge = board.edges.find((item) => item.id === selectedEdge) ?? null;
+  useEffect(() => {
+    if (!connectionIndexFocus.current || !edge) return;
+    inspectorRef.current?.querySelector<HTMLElement>('h3')?.focus();
+    connectionIndexFocus.current = false;
+  }, [edge?.id]);
   const selectedFreeLine = freeLines.find((item) => item.id === selectedFreeLineId) ?? null;
   useEffect(() => { setFreeLineEdit(selectedFreeLine ? { x1: selectedFreeLine.x1, y1: selectedFreeLine.y1, x2: selectedFreeLine.x2, y2: selectedFreeLine.y2,
     lineStyle: selectedFreeLine.lineStyle, endMarker: selectedFreeLine.endMarker, label: selectedFreeLine.label } : null); }, [selectedFreeLine?.id, selectedFreeLine?.updatedAt]);
@@ -988,7 +995,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   return <div className="wb-view">
     <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
-        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span></button>)}</div></details> : null}
+        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>Verbindungen · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span></button>)}</div></details> : null}
         <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? 'Arbeitsfläche ansehen' : 'Git-Struktur ansehen'}</button>
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? 'Auswahl beenden' : 'Bereich wählen'}</button> : null}
       </div></div>
@@ -1145,7 +1152,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
                 <button className="secondary-button" type="button" onClick={() => { setImpactCardDraft(null); impactReturnFocus.current?.focus(); }}>Abbrechen</button></div>
             </form> : null}
           </section> : null}</>
-        : edge ? <><h3>Verbindung{edge.planState === 'draft' ? ' · Entwurf' : ''}</h3><p>{board.nodes.find((item) => item.id === edge.sourceId)?.title} → {board.nodes.find((item) => item.id === edge.targetId)?.title}</p>
+        : edge ? <><h3 tabIndex={-1}>Verbindung{edge.planState === 'draft' ? ' · Entwurf' : ''}</h3><p>{board.nodes.find((item) => item.id === edge.sourceId)?.title} → {board.nodes.find((item) => item.id === edge.targetId)?.title}</p>
           <dl className="wb-edge-refs"><div><dt>Von</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.sourceId), snapshot)}</dd></div><div><dt>Nach</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.targetId), snapshot)}</dd></div></dl>
           <label>Bezeichnung, optional<input data-wb-field="title" maxLength={120} value={edgeAppearance.label} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={edgeAppearance} onChange={(patch) => setEdgeAppearance((current) => ({ ...current, ...patch }))} disabled={busy} />

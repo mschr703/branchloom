@@ -25,6 +25,7 @@
 .wb-empty span { color: var(--muted); line-height: 1.45; }
 .wb-inspector { display: flex; flex-direction: column; align-items: stretch; gap: 14px; overflow-y: auto; padding: 20px; border-left: 1px solid var(--border); background: var(--surface); }
 .wb-inspector h3 { margin: 0; font-size: 17px; }
+.wb-inspector h3:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
 .wb-inspector p { margin: 0; line-height: 1.45; color: var(--muted); }
 .wb-source-inspector { display: grid; align-content: start; gap: 13px; }
 .wb-source-inspector > button { justify-self: start; }
