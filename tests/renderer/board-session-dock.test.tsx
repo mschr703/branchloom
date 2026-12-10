@@ -357,6 +357,9 @@ it('offers live input only after verified interactive launch evidence', async ()
   expect(inputModeFromEvidence(null)).toBe('unknown');
   expect(inputModeFromEvidence(oneShot)).toBe('one-shot');
   expect(inputModeFromEvidence(interactive)).toBe('interactive');
+  expect(inputModeFromEvidence({ launch: { agentKind: 'custom', mode: 'one-shot' } } as SessionRunEvidence)).toBe('one-shot');
+  expect(inputModeFromEvidence({ launch: { agentKind: 'codex', mode: 'resume' } } as SessionRunEvidence)).toBe('interactive');
+  expect(inputModeFromEvidence({ launch: { agentKind: 'custom', mode: 'resume' } } as SessionRunEvidence)).toBe('unknown');
   const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     sessionRunEvidence: vi.fn().mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(sessionId === 'later-run' ? interactive : oneShot)),
