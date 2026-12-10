@@ -9,6 +9,11 @@ vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPrese
 vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
 vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: () => <section aria-label="Teamkalender" /> }));
+vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: ({ onCardChanged }: { onCardChanged?: () => void }) =>
+  <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
+vi.mock('../../src/renderer/components/TeamCardPlanLinks', () => ({ TeamCardPlanLinks: () => null }));
+vi.mock('../../src/renderer/components/TeamCardAssigneeControl', () => ({ TeamCardAssigneeControl: () => null }));
+vi.mock('../../src/renderer/components/TeamCardPlanningRequests', () => ({ TeamCardPlanningRequests: () => null }));
 vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId }: {
   workspaceId: string; projectId: string; focusRequestId: string | null;
 }) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId} /> }));
@@ -100,6 +105,42 @@ it('removes previously visible shared cards after a later authorized board read 
     expect(host.textContent).toContain('Sensitive task title');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(teamBoard).toHaveBeenCalledTimes(3);
+    expect(host.textContent).not.toContain('Sensitive task title');
+    expect(host.querySelector('.team-workspace-board')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('does not restore revoked card content from a delayed live card event', async () => {
+  const savedBoard = { projectName: 'Private project', projectId: 'project',
+    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
+    cards: [{ id: 'card', columnId: 'todo', title: 'Sensitive task title', priority: 'none',
+      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
+    observedAt: '2026-11-29T00:00:00.000Z', truncated: false };
+  let releaseOldRead!: (board: typeof savedBoard) => void;
+  const oldRead = new Promise<typeof savedBoard>((resolve) => { releaseOldRead = resolve; });
+  const teamBoard = vi.fn().mockResolvedValueOnce(savedBoard).mockImplementationOnce(() => oldRead)
+    .mockRejectedValueOnce(new Error('No longer authorized for this project.'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
+      role: 'member', memberId: 'member' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
+      projects: [{ id: 'project', name: 'Private project', canEditDraft: false, canManageTask: false,
+        canProposePlan: false, canAcceptPlan: false }] }),
+    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
+    teamProjectPresence: vi.fn().mockResolvedValue([]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-workspace-card')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
+    expect(teamBoard).toHaveBeenCalledTimes(2);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(teamBoard).toHaveBeenCalledTimes(3);
+    expect(host.textContent).not.toContain('Sensitive task title');
+    await act(async () => { releaseOldRead(savedBoard); });
     expect(host.textContent).not.toContain('Sensitive task title');
     expect(host.querySelector('.team-workspace-board')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
