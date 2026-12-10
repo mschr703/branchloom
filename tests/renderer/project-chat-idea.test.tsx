@@ -42,6 +42,12 @@ it('discusses the current text as a private editable idea and saves only after a
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onOpenIdea={onOpenIdea} />); });
     const text = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
     await act(async () => { typeIn(text, 'Ich habe Idee X, adde die'); });
+    const disclosure = host.querySelector<HTMLElement>('.project-chat-idea-disclosure');
+    expect(disclosure?.textContent).toContain('bis zu 80 aktive Board-Karten');
+    expect(disclosure?.textContent).toContain('Spalten- und Karten-ID');
+    expect(disclosure?.textContent).toContain('Bei mehr Karten ist diese Übersicht unvollständig');
+    expect(disclosure?.compareDocumentPosition(host.querySelector<HTMLButtonElement>('.project-chat-compose-actions button'))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(discussIdea).not.toHaveBeenCalled();
     expect(saveIdea).not.toHaveBeenCalled();
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]

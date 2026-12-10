@@ -42,6 +42,7 @@
 .project-chat-compose textarea, .project-chat-draft textarea, .project-chat-draft input,
 .project-chat-idea-draft textarea, .project-chat-idea-draft input, .project-chat-idea-draft select { width: 100%; resize: vertical; }
 .project-chat-compose textarea { min-height: 74px; }
+.project-chat-idea-disclosure { max-width: 76ch; color: var(--muted); line-height: 1.5; }
 .project-chat-compose > div { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; }
 .project-chat-compose > div small { color: var(--muted); line-height: 1.5; }
 .project-chat-compose > div small span { display: flex; align-items: center; gap: 3px; }

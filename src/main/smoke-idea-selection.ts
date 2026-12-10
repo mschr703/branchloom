@@ -322,4 +322,52 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     return true;
   })()`);
   if (store.snapshot(project.id).sessions.length) throw new Error('Board/Table review started an agent.');
+  await window.webContents.executeJavaScript(`(() => {
+    const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch');
+    if (!(nav instanceof HTMLButtonElement)) throw new Error('ProjectChat navigation unavailable.');
+    nav.click();
+    return true;
+  })()`);
+  await window.webContents.executeJavaScript(`(async () => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const notice = document.querySelector('.project-chat-idea-disclosure');
+      const action = [...document.querySelectorAll('.project-chat-compose-actions button')]
+        .find((button) => button.textContent?.includes('Als Idee besprechen'));
+      if (notice && action) {
+        if (!notice.textContent?.includes('80 aktive Board-Karten') || !notice.textContent.includes('unvollständig')
+          || !(notice.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING))
+          throw new Error('Idea model-context disclosure is not visible before the action.');
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('ProjectChat idea disclosure did not load.');
+  })()`);
+  window.showInactive();
+  try {
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'idea-disclosure-desktop-light.png'],
+      ['dark', 430, 760, 'idea-disclosure-narrow-dark.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        const notice = document.querySelector('.project-chat-idea-disclosure');
+        if (!notice) throw new Error('Preflight disclosure disappeared.');
+        notice.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = notice.getBoundingClientRect();
+        return { right: bounds.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Idea disclosure overflows ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.hide(); }
 }
