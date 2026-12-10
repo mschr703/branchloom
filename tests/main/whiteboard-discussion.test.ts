@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { SessionRunner } from '../../src/main/cli';
@@ -70,8 +70,11 @@ describe('selected Whiteboard discussion', () => {
     const idea = saveIdea(store, { projectId: project.id, title: 'Search', body: 'Use the local index', category: 'idea', turns: [] });
     const node = createWhiteboardNode(store, { projectId: project.id, title: 'Search sketch', x: 0, y: 0,
       reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
-    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: node.id, expectedUpdatedAt: node.updatedAt });
-    convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId: store.snapshot(project.id).columns[0]!.id });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: node.id, expectedUpdatedAt: node.updatedAt });
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const preview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: preview.previewToken });
     const reply = await discussWhiteboardSelection(store, { projectId: project.id, nodeIds: [node.id], question: 'Where did this task come from?' }, async (call) => {
       expect(call.stdin).toContain('Use the local index');
       expect(call.stdin).toContain(`card:`);
