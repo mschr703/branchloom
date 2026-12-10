@@ -250,8 +250,13 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   const column = store.snapshot(project.id).columns.find((item) => !item.autoStart)!;
   const before = store.createCard({ projectId: project.id, columnId: column.id, title: 'Review setup flow' });
   const after = store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
+  const reviewedBoard = store.snapshot(project.id).cards.map((card) => ({ id: card.id, title: card.title,
+    updatedAt: card.updatedAt, columnId: card.columnId, columnName: column.name, position: card.position }));
   const placementIdea = saveIdea(store, { projectId: project.id, title: 'Add setup checklist',
-    body: 'Keep one checklist beside the setup work.', category: 'idea', turns: [] });
+    body: 'Keep one checklist beside the setup work.', category: 'idea', turns: [],
+    placementDraft: { columnId: column.id, afterCardId: before.id,
+      reviewedOrder: [before.id, after.id], reviewedAnchorUpdatedAt: before.updatedAt, reviewedBoard } });
+  if (placementIdea.placementDraft?.afterCardId !== before.id) throw new Error('Synthetic placement draft did not persist.');
   await new Promise<void>((resolve, reject) => {
     window.webContents.once('did-finish-load', () => resolve());
     window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
@@ -273,11 +278,18 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     const note = await wait(() => [...document.querySelectorAll('.ideas-note-open')]
       .find((button) => button.textContent?.includes(${JSON.stringify(placementIdea.title)})), 'placement idea');
     note.click();
+    const savedDraft = await wait(() => document.querySelector('.ideas-placement-draft'), 'saved placement draft');
+    if (!savedDraft.textContent?.includes('Platzierungsentwurf aus gespeichertem Gespräch')
+      || !savedDraft.textContent.includes(${JSON.stringify(before.title)}))
+      throw new Error('Saved placement explanation was not restored after reload.');
+    if (document.querySelector('.ideas-conversion-preview')) throw new Error('Saved placement opened a preview automatically.');
     const placement = await wait(() => document.querySelector('select[aria-label="Position der neuen Karte"]'), 'placement control');
     if (!(placement instanceof HTMLSelectElement)) throw new Error('Placement control unavailable.');
-    setter.call(placement, ${JSON.stringify(`after:${before.id}`)});
-    placement.dispatchEvent(new Event('change', { bubbles: true }));
-    if (placement.value !== ${JSON.stringify(`after:${before.id}`)}) throw new Error('Chosen predecessor was not retained.');
+    if (placement.value !== 'end') throw new Error('Saved draft changed the board position without a click.');
+    const choose = [...savedDraft.querySelectorAll('button')].find((button) => button.textContent?.includes('Position auswählen'));
+    if (!(choose instanceof HTMLButtonElement)) throw new Error('Explicit saved placement selection unavailable.');
+    choose.click();
+    await wait(() => placement.value === ${JSON.stringify(`after:${before.id}`)}, 'selected saved predecessor');
     const review = [...document.querySelectorAll('.ideas-convert button')].find((button) => button.textContent?.includes('Übernahme prüfen'));
     if (!(review instanceof HTMLButtonElement)) throw new Error('Placement review unavailable.');
     review.click();

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
-import type { Idea, IdeaCategory, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
+import type { Idea, IdeaCategory, IdeaPlacementBoardRow, IdeaPlacementDraft, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './cli';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
@@ -17,9 +17,27 @@ interface IdeaRow {
   turns_json: string; card_id: string | null; created_at: string; updated_at: string;
   synthesis_sources_json?: string; synthesis_review_token?: string | null;
   create_token?: string | null; create_payload_hash?: string | null;
+  placement_draft_json?: string | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+interface BoardPlacementRow {
+  id: string; title: string; updated_at: string; column_id: string; column_name: string; position: number;
+}
+
+function boardPlacementRows(store: StudioStore, projectId: string): BoardPlacementRow[] {
+  return store.db.prepare(`SELECT cards.id, cards.title, cards.updated_at, columns.id AS column_id,
+    columns.name AS column_name, cards.position FROM cards JOIN columns ON columns.id = cards.column_id
+    WHERE cards.project_id = ? AND cards.archived_at IS NULL
+    ORDER BY columns.position, cards.position, cards.created_at, cards.id LIMIT 81`)
+    .all(projectId) as BoardPlacementRow[];
+}
+
+function reviewedBoard(rows: BoardPlacementRow[]): IdeaPlacementBoardRow[] {
+  return rows.map((row) => ({ id: row.id, title: row.title, updatedAt: row.updated_at,
+    columnId: row.column_id, columnName: row.column_name, position: row.position }));
+}
 
 const schema = {
   type: 'object', additionalProperties: false,
@@ -52,12 +70,55 @@ function checkedTurns(value: unknown): DraftTurn[] {
   return Array.isArray(value) && value.length === 0 ? [] : validateDraftTurns(value);
 }
 
+function checkedPlacementDraft(value: unknown): IdeaPlacementDraft | null {
+  if (value === undefined || value === null) return null;
+  if (!value || typeof value !== 'object') throw new Error('Invalid idea placement draft');
+  const draft = value as Record<string, unknown>;
+  if (typeof draft.columnId !== 'string' || typeof draft.afterCardId !== 'string'
+    || !UUID.test(draft.columnId) || !UUID.test(draft.afterCardId)
+    || !Array.isArray(draft.reviewedOrder) || draft.reviewedOrder.length > 80
+    || !draft.reviewedOrder.every((id) => typeof id === 'string' && UUID.test(id))
+    || new Set(draft.reviewedOrder).size !== draft.reviewedOrder.length
+    || !draft.reviewedOrder.includes(draft.afterCardId)
+    || typeof draft.reviewedAnchorUpdatedAt !== 'string' || !Number.isFinite(Date.parse(draft.reviewedAnchorUpdatedAt))
+    || !Array.isArray(draft.reviewedBoard) || draft.reviewedBoard.length === 0 || draft.reviewedBoard.length > 80
+    || !draft.reviewedBoard.every((raw) => raw && typeof raw === 'object'
+      && UUID.test((raw as IdeaPlacementBoardRow).id)
+      && typeof (raw as IdeaPlacementBoardRow).title === 'string' && (raw as IdeaPlacementBoardRow).title.length <= 200
+      && typeof (raw as IdeaPlacementBoardRow).updatedAt === 'string'
+      && Number.isFinite(Date.parse((raw as IdeaPlacementBoardRow).updatedAt))
+      && UUID.test((raw as IdeaPlacementBoardRow).columnId)
+      && typeof (raw as IdeaPlacementBoardRow).columnName === 'string'
+      && (raw as IdeaPlacementBoardRow).columnName.length <= 200
+      && typeof (raw as IdeaPlacementBoardRow).position === 'number'
+      && Number.isFinite((raw as IdeaPlacementBoardRow).position))
+    || new Set(draft.reviewedBoard.map((row: IdeaPlacementBoardRow) => row.id)).size !== draft.reviewedBoard.length
+    || !draft.reviewedBoard.some((row: IdeaPlacementBoardRow) => row.id === draft.afterCardId))
+    throw new Error('Invalid idea placement draft');
+  return { columnId: draft.columnId, afterCardId: draft.afterCardId,
+    reviewedOrder: [...draft.reviewedOrder], reviewedAnchorUpdatedAt: draft.reviewedAnchorUpdatedAt,
+    reviewedBoard: draft.reviewedBoard.map((row: IdeaPlacementBoardRow) => ({ ...row })) };
+}
+
+function currentPlacementDraft(store: StudioStore, projectId: string, draft: IdeaPlacementDraft | null): IdeaPlacementDraft | null {
+  if (!draft) return null;
+  const column = store.snapshot(projectId).columns.find((item) => item.id === draft.columnId);
+  if (!column || column.autoStart || column.name.trim().toLocaleLowerCase('de-DE') === 'to do'
+    && store.projectQueue(projectId).state === 'running') return null;
+  const cards = boardPlacementRows(store, projectId);
+  const anchor = cards.find((card) => card.id === draft.afterCardId && card.column_id === draft.columnId);
+  return anchor?.updated_at === draft.reviewedAnchorUpdatedAt
+    && cards.filter((card) => card.column_id === draft.columnId).map((card) => card.id).join('|') === draft.reviewedOrder.join('|')
+    && JSON.stringify(reviewedBoard(cards)) === JSON.stringify(draft.reviewedBoard) ? draft : null;
+}
+
 function idea(row: IdeaRow): Idea {
   return {
     id: row.id, projectId: row.project_id, title: row.title, body: row.body,
     category: row.category, turns: JSON.parse(row.turns_json) as DraftTurn[],
     cardId: row.card_id, acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: row.created_at, updatedAt: row.updated_at,
     synthesisSources: JSON.parse(row.synthesis_sources_json ?? '[]') as NonNullable<Idea['synthesisSources']>,
+    placementDraft: row.placement_draft_json ? JSON.parse(row.placement_draft_json) as IdeaPlacementDraft : null,
   };
 }
 
@@ -98,6 +159,8 @@ export function installIdeas(db: Database.Database): void {
     db.exec('ALTER TABLE ideas ADD COLUMN create_token TEXT');
   if (!ideaColumns.some((column) => column.name === 'create_payload_hash'))
     db.exec('ALTER TABLE ideas ADD COLUMN create_payload_hash TEXT');
+  if (!ideaColumns.some((column) => column.name === 'placement_draft_json'))
+    db.exec('ALTER TABLE ideas ADD COLUMN placement_draft_json TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_synthesis_review_token ON ideas(synthesis_review_token) WHERE synthesis_review_token IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_create_token ON ideas(create_token) WHERE create_token IS NOT NULL');
 }
@@ -215,26 +278,28 @@ export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { 
 
 export function saveIdea(store: StudioStore, input: {
   projectId: string; id?: string; createToken?: string; title: string; body: string;
-  category: IdeaCategory; turns: DraftTurn[];
+  category: IdeaCategory; turns: DraftTurn[]; placementDraft?: IdeaPlacementDraft | null;
 }): Idea {
   store.project(input.projectId);
   const title = checkedText(input.title, 'Idea title', 160, true);
   const body = checkedText(input.body, 'Idea notes', 8_000, false);
   const category = checkedCategory(input.category);
   const turns = checkedTurns(input.turns);
+  const requestedPlacement = checkedPlacementDraft(input.placementDraft);
+  if (input.id !== undefined && requestedPlacement) throw new Error('An existing idea cannot acquire an agent placement draft by editing.');
   if (input.createToken !== undefined && (!UUID.test(input.createToken) || input.id !== undefined))
     throw new Error('Invalid idea create token');
   if (input.id !== undefined) {
     const existing = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.id, input.projectId) as IdeaRow | undefined;
     if (!existing) throw new Error('Idea not found in this project');
     const updated = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
-    store.db.prepare('UPDATE ideas SET title = ?, body = ?, category = ?, turns_json = ?, updated_at = ? WHERE id = ?')
+    store.db.prepare('UPDATE ideas SET title = ?, body = ?, category = ?, turns_json = ?, placement_draft_json = NULL, updated_at = ? WHERE id = ?')
       .run(title, body, category, JSON.stringify(turns), updated, existing.id);
-    return idea({ ...existing, title, body, category, turns_json: JSON.stringify(turns), updated_at: updated });
+    return idea({ ...existing, title, body, category, turns_json: JSON.stringify(turns), placement_draft_json: null, updated_at: updated });
   }
   const turnsJson = JSON.stringify(turns);
   const payloadHash = input.createToken ? createHash('sha256')
-    .update(JSON.stringify({ projectId: input.projectId, title, body, category, turns: turnsJson })).digest('hex') : null;
+    .update(JSON.stringify({ projectId: input.projectId, title, body, category, turns: turnsJson, placementDraft: requestedPlacement })).digest('hex') : null;
   return store.db.transaction(() => {
     const previous = input.createToken ? store.db.prepare('SELECT * FROM ideas WHERE create_token = ?')
       .get(input.createToken) as IdeaRow | undefined : undefined;
@@ -244,15 +309,17 @@ export function saveIdea(store: StudioStore, input: {
       return idea(previous);
     }
     const updated = stamp();
+    const placementDraft = currentPlacementDraft(store, input.projectId, requestedPlacement);
     const row: IdeaRow = {
       id: randomUUID(), project_id: input.projectId, title, body, category,
       turns_json: turnsJson, card_id: null, created_at: updated, updated_at: updated,
       create_token: input.createToken ?? null, create_payload_hash: payloadHash,
+      placement_draft_json: placementDraft ? JSON.stringify(placementDraft) : null,
     };
     store.db.prepare(`INSERT INTO ideas (id, project_id, title, body, category, turns_json, card_id,
-      created_at, updated_at, create_token, create_payload_hash) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
+      created_at, updated_at, create_token, create_payload_hash, placement_draft_json) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`)
       .run(row.id, row.project_id, row.title, row.body, row.category, row.turns_json,
-        row.created_at, row.updated_at, row.create_token, row.create_payload_hash);
+        row.created_at, row.updated_at, row.create_token, row.create_payload_hash, row.placement_draft_json);
     return idea(row);
   }).immediate();
 }
@@ -395,13 +462,11 @@ export async function discussIdea(
   try {
     writeFileSync(schemaPath, JSON.stringify(schema));
     const readme = taskDraftProjectContext(project.path);
-    const boardRows = selectionMode ? [] : store.db.prepare(`SELECT cards.id, cards.title, columns.id AS column_id, columns.name AS column_name, cards.position
-      FROM cards JOIN columns ON columns.id = cards.column_id
-      WHERE cards.project_id = ? AND cards.archived_at IS NULL
-      ORDER BY columns.position, cards.position, cards.created_at, cards.id LIMIT 81`)
-      .all(input.projectId) as Array<{ id: string; title: string; column_id: string; column_name: string; position: number }>;
+    const boardRows = selectionMode ? [] : boardPlacementRows(store, input.projectId);
     const boardTruncated = boardRows.length > 80;
     const boardCards = boardRows.slice(0, 80);
+    const modelBoardCards = boardCards.map((card) => ({ id: card.id, title: card.title,
+      column_id: card.column_id, column_name: card.column_name, position: card.position }));
     assertSafeModelContext([
       { field: 'Projektname', text: project.name },
       { field: 'Projekt-README', text: readme },
@@ -425,7 +490,7 @@ export async function discussIdea(
       `Project name: ${JSON.stringify(project.name)}`,
       `Project README: ${JSON.stringify(readme)}`,
       selectionMode ? `Selected saved ideas: ${body}` : `Current editable idea: ${JSON.stringify({ title, body, category })}`,
-      ...(!selectionMode ? [`Current board card overview (ordered, active cards only; ${boardTruncated ? 'first 80 of more than 80, incomplete' : 'complete'}): ${JSON.stringify(boardCards)}`] : []),
+      ...(!selectionMode ? [`Current board card overview (ordered, active cards only; ${boardTruncated ? 'first 80 of more than 80, incomplete' : 'complete'}): ${JSON.stringify(modelBoardCards)}`] : []),
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
     const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
@@ -450,11 +515,10 @@ export async function discussIdea(
     const targetColumn = store.column(candidate.columnId);
     if (targetColumn.name.trim().toLocaleLowerCase('de-DE') === 'to do'
       && store.projectQueue(input.projectId).state === 'running') return { ...answer, suggestedPlacement: null };
-    const currentRows = store.db.prepare(`SELECT cards.id, cards.title, columns.id AS column_id, columns.name AS column_name, cards.position
-      FROM cards JOIN columns ON columns.id = cards.column_id WHERE cards.project_id = ? AND cards.archived_at IS NULL
-      ORDER BY columns.position, cards.position, cards.created_at, cards.id LIMIT 81`).all(input.projectId);
+    const currentRows = boardPlacementRows(store, input.projectId);
     return { ...answer, suggestedPlacement: JSON.stringify(currentRows) === JSON.stringify(boardRows)
-      ? { ...candidate, reviewedOrder: boardCards.filter((item) => item.column_id === candidate.columnId).map((item) => item.id) }
+      ? { ...candidate, reviewedOrder: boardCards.filter((item) => item.column_id === candidate.columnId).map((item) => item.id),
+        reviewedAnchorUpdatedAt: source.updated_at, reviewedBoard: reviewedBoard(boardCards) }
       : null };
   } finally {
     rmSync(directory, { recursive: true, force: true });
