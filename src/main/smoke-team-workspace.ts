@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { app, safeStorage, type BrowserWindow } from 'electron';
 import type { StudioStore } from './store';
@@ -1335,5 +1336,73 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');
   const connections = await window.webContents.executeJavaScript('window.studio.teamConnections()') as Array<{ workspaceId: string }>;
   if (!connections.some((item) => item.workspaceId === result.workspaceId)) throw new Error('Encrypted owner connection was not retained.');
+  // Reserve only: this creates a coordinator event without claiming a local process or
+  // manufacturing a 15-minute device checkpoint. Stage only the synthetic source file.
+  execFileSync('git', ['init', '-q', projectPath], { windowsHide: true });
+  execFileSync('git', ['-C', projectPath, 'add', '--', 'src/widget.ts'], { windowsHide: true });
+  execFileSync('git', ['-C', projectPath, '-c', 'user.name=Branchloom Smoke',
+    '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic manager link source'],
+  { windowsHide: true });
+  await host.setCapabilityGrant(project.id, joined.memberId, 'start_agent', true);
+  const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(card.id) as { revision: number };
+  const deviceId = randomUUID();
+  const reservation = await guest.reserveMemberRun({ workspaceId: result.workspaceId,
+    projectId: project.id, cardId: card.id, deviceId, expectedRevision: revision.revision,
+    mutationId: randomUUID() });
+  if (reservation.repeated || reservation.run.state !== 'reserved')
+    throw new Error('Synthetic manager run was not newly reserved.');
+  try {
+    const visibleRunLink = await window.webContents.executeJavaScript(`(async () => {
+      const wait = async (predicate, label) => {
+        for (let attempt = 0; attempt < 160; attempt += 1) {
+          const value = predicate(); if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Manager run link smoke timed out: ' + label);
+      };
+      const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(select, ${JSON.stringify(project.id)});
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+        .find((button) => button.getAttribute('aria-label') === 'Team'), 'Team navigation');
+      team.click();
+      const link = await wait(() => [...document.querySelectorAll('.team-active-member-runs .team-active-run-identity button')]
+        .find((button) => button.textContent === ${JSON.stringify(`Lauf ${reservation.run.id.slice(0, 8)} öffnen`)}),
+        'reserved run link');
+      if (!link.closest('li')?.textContent?.includes('Start reserviert'))
+        throw new Error('Manager run link lacks its truthful reserved state.');
+      link.click();
+      await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
+        === 'Teamgespräch', 'selected discussion');
+      const topic = await wait(() => document.querySelector('.team-discussion-topic select')?.value
+        === ${JSON.stringify(card.id)} ? document.querySelector('.team-discussion-topic select') : null, 'exact card topic');
+      const sources = await wait(() => {
+        const section = document.querySelector('.team-discussion-run-updates');
+        const list = section?.querySelector('[aria-label="Quellereignisse dieses Laufs"]');
+        return section?.querySelector('.team-discussion-run-heading strong')?.textContent
+          === ${JSON.stringify(`Lauf ${reservation.run.id.slice(0, 8)}`)} && list?.querySelector('li') ? list : null;
+      }, 'run-filtered source list');
+      const page = await window.studio.teamCardRunEvents({ workspaceId: ${JSON.stringify(result.workspaceId)},
+        projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)},
+        runId: ${JSON.stringify(reservation.run.id)} });
+      if (page.events.length !== 1 || page.events[0].runId !== ${JSON.stringify(reservation.run.id)} ||
+        page.events[0].kind !== 'reserved' || sources.querySelectorAll('li').length !== 1 ||
+        !sources.textContent?.includes('Quelle #' + page.events[0].sequence))
+        throw new Error('Visible run source does not match the exact coordinator run event.');
+      return { topic: topic.value, runId: page.events[0].runId, source: page.events[0].sequence };
+    })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+    if (visibleRunLink && typeof visibleRunLink === 'object' && 'smokeError' in visibleRunLink)
+      throw new Error(String(visibleRunLink.smokeError));
+    if ((store.db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE card_id = ?')
+      .get(card.id) as { count: number }).count !== 0 ||
+      (store.db.prepare('SELECT COUNT(*) AS count FROM team_member_run_checkpoints WHERE run_id = ?')
+        .get(reservation.run.id) as { count: number }).count !== 0)
+      throw new Error('A reservation must not invent a local process or a device checkpoint.');
+  } finally {
+    await guest.cancelMemberRun({ workspaceId: result.workspaceId, projectId: project.id,
+      runId: reservation.run.id, deviceId });
+  }
   await runTeamMemberIntegrationVisibleSmoke(window, store, projectPath, host, result.workspaceId, joined.memberId);
 }
