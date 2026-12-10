@@ -118,6 +118,27 @@ describe('explicit durable project queue', () => {
     restored.dispose(); reopened.close();
   });
 
+  it.each(['extended', 'invalid'] as const)('does not automatically resume a restart candidate with an %s deadline', (change) => {
+    const { store, dbPath, project, template, queue } = fixture();
+    const approvedDeadline = new Date(Date.now() + 60_000).toISOString();
+    store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+      activeWorkflowId: null, pauseReason: null, runUntil: approvedDeadline });
+    queue.dispose(); store.close();
+
+    const reopened = new StudioStore(dbPath);
+    expect(reopened.projectQueue(project.id).pauseReason).toBe('App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.');
+    reopened.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+      .run(change === 'extended' ? new Date(Date.now() + 2 * 60_000).toISOString() : 'invalid', project.id);
+    const runner = { start: () => { throw new Error('Must not start without the original deadline'); },
+      stop: () => undefined } as unknown as SessionRunner;
+    const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
+    restored.resumeIdleAfterRestart();
+    expect(reopened.projectQueue(project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
+    expect(reopened.projectQueue(project.id).pauseReason).toMatch(/Freigegebene Queue-Endzeit.*geändert oder ist ungültig/);
+    restored.dispose(); reopened.close();
+  });
+
   it('leaves a restart candidate paused when the app opens offline, even after a later signal', () => {
     const { store, dbPath, project, template, queue } = fixture();
     store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
