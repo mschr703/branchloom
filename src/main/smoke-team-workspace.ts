@@ -1405,6 +1405,42 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await guest.cancelMemberRun({ workspaceId: result.workspaceId, projectId: project.id,
       runId: reservation.run.id, deviceId });
   }
+  const calendarSource = await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const value = predicate(); if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Manager calendar source smoke timed out: ' + label);
+    };
+    const title = 'Synthetic manager calendar source';
+    const startsAt = new Date(Date.now() + 36 * 60 * 60_000).toISOString();
+    const saved = await window.studio.saveTeamCalendarEvent({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      projectId: ${JSON.stringify(project.id)}, eventId: null, expectedRevision: 0,
+      mutationId: crypto.randomUUID(), kind: 'review', title, startsAt,
+      endsAt: new Date(Date.parse(startsAt) + 60 * 60_000).toISOString(), timeZone: 'UTC',
+      agenda: 'Review the synthetic plan', participantIds: [], cardId: null, cancelled: false });
+    if (saved.event.title !== title || saved.event.startsAt !== startsAt)
+      throw new Error('Synthetic manager calendar event was not saved.');
+    const request = await wait(() => [...document.querySelectorAll('.team-manager-calendar button')]
+      .find((button) => button.textContent === 'Kalenderausblick abrufen'), 'calendar request');
+    request.click();
+    const link = await wait(() => [...document.querySelectorAll('.team-manager-calendar-outlook button')]
+      .find((button) => button.textContent?.includes(title)), 'source-bound calendar link');
+    link.click();
+    await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
+      === 'Kalender', 'calendar route');
+    await wait(() => document.querySelector('.team-calendar-detail input[maxlength="160"]')?.value === title &&
+      document.querySelector('.team-calendar')?.textContent?.includes('Verknüpften Termin geöffnet.'),
+      'exact calendar detail');
+    const current = await window.studio.teamCalendarEvents({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      projectId: ${JSON.stringify(project.id)} });
+    if (!current.events.some((event) => event.id === saved.event.id && event.startsAt === startsAt))
+      throw new Error('Visible manager calendar source is not the saved coordinator event.');
+    return { eventId: saved.event.id, startsAt };
+  })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+  if (calendarSource && typeof calendarSource === 'object' && 'smokeError' in calendarSource)
+    throw new Error(String(calendarSource.smokeError));
   if (process.env.BRANCHLOOM_REAL_MEMBER_QUARTER_HOUR_UI === '1')
     await runRealQuarterHourMemberUiSmoke(window, store, projectPath, guest,
       result.workspaceId, project.id, card.id);

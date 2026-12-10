@@ -160,7 +160,7 @@ it('opens a reminder source event in another month instead of only opening the c
     focusEvent={{ id: later.id, startsAt: later.startsAt, token: 1 }} />); });
   expect(mount?.textContent).toContain(start.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }));
   expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).toBe(later.title);
-  expect(mount?.textContent).toContain('Termin aus der Erinnerung geöffnet');
+  expect(mount?.textContent).toContain('Verknüpften Termin geöffnet');
 });
 
 it('refreshes an older calendar snapshot before focusing a newly created reminder event', async () => {
@@ -172,6 +172,30 @@ it('refreshes an older calendar snapshot before focusing a newly created reminde
     focusEvent={{ id: event.id, startsAt: event.startsAt, token: 2 }} />); });
   expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
   expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).toBe(event.title);
+});
+
+it('rejects a manager link when the calendar event has changed', async () => {
+  const { teamCalendarEvents } = setup(false);
+  teamCalendarEvents.mockResolvedValueOnce(snapshot)
+    .mockResolvedValueOnce({ ...snapshot, events: [{ ...event, startsAt: new Date(Date.parse(event.startsAt) + 60_000).toISOString() }] });
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: event.id, startsAt: new Date(Date.parse(event.startsAt) - 60_000).toISOString(), token: 'manager:1' }} />); });
+  expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
+  expect(mount?.textContent).not.toContain('Verknüpften Termin geöffnet');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
+});
+
+it('clears calendar data when a manager source refresh loses access', async () => {
+  const { teamCalendarEvents } = setup(false);
+  teamCalendarEvents.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new Error('Access was revoked'));
+  await act(async () => { root!.render(<TeamCalendarView key="revoked" workspaceId={workspaceId} projectId={projectId}
+    canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: 'missing', startsAt: event.startsAt, token: 'manager:2' }} />); });
+  expect(mount?.textContent).toContain('Access was revoked');
+  expect(mount?.textContent).not.toContain('Review the prototype');
+  expect(mount?.textContent).toContain('Kalender derzeit nicht zugänglich');
 });
 
 it('lets an admin explicitly save a new event through the team API', async () => {

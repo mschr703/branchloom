@@ -178,12 +178,19 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
   const [managerRunFocus, setManagerRunFocus] = useState<{ workspaceId: string; projectId: string;
     cardId: string; runId: string; token: number } | null>(null);
+  const [managerCalendarFocus, setManagerCalendarFocus] = useState<{ workspaceId: string; projectId: string;
+    eventId: string | null; startsAt: string | null; token: string } | null>(null);
+  const managerCalendarToken = useRef(0);
   const [planningReviewFocus, setPlanningReviewFocus] = useState<{ cardId: string; requestId: string;
     token: number } | null>(null);
 
-  useEffect(() => { setPlanningReviewFocus(null); }, [workspaceId, remoteProjectId]);
+  useEffect(() => { setPlanningReviewFocus(null); setManagerCalendarFocus(null); }, [workspaceId, remoteProjectId]);
   useEffect(() => { if (managerRunFocus && workArea === 'discussion')
     discussionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }, [managerRunFocus]);
+  useEffect(() => { if (managerCalendarFocus && workArea === 'calendar' &&
+    managerCalendarFocus.workspaceId === workspaceId && managerCalendarFocus.projectId === remoteProjectId)
+    document.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [managerCalendarFocus]);
 
   useEffect(() => {
     onSelectedProject?.(workspace?.projects.some((item) => item.id === remoteProjectId) ? remoteProjectId : null);
@@ -199,6 +206,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [focusDiscussion?.token]);
   useEffect(() => {
     if (!focusCalendar) return;
+    setManagerCalendarFocus(null);
     setWorkspaceId(focusCalendar.workspaceId);
     setRemoteProjectId(focusCalendar.projectId);
     setWorkArea('calendar');
@@ -359,6 +367,15 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [workspaceId, remoteProjectId]);
 
   const selectedCard = board?.cards.find((card) => card.id === cardId);
+  const activeCalendarFocus = managerCalendarFocus?.workspaceId === workspaceId &&
+    managerCalendarFocus.projectId === remoteProjectId ? managerCalendarFocus :
+    focusCalendar?.workspaceId === workspaceId && focusCalendar.projectId === remoteProjectId ? focusCalendar : null;
+  const openManagerCalendar = (event?: { id: string; startsAt: string }) => {
+    setManagerCalendarFocus({ workspaceId, projectId: remoteProjectId,
+      eventId: event?.id ?? null, startsAt: event?.startsAt ?? null,
+      token: `manager:${++managerCalendarToken.current}` });
+    setWorkArea('calendar');
+  };
   return <div className="team-workspace-page standard-page">
     <TeamPresenceReporter projectId={remoteProjectId || null} workspaceId={workspaceId || null} view="team" />
     <header className="team-workspace-header"><div><h2>Team</h2><p>Mitglieder, Projektrechte und gemeinsame Entwürfe.</p></div>
@@ -399,7 +416,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             cardId: targetCardId, runId, token: (current?.token ?? 0) + 1 }));
           setWorkArea('discussion');
         }}
-        onOpenCalendar={() => setWorkArea('calendar')} /> : null}</div> : null}
+        onOpenCalendar={() => openManagerCalendar()}
+        onOpenCalendarEvent={(event) => openManagerCalendar(event)} /> : null}</div> : null}
       {workspace && remoteProjectId ? <TeamPlanRequestInbox key={`requests:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId} board={board}
         canDecide={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
         focusRequestId={focusPlanRequest?.workspaceId === workspaceId && focusPlanRequest?.projectId === remoteProjectId ? focusPlanRequest.requestId : null}
@@ -416,9 +434,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       </nav> : null}
       {workArea === 'calendar' && workspace && remoteProjectId ? <TeamCalendarView key={`calendar:${workspaceId}:${remoteProjectId}`}
         workspaceId={workspaceId} projectId={remoteProjectId}
-        focusEvent={focusCalendar?.workspaceId === workspaceId && focusCalendar.projectId === remoteProjectId &&
-          focusCalendar.eventId && focusCalendar.startsAt ? { id: focusCalendar.eventId,
-            startsAt: focusCalendar.startsAt, token: focusCalendar.token } : null}
+        focusEvent={activeCalendarFocus?.eventId && activeCalendarFocus.startsAt ? { id: activeCalendarFocus.eventId,
+          startsAt: activeCalendarFocus.startsAt, token: activeCalendarFocus.token } : null}
         canManage={['owner', 'admin'].includes(workspace.member.role) &&
           workspace.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
         members={projectMembers} cards={board?.cards.map((card) => ({ id: card.id, title: card.title, completedAt: card.completedAt })) ?? []}

@@ -7,13 +7,21 @@ import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceVi
 vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWorkspaceSettings: () => null }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
-vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: ({ onOpenRun }: {
+vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: ({ onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
   onOpenRun: (cardId: string, runId: string) => void;
-}) => <button type="button" data-testid="open-manager-run" onClick={() => onOpenRun('card', 'run-source')}>Open sourced run</button> }));
+  onOpenCalendar: () => void;
+  onOpenCalendarEvent: (event: { id: string; startsAt: string }) => void;
+}) => <><button type="button" data-testid="open-manager-run" onClick={() => onOpenRun('card', 'run-source')}>Open sourced run</button>
+  <button type="button" data-testid="open-manager-calendar" onClick={onOpenCalendar}>Open calendar</button>
+  <button type="button" data-testid="open-manager-event" onClick={() => onOpenCalendarEvent({ id: 'meeting',
+    startsAt: '2026-12-10T18:00:00.000Z' })}>Open cited event</button></> }));
 vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: ({ focusTopic }: {
   focusTopic?: { cardId: string | null; runId?: string | null } | null;
 }) => <div data-testid="focused-run" data-card={focusTopic?.cardId ?? ''} data-run={focusTopic?.runId ?? ''} /> }));
-vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: () => <section aria-label="Teamkalender" /> }));
+vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: ({ focusEvent }: {
+  focusEvent?: { id: string; startsAt: string; token: string | number } | null;
+}) => <section aria-label="Teamkalender" data-event={focusEvent?.id ?? ''}
+  data-start={focusEvent?.startsAt ?? ''} data-token={focusEvent?.token ?? ''} /> }));
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: ({ onCardChanged }: { onCardChanged?: () => void }) =>
   <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
 vi.mock('../../src/renderer/components/TeamCardPlanLinks', () => ({ TeamCardPlanLinks: () => null }));
@@ -122,6 +130,16 @@ it('opens an exact manager run source in the matching card discussion', async ()
       .toMatchObject({ card: 'card', run: 'run-source' });
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
       .toBe('Teamgespräch');
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-event"]')!.click());
+    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset)
+      .toMatchObject({ event: 'meeting', start: '2026-12-10T18:00:00.000Z', token: 'manager:1' });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
+      .toBe('Kalender');
+    expect(scroll).toHaveBeenCalledTimes(3);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-event"]')!.click());
+    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset.token).toBe('manager:2');
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-calendar"]')!.click());
+    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset.event).toBe('');
   } finally {
     await act(async () => root.unmount()); host.remove();
     if (previousScroll) Element.prototype.scrollIntoView = previousScroll;
