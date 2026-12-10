@@ -8,12 +8,12 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 
 /** Proposal history is separate from the canonical planning fields and never starts work. */
 export function TeamCardPlanningRequests({ workspaceId, projectId, card, canPropose, canDecide, offline, onReload,
-  focusProposal, focusRequestId }: {
+  focusProposal, focusRequestId, focusToken = 0 }: {
   workspaceId: string; projectId: string;
   card: { id: string; planningArea: string | null; nextStep: string | null;
     plannedDueDate?: string | null; revision: number };
   canPropose: boolean; canDecide: boolean; offline: boolean; onReload: () => Promise<void>;
-  focusProposal?: boolean; focusRequestId?: string | null;
+  focusProposal?: boolean; focusRequestId?: string | null; focusToken?: number;
 }) {
   const [requests, setRequests] = useState<TeamCardPlanningRequest[]>([]);
   const [listState, setListState] = useState<'loading' | 'current' | 'stale'>('loading');
@@ -32,6 +32,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const [refresh, setRefresh] = useState(0);
   const proposalMutation = useRef<string | null>(null);
   const decisionMutations = useRef(new Map<string, { id: string; reason: string }>());
+  const lastFocused = useRef('');
   const protectedText = card.planningArea === hidden || card.nextStep === hidden;
   const staleDraft = card.revision !== baseRevision;
   useEffect(() => { setRequests([]); setHasConfirmedList(false); setSourceReview(null); }, [workspaceId, projectId, card.id]);
@@ -41,10 +42,13 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     }
   }, [focusProposal, canPropose, canDecide, card.id]);
   useEffect(() => {
-    if (focusRequestId && requests.some((request) => request.id === focusRequestId)) {
-      document.getElementById(`team-planning-request-${focusRequestId}`)?.scrollIntoView?.({ block: 'center' });
-    }
-  }, [focusRequestId, requests]);
+    if (!focusRequestId || listState !== 'current' || !requests.some((request) =>
+      request.id === focusRequestId && request.status === 'pending')) return;
+    const key = `${workspaceId}:${projectId}:${card.id}:${focusRequestId}:${focusToken}`;
+    if (lastFocused.current === key) return;
+    const row = document.getElementById(`team-planning-request-${focusRequestId}`);
+    if (row) { lastFocused.current = key; row.scrollIntoView?.({ block: 'center' }); }
+  }, [workspaceId, projectId, card.id, focusRequestId, focusToken, requests, listState]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -209,6 +213,8 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         {request.status === 'accepted' ? 'Übernommen' : 'Abgelehnt'} · {request.authorName} · {request.rationale}
         {request.decisionReason ? ` · ${request.decisionReason}` : ''}</p>)}
     </details> : null}
+    {focusRequestId && listState === 'current' && !pending.some((request) => request.id === focusRequestId) ?
+      <p role="status" className="inline-note">Der verknüpfte Antrag ist nicht mehr offen oder liegt außerhalb der geladenen 100 Kartenanträge. Prüfe den aktuellen Kartenstand.</p> : null}
     {offline ? <p className="inline-note">Verbindung unterbrochen. Vorschläge und Entscheidungen warten auf den Koordinator.</p> : null}
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}
     {error ? <p role="alert" className="inline-error">{error}</p> : null}

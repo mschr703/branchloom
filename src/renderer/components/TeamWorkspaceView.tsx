@@ -176,6 +176,10 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
   const [managerRunFocus, setManagerRunFocus] = useState<{ workspaceId: string; projectId: string;
     cardId: string; runId: string; token: number } | null>(null);
+  const [planningReviewFocus, setPlanningReviewFocus] = useState<{ cardId: string; requestId: string;
+    token: number } | null>(null);
+
+  useEffect(() => { setPlanningReviewFocus(null); }, [workspaceId, remoteProjectId]);
 
   useEffect(() => {
     onSelectedProject?.(workspace?.projects.some((item) => item.id === remoteProjectId) ? remoteProjectId : null);
@@ -371,8 +375,10 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true ?
         <TeamManagerDecisionOverview key={`decisions:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}
           projectId={remoteProjectId} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }}
-          onOpenCard={(targetCardId) => {
+          onOpenCard={(targetCardId, requestId) => {
             if (!board?.cards.some((card) => card.id === targetCardId)) return false;
+            setPlanningReviewFocus((current) => ({ cardId: targetCardId, requestId,
+              token: (current?.token ?? 0) + 1 }));
             setCardId(targetCardId); setWorkArea('cards'); return true;
           }} /> : null}
       {workspace ? <TeamManagerSettingsPanel key={workspaceId} workspaceId={workspaceId} isOwner={workspace.member.role === 'owner'} /> : null}
@@ -446,7 +452,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
           <h4>{column.name} <small>{board.cards.filter((card) => card.columnId === column.id).length}</small></h4>
           {board.cards.filter((card) => card.columnId === column.id).map((card) => <TeamWorkspaceCardRow key={card.id}
             card={card} observedAt={isTransportOutage(error) ? '' : board.observedAt} members={projectMembers} selected={cardId === card.id}
-            onSelect={() => { setCardId(card.id); setActionNotice(''); }} />)}
+            onSelect={() => { setPlanningReviewFocus(null); setCardId(card.id); setActionNotice(''); }} />)}
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>
           {actionNotice ? <p className="inline-note" role="status">{actionNotice}</p> : null}
@@ -459,6 +465,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             onReload={reloadBoard} />
           <TeamCardPlanningRequests key={`planning-requests:${selectedCard.id}`} workspaceId={workspaceId}
             projectId={remoteProjectId} card={selectedCard}
+            focusRequestId={planningReviewFocus?.cardId === selectedCard.id ? planningReviewFocus.requestId : null}
+            focusToken={planningReviewFocus?.cardId === selectedCard.id ? planningReviewFocus.token : 0}
             canPropose={workspace?.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
             canDecide={workspace?.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true &&
               workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true &&

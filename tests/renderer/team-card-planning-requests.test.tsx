@@ -75,6 +75,34 @@ it('loads the initial review even when the owner window is backgrounded', async 
   }
 });
 
+it('focuses the exact linked pending request once per navigation, including a repeat click', async () => {
+  const previous = Element.prototype.scrollIntoView;
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    setup([pendingRequest]);
+    const render = (focusToken: number) => root!.render(<TeamCardPlanningRequests
+      workspaceId={workspaceId} projectId={projectId} card={card} canPropose={false} canDecide
+      offline={false} onReload={async () => undefined} focusRequestId={pendingRequest.id}
+      focusToken={focusToken} />);
+    await act(async () => { render(1); });
+    expect(mount?.querySelector(`[id="team-planning-request-${pendingRequest.id}"]`)).not.toBeNull();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await act(async () => { render(1); });
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await act(async () => { render(2); });
+    expect(scroll).toHaveBeenCalledTimes(2);
+  } finally { Element.prototype.scrollIntoView = previous; }
+});
+
+it('explains when a linked request is no longer among the current pending card reviews', async () => {
+  const api = setup([]);
+  await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
+    projectId={projectId} card={card} canPropose={false} canDecide offline={false}
+    onReload={async () => undefined} focusRequestId={pendingRequest.id} />); });
+  expect(mount?.textContent).toContain('nicht mehr offen oder liegt außerhalb der geladenen 100');
+  expect(api.decideTeamCardPlanning).not.toHaveBeenCalled();
+});
+
 it('submits a member proposal without directly editing the canonical card', async () => {
   const api = setup();
   await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}
