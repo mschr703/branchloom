@@ -76,8 +76,20 @@ export function setProjectRunPause(store: StudioStore, input: { projectId: strin
       store.db.prepare('DELETE FROM queue_launch_retries WHERE project_id = ?').run(input.projectId);
       // A reservation without a claim has not launched a member process.
       // Expire it atomically so a late claim cannot start work after the pause.
-      store.db.prepare(`UPDATE team_member_runs SET state = 'expired', updated_at = ?
-        WHERE project_id = ? AND state = 'reserved'`).run(new Date().toISOString(), input.projectId);
+      const expiredAt = new Date().toISOString();
+      const expired = store.db.prepare(`UPDATE team_member_runs SET state = 'expired', updated_at = ?
+        WHERE project_id = ? AND state = 'reserved'
+        RETURNING id, project_id AS projectId, card_id AS cardId, actor_id AS actorId`)
+        .all(expiredAt, input.projectId) as Array<{ id: string; projectId: string; cardId: string; actorId: string }>;
+      for (const run of expired) {
+        store.db.prepare(`INSERT OR IGNORE INTO team_member_run_events
+          (project_id, card_id, run_id, actor_id, kind, occurred_at)
+          VALUES (?, ?, ?, ?, 'expired', ?)`).run(run.projectId, run.cardId, run.id, run.actorId, expiredAt);
+        store.db.prepare(`INSERT OR IGNORE INTO team_run_system_messages
+          (event_sequence, project_id, card_id, run_id, created_at)
+          SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
+          WHERE run_id = ? AND kind = 'expired'`).run(run.id);
+      }
       store.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = ?, updated_at = ?
         WHERE project_id = ? AND state = 'running'`)
         .run('Projektweite sichere Pause angefordert. Ergebnisse laufender Arbeit prüfen und Queue bewusst fortsetzen.', new Date().toISOString(), input.projectId);

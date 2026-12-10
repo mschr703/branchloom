@@ -224,15 +224,26 @@ it('backfills historical terminal facts once when an existing coordinator databa
     store.db.prepare(`INSERT INTO team_member_run_events
       (project_id, card_id, run_id, actor_id, kind, occurred_at)
       VALUES (?, ?, ?, ?, 'failed', ?)`).run(project.id, card.id, runId, owner.owner.id, stamp);
+    const expiredRunId = randomUUID();
+    store.db.prepare(`INSERT INTO team_member_runs
+      (id, workspace_id, project_id, card_id, actor_id, device_id, mutation_id, card_revision,
+        base_commit, card_title, card_brief, state, created_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', 'expired', ?, ?, ?)`).run(expiredRunId,
+        owner.workspaceId, project.id, card.id, owner.owner.id, randomUUID(), randomUUID(),
+        '0'.repeat(40), card.title, stamp, stamp, stamp);
+    store.db.prepare(`INSERT INTO team_member_run_events
+      (project_id, card_id, run_id, actor_id, kind, occurred_at)
+      VALUES (?, ?, ?, ?, 'expired', ?)`).run(project.id, card.id, expiredRunId, owner.owner.id, stamp);
     expect(listTeamCardRunEvents(store.db, owner.credential, project.id, card.id).systemMessages).toEqual([]);
     store.close();
     for (let attempt = 0; attempt < 2; attempt++) {
       const reopened = new StudioStore(path);
       try {
         expect(listTeamCardRunEvents(reopened.db, owner.credential, project.id, card.id)
-          .systemMessages).toMatchObject([{ kind: 'failed', runId }]);
+          .systemMessages).toMatchObject([{ kind: 'failed', runId }, { kind: 'expired', runId: expiredRunId,
+            body: TEAM_RUN_SYSTEM_MESSAGE_BODY.expired }]);
         expect((reopened.db.prepare('SELECT COUNT(*) AS count FROM team_run_system_messages')
-          .get() as { count: number }).count).toBe(1);
+          .get() as { count: number }).count).toBe(2);
       } finally { reopened.close(); }
     }
   } finally { try { store.close(); } catch { /* Reopened above. */ }

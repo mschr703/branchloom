@@ -62,13 +62,14 @@ export interface TeamMemberRunEvent {
 /** A coordinator-authored card-topic post, permanently keyed to its source event. */
 export interface TeamRunSystemMessage {
   sourceSequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
-  actorId: string; actorName: string; kind: 'succeeded' | 'failed' | 'cancelled' | 'stop_requested' | 'owner_resolved';
+  actorId: string; actorName: string; kind: 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'stop_requested' | 'owner_resolved';
   body: string; createdAt: string;
 }
 export const TEAM_RUN_SYSTEM_MESSAGE_BODY: Record<TeamRunSystemMessage['kind'], string> = {
   succeeded: 'Das Mitglied hat den Agentenlauf als erfolgreich gemeldet.',
   failed: 'Das Mitglied hat den Agentenlauf als fehlgeschlagen gemeldet.',
   cancelled: 'Die reservierte Aufgabe wurde vor dem Start abgebrochen.',
+  expired: 'Die Reservierung wurde beendet. Ein Agentenstart ist dadurch nicht belegt.',
   stop_requested: 'Ein Projekt-Admin hat den Stopp angefordert. Das Prozessende ist nicht bestätigt.',
   owner_resolved: 'Der Team-Owner hat den ungewissen Lauf nach eigener Prüfung aufgelöst.',
 };
@@ -319,7 +320,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec(`INSERT OR IGNORE INTO team_run_system_messages
       (event_sequence, project_id, card_id, run_id, created_at)
       SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
-      WHERE kind IN ('succeeded','failed','cancelled','stop_requested','owner_resolved')`);
+      WHERE kind IN ('succeeded','failed','cancelled','expired','stop_requested','owner_resolved')`);
     db.prepare('DELETE FROM team_member_run_checkpoints WHERE reported_at < ?')
       .run(new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString());
   }
@@ -353,7 +354,7 @@ function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
   db.prepare(`INSERT OR IGNORE INTO team_member_run_events
     (project_id, card_id, run_id, actor_id, kind, occurred_at) VALUES (?, ?, ?, ?, ?, ?)`)
     .run(row.project_id, row.card_id, row.id, actorId, kind, occurredAt);
-  if (['succeeded', 'failed', 'cancelled', 'stop_requested', 'owner_resolved'].includes(kind)) {
+  if (['succeeded', 'failed', 'cancelled', 'expired', 'stop_requested', 'owner_resolved'].includes(kind)) {
     db.prepare(`INSERT OR IGNORE INTO team_run_system_messages
       (event_sequence, project_id, card_id, run_id, created_at)
       SELECT sequence, project_id, card_id, run_id, occurred_at FROM team_member_run_events
