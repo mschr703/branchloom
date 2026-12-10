@@ -7,6 +7,7 @@ import type { LanguagePreference } from '../language';
 import type { Mutate } from './shared';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { IdeaMatchPanel } from './IdeaMatchPanel';
+import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
 import { placeIdeaOnWhiteboard } from '../idea-whiteboard';
 import './ideas.css';
@@ -60,6 +61,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const [conversionPreview, setConversionPreview] = useState<IdeaCardConversionPreview | null>(null);
   const [showTrelloImport, setShowTrelloImport] = useState(false);
   const [discussionIdeaId, setDiscussionIdeaId] = useState<string | null>(null);
+  const [selectedIdeaIds, setSelectedIdeaIds] = useState<string[]>([]);
   const [draggingIdeaId, setDraggingIdeaId] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const messageField = useRef<HTMLTextAreaElement>(null);
@@ -92,7 +94,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     let active = true;
     activeProject.current = true;
     const blank = emptyDraft();
-    setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null);
+    setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null);
     setStage('open'); setFilter('all'); setQuery(''); setPage(1);
     window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(messageOf(reason)); } })
@@ -101,6 +103,13 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   }, [projectId]);
 
   useEffect(() => { setConversionPreview(null); }, [draft.id, draft.title, draft.body, selectedColumnId, acceptedPlanNodeId]);
+
+  useEffect(() => {
+    setSelectedIdeaIds((current) => {
+      const stillOpen = current.filter((id) => ideas.some((item) => item.id === id && stageOf(item) === 'open'));
+      return stillOpen.length === current.length ? current : stillOpen;
+    });
+  }, [ideas]);
 
   useEffect(() => {
     if (!openIdeaId) { handledOpenId.current = null; return; }
@@ -150,7 +159,15 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     if (item.projectId !== projectId) return;
     if (!switchTo(item)) return;
     setDiscussionIdeaId(item.id);
+    setSelectedIdeaIds([]);
     requestAnimationFrame(() => messageField.current?.focus());
+  }
+
+  function toggleIdeaSelection(item: Idea) {
+    if (busy || stageOf(item) !== 'open') return;
+    setSelectedIdeaIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id)
+      : current.length < 6 ? [...current, item.id] : current);
+    setDiscussionIdeaId(null); setMessage(''); setSuggestion(null);
   }
 
   function dropIdea(event: React.DragEvent<HTMLElement>) {
@@ -173,6 +190,7 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       else { const blank = emptyDraft(); setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); }
       setNotice('Notiz lokal gespeichert.');
       setIdeas(await window.studio.ideas(projectId));
+      setSelectedIdeaIds([]);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
@@ -261,13 +279,16 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
     </nav>
     <div className="ideas-flow">
       <section className="ideas-shelf" aria-label="Gespeicherte Notizen"><div className="ideas-shelf-head"><h3>Notizen <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">Notizen suchen</span><input type="search" aria-label="Notizen suchen" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Notizen suchen" /></label><label>Zeigen <select value={filter} onChange={(event) => { setFilter(event.target.value as IdeaCategory | 'all'); setPage(1); }}><option value="all">Alle</option>{categories.map((category) => <option key={category} value={category}>{labels[category]}</option>)}</select></label></div></div>
-        {loading ? <p className="ideas-muted">Notizen werden geladen…</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? 'Keine Notizen für diese Suche.' : 'Hier erscheinen deine gespeicherten Notizen.'}</p> : <><p className="ideas-result-count">{visible.length} Treffer · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} sichtbar</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''}`} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); }} key={item.id}><span className="ideas-note-marker" aria-hidden="true" /><div className="ideas-note-top"><span>{labels[item.category]}</span><GripVertical size={15} aria-hidden="true" /></div><button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined} onClick={() => switchTo(item)}><strong>{item.title}</strong>{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button><div className="ideas-note-foot"><small>{item.cardId ? 'Im Board' : item.mergedIntoIdeaId ? 'Verbunden' : item.acceptedPlanNodeId ? 'Im Plan' : new Date(item.updatedAt).toLocaleDateString('de-DE')}</small><button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>Weiterdenken <ArrowRight size={14} /></button>{onOpenWhiteboard && item.acceptedPlanNodeId && !item.cardId ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? "Speichere die Änderungen zuerst." : undefined} aria-label={`Planstelle von „${item.title}“ öffnen`} onClick={() => openAcceptedPlanSource(item)}>Planstelle öffnen <ArrowRight size={14} /></button> : onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? "Speichere die Änderungen zuerst." : undefined} aria-label={`Notiz ${item.title} auf Whiteboard platzieren`} onClick={() => void placeOnWhiteboard(item)}>Auf Whiteboard <ArrowRight size={14} /></button> : null}</div></article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label="Notizseiten"><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Zurück</button><span>Seite {currentPage} von {totalPages}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Weiter</button></nav> : null}</>}
+        {loading ? <p className="ideas-muted">Notizen werden geladen…</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? 'Keine Notizen für diese Suche.' : 'Hier erscheinen deine gespeicherten Notizen.'}</p> : <><p className="ideas-result-count">{visible.length} Treffer · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} sichtbar</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''} ${selectedIdeaIds.includes(item.id) ? 'in-selection' : ''}`} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); }} key={item.id}><span className="ideas-note-marker" aria-hidden="true" /><div className="ideas-note-top"><span>{labels[item.category]}</span>{stageOf(item) === 'open' ? <label className="ideas-note-select"><input type="checkbox" checked={selectedIdeaIds.includes(item.id)} disabled={busy || !selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6} onChange={() => toggleIdeaSelection(item)} aria-label={`Idee „${item.title}“ für gemeinsames Gespräch auswählen`} />Auswählen</label> : null}<GripVertical size={15} aria-hidden="true" /></div><button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined} onClick={() => switchTo(item)}><strong>{item.title}</strong>{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button><div className="ideas-note-foot"><small>{item.cardId ? 'Im Board' : item.mergedIntoIdeaId ? 'Verbunden' : item.acceptedPlanNodeId ? 'Im Plan' : new Date(item.updatedAt).toLocaleDateString('de-DE')}</small><button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>Weiterdenken <ArrowRight size={14} /></button>{onOpenWhiteboard && item.acceptedPlanNodeId && !item.cardId ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? "Speichere die Änderungen zuerst." : undefined} aria-label={`Planstelle von „${item.title}“ öffnen`} onClick={() => openAcceptedPlanSource(item)}>Planstelle öffnen <ArrowRight size={14} /></button> : onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? "Speichere die Änderungen zuerst." : undefined} aria-label={`Notiz ${item.title} auf Whiteboard platzieren`} onClick={() => void placeOnWhiteboard(item)}>Auf Whiteboard <ArrowRight size={14} /></button> : null}</div></article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label="Notizseiten"><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Zurück</button><span>Seite {currentPage} von {totalPages}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Weiter</button></nav> : null}</>}
       </section>
       <section className={`ideas-conversation ${dropActive ? 'drop-active' : ''}`} aria-label="Idee besprechen" onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>Weiterdenken</h3></div>
+        {selectedIdeaIds.length >= 2 ? <IdeaSelectionDiscussion key={selectedIdeaIds.join('|')} projectId={projectId}
+          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onClear={() => setSelectedIdeaIds([])} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={() => setSelectedIdeaIds([])}>Auswahl leeren</button></div> : <>
         {discussionIdeaId && draft.id === discussionIdeaId ? <><p className="ideas-conversation-subject">{draft.title}</p><div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div></> : <p className="ideas-drop-instruction">Zieh eine Notiz hierher oder nutze bei ihr „Weiterdenken“. Die Diskussion startet erst, wenn du eine Nachricht absendest.</p>}
         <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>Nachricht<textarea ref={messageField} rows={3} maxLength={4_000} value={message} disabled={busy || !discussionIdeaId || draft.id !== discussionIdeaId} onChange={(event) => setMessage(event.target.value)} placeholder="Stell eine Frage zur Notiz …" /></label><button className="secondary-button" type="submit" disabled={busy || !message.trim() || !discussionIdeaId || draft.id !== discussionIdeaId}><Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button></form>
         <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname und das reguläre Projekt-README (maximal 12 KB) an den unter Workflows eingestellten Codex-Agenten. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
+        </>}
       </section>
     </div>
     {draft.id ? <><section className="ideas-convert" aria-label="Ins Board übernehmen"><div><h3>Als Aufgabe ins Board</h3><p>{acceptedPlanNodeId ? 'Diese Notiz ist bereits Teil des Plans. Prüfe die akzeptierte Fassung auf dem Whiteboard, bevor du sie zur Aufgabe machst.' : 'Prüfe die Übernahme, bevor du sie bestätigst. Ein Agent startet dadurch nicht.'}</p></div>{draft.cardId ? <button className="secondary-button" type="button" onClick={() => onOpenCard(draft.cardId!)}>Karte öffnen <ArrowRight size={16} /></button> : mergedIntoIdeaId ? <button className="secondary-button" type="button" onClick={() => switchTo(ideas.find((item) => item.id === mergedIntoIdeaId))}>Hauptidee öffnen <ArrowRight size={16} /></button> : acceptedPlanNodeId ? <div className="ideas-convert-controls">{onOpenWhiteboard && selectedIdea ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => openAcceptedPlanSource(selectedIdea)}>Planstelle prüfen <ArrowRight size={16} /></button> : null}</div> : <div className="ideas-convert-controls"><label>Spalte<select value={selectedColumnId} disabled={busy || dirty || !manualColumns.length} onChange={(event) => setColumnId(event.target.value)}>{manualColumns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="button" onClick={() => void reviewConversion()} disabled={busy || dirty}>Übernahme prüfen <ArrowRight size={16} /></button>{!manualColumns.length ? <small>Neue Karten brauchen eine Spalte ohne automatischen Agentenstart. Bereits übernommene Ideen kannst du trotzdem prüfen.</small> : dirty ? <small>Speichere die Notiz zuerst.</small> : null}</div>}</section>

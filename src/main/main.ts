@@ -68,6 +68,7 @@ import { runChatCanvasSmoke } from './smoke-chat-canvas';
 import { runMemoryLinkSmoke } from './smoke-memory-link';
 import { runChangelogVisibleSmoke } from './smoke-changelog';
 import { runWhiteboardVisibleSmoke } from './smoke-whiteboard';
+import { runIdeaSelectionVisibleSmoke } from './smoke-idea-selection';
 import { runCardLifecycleVisibleSmoke } from './smoke-card-lifecycle';
 import { runTeamWorkspaceVisibleSmoke } from './smoke-team-workspace';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from './manual-revision';
@@ -127,7 +128,7 @@ import { proposeWorkflow } from './workflow-planner';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
-import { convertIdeaToCard, discussIdea, listIdeas, previewIdeaCardConversion, saveIdea } from './ideas';
+import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, saveIdea } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
@@ -182,6 +183,7 @@ const smokeQueueAutoQa = process.argv.includes('--studio-smoke-queue-auto-qa');
 const smokeUsage = process.argv.includes('--studio-smoke-usage');
 const smokeChangelog = process.argv.includes('--studio-smoke-changelog');
 const smokeWhiteboard = process.argv.includes('--studio-smoke-whiteboard');
+const smokeIdeaSelection = process.argv.includes('--studio-smoke-idea-selection');
 const smokeCardLifecycle = process.argv.includes('--studio-smoke-card-lifecycle');
 const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeMemoryLink = process.argv.includes('--studio-smoke-memory-link');
@@ -191,7 +193,7 @@ const smokeDesignPreview = process.argv.includes('--studio-smoke-design-preview'
 const boardDesignPreviewSmoke = process.argv.includes('--studio-smoke-board-design-preview');
 const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
-const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
+const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeIdeaSelection || smokeCardLifecycle || smokeChatCanvas || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
 const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
 const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
@@ -712,6 +714,8 @@ function installIpc(): void {
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
   bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => discussIdea(db, input));
+  bind('previewIdeaSelection', (input: Parameters<StudioAPI['previewIdeaSelection']>[0]) => previewIdeaSelection(db, input));
+  bind('discussIdeaSelection', (input: Parameters<StudioAPI['discussIdeaSelection']>[0]) => discussIdeaSelection(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
@@ -1993,6 +1997,13 @@ function createWindow(): void {
         process.stdout.write('STUDIO_SMOKE_TEAM_WORKSPACE_OK\n');
         app.quit();
       }).catch((error: unknown) => { console.error('STUDIO_SMOKE_TEAM_WORKSPACE_FAILED', error); app.exit(1); });
+    });
+  } else if (smokeIdeaSelection) {
+    window.webContents.once('did-finish-load', () => {
+      void runIdeaSelectionVisibleSmoke(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write('STUDIO_SMOKE_IDEA_SELECTION_OK\n');
+        app.quit();
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_IDEA_SELECTION_FAILED', error); app.exit(1); });
     });
   } else if (smokeWhiteboard) {
     window.webContents.once('did-finish-load', () => {

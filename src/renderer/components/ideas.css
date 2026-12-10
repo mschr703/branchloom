@@ -48,11 +48,15 @@
 .ideas-note { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 18px; align-items: start; min-height: 0; padding: 14px 10px 13px 17px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; }
 .ideas-note:hover { background: var(--surface-2); }
 .ideas-note.selected { background: var(--surface-2); }
+.ideas-note.in-selection { background: var(--surface-2); }
 .ideas-note-marker { position: absolute; inset: 10px auto 10px 0; width: 3px; border-radius: 3px; background: transparent; }
-.ideas-note.selected .ideas-note-marker { background: var(--focus); }
+.ideas-note.selected .ideas-note-marker, .ideas-note.in-selection .ideas-note-marker { background: var(--focus); }
 .ideas-note.dragging { opacity: .55; }
 .ideas-note-top { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
 .ideas-note-top svg { color: var(--muted); }
+.ideas-note-select { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin-left: auto; cursor: pointer; }
+.ideas-note-select input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.ideas-note-select:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ideas-note-open { display: block; width: 100%; min-width: 0; padding: 6px 0 0; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .ideas-note-open strong { display: block; font-size: 15px; line-height: 1.35; font-weight: 650; overflow-wrap: anywhere; }
 .ideas-note-open span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 3px; color: var(--soft); font-size: 12px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -83,6 +87,20 @@
 .ideas-disclosure { margin-top: 19px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .ideas-disclosure summary { cursor: pointer; width: max-content; max-width: 100%; }
 .ideas-disclosure p { margin: 9px 0 0; }
+.ideas-selection-discussion { display: grid; justify-items: start; gap: 14px; padding-top: 6px; }
+.ideas-selection-discussion > .ideas-conversation-subject { margin: 0; }
+.ideas-selection-discussion > .ideas-turns, .ideas-selection-discussion > .ideas-ask { width: 100%; }
+.ideas-selection-preview { width: 100%; padding: 14px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.ideas-selection-preview h4 { margin: 0 0 10px; font-size: 13px; }
+.ideas-selection-preview ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+.ideas-selection-preview li { padding-left: 2px; font-size: 13px; }
+.ideas-selection-preview summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.ideas-selection-preview summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ideas-selection-preview li p { max-height: 140px; overflow: auto; margin: 7px 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.ideas-selection-preview small { color: var(--muted); overflow-wrap: anywhere; }
+.ideas-selection-preview > p { margin: 13px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.ideas-selection-suggestion { width: 100%; padding-left: 12px; border-left: 2px solid var(--accent); font-size: 13px; }
+.ideas-selection-suggestion p { margin: 7px 0 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
 
 .ideas-suggestion { display: grid; gap: 8px; margin-top: 18px; max-width: 65ch; border-left: 2px solid var(--accent); padding-left: 14px; }
 .ideas-suggestion strong { font-size: 13px; }
