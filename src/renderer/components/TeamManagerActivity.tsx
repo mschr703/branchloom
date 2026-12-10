@@ -207,6 +207,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
         <li key={source.sequence}><span>#{source.sequence} · {labels[source.kind]} · {source.actorName}</span>
           {cardIds.has(source.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(source.cardId)}>{source.cardTitle}</button>
             : <span>{source.cardTitle}</span>}
+          {onOpenRun && cardIds.has(source.cardId) ? <button type="button" className="text-button"
+            onClick={() => onOpenRun(source.cardId, source.runId)}>Lauf öffnen</button> : null}
           <time dateTime={source.occurredAt}>{new Date(source.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></li>)}</ol></details> : null}
     </div> : null}
     {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
@@ -218,6 +220,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       <span>{update.actorName}</span>
       {cardIds.has(update.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(update.cardId)}>{update.cardTitle}</button>
         : <span>{update.cardTitle}</span>}
+      {onOpenRun && cardIds.has(update.cardId) && update.sources[0] ? <button type="button" className="text-button"
+        onClick={() => onOpenRun(update.cardId, update.sources[0]!.runId)}>Lauf öffnen</button> : null}
       <time dateTime={update.occurredAt}>{new Date(update.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
       <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}</small>
     </li>)}</ol> : null}
@@ -226,6 +230,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       <span>{event.actorName}</span>
       {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>
         : <span>{event.cardTitle}</span>}
+      {onOpenRun && cardIds.has(event.cardId) ? <button type="button" className="text-button"
+        onClick={() => onOpenRun(event.cardId, event.runId)}>Lauf öffnen</button> : null}
       <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
     </li>)}</ol></details> : null}
     {loaded && !error && (hasMoreEvents || olderEvents.length > 0) ? <section className="team-manager-event-history" aria-label="Ältere Laufereignisse">
@@ -235,6 +241,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
         <span>#{event.sequence} · {labels[event.kind]} · {event.actorName}</span>
         {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>
           : <span>{event.cardTitle}</span>}
+        {onOpenRun && cardIds.has(event.cardId) ? <button type="button" className="text-button"
+          onClick={() => onOpenRun(event.cardId, event.runId)}>Lauf öffnen</button> : null}
         <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
       </li>)}</ol> : null}
       {(olderHasMore ?? hasMoreEvents) && (olderEvents[0] ?? events[0]) ? <button type="button" className="secondary-button" disabled={olderBusy}
