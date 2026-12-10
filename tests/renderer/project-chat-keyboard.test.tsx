@@ -7,7 +7,8 @@ import type { ProjectChatReply } from '../../src/shared/project-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { project: { id: 'project-1', name: 'Synthetic workspace', path: '/synthetic', createdAt: '' },
-  columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+  columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
+  sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
 
 afterEach(() => { document.body.innerHTML = ''; });
 
@@ -29,7 +30,9 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
   const discussProject = vi.fn(async () => reply);
   const onSaveTask = vi.fn(async () => undefined);
   const onOpenCard = vi.fn();
-  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    discussProject, workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null }),
+  } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onSaveTask={onSaveTask} onOpenCard={onOpenCard} />); });
     const suggestion = [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Offene Entscheidungen')!;

@@ -7,6 +7,7 @@ import type { ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary 
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { parseQueueDeadline } from '../../shared/queue-deadline';
+import { IdeaAgentSetup } from './IdeaAgentSetup';
 import './project-chat.css';
 
 interface Props {
@@ -17,6 +18,7 @@ interface Props {
   onSaveTask?: (title: string, description: string) => Promise<void>;
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
   onQueueCommand?: (text: string) => void;
+  onOpenAgents?: () => void;
 }
 
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
@@ -24,11 +26,17 @@ interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; ind
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 const ideaCategories: Record<IdeaCategory, string> = { idea: 'Idee', backlog: 'Backlog', roadmap: 'Roadmap' };
+const chatError = (reason: unknown): string => {
+  const detail = reason instanceof Error ? reason.message : String(reason);
+  return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
+    ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
+};
 
-export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand }: Props) {
+export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents }: Props) {
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
+  const [agentReady, setAgentReady] = useState(false);
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
   const [draft, setDraft] = useState<ProjectChatSuggestion | null>(null);
   const [draftReply, setDraftReply] = useState<ProjectChatReply | null>(null);
@@ -50,6 +58,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   const messageField = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
+  const queueRequest = Boolean(onQueueCommand && /^(?:(?:hey[, ]*)?arbeite)\s+bis\b/i.test(message.trim()));
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
@@ -134,7 +143,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   async function ask(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !message.trim()) return;
-    if (onQueueCommand && /^(?:(?:hey[, ]*)?arbeite)\s+bis\b/i.test(message.trim())) {
+    if (queueRequest && onQueueCommand) {
       try {
         parseQueueDeadline(message.trim());
         onQueueCommand(message.trim());
@@ -142,6 +151,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
       return;
     }
+    if (!agentReady) return;
     if (turns.length >= 200) { setError('Dieses Gespräch ist voll. Starte ein neues Gespräch.'); return; }
     const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
@@ -176,7 +186,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
           }
         }
       }
-    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) setError(chatError(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -193,7 +203,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   }
 
   async function discussCurrentIdea() {
-    if (busy || !message.trim()) return;
+    if (busy || !agentReady || !message.trim()) return;
     if (ideaDraft && !savedIdeaId) { setError('Prüfe oder verwerfe zuerst die offene Ideenvorschau.'); return; }
     const input = message.trim();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
@@ -208,7 +218,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
         createToken: crypto.randomUUID(), saveAttempted: false });
       setConfirmDelete(false);
       setSavedIdeaId(null); setMessage('');
-    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) setError(chatError(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -313,8 +323,9 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
               event.currentTarget.form?.requestSubmit();
             }
           }} placeholder="Frag nach einem Arbeitsstand oder besprich den nächsten Schritt …" />
+          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" />
           <small className="project-chat-idea-disclosure">„Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small>
-          <div><small>„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe. <span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim()}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
+          <div><small>„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe. <span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
         </form>
         {error ? <p className="inline-error" role="alert">{error}</p> : null}
       </div>

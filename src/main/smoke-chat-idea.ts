@@ -1,11 +1,14 @@
 import type { BrowserWindow } from 'electron';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { listIdeas } from './ideas';
 import type { StudioStore } from './store';
 
 /** Visible renderer and real IPC/SQLite flow with one explicitly synthetic planner response. */
 export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
+  const output = process.env.BRANCHLOOM_CHAT_IDEA_OUTPUT;
+  if (!output || !isAbsolute(output)) throw new Error('Chat idea smoke needs an absolute screenshot directory.');
+  mkdirSync(output, { recursive: true });
   const projectPath = join(root, 'chat-idea-project');
   mkdirSync(projectPath);
   writeFileSync(join(projectPath, 'README.md'), 'Synthetic project for a private idea smoke.\n');
@@ -15,9 +18,68 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
   store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
   const agent = store.saveAgent({ name: 'Synthetic idea executor', kind: 'codex',
     command: process.execPath, args: [], model: null, enabled: true });
-  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
+  if (store.workflowAgentSettings().agentId !== null) throw new Error('First-user chat smoke needs an unconfigured workflow agent.');
   if (listIdeas(store, project.id).length !== 0 || existsSync(join(root, 'chat-idea-executor-called')))
     throw new Error('The synthetic idea smoke was not empty before its visible click.');
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item;
+        await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Chat setup UI timeout: ' + label);
+    };
+    const picker = await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)'), 'project picker');
+    picker.click();
+    const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
+      .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
+    choice.click();
+    const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
+    chatNav.click();
+    const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
+    const field = chat.querySelector('#project-chat-message');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (!(field instanceof HTMLTextAreaElement) || !setter) throw new Error('Private chat editor is unavailable.');
+    setter.call(field, 'My first idea should stay here.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    const setup = await wait(() => [...chat.querySelectorAll('.ideas-agent-setup')]
+      .find((item) => item.textContent?.includes('Projektfragen und Ideengespräche')), 'agent setup guidance');
+    if (!setup.textContent?.includes('Für Gespräche wählen') ||
+      !chat.querySelector('.project-chat-compose-actions button')?.disabled ||
+      !chat.querySelector('.project-chat-compose-actions button[type="submit"]')?.disabled ||
+      field.value !== 'My first idea should stay here.')
+      throw new Error('Unconfigured chat did not preserve the question and block model actions.');
+    return true;
+  })()`);
+  if (listIdeas(store, project.id).length || store.snapshot(project.id).sessions.length ||
+    existsSync(join(root, 'chat-idea-executor-called')))
+    throw new Error('Unconfigured project chat changed an idea or started an agent.');
+  const originalSize = window.getSize();
+  window.showInactive();
+  try {
+    for (const [theme, file] of [['light', 'setup-short-light.png'], ['dark', 'setup-short-dark.png']] as const) {
+      window.setSize(430, 600);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle is unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
+        const setup = document.querySelector('.project-chat .ideas-agent-setup');
+        if (!setup) throw new Error('Project chat agent setup disappeared.');
+        setup.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = setup.getBoundingClientRect();
+        return { right: bounds.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Project chat setup overflows ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.setSize(originalSize[0]!, originalSize[1]!); window.hide(); }
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const savedId = await window.webContents.executeJavaScript(`(async () => {
     const projectId = ${JSON.stringify(project.id)};

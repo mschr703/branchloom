@@ -7,7 +7,9 @@ import type { ProjectChatReply, ProjectChatThread, ProjectChatTurn } from '../..
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { project: { id: 'project-a', name: 'Synthetic project', path: '/synthetic/project', createdAt: '' },
-  columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+  columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
+  sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+const workflowAgentSettings = () => Promise.resolve({ agentId: 'codex', model: null, effort: null });
 
 function reply(text: string): ProjectChatReply {
   return { answer: `Answer to ${text}`, sources: [], suggestion: { kind: 'task', title: `Draft for ${text}`, body: 'Synthetic proposed work.', steps: [] },
@@ -47,6 +49,7 @@ it('saves, reopens, switches and explicitly deletes local project conversation t
   const remove = vi.fn(async ({ id }: { projectId: string; id: string }) => { saved.delete(id); });
   const discuss = vi.fn(async ({ turns }: { turns: Array<{ text: string }> }) => reply(turns.at(-1)!.text));
   Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings,
     listProjectChatThreads: list, getProjectChatThread: get, saveProjectChatThread: save,
     deleteProjectChatThread: remove, discussProject: discuss,
   } });
@@ -111,6 +114,7 @@ it('keeps thread controls unavailable while a model request is in flight', async
   const pending = new Promise<ProjectChatReply>((done) => { resolve = done; });
   const discuss = vi.fn(() => pending);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
+    workflowAgentSettings,
     listProjectChatThreads: vi.fn(async () => []), getProjectChatThread: vi.fn(),
     saveProjectChatThread: vi.fn(async ({ projectId, turns }: { projectId: string; turns: ProjectChatTurn[] }) => ({
       id: 'thread-1', projectId, turns, turnCount: turns.length, title: turns[0]!.text,

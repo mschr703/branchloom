@@ -8,8 +8,10 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 
 function snapshot(id: string): ProjectSnapshot {
   return { project: { id, name: `Project ${id}`, path: `/synthetic/${id}`, createdAt: '' },
-    columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
+    columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
+    sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
 }
+const workflowAgentSettings = () => Promise.resolve({ agentId: 'codex', model: null, effort: null });
 
 function answer(projectId: string): ProjectChatReply {
   const cardId = `${projectId}-card`;
@@ -43,7 +45,7 @@ it('drops an old project reply after a switch while allowing the new project to 
   const firstReply = deferred<ProjectChatReply>();
   const discussProject = vi.fn((input: { projectId: string }) => input.projectId === 'project-a'
     ? firstReply.promise : Promise.resolve(answer('project-b')));
-  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject, workflowAgentSettings } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot('project-a')} />); });
     act(() => { ask(mount, 'What changed in A?'); });
@@ -79,7 +81,9 @@ it('does not show an old project save completion in the new project', async () =
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const save = deferred<void>();
   const onSaveTask = vi.fn(() => save.promise);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject: vi.fn(async () => answer('project-a')) } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    discussProject: vi.fn(async () => answer('project-a')), workflowAgentSettings,
+  } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot('project-a')} onSaveTask={onSaveTask} />); });
     await act(async () => { ask(mount, 'Plan A'); });
