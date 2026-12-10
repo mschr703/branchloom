@@ -39,8 +39,8 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   if (snapshot.queue.autoQa && (!snapshot.queue.autoTest || !autoQaPolicy?.hash || qaProfile?.fingerprint !== autoQaPolicy.hash))
     throw new Error('Automatische Browser-QA: npm-Test und freigegebenes Vorschauprofil erneut prüfen.');
   const candidates = snapshot.queue.continueBlocked
-    ? store.runnableQueueCandidates(input.projectId, 5)
-    : store.queueCandidates(input.projectId, 5);
+    ? store.runnableQueueCandidates(input.projectId, 6)
+    : store.queueCandidates(input.projectId, 6);
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
   const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null);
