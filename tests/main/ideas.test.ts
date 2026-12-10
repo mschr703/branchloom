@@ -353,6 +353,10 @@ describe('ideas room', () => {
     try {
       expect(listIdeas(reopened, project.id)[0]?.placementDraft).toEqual(placementDraft);
       expect(saveIdea(reopened, request).id).toBe(saved.id);
+      const unchanged = saveIdea(reopened, { projectId: project.id, id: saved.id, title: request.title,
+        body: request.body, category: request.category, turns: request.turns });
+      expect(unchanged.updatedAt).toBe(saved.updatedAt);
+      expect(unchanged.placementDraft).toEqual(placementDraft);
       expect(() => saveIdea(reopened, { ...request, placementDraft: { ...placementDraft,
         afterCardId: second.id, reviewedAnchorUpdatedAt: second.updatedAt } })).toThrow('another request');
       const edited = saveIdea(reopened, { projectId: project.id, id: saved.id, title: 'Edited idea',
