@@ -182,12 +182,17 @@ it('restores a protected uncertain mutation after remount and retries only on an
 
 it('keeps a conflicting mutation local until explicit retry or two-step discard', async () => {
   const item = { workspaceId: 'w', projectId: 'p', mutationId: '4b19a70c-01e2-4e4a-8c11-9acd3a62b1b2',
-    operation: { kind: 'update-node' as const, id: 'draft', expectedRevision: 1, title: 'New title' }, state: 'conflict' as const };
+    operation: { kind: 'update-node' as const, id: 'draft', expectedRevision: 1, title: 'New title', description: 'Unsent local context' }, state: 'conflict' as const };
   const view = setup();
   view.listOutbox.mockResolvedValue([item]);
   view.mutate.mockRejectedValue(new Error('409 revision conflict'));
   try { await view.render();
     expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
+    expect(view.mutate).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLElement>('.team-wb-outbox-review summary')!.click());
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-outbox-review input')?.value).toBe('New title');
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-outbox-review textarea')?.value).toBe('Unsent local context');
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-outbox-review textarea')?.readOnly).toBe(true);
     expect(view.mutate).not.toHaveBeenCalled();
     await act(async () => view.emit({ type: 'connected' }));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions button')!.click());
