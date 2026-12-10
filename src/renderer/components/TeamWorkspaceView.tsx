@@ -166,6 +166,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const [rosterError, setRosterError] = useState('');
   const [remoteProjectId, setRemoteProjectId] = useState('');
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
+  const boardReadGeneration = useRef(0);
   const [cardId, setCardId] = useState('');
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
@@ -236,6 +237,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       const message = messageOf(reason);
       setError(message);
       if (!isTransportOutage(message)) {
+        boardReadGeneration.current++;
         setWorkspace(null); setBoard(null); setProjectMembers(null); setCardId('');
       }
     }); };
@@ -245,24 +247,43 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [workspaceId, refreshToken]);
 
   const projectAuthorized = Boolean(workspace?.projects.some((item) => item.id === remoteProjectId));
+  const reloadBoard = async () => {
+    const generation = ++boardReadGeneration.current;
+    try {
+      const next = await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId });
+      if (generation === boardReadGeneration.current) { setBoard(next); setError(''); }
+    } catch (reason) {
+      if (generation === boardReadGeneration.current) {
+        const message = messageOf(reason);
+        setError(message);
+        if (!isTransportOutage(message)) {
+          boardReadGeneration.current++;
+          setBoard(null); setProjectMembers(null); setCardId('');
+        }
+      }
+      throw reason;
+    }
+  };
   useEffect(() => {
-    if (!workspaceId || !remoteProjectId || !projectAuthorized) { setBoard(null); return; }
+    if (!workspaceId || !remoteProjectId || !projectAuthorized) { boardReadGeneration.current++; setBoard(null); return; }
     let active = true;
     let loading = false;
     setBoard(null); setCardId(''); setActionNotice('');
     const load = () => {
       if (loading) return;
       loading = true;
+      const generation = ++boardReadGeneration.current;
       void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }).then((next) => {
-        if (!active) return;
+        if (!active || generation !== boardReadGeneration.current) return;
         setBoard(next); setError('');
       }).catch((reason: unknown) => {
         if (!active) return;
         const message = messageOf(reason);
-        setError(message);
         if (!isTransportOutage(message)) {
+          boardReadGeneration.current++;
+          setError(message);
           setBoard(null); setProjectMembers(null); setCardId('');
-        }
+        } else if (generation === boardReadGeneration.current) setError(message);
       }).finally(() => { loading = false; });
     };
     load();
@@ -423,7 +444,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             workspaceId={workspaceId} projectId={remoteProjectId} card={selectedCard}
             members={projectMembers} rosterError={rosterError}
             canManageTask={workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true}
-            onReload={async () => { setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })); }} />
+            onReload={reloadBoard} />
           <TeamCardPlanningRequests key={`planning-requests:${selectedCard.id}`} workspaceId={workspaceId}
             projectId={remoteProjectId} card={selectedCard}
             canPropose={workspace?.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
@@ -431,26 +452,21 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
               workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask === true &&
               (workspace.member.role === 'owner' || workspace.member.role === 'admin')}
             offline={isTransportOutage(error)}
-            onReload={async () => { setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })); }} />
+            onReload={reloadBoard} />
           <TeamCardDraftEditor key={`${workspaceId}:${remoteProjectId}:${selectedCard.id}`}
             workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id} cardTitle={selectedCard.title}
             canEdit={workspace?.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
-            onCardChanged={() => { void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId })
-              .then(setBoard).catch((reason: unknown) => setError(messageOf(reason))); }} />
+            onCardChanged={() => { void reloadBoard().catch(() => undefined); }} />
           {workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask ? <TeamCardPriorityControl
             key={`${selectedCard.id}:${selectedCard.revision}`} workspaceId={workspaceId} projectId={remoteProjectId}
-            card={selectedCard} onSaved={() => setActionNotice('Priorität gespeichert.')} onReload={async () => {
-              setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }));
-            }} /> : null}
+            card={selectedCard} onSaved={() => setActionNotice('Priorität gespeichert.')} onReload={reloadBoard} /> : null}
           {workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask ? <TeamCardColumnControl
             key={`column:${selectedCard.id}:${selectedCard.revision}`} workspaceId={workspaceId} projectId={remoteProjectId}
             card={selectedCard} columns={board.columns} onSaved={(agentState) => setActionNotice(
               agentState === 'started' ? 'Spalte gespeichert. Agent im eigenen Worktree gestartet.' :
                 agentState === 'failed' ? 'Spalte gespeichert. Agentenstart auf dem Host fehlgeschlagen; prüfe die Agent-Einstellungen und starte danach bewusst neu.' :
                   agentState ? 'Spalte gespeichert. Agentenstart ist noch ungeklärt; prüfe die Sitzungen.' :
-                    'Spalte gespeichert. Kein Agent wurde gestartet.')} onReload={async () => {
-              setBoard(await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }));
-            }} /> : null}</>
+                    'Spalte gespeichert. Kein Agent wurde gestartet.')} onReload={reloadBoard} /> : null}</>
           : <p>Wähle eine Karte, um den gemeinsamen Entwurf zu öffnen.</p>}</div></div> : null}
       {!board && !error ? <p className="team-workspace-muted">Gemeinsame Arbeit wird geladen…</p> : null}</> : null}
     </div> : null}
