@@ -60,7 +60,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const [requestMutationId, setRequestMutationId] = useState('');
   const [requestBusy, setRequestBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
-  const [requestPreview, setRequestPreview] = useState<{ nodeId: string; sourceRevision: number; targetColumnId: string; title: string; description: string } | null>(null);
+  const [requestPreview, setRequestPreview] = useState<TeamWhiteboardPromotionPreview | null>(null);
   const [bundlePending, setBundlePending] = useState(false);
   const promotionContextRef = useRef('');
   const [pending, setPending] = useState<Pending | null>(null);
@@ -262,15 +262,17 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   }
 
   async function submitPlanRequest() {
-    if (!canRequestPlan || !requestPreviewCurrent || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
+    if (!canRequestPlan || !requestPreviewCurrent || !requestPreview || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
     const scope = generation.current;
     const nodeId = selected.id;
     const revision = selected.revision;
     const targetColumnId = promotionColumnId;
+    const previewToken = requestPreview.previewToken;
     const mutationId = requestMutationId || crypto.randomUUID();
     setRequestMutationId(mutationId); setRequestBusy(true); setRequestError('');
     try {
-      const result = await window.studio.submitTeamPlanRequest({ workspaceId, projectId, nodeId, targetColumnId, mutationId });
+      const result = await window.studio.submitTeamPlanRequest({ workspaceId, projectId, nodeId,
+        targetColumnId, sourceRevision: revision, previewToken, mutationId });
       if (generation.current !== scope) return;
       if (result.request.nodeId !== nodeId || result.request.sourceRevision !== revision) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
       setRequestMutationId(''); setRequestPreview(null); setPlanRequests((current) => [result.request, ...current.filter((item) => item.id !== result.request.id)]);
@@ -279,7 +281,29 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       if (generation.current !== scope) return;
       const message = messageOf(reason);
       setRequestError(`${message} ${/changed|stale|409|revision/i.test(message) ? 'Stand neu laden und Antrag erneut prüfen.' : 'Bei unklarer Antwort denselben Antrag erneut senden.'}`);
-      if (/changed|stale|409|revision/i.test(message)) setRequestMutationId('');
+      if (/changed|stale|409|revision/i.test(message)) { setRequestMutationId(''); setRequestPreview(null); }
+    } finally { if (generation.current === scope) setRequestBusy(false); }
+  }
+
+  async function previewPlanRequest() {
+    if (!canRequestPlan || !selected || !promotionColumnId || requestBusy || pending || dirtyDraft) return;
+    const scope = generation.current;
+    const expectedContext = promotionContextRef.current;
+    const nodeId = selected.id;
+    const sourceRevision = selected.revision;
+    const targetColumnId = promotionColumnId;
+    setRequestBusy(true); setRequestError(''); setRequestPreview(null); setRequestMutationId('');
+    try {
+      const preview = await window.studio.previewTeamPlanRequest({ workspaceId, projectId,
+        nodeId, targetColumnId });
+      if (generation.current !== scope || promotionContextRef.current !== expectedContext) return;
+      if (preview.projectId !== projectId || preview.nodeId !== nodeId ||
+        preview.targetColumnId !== targetColumnId || preview.sourceRevision !== sourceRevision)
+        throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.');
+      setRequestPreview(preview);
+    } catch (reason) {
+      if (generation.current === scope && promotionContextRef.current === expectedContext)
+        setRequestError(`${messageOf(reason)} Stand neu laden und Vorschau erneut prüfen.`);
     } finally { if (generation.current === scope) setRequestBusy(false); }
   }
 
@@ -491,12 +515,11 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
               <p>Nur diese gespeicherte Box und die gewählte Zielspalte gehen an einen Projekt-Admin. Der Antrag erstellt noch keine Karte.</p>
               <label>Zielspalte<select value={promotionColumnId} disabled={requestBusy || Boolean(requestMutationId)} onChange={(event) => { setPromotionColumnId(event.currentTarget.value); setRequestPreview(null); setRequestMutationId(''); setRequestError(''); }}><option value="">Spalte wählen</option>
                 {board?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-              <button type="button" className="team-wb-preview-button" disabled={!promotionColumnId || requestBusy || Boolean(pending) || dirtyDraft}
-                onClick={() => { if (!selected || !promotionColumnId) return; setRequestPreview({ nodeId: selected.id, sourceRevision: selected.revision,
-                  targetColumnId: promotionColumnId, title: selected.title, description: selected.description }); }}>Antrag prüfen</button>
+              <button type="button" className="team-wb-preview-button" disabled={!promotionColumnId || requestBusy || Boolean(requestMutationId) || Boolean(pending) || dirtyDraft}
+                onClick={() => void previewPlanRequest()}>{requestBusy ? 'Prüft…' : 'Antrag prüfen'}</button>
               {requestPreview && requestPreviewCurrent ? <div className="team-wb-promotion-preview"><strong>{requestPreview.title}</strong>
                 {requestPreview.description ? <p>{requestPreview.description}</p> : null}
-                <small>Revision {requestPreview.sourceRevision} · neue Karte in {board?.columns.find((column) => column.id === requestPreview.targetColumnId)?.name}</small>
+                <small>Bestätigter Host-Stand · Revision {requestPreview.sourceRevision} · neue Karte in {board?.columns.find((column) => column.id === requestPreview.targetColumnId)?.name}</small>
                 <button type="button" disabled={requestBusy} onClick={() => void submitPlanRequest()}>
                   {requestBusy ? 'Reicht ein…' : requestMutationId ? 'Denselben Antrag erneut senden' : 'Zur Admin-Prüfung einreichen'}</button></div> : null}
               {requestError ? <p className="team-wb-promotion-error" role="alert">{requestError}</p> : null}

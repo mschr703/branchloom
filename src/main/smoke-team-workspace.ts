@@ -901,8 +901,11 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     }
     const targetColumnId = store.snapshot(project.id).columns[0]?.id;
     if (!targetColumnId) throw new Error('Team plan request has no target column.');
+    const requestPreview = await guest.previewPlanRequest({ workspaceId: result.workspaceId,
+      projectId: project.id, nodeId: secondNodeId, targetColumnId });
     const planRequest = await guest.submitPlanRequest({ workspaceId: result.workspaceId, projectId: project.id,
-      nodeId: secondNodeId, targetColumnId, mutationId: randomUUID() });
+      nodeId: secondNodeId, targetColumnId, sourceRevision: requestPreview.sourceRevision,
+      previewToken: requestPreview.previewToken, mutationId: randomUUID() });
     if (planRequest.request.status !== 'pending' || store.snapshot(project.id).cards.some((card) => card.title === 'Review the sketch together'))
       throw new Error('Member proposal created a card without admin approval.');
     await window.webContents.executeJavaScript(`(async () => {
