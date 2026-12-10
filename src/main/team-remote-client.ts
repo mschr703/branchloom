@@ -10,7 +10,7 @@ import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './tea
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
-import type { TeamManagerReply, TeamManagerReplyResult } from './team-manager-replies';
+import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
@@ -24,6 +24,7 @@ import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from '.
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult,
   TeamCalendarSnapshot } from '../shared/team-calendar';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
@@ -250,6 +251,17 @@ function checkedTeamManagerReply(value: unknown, projectId: string): TeamManager
     new Set(item.citedMessageIds).size !== item.citedMessageIds.length)
     throw new Error('Coordinator returned an invalid manager reply.');
   return item as unknown as TeamManagerReply;
+}
+
+export function checkedTeamManagerReplySource(value: unknown, input: { projectId: string;
+  replyId: string; messageId: string; topicCardId: string | null }): TeamManagerReplySource {
+  const item = record(value);
+  if (!item || item.replyId !== input.replyId) throw new Error('Coordinator returned an unrelated manager source.');
+  const message = checkedTeamProjectMessage(item.message, input.projectId);
+  if (message.id !== input.messageId || message.topicCardId !== input.topicCardId ||
+    message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))
+    throw new Error('Coordinator returned an unrelated manager source.');
+  return { replyId: input.replyId, message };
 }
 
 function checkedTeamTopicMutes(value: unknown): Array<string | null> {
@@ -1120,6 +1132,17 @@ export class TeamRemoteClient {
         throw new Error('Coordinator returned a manager reply for another topic.');
       return checked;
     });
+  }
+
+  async teamManagerReplySource(input: { workspaceId: string; projectId: string; replyId: string;
+    messageId: string; topicCardId: string | null }): Promise<TeamManagerReplySource> {
+    if (![input.projectId, input.replyId, input.messageId].every((id) => UUID.test(id)) ||
+      (input.topicCardId !== null && !UUID.test(input.topicCardId)))
+      throw new Error('Invalid manager reply source request.');
+    const topic = input.topicCardId === null ? 'general' : `card:${input.topicCardId}`;
+    return checkedTeamManagerReplySource(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/discussion/manager-replies/${input.replyId}/sources/${input.messageId}` +
+      `?topic=${encodeURIComponent(topic)}`), input);
   }
 
   async requestTeamManagerReply(input: { workspaceId: string; projectId: string;

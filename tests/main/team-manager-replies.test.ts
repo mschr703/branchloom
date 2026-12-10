@@ -8,10 +8,11 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { installTeamManagerReplies, listTeamManagerReplies, requestTeamManagerReply } from '../../src/main/team-manager-replies';
+import { TeamRemoteClient, checkedTeamManagerReplySource } from '../../src/main/team-remote-client';
+import { installTeamManagerReplies, listTeamManagerReplies, requestTeamManagerReply,
+  teamManagerReplySource } from '../../src/main/team-manager-replies';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
-import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -252,6 +253,27 @@ it('serves a persisted reply through the authenticated coordinator to a second m
       expect(result.reply.body).toBe('First agree on the card scope.');
       expect(await memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
         projectId: f.project.id, topicCardId: null })).toEqual([result.reply]);
+      for (let index = 0; index < 101; index++) postTeamProjectMessage(f.store, {
+        credential: f.owner.credential, projectId: f.project.id, mutationId: randomUUID(),
+        body: `Later synthetic team message ${index}` });
+      expect(listTeamProjectMessages(f.store, { credential: f.member.credential,
+        projectId: f.project.id, topicCardId: null }).some((message) => message.id === f.second.id)).toBe(false);
+      const sourceInput = { workspaceId: f.owner.workspaceId, projectId: f.project.id,
+        replyId: result.reply.id, messageId: f.second.id, topicCardId: null };
+      const source = await memberClient.teamManagerReplySource(sourceInput);
+      expect(source).toMatchObject({ replyId: result.reply.id,
+        message: { id: f.second.id, body: f.second.body, authorName: f.second.authorName,
+          topicCardId: null } });
+      expect(() => teamManagerReplySource(f.store, { credential: f.member.credential,
+        projectId: f.project.id, replyId: result.reply.id, messageId: f.first.id,
+        topicCardId: null })).toThrow('unavailable');
+      await expect(memberClient.teamManagerReplySource({ ...sourceInput, topicCardId: randomUUID() }))
+        .rejects.toThrow();
+      expect(() => checkedTeamManagerReplySource({ replyId: result.reply.id,
+        message: { ...f.second, id: f.first.id } }, sourceInput)).toThrow('unrelated');
+      expect(() => checkedTeamManagerReplySource({ replyId: result.reply.id,
+        message: { ...f.second, body: `${TEAM_WHITEBOARD_AI_MESSAGE_PREFIX} synthetic` } }, sourceInput))
+        .toThrow('unrelated');
       vi.spyOn(memberClient as unknown as { authenticated: (...args: unknown[]) => Promise<unknown> },
         'authenticated').mockResolvedValueOnce({ replies: [{ ...result.reply, topicCardId: randomUUID() }] });
       await expect(memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
@@ -260,6 +282,8 @@ it('serves a persisted reply through the authenticated coordinator to a second m
       expect(await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId,
         projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId }))
         .toMatchObject({ repeated: true, reply: result.reply });
+      setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'none');
+      await expect(memberClient.teamManagerReplySource(sourceInput)).rejects.toThrow();
     } finally { rmSync(memberRoot, { recursive: true, force: true }); }
   } finally { await coordinator.close(); f.dispose(); }
 });

@@ -186,6 +186,8 @@ export interface StudioAPI {
   teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
   listTeamManagerReplies(input: { workspaceId: string; projectId: string; topicCardId: string | null }):
     Promise<import('../main/team-manager-replies').TeamManagerReply[]>;
+  teamManagerReplySource(input: { workspaceId: string; projectId: string; replyId: string;
+    messageId: string; topicCardId: string | null }): Promise<import('../main/team-manager-replies').TeamManagerReplySource>;
   requestTeamManagerReply(input: { workspaceId: string; projectId: string; sourceMessageId: string;
     question: string; mutationId: string }): Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;

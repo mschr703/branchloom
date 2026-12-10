@@ -49,6 +49,7 @@ const studio: StudioAPI = {
   teamActiveMemberRuns: (input) => invoke('teamActiveMemberRuns', input),
   teamManagerBrief: (input) => invoke('teamManagerBrief', input),
   listTeamManagerReplies: (input) => invoke('listTeamManagerReplies', input),
+  teamManagerReplySource: (input) => invoke('teamManagerReplySource', input),
   requestTeamManagerReply: (input) => invoke('requestTeamManagerReply', input),
   teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),

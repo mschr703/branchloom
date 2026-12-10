@@ -405,6 +405,8 @@ function installIpc(): void {
     teamRemoteClient.teamManagerBrief(input));
   bind('listTeamManagerReplies', (input: Parameters<StudioAPI['listTeamManagerReplies']>[0]) =>
     teamRemoteClient.listTeamManagerReplies(input));
+  bind('teamManagerReplySource', (input: Parameters<StudioAPI['teamManagerReplySource']>[0]) =>
+    teamRemoteClient.teamManagerReplySource(input));
   bind('requestTeamManagerReply', (input: Parameters<StudioAPI['requestTeamManagerReply']>[0]) =>
     teamRemoteClient.requestTeamManagerReply(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>

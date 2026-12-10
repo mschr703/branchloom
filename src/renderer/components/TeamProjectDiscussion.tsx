@@ -259,6 +259,8 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
       {entries.map((entry) => entry.kind === 'manager' ?
         <TeamManagerReplyItem key={`manager:${entry.id}`} reply={entry.reply} visibleMessageIds={visibleMessageIds}
           onOpenSource={(id) => document.getElementById(`team-message-${id}`)?.scrollIntoView?.({ block: 'center' })}
+          onLoadSource={(replyId, messageId, sourceTopicCardId) => window.studio.teamManagerReplySource({
+            workspaceId, projectId, replyId, messageId, topicCardId: sourceTopicCardId })}
           onPropose={canPropose ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: `Manager · ${entry.reply.agentName}`, body: entry.reply.body }) : undefined} />
