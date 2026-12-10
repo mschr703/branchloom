@@ -138,6 +138,8 @@
 .ideas-conversion-preview p { margin: 0; font-size: 15px; font-weight: 600; }
 .ideas-conversion-preview small { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ideas-conversion-preview span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ideas-conversion-sources { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.ideas-conversion-sources ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .ideas-conversion-description { display: grid; gap: 5px; }
 .ideas-conversion-description p { max-height: 150px; margin: 0; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; font-weight: 400; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ideas-conversion-description p:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

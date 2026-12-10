@@ -141,6 +141,37 @@ it('previews the actual existing card identity and column before a separate conf
   }
 });
 
+it('shows reviewed synthesis origins and their current status before creating a card', async () => {
+  const synthesis = { ...idea, synthesisSources: [
+    { id: 'first', title: 'First thought', reviewedUpdatedAt: idea.updatedAt },
+    { id: 'second', title: 'Second thought', reviewedUpdatedAt: idea.updatedAt },
+  ] };
+  const flow = await renderFlow(false, snapshot, undefined, synthesis);
+  try {
+    window.studio.previewIdeaCardConversion = vi.fn(async () => ({ projectId: snapshot.project.id, ideaId: idea.id,
+      ideaUpdatedAt: idea.updatedAt, requestedColumnId: 'todo', mode: 'create' as const, title: idea.title,
+      description: idea.body, cardId: null, columnId: 'todo', columnName: 'To Do', archived: false,
+      synthesisSources: [
+        { ...synthesis.synthesisSources[0]!, currentUpdatedAt: idea.updatedAt },
+        { ...synthesis.synthesisSources[1]!, currentUpdatedAt: '2026-01-02T00:00:00.000Z' },
+      ], previewToken: 'reviewed-synthesis' }));
+    const convertIdeaToCard = vi.fn();
+    window.studio.convertIdeaToCard = convertIdeaToCard;
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
+    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-convert button')]
+      .find((button) => button.textContent?.includes('Übernahme prüfen'))!.click(); });
+    const preview = flow.host.querySelector<HTMLElement>('.ideas-conversion-preview')!;
+    expect(preview.textContent).toContain('First thought · Stand wie beim Entwurf');
+    expect(preview.textContent).toContain('Second thought · seit dem Entwurf geändert');
+    expect(preview.textContent).toContain('Vorhandene Ursprungsnotizen bleiben offen');
+    expect(convertIdeaToCard).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => { flow.root.unmount(); });
+    if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
+    else Reflect.deleteProperty(window, 'studio');
+  }
+});
+
 it('lets the user review and explicitly accept a position after a canonical board card', async () => {
   const predecessor = { ...card, id: 'prior-card', columnId: 'todo', title: 'Prior task' };
   const flow = await renderFlow(false, { ...snapshot, cards: [predecessor] });

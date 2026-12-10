@@ -106,6 +106,38 @@ describe('ideas room', () => {
     reopened.close();
   });
 
+  it('reviews synthesis origins before card acceptance and rejects a stale origin status', () => {
+    const { store, project, columns } = fixture();
+    const first = create(store, project.id);
+    const second = saveIdea(store, { projectId: project.id, title: 'Second thought', body: 'Original wording', category: 'idea', turns: [] });
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const request = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+      title: 'Reviewed synthesis', body: 'One proposed task', category: 'idea' as const };
+    const synthesisReview = previewIdeaSynthesis(store, request);
+    const synthesis = saveIdeaSynthesis(store, { ...request, previewToken: synthesisReview.previewToken });
+    const conversion = { projectId: project.id, ideaId: synthesis.id, columnId: columns[0]!.id };
+    const initial = previewIdeaCardConversion(store, conversion);
+    expect(initial.synthesisSources).toEqual([
+      { id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt, currentUpdatedAt: first.updatedAt },
+      { id: second.id, title: second.title, reviewedUpdatedAt: second.updatedAt, currentUpdatedAt: second.updatedAt },
+    ]);
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+    const revised = saveIdea(store, { projectId: project.id, id: first.id, title: 'Revised thought',
+      body: first.body, category: first.category, turns: first.turns });
+    expect(() => convertIdeaToCard(store, { ...conversion, previewToken: initial.previewToken })).toThrow('changed since preview');
+    const current = previewIdeaCardConversion(store, conversion);
+    expect(current.synthesisSources?.[0]?.currentUpdatedAt).toBe(revised.updatedAt);
+    store.db.prepare('DELETE FROM ideas WHERE id = ? AND project_id = ?').run(second.id, project.id);
+    expect(() => convertIdeaToCard(store, { ...conversion, previewToken: current.previewToken })).toThrow('changed since preview');
+    const missing = previewIdeaCardConversion(store, conversion);
+    expect(missing.synthesisSources?.[1]?.currentUpdatedAt).toBeNull();
+    const card = convertIdeaToCard(store, { ...conversion, previewToken: missing.previewToken });
+    expect(listIdeas(store, project.id).find((item) => item.id === synthesis.id)?.cardId).toBe(card.id);
+    expect(listIdeas(store, project.id).find((item) => item.id === first.id)).toMatchObject({ cardId: null, title: revised.title });
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+  });
+
   it('keeps a linked source note intact until its idea link is removed', () => {
     const { store, project } = fixture();
     const primary = create(store, project.id);
