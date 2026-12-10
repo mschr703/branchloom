@@ -70,7 +70,7 @@ it('discusses the current text as a private editable idea and saves only after a
       body: 'Edited note', category: 'roadmap', turns: [
         { role: 'user', text: 'Ich habe Idee X, adde die' },
         { role: 'assistant', text: 'Which view should own this?' },
-      ] });
+      ], createToken: expect.any(String) });
     expect(createCard).not.toHaveBeenCalled();
     expect(preview.textContent).toContain('Als offene Eingangsnotiz gespeichert');
     await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
@@ -100,6 +100,75 @@ it('keeps an AI discussion unsaved when the preview is discarded', async () => {
       .find((button) => button.textContent === 'Entwurf verwerfen')!.click(); });
     expect(host.querySelector('[aria-label="Ideenvorschau"]')).toBeNull();
     expect(saveIdea).not.toHaveBeenCalled();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('retries an uncertain idea save with the same token and locked payload', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const persisted = new Map<string, { id: string; projectId: string; cardId: null }>();
+  const saveIdea = vi.fn(async (input: { projectId: string; createToken: string }) => {
+    let result = persisted.get(input.createToken);
+    if (!result) {
+      result = { id: 'one-saved-idea', projectId: input.projectId, cardId: null };
+      persisted.set(input.createToken, result);
+      throw new Error('IPC response lost');
+    }
+    return result;
+  });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    saveIdea, discussIdea: vi.fn().mockResolvedValue({ reply: 'Try a narrower scope.',
+      suggestedTitle: 'Review first screen', suggestedBody: 'Compare two views.', suggestedCategory: 'idea' }),
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} />); });
+    await act(async () => { typeIn(host.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'Review the UI'); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')!.click(); });
+    const preview = host.querySelector<HTMLElement>('[aria-label="Ideenvorschau"]')!;
+    await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Im Eingang speichern')!.click(); });
+    expect(preview.textContent).toContain('Speicherung prüfen');
+    expect(preview.querySelector('input')?.disabled).toBe(true);
+    expect(preview.querySelector('textarea')?.disabled).toBe(true);
+    expect(preview.querySelector('select')?.disabled).toBe(true);
+    expect(host.textContent).toContain('Speicherstand unklar');
+    await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Speicherung prüfen')!.click(); });
+    expect(saveIdea).toHaveBeenCalledTimes(2);
+    expect(saveIdea.mock.calls[0]![0]).toEqual(saveIdea.mock.calls[1]![0]);
+    expect(persisted.size).toBe(1);
+    expect(preview.textContent).toContain('Als offene Eingangsnotiz gespeichert');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('blocks deleting a saved conversation while its idea preview is unsaved', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const deleteProjectChatThread = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    listProjectChatThreads: vi.fn().mockResolvedValue([{ id: 'thread-1', title: 'Earlier chat' }]),
+    getProjectChatThread: vi.fn().mockResolvedValue({ id: 'thread-1', turns: [] }),
+    deleteProjectChatThread, discussIdea: vi.fn().mockResolvedValue({ reply: 'Name one constraint.',
+      suggestedTitle: 'Review', suggestedBody: 'Check the first screen.', suggestedCategory: 'idea' }),
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ProjectChat snapshot={snapshot} />); });
+    const deleteButton = () => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Löschen')!;
+    expect(deleteButton().disabled).toBe(false);
+    await act(async () => { typeIn(host.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'A new idea'); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Als Idee besprechen')!.click(); });
+    expect(deleteButton().disabled).toBe(true);
+    await act(async () => { deleteButton().click(); });
+    expect(deleteProjectChatThread).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="Ideenvorschau"]')).not.toBeNull();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Entwurf verwerfen')!.click(); });
+    expect(deleteButton().disabled).toBe(false);
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 

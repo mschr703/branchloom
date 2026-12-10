@@ -16,7 +16,10 @@ interface IdeaRow {
   id: string; project_id: string; title: string; body: string; category: IdeaCategory;
   turns_json: string; card_id: string | null; created_at: string; updated_at: string;
   synthesis_sources_json?: string; synthesis_review_token?: string | null;
+  create_token?: string | null; create_payload_hash?: string | null;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const schema = {
   type: 'object', additionalProperties: false,
@@ -89,7 +92,12 @@ export function installIdeas(db: Database.Database): void {
     db.exec("ALTER TABLE ideas ADD COLUMN synthesis_sources_json TEXT NOT NULL DEFAULT '[]'");
   if (!ideaColumns.some((column) => column.name === 'synthesis_review_token'))
     db.exec('ALTER TABLE ideas ADD COLUMN synthesis_review_token TEXT');
+  if (!ideaColumns.some((column) => column.name === 'create_token'))
+    db.exec('ALTER TABLE ideas ADD COLUMN create_token TEXT');
+  if (!ideaColumns.some((column) => column.name === 'create_payload_hash'))
+    db.exec('ALTER TABLE ideas ADD COLUMN create_payload_hash TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_synthesis_review_token ON ideas(synthesis_review_token) WHERE synthesis_review_token IS NOT NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_create_token ON ideas(create_token) WHERE create_token IS NOT NULL');
 }
 
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
@@ -204,13 +212,16 @@ export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { 
 }
 
 export function saveIdea(store: StudioStore, input: {
-  projectId: string; id?: string; title: string; body: string; category: IdeaCategory; turns: DraftTurn[];
+  projectId: string; id?: string; createToken?: string; title: string; body: string;
+  category: IdeaCategory; turns: DraftTurn[];
 }): Idea {
   store.project(input.projectId);
   const title = checkedText(input.title, 'Idea title', 160, true);
   const body = checkedText(input.body, 'Idea notes', 8_000, false);
   const category = checkedCategory(input.category);
   const turns = checkedTurns(input.turns);
+  if (input.createToken !== undefined && (!UUID.test(input.createToken) || input.id !== undefined))
+    throw new Error('Invalid idea create token');
   if (input.id !== undefined) {
     const existing = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.id, input.projectId) as IdeaRow | undefined;
     if (!existing) throw new Error('Idea not found in this project');
@@ -219,14 +230,29 @@ export function saveIdea(store: StudioStore, input: {
       .run(title, body, category, JSON.stringify(turns), updated, existing.id);
     return idea({ ...existing, title, body, category, turns_json: JSON.stringify(turns), updated_at: updated });
   }
-  const updated = stamp();
-  const row: IdeaRow = {
-    id: randomUUID(), project_id: input.projectId, title, body, category,
-    turns_json: JSON.stringify(turns), card_id: null, created_at: updated, updated_at: updated,
-  };
-  store.db.prepare('INSERT INTO ideas (id, project_id, title, body, category, turns_json, card_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)')
-    .run(row.id, row.project_id, row.title, row.body, row.category, row.turns_json, row.created_at, row.updated_at);
-  return idea(row);
+  const turnsJson = JSON.stringify(turns);
+  const payloadHash = input.createToken ? createHash('sha256')
+    .update(JSON.stringify({ projectId: input.projectId, title, body, category, turns: turnsJson })).digest('hex') : null;
+  return store.db.transaction(() => {
+    const previous = input.createToken ? store.db.prepare('SELECT * FROM ideas WHERE create_token = ?')
+      .get(input.createToken) as IdeaRow | undefined : undefined;
+    if (previous) {
+      if (previous.project_id !== input.projectId || previous.create_payload_hash !== payloadHash)
+        throw new Error('Idea create token was already used for another request');
+      return idea(previous);
+    }
+    const updated = stamp();
+    const row: IdeaRow = {
+      id: randomUUID(), project_id: input.projectId, title, body, category,
+      turns_json: turnsJson, card_id: null, created_at: updated, updated_at: updated,
+      create_token: input.createToken ?? null, create_payload_hash: payloadHash,
+    };
+    store.db.prepare(`INSERT INTO ideas (id, project_id, title, body, category, turns_json, card_id,
+      created_at, updated_at, create_token, create_payload_hash) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
+      .run(row.id, row.project_id, row.title, row.body, row.category, row.turns_json,
+        row.created_at, row.updated_at, row.create_token, row.create_payload_hash);
+    return idea(row);
+  }).immediate();
 }
 
 /** Read the real outcome before a separate, version-bound confirmation. */
