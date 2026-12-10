@@ -104,6 +104,18 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       throw new Error('Synthetic Whiteboard did not settle for screenshot.');
     })()`);
+    if (process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_INSPECTOR === '1') {
+      await runRenderer(`(async () => {
+        const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(saved.id)}]');
+        if (!node) throw new Error('Whiteboard inspector capture node is missing.');
+        node.click();
+        for (let attempt = 0; attempt < 80; attempt++) {
+          if (document.querySelector('.wb-inspector [data-wb-field="title"]')) return true;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Whiteboard inspector did not open for capture.');
+      })()`);
+    }
     if (libraryCapturePath) {
       window.setSize(1440, 900);
     }

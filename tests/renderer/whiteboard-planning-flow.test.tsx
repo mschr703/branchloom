@@ -42,6 +42,43 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 };
 
 describe('Whiteboard planning surface', () => {
+  it('keeps every form available through the compact property field without saving a change on selection', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const board: WhiteboardSnapshot = { nodes: [makeNode()], edges: [], sections: [] };
+    const updateWhiteboardNode = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), updateWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      const shape = host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')!;
+      expect(shape.closest('label')?.textContent).toContain('Form');
+      expect([...shape.options].map((option) => option.value)).toEqual(['card', 'step', 'decision', 'terminator', 'document', 'data', 'note', 'text']);
+      expect(shape.value).toBe('note');
+      await act(async () => { shape.value = 'decision'; shape.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')?.value).toBe('decision');
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find((button) => button.textContent?.includes('Änderungen speichern'))!.click(); });
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1', shape: 'decision' }));
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="empty-pane"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Notiz entwerfen"]')!.click(); });
+      const newShape = host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')!;
+      expect(newShape.value).toBe('note');
+      await act(async () => { newShape.value = 'step'; newShape.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')?.value).toBe('step');
+      expect(updateWhiteboardNode).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('selects and centers the requested plan box opened from a card', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
