@@ -55,6 +55,7 @@ export type WhiteboardEndMarker = 'none' | 'arrow';
 export interface WhiteboardEdge { id: string; projectId: string; sourceId: string; targetId: string; label: string; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; createdAt: string; updatedAt: string; cardId: string | null }
 export interface WhiteboardFreeLine { id: string; projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; label: string; createdAt: string; updatedAt: string }
 export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[] }
+export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState: 'draft' | 'accepted' }>; total: number }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
 export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null; planningArea?: string | null; nextStep?: string | null }
@@ -388,6 +389,7 @@ export interface StudioAPI {
   compareTrelloBoardIdea(input: { projectId: string; boardId: string; sourceId: string }): Promise<TrelloIdeaComparison>;
   applyTrelloBoardIdeaSource(input: { projectId: string; boardId: string; sourceId: string; fingerprint: string; localSignature: string; copyTitle: boolean; copyBody: boolean }): Promise<TrelloIdeaComparison>;
   whiteboard(projectId: string): Promise<WhiteboardSnapshot>;
+  whiteboardCardNodeLinks(cardId: string): Promise<WhiteboardCardNodeLinks>;
   whiteboardFreeLines(projectId: string): Promise<WhiteboardFreeLine[]>;
   createWhiteboardFreeLine(input: { projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;
   updateWhiteboardFreeLine(input: { projectId: string; id: string; expectedUpdatedAt: string; x1?: number; y1?: number; x2?: number; y2?: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;

@@ -194,6 +194,7 @@ const studio: StudioAPI = {
   compareTrelloBoardIdea: (input) => invoke('compareTrelloBoardIdea', input),
   applyTrelloBoardIdeaSource: (input) => invoke('applyTrelloBoardIdeaSource', input),
   whiteboard: (projectId) => invoke('whiteboard', projectId),
+  whiteboardCardNodeLinks: (cardId) => invoke('whiteboardCardNodeLinks', cardId),
   whiteboardFreeLines: (projectId) => invoke('whiteboardFreeLines', projectId),
   createWhiteboardFreeLine: (input) => invoke('createWhiteboardFreeLine', input),
   updateWhiteboardFreeLine: (input) => invoke('updateWhiteboardFreeLine', input),

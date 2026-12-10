@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
+import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
 import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 
@@ -279,6 +279,17 @@ export function whiteboardSnapshot(store: StudioStore, projectId: string): White
     WHERE e.project_id = ? ORDER BY e.created_at, e.id LIMIT ${MAX_WHITEBOARD_EDGES + 1}`).all(projectId) as EdgeRow[];
   if (nodes.length > MAX_WHITEBOARD_NODES || edges.length > MAX_WHITEBOARD_EDGES || sections.length > MAX_WHITEBOARD_SECTIONS) throw new Error('Whiteboard ist größer als das aktuelle Anzeige-Limit. Bitte Datenbestand prüfen.');
   return { nodes: nodes.map(node), edges: edges.map(edge), sections: sections.map(section) };
+}
+
+/** A bounded reverse lookup for the card drawer; no canvas content or image data crosses IPC. */
+export function whiteboardCardNodeLinks(store: StudioStore, cardId: string): WhiteboardCardNodeLinks {
+  const card = store.card(cardId);
+  const where = "project_id = ? AND reference_kind = 'card' AND card_id = ?";
+  const total = (store.db.prepare(`SELECT COUNT(*) AS total FROM whiteboard_nodes WHERE ${where}`)
+    .get(card.projectId, cardId) as { total: number }).total;
+  const nodes = store.db.prepare(`SELECT id, plan_state FROM whiteboard_nodes WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT 8`)
+    .all(card.projectId, cardId) as Array<{ id: string; plan_state: 'draft' | 'accepted' }>;
+  return { nodes: nodes.map((item) => ({ id: item.id, planState: item.plan_state })), total };
 }
 
 function requiredSection(store: StudioStore, projectId: string, id: string): WhiteboardSection {
