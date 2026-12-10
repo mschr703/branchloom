@@ -82,7 +82,7 @@ jobs:
       - run: node scripts/check-public.mjs
 
   full-portable-windows:
-    needs: [full-verify, full-tests]
+    needs: full-verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-latest
     env:
