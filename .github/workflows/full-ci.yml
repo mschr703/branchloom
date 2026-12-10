@@ -77,6 +77,7 @@ jobs:
       - run: node scripts/smoke-electron.mjs --usage --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --changelog --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000
+      - run: node scripts/smoke-electron.mjs --idea-selection --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --card-lifecycle --timeout-ms 120000
       - run: node scripts/smoke-electron.mjs --chat-canvas --timeout-ms 120000
       - run: node scripts/check-public.mjs
@@ -137,6 +138,7 @@ jobs:
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
+      - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --idea-selection --timeout-ms 120000
       - name: Verify packaged shared planning and member approval
         shell: pwsh
         run: node scripts/smoke-team-two-process.mjs --planning-only --executable (Resolve-Path 'out/installer/win-unpacked/Branchloom.exe').Path

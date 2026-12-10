@@ -24,6 +24,7 @@
     "smoke:g02-staged": "npm run build && node scripts/smoke-electron.mjs --g02-staged --timeout-ms 180000",
     "smoke:g02-auto": "npm run build && node scripts/smoke-electron.mjs --g02-auto --timeout-ms 180000",
     "smoke:whiteboard": "npm run build && node scripts/smoke-electron.mjs --whiteboard --timeout-ms 120000",
+    "smoke:idea-selection": "npm run build && node scripts/smoke-electron.mjs --idea-selection --timeout-ms 120000",
     "smoke:card-lifecycle": "npm run build && node scripts/smoke-electron.mjs --card-lifecycle --timeout-ms 120000",
     "smoke:chat-canvas": "npm run build && node scripts/smoke-electron.mjs --chat-canvas --timeout-ms 120000",
     "smoke:memory-link": "npm run build && node scripts/smoke-electron.mjs --memory-link --timeout-ms 120000",

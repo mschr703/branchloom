@@ -26,14 +26,16 @@ const queueAutoQa = process.argv.includes('--queue-auto-qa');
 const usage = process.argv.includes('--usage');
 const changelog = process.argv.includes('--changelog');
 const whiteboard = process.argv.includes('--whiteboard');
+const ideaSelection = process.argv.includes('--idea-selection');
 const cardLifecycle = process.argv.includes('--card-lifecycle');
 const chatCanvas = process.argv.includes('--chat-canvas');
 const memoryLink = process.argv.includes('--memory-link');
 const teamWorkspace = process.argv.includes('--team-workspace');
 const teamAiSuccess = teamWorkspace && Boolean(process.env.BRANCHLOOM_TEAM_AI_SUCCESS_MODEL);
 const designPreview = process.argv.includes('--design-preview');
-if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
+if (Number(f01) + Number(f03) + Number(f06) + Number(g02) + Number(g02Staged) + Number(g02Auto) + Number(queueAutoQa) + Number(usage) + Number(changelog) + Number(whiteboard) + Number(ideaSelection) + Number(cardLifecycle) + Number(chatCanvas) + Number(memoryLink) + Number(teamWorkspace) + Number(designPreview) > 1) throw new Error('Choose one focused smoke mode.');
 const previewDirectory = designPreview ? mkdtempSync(join(tmpdir(), 'branchloom-design-preview-')) : null;
+const ideaSelectionDirectory = ideaSelection ? mkdtempSync(join(tmpdir(), 'branchloom-idea-selection-')) : null;
 const desktopPreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT ?? join(previewDirectory, 'desktop.png') : null;
 const mobilePreview = designPreview ? process.env.BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT ?? join(previewDirectory, 'narrow.png') : null;
 const executable = explicitExecutable ?? (packaged
@@ -41,12 +43,13 @@ const executable = explicitExecutable ?? (packaged
   : require('electron'));
 if (!existsSync(executable)) throw new Error(`Electron-Binary fehlt: ${executable}`);
 const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 ? '--studio-smoke-f06' : g02 ? '--studio-smoke-g02' : g02Staged ? '--studio-smoke-g02-staged'
-  : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
+  : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : ideaSelection ? '--studio-smoke-idea-selection' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
 const child = spawn(executable, args, {
   cwd: process.cwd(), windowsHide: true,
-  env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', ...(designPreview ? { BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT: desktopPreview, BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT: mobilePreview } : {}) },
+  env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', ...(designPreview ? { BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT: desktopPreview, BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT: mobilePreview } : {}),
+    ...(ideaSelection ? { BRANCHLOOM_IDEA_SELECTION_OUTPUT: ideaSelectionDirectory } : {}) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let stdout = '';
@@ -75,11 +78,17 @@ child.on('error', (error) => {
 child.on('exit', (code) => {
   clearTimeout(timeout);
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
-    : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
+    : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : ideaSelection ? 'STUDIO_SMOKE_IDEA_SELECTION_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
-  if (code === 0 && stdout.includes(marker) && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
+  const ideaCaptures = ideaSelection ? ['desktop-light.png', 'desktop-dark.png', 'narrow-light.png', 'narrow-dark.png']
+    .every((name) => existsSync(join(ideaSelectionDirectory, name))) : true;
+  if (code === 0 && stdout.includes(marker) && ideaCaptures && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
     if (designPreview) {
       console.log(`Hidden design preview passed. Desktop: ${desktopPreview} · Narrow: ${mobilePreview}`);
+      return;
+    }
+    if (ideaSelection) {
+      console.log(`Source build: saved idea selection, explicit source preview, four visual captures, and no card, plan, agent session, or model call passed. Captures: ${ideaSelectionDirectory}`);
       return;
     }
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`
