@@ -135,7 +135,7 @@ type PendingReply = { projectId: string; sourceMessageId: string; question: stri
   actorId: string; promise: Promise<TeamManagerReplyResult> };
 const inFlight = new WeakMap<StudioStore, Map<string, PendingReply>>();
 
-/** Owner explicitly invokes the selected read-only Codex profile for one human message. */
+/** An owner, or a planning member under the owner's grant, invokes the selected Codex profile for one human message. */
 export async function requestTeamManagerReply(store: StudioStore, input: { credential: string; projectId: string;
   sourceMessageId: string; question: string; mutationId: string }, execute: PlannerExecutor = executePlanner):
   Promise<TeamManagerReplyResult> {

@@ -82,7 +82,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
             Frage und Antwort sind im Team sichtbar.</span></label>
         <button type="button" className="secondary-button" disabled={busy || !executableAgent} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
         {!executableAgent ? <p role="status">Dieses Manager-Profil kann nicht starten. Wähle Codex CLI oder deaktiviere den Manager.</p> : null}
-      </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. {saved.memberQuestionsEnabled ? 'Mitglieder dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
+      </> : saved ? <p>Ausgewählt: {saved.agentName ?? 'kein Agent'}{saved.model ? ` · ${saved.model}` : ''}{saved.effort ? ` · ${saved.effort}` : ''} · {initiativeLabels[saved.initiative]}. {saved.memberQuestionsEnabled ? 'Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       <p className="team-manager-limitation">Kartenthemen im menschlichen Teamgespräch sind verfügbar. Die Manager-Auswahl startet noch keine automatischen Nachrichten oder Kalenderaktionen.</p>
