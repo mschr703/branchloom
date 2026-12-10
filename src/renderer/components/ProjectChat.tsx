@@ -22,7 +22,7 @@ interface Props {
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
 interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
-  category: IdeaCategory; turns: DraftTurn[] }
+  category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 const ideaCategories: Record<IdeaCategory, string> = { idea: 'Idee', backlog: 'Backlog', roadmap: 'Roadmap' };
 
 export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand }: Props) {
@@ -204,7 +204,9 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
       if (epoch !== projectEpoch.current) return;
       const title = answer.suggestedTitle.trim() || input.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 100) || '';
       setIdeaDraft({ answer, title, body: answer.suggestedBody.trim() || input,
-        category: answer.suggestedCategory ?? 'idea', turns: [...turns, { role: 'assistant', text: answer.reply }] });
+        category: answer.suggestedCategory ?? 'idea', turns: [...turns, { role: 'assistant', text: answer.reply }],
+        createToken: crypto.randomUUID(), saveAttempted: false });
+      setConfirmDelete(false);
       setSavedIdeaId(null); setMessage('');
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
@@ -214,15 +216,18 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     if (busy || savingIdea.current !== null || !ideaDraft || savedIdeaId || !ideaDraft.title.trim()) return;
     const epoch = projectEpoch.current;
     savingIdea.current = epoch;
+    setIdeaDraft({ ...ideaDraft, saveAttempted: true });
     setBusy(true); setError('');
     try {
       const savedIdea = await window.studio.saveIdea({ projectId, title: ideaDraft.title.trim(),
-        body: ideaDraft.body.trim(), category: ideaDraft.category, turns: ideaDraft.turns });
+        body: ideaDraft.body.trim(), category: ideaDraft.category, turns: ideaDraft.turns,
+        createToken: ideaDraft.createToken });
       if (epoch !== projectEpoch.current) return;
       if (savedIdea.projectId !== projectId || savedIdea.cardId || !savedIdea.id)
         throw new Error('Der lokale Speicher bestätigte keine offene Idee in diesem Projekt.');
       setSavedIdeaId(savedIdea.id);
-    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) setError(
+      `${reason instanceof Error ? reason.message : String(reason)} Speicherstand unklar; mit denselben Daten erneut prüfen.`); }
     finally { if (savingIdea.current === epoch) savingIdea.current = null;
       if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -262,7 +267,9 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
             {threads.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select></label>
           <button type="button" disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}>Neu</button>
-          {threadId ? <button type="button" disabled={busy} onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? 'Löschen bestätigen' : 'Löschen'}</button> : null}
+          {threadId ? <button type="button" disabled={busy || Boolean(ideaDraft && !savedIdeaId)}
+            title={ideaDraft && !savedIdeaId ? 'Ideenvorschau zuerst bewusst verwerfen oder speichern' : undefined}
+            onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? 'Löschen bestätigen' : 'Löschen'}</button> : null}
           {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>Abbrechen</button> : null}
         </div> : null}
         {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? 'Deine Ideenvorschau ist noch nicht gespeichert.' : 'Dein bearbeiteter Entwurf ist noch nicht übernommen.'}</span><button type="button" onClick={() => {
@@ -308,15 +315,15 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
           <div className="project-chat-draft-head"><h3>Ideenvorschau</h3><span>{savedIdeaId ? 'Gespeichert' : 'Entwurf'}</span></div>
           <p role="status">Antwort des gewählten Workflow-Agenten: {ideaDraft.answer.reply}</p>
           <small>Dein Text und begrenzter README-Kontext gehen an den gewählten Codex-Anbieter. Die Antwort hat keinen geprüften Quellenverweis. Deine aktuelle Nachricht und diese Antwort werden mit der Notiz gespeichert, ältere Projektgesprächsbeiträge nicht. Der Entwurf bleibt lokal und ist nicht im Team geteilt.</small>
-          <label>Titel<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId)} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
-          <label>Notiz<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId)} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>
-          <label>Bereich<select value={ideaDraft.category} disabled={busy || Boolean(savedIdeaId)} onChange={(event) => setIdeaDraft({ ...ideaDraft, category: event.target.value as IdeaCategory })}>
+          <label>Titel<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
+          <label>Notiz<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>
+          <label>Bereich<select value={ideaDraft.category} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, category: event.target.value as IdeaCategory })}>
             {(Object.keys(ideaCategories) as IdeaCategory[]).map((value) => <option key={value} value={value}>{ideaCategories[value]}</option>)}</select></label>
           <small>Bereich und Backlog ordnen nur die Notiz ein. Keine Karte, Arbeitsreihenfolge oder Queue wird dadurch geändert.</small>
           {savedIdeaId ? <><p role="status">Als offene Eingangsnotiz gespeichert. Keine Karte und kein Agentenlauf gestartet.</p>
             {onOpenIdea ? <><button type="button" className="text-button" onClick={() => onOpenIdea(savedIdeaId)}>Gespeicherte Idee öffnen <ArrowUpRight size={14} aria-hidden="true" /></button><small>Dort kannst du ähnliche Einträge prüfen.</small></> : null}</>
-            : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>Im Eingang speichern</button>
-              <button type="button" className="text-button" disabled={busy} onClick={() => { setIdeaDraft(null); setError(''); }}>Entwurf verwerfen</button></div>}
+            : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>{ideaDraft.saveAttempted ? 'Speicherung prüfen' : 'Im Eingang speichern'}</button>
+              <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>Entwurf verwerfen</button></div>}
         </div> : null}
         {draft ? <div className="project-chat-draft">
           <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? 'Kartenvorschlag' : 'Canvas-Skizze'}</h3><span>Entwurf</span></div>

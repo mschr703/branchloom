@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,9 +46,9 @@ describe('ideas room', () => {
         'idea', '[]', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');`);
       installIdeas(db);
       installIdeas(db);
-      expect(db.prepare('SELECT title, body, synthesis_sources_json, synthesis_review_token FROM ideas WHERE id = ?')
+      expect(db.prepare('SELECT title, body, synthesis_sources_json, synthesis_review_token, create_token, create_payload_hash FROM ideas WHERE id = ?')
         .get('old-idea')).toEqual({ title: 'Saved note', body: 'Keep this text',
-          synthesis_sources_json: '[]', synthesis_review_token: null });
+          synthesis_sources_json: '[]', synthesis_review_token: null, create_token: null, create_payload_hash: null });
     } finally { db.close(); }
   });
 
@@ -82,6 +83,29 @@ describe('ideas room', () => {
     const reopened = new StudioStore(file);
     expect(listIdeas(reopened, project.id)[0]).toMatchObject({ title: 'Better reviews', body: 'Visual and code diff.', category: 'roadmap', turns: saved.turns });
     reopened.close();
+  });
+
+  it('creates one idea for a retried token and rejects another project or payload', () => {
+    const { file, store, project, other } = fixture();
+    const request = { projectId: project.id, title: 'Review navigation', body: 'Check the first screen.',
+      category: 'idea' as const, turns: [{ role: 'user' as const, text: 'What is unclear?' }],
+      createToken: randomUUID() };
+    const first = saveIdea(store, request);
+    expect(saveIdea(store, request).id).toBe(first.id);
+    expect(listIdeas(store, project.id)).toHaveLength(1);
+    expect(() => saveIdea(store, { ...request, title: 'Different idea' })).toThrow('another request');
+    expect(() => saveIdea(store, { ...request, turns: [{ role: 'user', text: 'Different turn' }] })).toThrow('another request');
+    expect(() => saveIdea(store, { ...request, projectId: other.id })).toThrow('another request');
+    expect(() => saveIdea(store, { ...request, id: first.id })).toThrow('Invalid idea create token');
+    expect(listIdeas(store, other.id)).toEqual([]);
+    store.close();
+    const reopened = new StudioStore(file);
+    try {
+      expect(saveIdea(reopened, request).id).toBe(first.id);
+      expect(listIdeas(reopened, project.id)).toHaveLength(1);
+      expect(saveIdea(reopened, { projectId: project.id, id: first.id, title: 'Edited later',
+        body: request.body, category: 'backlog', turns: request.turns }).id).toBe(first.id);
+    } finally { reopened.close(); }
   });
 
   it('requires explicit conversion, creates one card, and rejects a foreign destination', () => {
