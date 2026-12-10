@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Session } from '../../src/shared/types';
@@ -8,6 +8,7 @@ import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueResults } from '../../src/main/queue-results';
 import { queueResultsMarkdown } from '../../src/shared/queue-results-markdown';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
+import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 
@@ -471,6 +472,38 @@ describe('explicit durable project queue', () => {
     expect(store.projectQueue(project.id).completedCount).toBe(1);
     expect(store.snapshot(project.id).sessions.filter((item) => item.state === 'running')).toHaveLength(1);
     store.close();
+  });
+
+  it('does not let a late npm-test failure from an earlier queue start pause a new start', async () => {
+    const { store, project, template, first, second, started, workflows, queue } = fixture();
+    queue.dispose();
+    writeFileSync(join(project.path, 'package.json'), JSON.stringify({
+      name: 'synthetic-queue', version: '1.0.0', scripts: { verify: 'node -e "process.exit(0)"' },
+    }));
+    setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+    store.setQueueAutoTest({ projectId: project.id, enabled: true, confirm: true });
+    let rejectOldTest!: (reason: Error) => void;
+    const postCheck = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectOldTest = reject; }));
+    const engine = new ProjectQueueEngine(store, workflows, () => true, postCheck);
+    engine.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id });
+    expect(started.map((session) => session.cardId)).toEqual([first.id]);
+    const firstActivation = queueResults(store, project.id).latestActivation!.id;
+    const finished = store.finishSession(started[0]!.id, 'exited', 0);
+    workflows.onSessionFinished(finished, `Done\n${DONE_MARKER}`);
+    engine.onSessionFinished(finished);
+    expect(postCheck).toHaveBeenCalledTimes(1);
+
+    engine.setState({ projectId: project.id, state: 'paused' });
+    store.setQueueAutoTest({ projectId: project.id, enabled: false, confirm: false });
+    engine.setState({ projectId: project.id, state: 'running' });
+    expect(queueResults(store, project.id).latestActivation!.id).not.toBe(firstActivation);
+    expect(started).toHaveLength(1);
+
+    rejectOldTest(new Error('synthetic late failure from previous start'));
+    await vi.waitFor(() => expect(started.map((session) => session.cardId)).toEqual([first.id, second.id]));
+    expect(store.projectQueue(project.id).state).toBe('running');
+    expect(store.projectQueue(project.id).pauseReason).toBeNull();
+    engine.dispose(); store.close();
   });
 
   it('pauses on a missing completion gate and never starts the next card automatically', () => {

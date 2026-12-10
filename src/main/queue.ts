@@ -136,13 +136,22 @@ export class ProjectQueueEngine {
     const linked = this.store.workflowForSession(session.id);
     if (current.state === 'running' && current.autoTest && linked && current.activeWorkflowId === linked.id
       && this.store.workflow(linked.id).state === 'done' && !this.postChecks.has(session.projectId)) {
+      const activation = this.store.db.prepare(`SELECT id FROM queue_activations
+        WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+        .get(session.projectId) as { id: string } | undefined;
       this.postChecks.add(session.projectId);
       void this.postCheck(this.store, session.projectId, linked.id, linked.cardId).then(
-        () => { this.postChecks.delete(session.projectId); this.pump(session.projectId); },
+        () => { this.postChecks.delete(session.projectId); if (!this.disposed) this.pump(session.projectId); },
         (error: unknown) => {
           this.postChecks.delete(session.projectId);
-          if (this.store.projectQueue(session.projectId).state === 'running')
+          if (this.disposed) return;
+          const running = this.store.projectQueue(session.projectId);
+          const active = this.store.db.prepare(`SELECT id FROM queue_activations
+            WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+            .get(session.projectId) as { id: string } | undefined;
+          if (running.state === 'running' && running.activeWorkflowId === linked.id && active?.id === activation?.id)
             this.pause(session.projectId, `Automatischer Kartentest angehalten: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`);
+          else this.pump(session.projectId);
         },
       );
       return;
