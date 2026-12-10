@@ -8,6 +8,8 @@ import type { LanguagePreference } from '../language';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
+import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
+  type TeamRunNotice } from '../team-run-notices';
 import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
   type TeamCardDueNotice } from '../team-card-due-notices';
 import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
@@ -22,6 +24,8 @@ const STORAGE_KEY = 'branchloom:notification-seen:v1';
 const MAX_SEEN = 500;
 const TEAM_SEEN_KEY = 'branchloom:team-discussion-seen:v1';
 const TEAM_BASELINE_KEY = 'branchloom:team-discussion-baseline:v1';
+const TEAM_RUN_SEEN_KEY = 'branchloom:team-run-notice-seen:v1';
+const TEAM_RUN_BASELINE_KEY = 'branchloom:team-run-notice-baseline:v1';
 const MAX_TEAM_SEEN = 2_000;
 const MAX_TEAM_CONNECTIONS = 12;
 
@@ -61,6 +65,38 @@ function recordSeenTeamMessages(storage: Pick<Storage, 'setItem'> | null, curren
   const next = [...new Set([...current, ...ids])].slice(-MAX_TEAM_SEEN);
   try { storage?.setItem(TEAM_SEEN_KEY, JSON.stringify(next)); } catch { /* The current session still keeps read state. */ }
   return next;
+}
+
+function readRunIds(storage: Pick<Storage, 'getItem'> | null, key: string, limit: number): string[] {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(key) ?? '[]');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(-limit) : [];
+  } catch { return []; }
+}
+
+function recordRunIds(storage: Pick<Storage, 'setItem'> | null, key: string, current: string[],
+  ids: string[], limit: number): string[] {
+  const next = [...new Set([...current, ...ids])].slice(-limit);
+  try { storage?.setItem(key, JSON.stringify(next)); } catch { /* Keep current-session read state. */ }
+  return next;
+}
+
+const runKindLabel: Record<TeamRunNotice['event']['kind'], { de: string; en: string }> = {
+  reserved: { de: 'Reserviert', en: 'Reserved' }, dispatching: { de: 'Start übergeben', en: 'Dispatched' },
+  running: { de: 'Lauf gemeldet', en: 'Run reported' },
+  succeeded: { de: 'Erfolg gemeldet', en: 'Success reported' },
+  failed: { de: 'Fehler gemeldet', en: 'Failure reported' },
+  cancelled: { de: 'Abbruch gemeldet', en: 'Cancellation reported' },
+  expired: { de: 'Reservierung abgelaufen', en: 'Reservation expired' },
+  stop_requested: { de: 'Stopp angefordert', en: 'Stop requested' },
+  owner_resolved: { de: 'Vom Owner geklärt', en: 'Resolved by owner' },
+};
+
+function runNoticeTime(occurredAt: string, language: LanguagePreference): string {
+  const date = new Date(occurredAt);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(language === 'en' ? 'en-US' : 'de-DE', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+  }) : '';
 }
 
 /** Only current authenticated project reads can create a notification row. */
@@ -132,7 +168,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   activeProjectId, language = 'de' }: {
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
-  onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null }) => void;
+  onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null;
+    runId?: string }) => void;
   onOpenTeamCalendar?: (target: { workspaceId: string; projectId: string; eventId: string; startsAt: string }) => void;
   onOpenTeamCard?: (target: { workspaceId: string; projectId: string; projectName: string; cardId: string }) => void;
   activeProjectId?: string | null;
@@ -156,6 +193,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   teamBaselinesRef.current = teamBaselines;
   const [teamError, setTeamError] = useState('');
   const [teamOpening, setTeamOpening] = useState('');
+  const [runNotices, setRunNotices] = useState<TeamRunNotice[]>([]);
+  const [runLimited, setRunLimited] = useState(false);
+  const [runTruncated, setRunTruncated] = useState(false);
+  const [runError, setRunError] = useState('');
+  const [runOpening, setRunOpening] = useState('');
+  const [runSeen, setRunSeen] = useState(() => readRunIds(availableStorage(), TEAM_RUN_SEEN_KEY, MAX_TEAM_SEEN));
+  const [runBaselines, setRunBaselines] = useState(() => readRunIds(availableStorage(), TEAM_RUN_BASELINE_KEY, 500));
+  const runBaselinesRef = useRef(runBaselines);
+  runBaselinesRef.current = runBaselines;
   const [reminderPreferences, setReminderPreferences] = useState(() => readTeamReminderPreferences(availableStorage()));
   const [calendarNotices, setCalendarNotices] = useState<TeamCalendarNotice[]>([]);
   const [calendarLimited, setCalendarLimited] = useState(false);
@@ -169,6 +215,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const teamRefresh = useRef<(() => void) | null>(null);
+  const runRefresh = useRef<(() => void) | null>(null);
   const calendarRefresh = useRef<(() => void) | null>(null);
   const dueCardRefresh = useRef<(() => void) | null>(null);
   const currentTeamProject = useRef(activeProjectId);
@@ -297,6 +344,52 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   }, [activeProjectId, Boolean(onOpenTeamDiscussion)]);
 
   useEffect(() => {
+    if (!activeProjectId || !onOpenTeamDiscussion || !preferences.teamMessages ||
+      typeof window.studio?.teamMemberRunEvents !== 'function') {
+      setRunNotices([]); setRunLimited(false); setRunTruncated(false); setRunError(''); runRefresh.current = null; return;
+    }
+    let active = true;
+    let generation = 0;
+    const refresh = () => {
+      if (document.hidden) return;
+      const current = ++generation;
+      // Discard cached facts until access and topic mute state have been checked again.
+      setRunNotices([]); setRunLimited(false); setRunTruncated(false); setRunError('');
+      void loadTeamRunNotices(activeProjectId).then((next) => {
+        if (!active || current !== generation) return;
+        if (next.mutedIds.length) setRunSeen((old) => recordRunIds(availableStorage(),
+          TEAM_RUN_SEEN_KEY, old, next.mutedIds, MAX_TEAM_SEEN));
+        const freshScopes = next.scopes.filter((scope) =>
+          !runBaselinesRef.current.includes(teamRunNoticeScopeKey(scope)));
+        if (freshScopes.length) {
+          const ids = next.items.filter((item) => freshScopes.some((scope) =>
+            teamRunNoticeScopeKey(scope) === teamRunNoticeScopeKey(item))).map(teamRunNoticeFingerprint);
+          setRunSeen((old) => recordRunIds(availableStorage(), TEAM_RUN_SEEN_KEY, old, ids, MAX_TEAM_SEEN));
+          setRunBaselines((old) => recordRunIds(availableStorage(), TEAM_RUN_BASELINE_KEY, old,
+            freshScopes.map(teamRunNoticeScopeKey), 500));
+        }
+        setRunNotices(next.items); setRunLimited(next.limited); setRunTruncated(next.truncated);
+      }).catch(() => { if (active && current === generation)
+        setRunError(language === 'en' ? 'Team run updates could not be checked.' : 'Teamläufe konnten nicht geprüft werden.'); });
+    };
+    runRefresh.current = refresh;
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    const visibility = () => {
+      if (document.hidden) { generation++; setRunNotices([]); } else refresh();
+    };
+    const muteChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string }>).detail;
+      if (detail?.projectId === activeProjectId) refresh();
+    };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('branchloom:team-topic-mute-changed', muteChanged);
+    return () => { active = false; generation++; clearInterval(timer); runRefresh.current = null;
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('branchloom:team-topic-mute-changed', muteChanged); };
+  }, [activeProjectId, Boolean(onOpenTeamDiscussion), preferences.teamMessages, language]);
+
+  useEffect(() => {
     let alive = true;
     const refresh = () => {
       if (typeof window.studio?.globalInboxItems !== 'function') return;
@@ -358,10 +451,13 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
     !teamSeen.includes(teamNoticeFingerprint(item)));
-  const badge = unseen + unreadTeam.length + calendarNotices.length + dueCards.length + updateCount;
+  const unreadRuns = runNotices.filter((item) => item.projectId === activeProjectId &&
+    preferences.teamMessages && runBaselines.includes(teamRunNoticeScopeKey(item)) &&
+    !runSeen.includes(teamRunNoticeFingerprint(item)));
+  const badge = unseen + unreadTeam.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
   const label = language === 'en' ? 'Notifications' : 'Mitteilungen';
   const preferenceOptions: Array<{ key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>; de: string; en: string }> = [
-    { key: 'teamMessages', de: 'Teamnachrichten', en: 'Team messages' },
+    { key: 'teamMessages', de: 'Teamnachrichten und Laufmeldungen', en: 'Team messages and run updates' },
     { key: 'teamCardDue', de: 'Meine fälligen Teamaufgaben', en: 'My due team tasks' },
     { key: 'agentRuns', de: 'Unterbrochene Agentenläufe', en: 'Interrupted agent runs' },
     { key: 'workflows', de: 'Pausierte Abläufe', en: 'Paused workflows' },
@@ -401,7 +497,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${badge} ${language === 'en' ? 'new' : 'neu'}` : ''}`}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => {
-        if (!open) { teamRefresh.current?.(); calendarRefresh.current?.(); dueCardRefresh.current?.(); }
+        if (!open) { teamRefresh.current?.(); runRefresh.current?.(); calendarRefresh.current?.(); dueCardRefresh.current?.(); }
         setOpen((value) => !value);
       }}>
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
@@ -581,6 +677,69 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         {unreadTeam.length > 5 || teamLimited ? <p className="notification-more">{teamLimited
           ? (language === 'en' ? 'Some team connections could not be checked.' : 'Einige Teamverbindungen konnten nicht geprüft werden.')
           : (language === 'en' ? 'More team messages are waiting in this project.' : 'Weitere Teamnachrichten warten in diesem Projekt.')}</p> : null}
+      </> : null}
+      {preferences.teamMessages && activeProjectId && onOpenTeamDiscussion &&
+        (unreadRuns.length > 0 || runError || runLimited) ? <>
+        <div className="notification-list-heading"><strong>{language === 'en' ? 'Team runs' : 'Teamläufe'}</strong>
+          {unreadRuns.length > 0 ? <span>{unreadRuns.length} {language === 'en' ? 'new' : 'neu'}</span> : null}</div>
+        {runError ? <p className="notification-error" role="status">{runError}</p> : null}
+        {unreadRuns.slice(0, 5).map((item) => {
+          const id = teamRunNoticeFingerprint(item);
+          return <button key={id} type="button" className="notification-item" disabled={runOpening === id}
+            onClick={() => {
+              setRunOpening(id);
+              void Promise.all([
+                window.studio.teamConnections(),
+                window.studio.teamWorkspace(item.workspaceId),
+                window.studio.listTeamTopicMutes({ workspaceId: item.workspaceId, projectId: item.projectId }),
+                window.studio.teamCardRunEvents({ workspaceId: item.workspaceId, projectId: item.projectId,
+                  cardId: item.event.cardId, runId: item.event.runId }),
+              ]).then(([connections, workspace, muted, page]) => {
+                if (currentTeamProject.current !== item.projectId) return;
+                if (!connections.some((connection) => connection.workspaceId === item.workspaceId &&
+                    connection.memberId === item.memberId) || workspace.member.id !== item.memberId ||
+                    !workspace.projects.some((project) => project.id === item.projectId)) {
+                  setRunNotices((current) => current.filter((other) => other.workspaceId !== item.workspaceId));
+                  return;
+                }
+                if (muted.includes(item.event.cardId)) {
+                  setRunSeen((current) => recordRunIds(availableStorage(), TEAM_RUN_SEEN_KEY, current, [id], MAX_TEAM_SEEN));
+                  setRunNotices((current) => current.filter((other) => teamRunNoticeFingerprint(other) !== id));
+                  return;
+                }
+                if (!page.events.some((event) => event.sequence === item.event.sequence &&
+                  event.kind === item.event.kind && event.runId === item.event.runId &&
+                  event.cardId === item.event.cardId)) {
+                  setRunNotices((current) => current.filter((other) => teamRunNoticeFingerprint(other) !== id));
+                  setRunError(language === 'en' ? 'This run update is no longer in the current source.' :
+                    'Diese Laufmeldung ist nicht mehr in der aktuellen Quelle.');
+                  return;
+                }
+                setRunSeen((current) => recordRunIds(availableStorage(), TEAM_RUN_SEEN_KEY, current, [id], MAX_TEAM_SEEN));
+                setOpen(false);
+                onOpenTeamDiscussion({ workspaceId: item.workspaceId, projectId: item.projectId,
+                  topicCardId: item.event.cardId, runId: item.event.runId });
+              }).catch(() => {
+                setRunNotices((current) => current.filter((other) => other.workspaceId !== item.workspaceId));
+                setRunError(language === 'en' ? 'Team access could not be confirmed.' :
+                  'Teamzugriff konnte nicht bestätigt werden.');
+              }).finally(() => setRunOpening(''));
+            }}>
+            <span className="notification-item-meta"><span>{language === 'en' ? 'Coordinator · current project' :
+              'Koordinator · aktuelles Projekt'}</span><span className="notification-new">{language === 'en' ? 'New' : 'Neu'}</span></span>
+            <strong>{runKindLabel[item.event.kind][language]}</strong>
+            <span className="notification-item-detail">{item.event.cardTitle} · {runNoticeTime(item.event.occurredAt, language)} ·
+              {' '}{language === 'en' ? 'Open run source' : 'Laufquelle öffnen'}</span><ArrowRight size={14} aria-hidden="true" />
+          </button>;
+        })}
+        {unreadRuns.length > 5 || runLimited || (runTruncated && unreadRuns.length > 0) ?
+          <p className="notification-more">{runLimited
+            ? (language === 'en' ? 'Some team connections could not be checked.' :
+              'Einige Teamverbindungen konnten nicht geprüft werden.')
+            : runTruncated ? (language === 'en' ? 'Older run events are outside the checked window.' :
+              'Ältere Laufereignisse liegen außerhalb des geprüften Ausschnitts.')
+              : (language === 'en' ? 'More run updates are waiting in this project.' :
+                'Weitere Laufmeldungen warten in diesem Projekt.')}</p> : null}
       </> : null}
       <div className="notification-list-heading"><strong>{language === 'en' ? 'Open work' : 'Offene Arbeit'}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{language === 'en' ? 'Mark recent as read' : 'Letzte als gelesen markieren'}</button> : null}</div>
       {error ? <p className="notification-error" role="alert">{error}</p> : null}
