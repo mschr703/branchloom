@@ -631,4 +631,37 @@ describe('Whiteboard planning surface', () => {
       host.remove();
     }
   });
+
+  it('moves keyboard focus to connection details after choosing a saved line from the index', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const source = makeNode({ id: 'source', title: 'Source box', planState: 'accepted' });
+    const target = makeNode({ id: 'target', title: 'Target box', planState: 'accepted' });
+    const board: WhiteboardSnapshot = { nodes: [source, target], edges: [{ id: 'edge-1', projectId: 'p', sourceId: source.id,
+      targetId: target.id, label: '', lineStyle: 'solid', endMarker: 'arrow', planState: 'accepted',
+      createdAt: source.createdAt, updatedAt: source.updatedAt, cardId: null }], sections: [] };
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
+      whiteboardFreeLines: vi.fn(async () => []) } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      const index = host.querySelector<HTMLDetailsElement>('.wb-connection-index')!;
+      expect(index).not.toBeNull();
+      await act(async () => { index.querySelector('summary')!.click(); });
+      const choice = index.querySelector<HTMLButtonElement>('button')!;
+      choice.focus();
+      expect(document.activeElement).toBe(choice);
+      await act(async () => { choice.click(); });
+      const inspector = host.querySelector<HTMLElement>('.wb-inspector');
+      expect(inspector?.textContent).toContain('Verbindung');
+      expect(document.activeElement).toBe(inspector?.querySelector('h3'));
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
 });
