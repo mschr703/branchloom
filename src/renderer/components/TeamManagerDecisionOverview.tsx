@@ -55,10 +55,12 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
           !latest.projects.some((item) => item.id === projectId && item.canAcceptPlan))
           throw new Error(RIGHTS_ERROR);
         if (current()) {
+          // A newer poll result supersedes a decision click that is still awaiting its own read.
+          requestReadSequence.current += 1;
           const canReviewCards = latest.projects.some((item) => item.id === projectId && item.canManageTask);
           setItems(teamManagerDecisionItems(projectId, tasks, bundles, canReviewCards ? cards.items : []));
           setLimited(tasks.length === 100 || bundles.length === 100 || (canReviewCards && cards.truncated));
-          setObservedAt(new Date().toISOString()); setError(''); setLoading(false);
+          setObservedAt(new Date().toISOString()); setError(''); setLoading(false); setNotice('');
         }
       } catch (reason) {
         if (current()) { setItems([]); setLimited(false); setObservedAt('');
@@ -74,7 +76,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       if (document.hidden) {
         sourceReadSequence.current += 1;
         requestReadSequence.current += 1;
-        setItems([]); setLimited(false); setObservedAt(''); setSourceReview(null); setLoading(true);
+        setItems([]); setLimited(false); setObservedAt(''); setSourceReview(null); setLoading(true); setNotice('');
       } else void load();
     };
     document.addEventListener('visibilitychange', visible);
@@ -85,7 +87,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
 
   const openRequest = async (item: TeamManagerDecisionItem) => {
     const generation = sequence.current;
-    const request = ++requestReadSequence.current;
+    let request = ++requestReadSequence.current;
     sourceReadSequence.current += 1;
     setSourceReview(null);
     setNotice('Prüfe den aktuellen Antrag …');
@@ -113,7 +115,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       if (!['owner', 'admin'].includes(latest.member.role) || !latestProject?.canAcceptPlan ||
         (item.kind === 'card' && !latestProject.canManageTask)) throw new Error(RIGHTS_ERROR);
       // A polling read started while this click was in flight must not restore older rows.
-      requestReadSequence.current += 1;
+      request = ++requestReadSequence.current;
       if (!pending) {
         setItems((previous) => previous.filter((entry) => entry.kind !== item.kind || entry.id !== item.id));
         setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
