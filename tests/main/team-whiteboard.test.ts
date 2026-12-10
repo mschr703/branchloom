@@ -110,6 +110,48 @@ it('shares draft geometry across two authenticated clients, survives restart, an
   } finally { await server?.close(); store.close(); }
 });
 
+it('merges separate fields of one shared draft without overwriting a concurrent field', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-whiteboard-fields-'));
+  roots.push(root);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const server = new TeamCoordinatorHttp(store);
+  try {
+    const project = store.createProject({ name: 'Synthetic', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const base = await server.start();
+    const mutate = (credential: string, operation: object, mutationId = randomUUID()) =>
+      fetch(`${base}/v1/projects/${project.id}/whiteboard/mutations`, { method: 'POST',
+        headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mutationId, operation }) });
+    const created = await mutate(editor.credential, { kind: 'create-node', title: 'Draft', description: 'Original', x: 100, y: 50 });
+    expect(created.status).toBe(200);
+    const id = (await created.json() as { node: { id: string } }).node.id;
+    const moved = await mutate(editor.credential, { kind: 'update-node', id, expectedRevision: 0,
+      x: 220, base: { x: 100 } });
+    expect(moved.status).toBe(200);
+    const textId = randomUUID();
+    const descriptionEdit = { kind: 'update-node', id, expectedRevision: 0,
+      description: 'Reviewed together', base: { description: 'Original' } };
+    const renamed = await mutate(owner.credential, descriptionEdit, textId);
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json() as { node: { x: number; description: string; revision: number } }).node)
+      .toMatchObject({ x: 220, description: 'Reviewed together', revision: 2 });
+    expect((await (await mutate(owner.credential, descriptionEdit, textId)).json() as { repeated: boolean }).repeated).toBe(true);
+    expect((await mutate(owner.credential, { kind: 'update-node', id, expectedRevision: 0,
+      x: 300, base: { x: 100 } })).status).toBe(409);
+    expect((await mutate(owner.credential, { kind: 'update-node', id, expectedRevision: 0, x: 300 })).status).toBe(409);
+    expect((await mutate(owner.credential, { kind: 'update-node', id, expectedRevision: 2,
+      x: 300, base: { title: 'Draft' } })).status).toBe(400);
+    const snapshot = await fetch(`${base}/v1/projects/${project.id}/whiteboard`,
+      { headers: { Authorization: `Bearer ${owner.credential}` } });
+    expect((await snapshot.json() as TeamWhiteboardSnapshot).nodes.find((node) => node.id === id))
+      .toMatchObject({ title: 'Draft', description: 'Reviewed together', x: 220, revision: 2 });
+    expect(store.snapshot(project.id).cards).toHaveLength(0);
+  } finally { await server.close(); store.close(); }
+});
+
 it('removes a linked project and its Whiteboard state without trigger FK failures', () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-whiteboard-delete-'));
   roots.push(root);

@@ -144,11 +144,11 @@ function revision(store: StudioStore, projectId: string): number {
 }
 
 function objectRevision(store: StudioStore, table: 'whiteboard_nodes' | 'whiteboard_edges',
-  projectId: string, id: string, expected: number): void {
+  projectId: string, id: string, expected: number, allowLater = false): void {
   if (!UUID.test(id) || !Number.isSafeInteger(expected) || expected < 0) throw new Error('Invalid team Whiteboard operation.');
   const row = store.db.prepare(`SELECT content_revision, plan_state FROM ${table} WHERE id = ? AND project_id = ?`)
     .get(id, projectId) as { content_revision: number; plan_state: string } | undefined;
-  if (!row || row.content_revision !== expected) throw new Error(CHANGED);
+  if (!row || row.content_revision < expected || (!allowLater && row.content_revision !== expected)) throw new Error(CHANGED);
   if (row.plan_state !== 'draft') throw new Error('Accepted Whiteboard objects cannot be changed through a draft edit.');
 }
 
@@ -162,9 +162,18 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
   const item = value as Record<string, unknown>;
   if (item.kind === 'create-node') checkedKeys(item,
     ['kind', 'title', 'description', 'x', 'y', 'width', 'height', 'shape'], ['kind', 'title', 'x', 'y']);
-  else if (item.kind === 'update-node') checkedKeys(item,
-    ['kind', 'id', 'expectedRevision', 'title', 'description', 'x', 'y', 'width', 'height', 'shape'],
-    ['kind', 'id', 'expectedRevision']);
+  else if (item.kind === 'update-node') {
+    const fields = ['title', 'description', 'x', 'y', 'width', 'height', 'shape'];
+    checkedKeys(item, ['kind', 'id', 'expectedRevision', ...fields, 'base'], ['kind', 'id', 'expectedRevision']);
+    if (item.base !== undefined) {
+      if (!item.base || typeof item.base !== 'object' || Array.isArray(item.base))
+        throw new Error('Invalid team Whiteboard operation.');
+      const base = item.base as Record<string, unknown>;
+      const changed = fields.filter((field) => Object.hasOwn(item, field));
+      if (!changed.length || Object.keys(base).length !== changed.length || changed.some((field) => !Object.hasOwn(base, field)))
+        throw new Error('Invalid team Whiteboard operation.');
+    }
+  }
   else if (item.kind === 'delete-node' || item.kind === 'delete-edge') checkedKeys(item,
     ['kind', 'id', 'expectedRevision'], ['kind', 'id', 'expectedRevision']);
   else if (item.kind === 'create-edge') checkedKeys(item,
@@ -254,7 +263,15 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       const created = createWhiteboardNode(store, { projectId: input.projectId, ...operation, reference: null, planState: 'draft' });
       result = { node: nodeResult(store, input.projectId, created.id) };
     } else if (operation.kind === 'update-node') {
-      objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision);
+      objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision, Boolean(operation.base));
+      if (operation.base) {
+        // A stale client may write only fields that still equal the values it read.
+        // Untouched fields keep the latest host values inside this transaction.
+        const current = nodeResult(store, input.projectId, operation.id);
+        for (const field of Object.keys(operation.base) as Array<keyof typeof operation.base>) {
+          if (!Object.is(current[field], operation.base[field])) throw new Error(CHANGED);
+        }
+      }
       const linked = store.db.prepare('SELECT card_id FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
         .get(operation.id, input.projectId) as { card_id: string | null };
       if (linked.card_id && ['title', 'description', 'shape'].some((key) => Object.hasOwn(operation, key)))

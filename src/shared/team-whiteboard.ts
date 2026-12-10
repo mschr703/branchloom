@@ -13,7 +13,8 @@ export type TeamWhiteboardOperation =
   | { kind: 'create-node'; title: string; description?: string; x: number; y: number;
       width?: number | null; height?: number | null; shape?: WhiteboardNodeShape }
   | { kind: 'update-node'; id: string; expectedRevision: number; title?: string; description?: string;
-      x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape }
+      x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape;
+      base?: Partial<Pick<WhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'width' | 'height' | 'shape'>> }
   | { kind: 'delete-node'; id: string; expectedRevision: number }
   | { kind: 'create-edge'; sourceId: string; targetId: string; label?: string;
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }

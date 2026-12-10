@@ -97,6 +97,54 @@ it('keeps a selected saved box selected across a coordinator snapshot refresh', 
   } finally { await view.cleanup(); }
 });
 
+it('keeps a local text edit while rebasing an unrelated live position change', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Local context');
+      description.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    view.load.mockResolvedValueOnce({ projectId: 'p', revision: 2,
+      nodes: [{ ...node('draft'), x: 220, revision: 2 }, node('accepted', 'accepted')], edges: [] });
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-coordinates input')?.value).toBe('220');
+    expect(description.value).toBe('Local context');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
+      kind: 'update-node', id: 'draft', expectedRevision: 1,
+      description: 'Local context', base: { description: '' },
+    } }));
+  } finally { await view.cleanup(); }
+});
+
+it('does not rebase a local Whiteboard text edit over a colleague edit to the same field', async () => {
+  const view = setup();
+  view.mutate.mockRejectedValueOnce(new Error('409 revision conflict'));
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Local context');
+      description.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    view.load.mockResolvedValueOnce({ projectId: 'p', revision: 2,
+      nodes: [{ ...node('draft'), description: 'Colleague context', revision: 2 }, node('accepted', 'accepted')], edges: [] });
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(description.value).toBe('Local context');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
+      kind: 'update-node', id: 'draft', expectedRevision: 1,
+      description: 'Local context', base: { description: '' },
+    } }));
+    expect(description.value).toBe('Local context');
+    expect(view.host.textContent).toContain('Eine geschützte lokale Kopie ist nicht bestätigt');
+  } finally { await view.cleanup(); }
+});
+
 it('drops a selected AI source when the coordinator snapshot cannot be authorized', async () => {
   const view = setup();
   try {
