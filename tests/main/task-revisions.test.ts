@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
+import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { confirmTaskRevision, currentTaskRevisionContext, recordTaskRevisionInLaunch, submitTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -27,6 +28,14 @@ function revised(f: ReturnType<typeof fixture>) {
   return confirmTaskRevision(f.store, { projectId: f.project.id, cardId: f.card.id,
     expectedContentRevision: f.expectedContentRevision, title: 'Export CSV', description: 'Only CSV is required.',
     reason: 'PDF is no longer in scope.' });
+}
+
+function launch(f: ReturnType<typeof fixture>, sessionId: string, mode: 'interactive' | 'one-shot' | 'resume',
+  agent = f.agent) {
+  recordSessionLaunch(f.store, { sessionId, agentName: agent.name, agentKind: agent.kind,
+    mode, configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+    sources: ['card-text'], promptDelivery: mode === 'one-shot' ? 'argv' : 'none',
+    git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } });
 }
 
 describe('confirmed task revisions', () => {
@@ -66,6 +75,7 @@ describe('confirmed task revisions', () => {
     const f = fixture();
     try {
       const source = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+      launch(f, source.id, 'interactive');
       const current = revised(f).revisions[0]!;
       expect(current.sourceSessionId).toBe(source.id);
       const send = vi.fn();
@@ -88,6 +98,55 @@ describe('confirmed task revisions', () => {
             fromTitle: 'Export CSV and PDF', toTitle: 'Export CSV', reason: 'PDF is no longer in scope.' });
       } finally { reopened.close(); }
     } finally { if (f.store.db.open) f.store.close(); }
+  });
+
+  it.each(['custom', 'codex'] as const)('does not send a revision into a running %s one-shot process', (kind) => {
+    const f = fixture();
+    try {
+      const agent = kind === 'codex' ? f.store.saveAgent({ name: 'Synthetic Codex', kind,
+        command: process.execPath, args: [], model: null, enabled: true }) : f.agent;
+      const source = f.store.createSession({ cardId: f.card.id, agentId: agent.id });
+      launch(f, source.id, 'one-shot', agent);
+      const current = revised(f).revisions[0]!;
+      const send = vi.fn();
+      const runner = { hasLiveProcess: () => true, send } as unknown as SessionRunner;
+      expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
+        revisionId: current.id, sessionId: source.id })).toThrow('interaktives Terminal');
+      expect(send).not.toHaveBeenCalled();
+      expect(taskRevisionHistory(f.store, { projectId: f.project.id, cardId: f.card.id }).revisions[0])
+        .toMatchObject({ delivery: 'prepared', targetSessionId: null, deliveredAt: null });
+    } finally { f.store.close(); }
+  });
+
+  it('keeps an unproven launch prepared even when a live process handle exists', () => {
+    const f = fixture();
+    try {
+      const source = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+      const current = revised(f).revisions[0]!;
+      const send = vi.fn();
+      const runner = { hasLiveProcess: () => true, send } as unknown as SessionRunner;
+      expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
+        revisionId: current.id, sessionId: source.id })).toThrow('interaktives Terminal');
+      expect(send).not.toHaveBeenCalled();
+      expect(taskRevisionHistory(f.store, { projectId: f.project.id, cardId: f.card.id }).revisions[0])
+        .toMatchObject({ delivery: 'prepared', targetSessionId: null, deliveredAt: null });
+    } finally { f.store.close(); }
+  });
+
+  it('still submits to an evidenced resumed Codex PTY', () => {
+    const f = fixture();
+    try {
+      const agent = f.store.saveAgent({ name: 'Synthetic Codex', kind: 'codex',
+        command: process.execPath, args: [], model: null, enabled: true });
+      const source = f.store.createSession({ cardId: f.card.id, agentId: agent.id });
+      launch(f, source.id, 'resume', agent);
+      const current = revised(f).revisions[0]!;
+      const send = vi.fn();
+      const runner = { hasLiveProcess: () => true, send } as unknown as SessionRunner;
+      expect(submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
+        revisionId: current.id, sessionId: source.id }).revisions[0]?.delivery).toBe('submitted');
+      expect(send).toHaveBeenCalledOnce();
+    } finally { f.store.close(); }
   });
 
   it('pauses a linked workflow and queue without stopping the running agent', () => {
@@ -146,6 +205,7 @@ describe('confirmed task revisions', () => {
     const f = fixture();
     try {
       const source = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+      launch(f, source.id, 'interactive');
       const current = revised(f).revisions[0]!;
       const runner = { hasLiveProcess: () => true, send: () => { throw new Error('PTY write failed'); } } as unknown as SessionRunner;
       expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
