@@ -65,9 +65,9 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   useLayoutEffect(() => {
     if (canEdit) return;
     if (compositionRef.current) { compositionRef.current.doc.destroy(); compositionRef.current = null; }
-    if (conflictRef.current) { conflictRef.current = false; setConflictText(null); setError(''); setStatus('Zugriff geändert'); }
     selectionRestoreRef.current = null;
-    setText(documentRef.current?.getText('body').toString() ?? '');
+    // Keep an unsent overlap available for copying even when edit rights disappear.
+    if (!conflictRef.current) setText(documentRef.current?.getText('body').toString() ?? '');
   }, [canEdit]);
 
   useLayoutEffect(() => {

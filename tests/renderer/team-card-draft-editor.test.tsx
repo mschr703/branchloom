@@ -177,6 +177,13 @@ it('holds an overlapping stale input for review without sending or silently disc
     expect(field.readOnly).toBe(true);
     expect(view.host.querySelector('[role="alert"]')?.textContent).toContain('nicht gesendet');
     expect(view.host.textContent).toContain('Konflikt · nicht synchronisiert');
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit={false} />); });
+    expect(field.value).toBe('Alpha Gamma');
+    expect(field.readOnly).toBe(true);
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain('nicht gesendet');
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-sync-error button')!.click(); });
     expect(confirm).toHaveBeenCalledOnce();
     expect(field.value).toBe('Alpha Gamma');
