@@ -1169,7 +1169,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {newNodeDraft.referenceKind === 'folder' || newNodeDraft.referenceKind === 'file' ? <label>Relativer Projektpfad<input value={newNodeDraft.folderPath} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, folderPath: event.target.value })} /></label> : null}
           {discussionPanel({ kind: 'node', title: newNodeDraft.title, description: newNodeDraft.description })}
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !newNodeDraft.title.trim() || newNodeDraft.checklistItems.some((item) => !item.text.trim()) || !validMaterialUrl(newNodeDraft.materialUrl) || parsedDimension(newNodeDraft.widthText, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH) === undefined || parsedDimension(newNodeDraft.heightText, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT) === undefined} onClick={() => void saveNewNode()}>Entwurf speichern</button><button className="text-button" type="button" onClick={() => setNewNodeDraft(null)}>Verwerfen</button></div></>
-        : newEdgeDraft ? <><h3>Verbindung · Entwurf</h3><p>{board.nodes.find((node) => node.id === newEdgeDraft.sourceId)?.title} → {board.nodes.find((node) => node.id === newEdgeDraft.targetId)?.title}. Die Linie ist noch nicht gespeichert.</p>
+        : newEdgeDraft ? <><h3>Verbindung · Entwurf</h3><p>{nodeTitleById(newEdgeDraft.sourceId)} → {nodeTitleById(newEdgeDraft.targetId)}. Die Linie ist noch nicht gespeichert.</p>
           <label>Bezeichnung, optional<input data-wb-field="title" maxLength={120} value={newEdgeDraft.label} onChange={(event) => setNewEdgeDraft({ ...newEdgeDraft, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={newEdgeDraft} onChange={(patch) => setNewEdgeDraft((current) => current ? { ...current, ...patch } : current)} disabled={busy} />
           <p className="wb-edge-style-note">Linienart und Pfeilrichtung beschreiben die Skizze. Sie legen keine Aufgabenabhängigkeit fest.</p>
@@ -1235,7 +1235,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
                 <button className="secondary-button" type="button" onClick={() => { setImpactCardDraft(null); impactReturnFocus.current?.focus(); }}>Abbrechen</button></div>
             </form> : null}
           </section> : null}</>
-        : edge ? <><h3 tabIndex={-1}>Verbindung{edge.planState === 'draft' ? ' · Entwurf' : ''}</h3><p>{board.nodes.find((item) => item.id === edge.sourceId)?.title} → {board.nodes.find((item) => item.id === edge.targetId)?.title}</p>
+        : edge ? <><h3 tabIndex={-1}>Verbindung{edge.planState === 'draft' ? ' · Entwurf' : ''}</h3><p>{nodeTitleById(edge.sourceId)} → {nodeTitleById(edge.targetId)}</p>
           <dl className="wb-edge-refs"><div><dt>Von</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.sourceId), snapshot)}</dd></div><div><dt>Nach</dt><dd>{referenceSummary(board.nodes.find((item) => item.id === edge.targetId), snapshot)}</dd></div></dl>
           <label>Bezeichnung, optional<input data-wb-field="title" maxLength={120} value={edgeAppearance.label} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={edgeAppearance} onChange={(patch) => setEdgeAppearance((current) => ({ ...current, ...patch }))} disabled={busy} />
@@ -1278,7 +1278,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {automaticMapError ? <p className="wb-source-warning" role="status">Git-Vorschau nicht verfügbar: {automaticMapError}</p> : null}
         </section>
         : <><h3>Arbeitsfläche</h3><p>Box anklicken und bearbeiten. Eine Verbindung direkt zwischen den Griffen ziehen oder an einer ausgewählten Box per Tastatur vorbereiten. „Bereich wählen“ markiert mehrere Quellen für eine Erklärung.</p>
-          {board.edges.length ? <div className="wb-edge-list"><h4>Verbindungen</h4>{board.edges.map((item) => <button className="secondary-button wb-edge-list-item" type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; setSelectedEdge(item.id); setCardDraft(null); }}><span>{board.nodes.find((node) => node.id === item.sourceId)?.title ?? 'Entfernte Box'} → {board.nodes.find((node) => node.id === item.targetId)?.title ?? 'Entfernte Box'}</span><small>{item.cardId ? 'Karte vorhanden' : 'Öffnen'}</small></button>)}</div> : null}</>}
+          {board.edges.length ? <div className="wb-edge-list"><h4>Verbindungen</h4>{board.edges.map((item) => <button className="secondary-button wb-edge-list-item" type="button" key={item.id} onClick={() => { if (!mayLeaveChecklist()) return; setSelectedEdge(item.id); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span><small>{item.cardId ? 'Karte vorhanden' : 'Öffnen'}</small></button>)}</div> : null}</>}
       </aside> : null}
     </div>
     {mapProposal ? <RepoMapPreview proposal={mapProposal} busy={mapBusy} error={mapError} onClose={() => { setMapProposal(null); setMapError(''); }} onAccept={(ids) => void acceptMap(ids)} /> : null}

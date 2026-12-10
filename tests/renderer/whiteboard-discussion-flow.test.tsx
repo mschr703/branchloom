@@ -48,6 +48,9 @@ describe('Whiteboard selected-area discussion', () => {
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.wb-connection-index button')?.textContent).toContain('Current board title → b');
+      await act(async () => { (host.querySelector('.wb-connection-index button') as HTMLButtonElement).click(); });
+      expect(host.querySelector('.wb-inspector > p')?.textContent).toContain('Current board title → b');
+      expect(host.querySelector('.wb-inspector > p')?.textContent).not.toContain('Old board title');
       await act(async () => { button('Bereich wählen')!.click(); });
       await act(async () => { button('Rechteck um zwei Boxen')!.click(); });
       expect(host.textContent).toContain('Ausgewählte Quellen · 2');
