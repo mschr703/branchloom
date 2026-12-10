@@ -6,7 +6,7 @@ import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { assertProjectCanStart } from './project-pause';
-import { assertSafeModelContext } from './sensitive-content';
+import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
@@ -319,7 +319,8 @@ export function listTeamMemberRunEvents(db: Database.Database, credential: strin
     WHERE event.project_id = ? ${cursorClause}
     ORDER BY event.sequence ${order} LIMIT 101`)
     .all(projectId, ...(cursorClause ? [cursor] : [])) as TeamMemberRunEvent[];
-  const events = rows.slice(0, 100);
+  const events = rows.slice(0, 100).map((event) => ({ ...event,
+    cardTitle: sharedTeamTitle(event.cardTitle) }));
   return { events: afterSequence === 0 ? events.reverse() : events, hasMore: rows.length > 100 };
 }
 
@@ -340,7 +341,8 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
     WHERE event.project_id = ? AND event.card_id = ? AND (? = 0 OR event.sequence < ?)
     ORDER BY event.sequence DESC LIMIT 101`)
     .all(projectId, cardId, beforeSequence, beforeSequence) as TeamMemberRunEvent[];
-  return { events: rows.slice(0, 100).reverse(), hasMore: rows.length > 100,
+  return { events: rows.slice(0, 100).reverse().map((event) => ({ ...event,
+    cardTitle: sharedTeamTitle(event.cardTitle) })), hasMore: rows.length > 100,
     observedAt: new Date().toISOString() };
 }
 

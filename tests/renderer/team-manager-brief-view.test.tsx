@@ -130,6 +130,38 @@ it('loads bounded older coordinator history separately from current activity and
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('clears loaded and pending history when a remote manager settings revision arrives', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let resolveLate!: (page: { events: Array<typeof event>; hasMore: boolean }) => void;
+  const late = new Promise<{ events: Array<typeof event>; hasMore: boolean }>((resolve) => { resolveLate = resolve; });
+  const teamManagerSettings = vi.fn().mockResolvedValueOnce(settings)
+    .mockResolvedValue({ ...settings, revision: 2 });
+  const teamMemberRunEvents = vi.fn()
+    .mockResolvedValueOnce({ events: [{ ...event, sequence: 200 }], hasMore: true })
+    .mockResolvedValueOnce({ events: [{ ...event, sequence: 99 }], hasMore: true })
+    .mockImplementationOnce(() => late)
+    .mockResolvedValue({ events: [{ ...event, sequence: 200 }], hasMore: true });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings, teamMemberRunEvents,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
+    const older = () => host.querySelector<HTMLButtonElement>('.team-manager-event-history button.secondary-button');
+    await act(async () => { older()!.click(); });
+    expect(host.querySelector('.team-manager-event-history')?.textContent).toContain('#99');
+    await act(async () => { older()!.click(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(teamManagerSettings).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('.team-manager-event-history')?.textContent).not.toContain('#99');
+    await act(async () => { resolveLate({ events: [{ ...event, sequence: 8 }], hasMore: false }); });
+    expect(host.querySelector('.team-manager-event-history')?.textContent).not.toContain('#8');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); vi.useRealTimers(); }
+});
+
 it('drops an owner brief on return and ignores an older read after access is revoked', async () => {
   let resolveOldRead!: (value: { events: Array<typeof event>; hasMore: boolean }) => void;
   const oldRead = new Promise<{ events: Array<typeof event>; hasMore: boolean }>((resolve) => { resolveOldRead = resolve; });

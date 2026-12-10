@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import type { CreatedTeamBoardInvite, TeamBoardComment, TeamBoardInvite, TeamBoardSnapshot } from '../shared/team-board';
 import type { StudioStore } from './store';
-import { redactSensitiveText } from './sensitive-content';
+import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 import { projectRunPause } from './project-pause';
 
 const MAX_CARDS = 200;
@@ -142,12 +142,6 @@ export function addTeamBoardComment(store: StudioStore, input: {
   }).immediate();
 }
 
-function sharedTitle(value: string): string {
-  const bounded = value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160);
-  const checked = redactSensitiveText(bounded);
-  return checked.redacted ? '[Sensitive title hidden]' : checked.text;
-}
-
 function sharedPlanningText(value: string | null): string | null {
   if (value === null) return null;
   const checked = redactSensitiveText(value);
@@ -166,10 +160,10 @@ export function teamBoardSnapshot(store: StudioStore, projectId: string): TeamBo
   const running = store.db.prepare("SELECT card_id, started_at FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC LIMIT 30")
     .all(projectId) as Array<{ card_id: string; started_at: string }>;
   const runningByCard = new Map(running.map((row) => [row.card_id, row.started_at]));
-  return { projectName: sharedTitle(project.name), observedAt: new Date().toISOString(),
-    columns: columns.map((item) => ({ id: item.id, name: sharedTitle(item.name), startsAgent: item.autoStart === 1 })),
+  return { projectName: sharedTeamTitle(project.name), observedAt: new Date().toISOString(),
+    columns: columns.map((item) => ({ id: item.id, name: sharedTeamTitle(item.name), startsAgent: item.autoStart === 1 })),
     cards: cards.slice(0, MAX_CARDS).map((item) => ({ id: item.id, columnId: item.column_id,
-      title: sharedTitle(item.title), priority: item.priority,
+      title: sharedTeamTitle(item.title), priority: item.priority,
       planningArea: sharedPlanningText(item.planning_area), nextStep: sharedPlanningText(item.next_step),
       runningSince: runningByCard.get(item.id) ?? null })),
     queueState: store.projectQueue(projectId).state,
