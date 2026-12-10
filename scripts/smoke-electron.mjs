@@ -81,7 +81,8 @@ child.on('exit', (code) => {
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
     : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : ideaSelection ? 'STUDIO_SMOKE_IDEA_SELECTION_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : chatIdea ? 'STUDIO_SMOKE_CHAT_IDEA_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;
-  const ideaCaptures = ideaSelection ? ['desktop-light.png', 'desktop-dark.png', 'narrow-light.png', 'narrow-dark.png']
+  const ideaCaptures = ideaSelection ? ['desktop-light.png', 'desktop-dark.png', 'narrow-light.png', 'narrow-dark.png',
+    'placement-desktop-light.png', 'placement-narrow-dark.png']
     .every((name) => existsSync(join(ideaSelectionDirectory, name))) : true;
   if (code === 0 && stdout.includes(marker) && ideaCaptures && (!designPreview || (existsSync(desktopPreview) && existsSync(mobilePreview)))) {
     if (designPreview) {
@@ -89,7 +90,7 @@ child.on('exit', (code) => {
       return;
     }
     if (ideaSelection) {
-      console.log(`Source build: reviewed synthesis with durable sources, visible Whiteboard draft lineage, explicit plan acceptance with sources intact, eight visual captures, and no card, agent session, or model call passed. Captures: ${ideaSelectionDirectory}`);
+      console.log(`Source build: reviewed synthesis and plan lineage; separate idea position preview, explicit card insertion, Board/Table identity, ten visual captures, and no agent session or model call passed. Captures: ${ideaSelectionDirectory}`);
       return;
     }
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`

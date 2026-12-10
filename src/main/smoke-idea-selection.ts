@@ -220,4 +220,106 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     || listIdeas(store, project.id).filter((item) => item.id === first.id || item.id === second.id)
       .some((item) => item.cardId || item.acceptedPlanNodeId))
     throw new Error('Synthesis plan acceptance changed original ideas, created a card, or started an agent.');
+
+  // Current canonical order -> visible editable preview -> explicit insert -> same task in Board and Table.
+  const column = store.snapshot(project.id).columns.find((item) => !item.autoStart)!;
+  const before = store.createCard({ projectId: project.id, columnId: column.id, title: 'Review setup flow' });
+  const after = store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
+  const placementIdea = saveIdea(store, { projectId: project.id, title: 'Add setup checklist',
+    body: 'Keep one checklist beside the setup work.', category: 'idea', turns: [] });
+  await new Promise<void>((resolve, reject) => {
+    window.webContents.once('did-finish-load', () => resolve());
+    window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    window.webContents.reload();
+  });
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Idea placement smoke timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'ideas navigation');
+    nav.click();
+    const note = await wait(() => [...document.querySelectorAll('.ideas-note-open')]
+      .find((button) => button.textContent?.includes(${JSON.stringify(placementIdea.title)})), 'placement idea');
+    note.click();
+    const placement = await wait(() => document.querySelector('select[aria-label="Position der neuen Karte"]'), 'placement control');
+    if (!(placement instanceof HTMLSelectElement)) throw new Error('Placement control unavailable.');
+    setter.call(placement, ${JSON.stringify(`after:${before.id}`)});
+    placement.dispatchEvent(new Event('change', { bubbles: true }));
+    if (placement.value !== ${JSON.stringify(`after:${before.id}`)}) throw new Error('Chosen predecessor was not retained.');
+    const review = [...document.querySelectorAll('.ideas-convert button')].find((button) => button.textContent?.includes('Übernahme prüfen'));
+    if (!(review instanceof HTMLButtonElement)) throw new Error('Placement review unavailable.');
+    review.click();
+    const preview = await wait(() => document.querySelector('.ideas-conversion-preview'), 'placement preview');
+    if (!preview.textContent?.includes(${JSON.stringify(`Nach „${before.title}“`)})
+      || !preview.textContent.includes(${JSON.stringify(placementIdea.title)}))
+      throw new Error('Placement preview omitted current position or idea title.');
+    if ((await window.studio.snapshot(${JSON.stringify(project.id)})).cards.length !== 2)
+      throw new Error('Preview created a board card before confirmation.');
+    return true;
+  })()`);
+  window.showInactive();
+  try {
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'placement-desktop-light.png'],
+      ['dark', 430, 760, 'placement-narrow-dark.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const layout = await window.webContents.executeJavaScript(`(async () => {
+        const wanted = ${JSON.stringify(theme)};
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle unavailable.');
+        if (document.documentElement.dataset.theme !== wanted) toggle.click();
+        for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        const preview = document.querySelector('.ideas-conversion-preview');
+        if (!preview) throw new Error('Placement preview disappeared.');
+        preview.scrollIntoView({ block: 'center' });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bounds = preview.getBoundingClientRect();
+        return { right: bounds.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      if (layout.right > layout.width + 2 || layout.overflow > 2)
+        throw new Error(`Idea placement overflows ${file}: ${JSON.stringify(layout)}`);
+      writeFileSync(join(output, file), (await window.capturePage()).toPNG());
+    }
+  } finally { window.hide(); }
+  await window.webContents.executeJavaScript(`(async () => {
+    const confirm = document.querySelector('.ideas-conversion-actions .primary-button');
+    if (!(confirm instanceof HTMLButtonElement) || confirm.disabled) throw new Error('Explicit placement confirmation unavailable.');
+    confirm.click();
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if ((await window.studio.ideas(${JSON.stringify(project.id)})).find((item) => item.id === ${JSON.stringify(placementIdea.id)})?.cardId) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Confirmed idea did not become a card.');
+  })()`);
+  const inserted = listIdeas(store, project.id).find((item) => item.id === placementIdea.id)?.cardId;
+  if (!inserted || store.snapshot(project.id).cards.filter((item) => item.columnId === column.id).map((item) => item.id).join('|')
+    !== [before.id, inserted, after.id].join('|') || store.snapshot(project.id).sessions.length)
+    throw new Error('Explicit insertion lost board order, source identity, or started an agent.');
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      throw new Error('Idea placement smoke timed out: ' + label);
+    };
+    const board = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Board');
+    if (!(board instanceof HTMLButtonElement)) throw new Error('Board navigation unavailable.');
+    board.click();
+    await wait(() => document.getElementById(${JSON.stringify(`board-card-${inserted}`)}), 'same card on Board');
+    const table = [...document.querySelectorAll('.board-layout-switch button')]
+      .find((button) => button.textContent?.trim() === 'Tabelle');
+    if (!(table instanceof HTMLButtonElement)) throw new Error('Table switch unavailable.');
+    table.click();
+    await wait(() => document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(inserted)}]'), 'same card in Table');
+    return true;
+  })()`);
+  if (store.snapshot(project.id).sessions.length) throw new Error('Board/Table review started an agent.');
 }
