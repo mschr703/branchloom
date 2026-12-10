@@ -292,11 +292,18 @@ try {
   if (await member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages button')]
     .find((button) => button.textContent === 'Manager zu dieser Nachricht fragen'))`))
     throw new Error('Member unexpectedly acquired the owner-only manager action.');
-  await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
-    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
-    .querySelector('button').click()`);
+  await member.page.evaluate(`[...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.'))
+    .querySelector('button.team-manager-ask-link').click()`);
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-chat-planning-draft input"))'),
-    'editable sourced proposal');
+    'editable manager-sourced proposal');
+  await member.page.evaluate(`(() => { const root = document.querySelector('.team-chat-planning-draft');
+    const useAnswer = [...root.querySelectorAll('button')].find((button) =>
+      button.textContent === 'Antwort als nächsten Schritt in Entwurf setzen');
+    if (!useAnswer) throw new Error('Manager answer cannot be placed in an editable draft.');
+    useAnswer.click(); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-chat-planning-draft input[aria-label="Nächster Schritt aus Gespräch"]')?.value
+    === 'First agree on the review owner and navigation scope.'`), 'manager answer copied into editable draft');
   const proposedStep = 'Confirm the review owner before implementation';
   await member.page.evaluate(`(() => { const root = document.querySelector('.team-chat-planning-draft');
     const set = (field, value) => { const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
@@ -312,8 +319,9 @@ try {
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
       item.nextStep === ${JSON.stringify(proposedStep)}))`), 'proposal on owner coordinator');
-  if (proposal.status !== 'pending' || proposal.sourceMessageId !== source.id || proposal.sourceManagerReplyId !== null)
-    throw new Error(`Proposal lost its human source: ${JSON.stringify(proposal)}`);
+  if (proposal.status !== 'pending' || proposal.sourceMessageId !== source.id ||
+    proposal.sourceManagerReplyId !== managerReply.id)
+    throw new Error(`Proposal lost its human and manager sources: ${JSON.stringify(proposal)}`);
   const before = await owner.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)} }).then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
   if (before.nextStep === proposedStep) throw new Error('Pending proposal changed the canonical card before review.');
@@ -347,8 +355,9 @@ try {
     [...request.querySelectorAll('button')].find((button) => button.textContent === 'Quelle prüfen').click(); })()`);
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}) &&
-      item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)})))`),
-    'owner exact human source inspection');
+      item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)}) &&
+      item.querySelector('.team-planning-source')?.textContent.includes('First agree on the review owner and navigation scope.')))`),
+    'owner exact human and manager source inspection');
   await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');

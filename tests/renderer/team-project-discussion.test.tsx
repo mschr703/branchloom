@@ -199,11 +199,49 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
       item.textContent === 'Planung aus Antwort vorschlagen')!;
     await act(async () => { manager.click(); });
     expect(view.host.textContent).toContain('Entwurf aus Manager-Antwort');
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')?.value).toBe('Current step');
+    const useReply = [...view.host.querySelectorAll<HTMLButtonElement>('.team-chat-planning-draft button')]
+      .find((item) => item.textContent === 'Antwort als nächsten Schritt in Entwurf setzen')!;
+    await act(async () => { useReply.click(); });
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')?.value)
+      .toBe(reply.body);
+    expect(proposeTeamCardPlanning).toHaveBeenCalledTimes(1);
+    const stepInput = view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      .call(stepInput, 'Review the handoff with the owner.');
+      stepInput.dispatchEvent(new Event('input', { bubbles: true })); });
     await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
       'The reply suggests a review.');
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
     expect(proposeTeamCardPlanning).toHaveBeenLastCalledWith(expect.objectContaining({
-      sourceMessageId: source.id, sourceManagerReplyId: reply.id }));
+      sourceMessageId: source.id, sourceManagerReplyId: reply.id,
+      nextStep: 'Review the handoff with the owner.' }));
+    expect(view.host.textContent).toContain('bis zur Prüfung durch Owner oder Projekt-Admin unverändert');
+  } finally { await view.unmount(); }
+});
+
+it('does not silently cut a multi-line manager answer into a card step', async () => {
+  const source = sample();
+  const reply = { id: 'manager-long', projectId, mutationId: 'reply-mutation', sourceMessageId: source.id,
+    sourceCreatedAt: source.createdAt, topicCardId: null, question: 'What next?',
+    body: 'First review the owner.\nThen agree on the handoff.', citedMessageIds: [source.id],
+    agentId: 'codex', agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' };
+  const proposeTeamCardPlanning = vi.fn();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([reply]),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [{ id: 'card-1', title: 'Review setup',
+      planningArea: 'Current area', nextStep: 'Current step', revision: 3 }] }),
+    proposeTeamCardPlanning }, true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { [...view.host.querySelectorAll('button')].find((item) =>
+      item.textContent === 'Planung aus Antwort vorschlagen')!.click(); });
+    expect(view.host.textContent).toContain('Formuliere den konkreten nächsten Schritt selbst');
+    expect([...view.host.querySelectorAll('button')].some((item) =>
+      item.textContent === 'Antwort als nächsten Schritt in Entwurf setzen')).toBe(false);
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')?.value)
+      .toBe('Current step');
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });
 
