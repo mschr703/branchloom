@@ -700,7 +700,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   for (let step = 1; step <= 6; step++) {
     const x = Math.round(freeLineDrag.x1 + (freeLineDrag.x2 - freeLineDrag.x1) * step / 6);
     const y = Math.round(freeLineDrag.y1 + (freeLineDrag.y2 - freeLineDrag.y1) * step / 6);
-    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: x - freeLineDrag.x1, movementY: y - freeLineDrag.y1 });
+    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: x - freeLineDrag.x1, movementY: y - freeLineDrag.y1,
+      modifiers: ['leftbuttondown'] });
     await pause(35);
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: freeLineDrag.x2, y: freeLineDrag.y2, clickCount: 1 });
@@ -728,6 +729,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   if (Math.abs(draftBounds.left - freeLineDrag.x1) > 18 || Math.abs(draftBounds.top - freeLineDrag.y1) > 18
     || Math.abs(draftBounds.right - freeLineDrag.x2) > 18 || Math.abs(draftBounds.bottom - freeLineDrag.y2) > 18)
     throw new Error('Free-line draft is not aligned with the pointer path: ' + JSON.stringify({ draftBounds, freeLineDrag }));
+  const pointerTrace = await runRenderer('window.__whiteboardPointerTrace');
+  if (!pointerTrace.some((event: { type: string; buttons: number }) => event.type === 'pointermove' && event.buttons === 1)
+    || !pointerTrace.some((event: { type: string }) => event.type === 'pointerup'))
+    throw new Error('Pointer drag was not completed with the left button held: ' + JSON.stringify(pointerTrace));
   if (whiteboardFreeLines(store, project.id).length) throw new Error('Free-line drag wrote before acceptance.');
   await runRenderer(`(async () => {
     const group = (name) => document.querySelector('.wb-inspector [role="group"][aria-label="' + name + '"]');
