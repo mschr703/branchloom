@@ -218,11 +218,24 @@ try {
     .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'member team conversation');
+  // The topic selector renders before the asynchronously fetched board cards.
+  // Setting a value before its option exists silently selects the default topic.
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
+    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'member exact card topic option');
   await member.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
     select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await waitFor(() => member.page.evaluate(`document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
-    Boolean(document.querySelector('#team-discussion-body:not(:disabled)'))`), 'card-scoped conversation');
+  try {
+    await waitFor(() => member.page.evaluate(`document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
+      Boolean(document.querySelector('#team-discussion-body:not(:disabled)'))`), 'card-scoped conversation');
+  } catch (error) {
+    const state = await member.page.evaluate(`({ selectedTopic: document.querySelector('.team-discussion-topic select')?.value,
+      topics: [...document.querySelectorAll('.team-discussion-topic select option')].map((option) => option.value),
+      bodyDisabled: document.querySelector('#team-discussion-body')?.disabled,
+      readError: document.querySelector('.team-discussion-error')?.textContent,
+      loading: document.querySelector('.team-discussion-empty')?.textContent })`);
+    throw new Error(`${error.message} ${JSON.stringify(state)}`);
+  }
   const sourceBody = 'Synthetic teammate asks to make the review step explicit.';
   await member.page.evaluate(`(() => { const field = document.querySelector('#team-discussion-body');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(sourceBody)});
@@ -243,6 +256,8 @@ try {
     .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'owner discussion');
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
+    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'owner exact card topic option');
   await owner.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
     select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
