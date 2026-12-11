@@ -36,12 +36,13 @@ export function viewName(view: View, language: LanguagePreference): string {
   return language === 'en' ? englishViewNames[view] : views.find((item) => item.id === view)?.name ?? view;
 }
 
-const primaryViewIds: View[] = ['board', 'ideas', 'chat', 'workflows', 'calendar', 'team'];
+const primaryViewIds: View[] = ['board', 'ideas', 'whiteboard', 'workflows', 'calendar'];
 const primaryViews = primaryViewIds.map((id) => views.find((item) => item.id === id)!);
-const secondaryGroups: { name: string; ids: View[] }[] = [
-  { name: 'Entwurf & Wissen', ids: ['whiteboard', 'memory', 'design', 'milestones'] },
-  { name: 'Prüfung', ids: ['decisions', 'activity', 'changelog'] },
-  { name: 'Werkzeuge', ids: ['agents', 'terminal', 'browser', 'settings'] },
+const secondaryGroups: { name: string; nameEn: string; ids: View[] }[] = [
+  { name: 'Zusammenarbeit', nameEn: 'Collaboration', ids: ['chat', 'team', 'decisions'] },
+  { name: 'Wissen & Entwurf', nameEn: 'Knowledge & design', ids: ['memory', 'design', 'milestones'] },
+  { name: 'Verlauf & Prüfung', nameEn: 'History & review', ids: ['activity', 'changelog'] },
+  { name: 'Werkzeuge', nameEn: 'Tools', ids: ['agents', 'terminal', 'browser', 'settings'] },
 ];
 
 interface Props {
@@ -109,10 +110,10 @@ export function WorkspaceNavigation({ activeView, language = 'de', decisionCount
     </button>);
   };
   return <><nav className="side-nav" aria-label={language === 'en' ? 'Main navigation' : 'Hauptnavigation'}>
-    <div className="nav-primary" role="group" aria-label={language === 'en' ? 'Planning' : 'Planung'}>{primaryViews.map(item)}</div>
-    <div className="nav-other" role="group" aria-label={language === 'en' ? 'More views' : 'Weitere Ansichten'}>{secondaryGroups.map((group, index) =>
-      <div key={group.name} className="nav-other-group" role="group" aria-label={language === 'en' ? ['Design & knowledge', 'Review', 'Tools'][index] : group.name}>
-        <span className="nav-other-title" aria-hidden="true">{language === 'en' ? ['Design & knowledge', 'Review', 'Tools'][index] : group.name}</span>
+    <div className="nav-primary" role="group" aria-label={language === 'en' ? 'Planning' : 'Planung'}><span className="nav-other-title" aria-hidden="true">{language === 'en' ? 'Planning' : 'Planung'}</span>{primaryViews.map(item)}</div>
+    <div className="nav-other" role="group" aria-label={language === 'en' ? 'More views' : 'Weitere Ansichten'}>{secondaryGroups.map((group) =>
+      <div key={group.name} className="nav-other-group" role="group" aria-label={language === 'en' ? group.nameEn : group.name}>
+        <span className="nav-other-title" aria-hidden="true">{language === 'en' ? group.nameEn : group.name}</span>
         <div className="nav-other-items">{group.ids.map((id) => item(views.find((view) => view.id === id)!))}</div>
       </div>)}</div>
   </nav>{status ? <div className="sidebar-status" aria-label={language === 'en' ? 'Project status' : 'Projektstatus'}>

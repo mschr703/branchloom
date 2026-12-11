@@ -14,15 +14,20 @@
 .project-actions-menu button svg { flex: none; margin-top: 1px; }
 .project-actions-menu button:hover { background: var(--surface-2); }
 
-.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 2px 6px; scrollbar-width: thin; }
-.nav-primary { display: grid; gap: 3px; }
-.nav-other { display: grid; gap: 9px; padding-top: 11px; margin-top: 11px; border-top: 1px solid var(--border); }
+.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 9px 5px 6px 2px; }
+.side-nav::-webkit-scrollbar { width: 4px; }
+.side-nav::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.side-nav::-webkit-scrollbar-track { background: transparent; }
+.side-nav::-webkit-scrollbar-thumb { border-radius: 6px; background: color-mix(in srgb, var(--muted) 55%, transparent); }
+.side-nav::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 55%, transparent); }
+.nav-primary { display: grid; gap: 2px; }
+.nav-other { display: grid; gap: 9px; margin-top: 9px; }
 .nav-other-group { min-width: 0; }
-.nav-other-title { display: block; padding: 0 5px 4px; color: var(--muted); font-size: 10px; font-weight: 600; line-height: 1.2; }
-.nav-other-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.nav-primary .nav-item { min-height: 36px; padding: 6px 9px; gap: 9px; font-size: 13px; }
-.nav-other .nav-item { position: relative; min-width: 0; min-height: 48px; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 5px 3px; text-align: center; font-size: 10px; line-height: 1.15; }
-.nav-other .nav-label { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-other-title { display: block; margin: 0 7px 4px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 650; line-height: 1.25; }
+.nav-primary > .nav-other-title { padding-top: 0; border-top: 0; }
+.nav-other-items { display: grid; gap: 2px; }
+.nav-primary .nav-item, .nav-other .nav-item { display: flex; align-items: center; flex-direction: row; justify-content: flex-start; gap: 9px; min-width: 0; min-height: 32px; padding: 5px 9px; text-align: left; font-size: 12px; line-height: 1.25; }
+.side-nav .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme] .nav-item { border-color: transparent; border-radius: 6px; }
 :root[data-theme] .nav-item.active { background: var(--surface-2); border-color: var(--border); box-shadow: none; color: var(--accent); }
 .nav-count { margin-left: auto; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
@@ -33,10 +38,10 @@
 .nav-item:has(.nav-running-indicator) .nav-presence { margin-left: 3px; }
 .nav-presence-face { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding-inline: 2px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); font-size: 9px; font-weight: 650; line-height: 1; }
 .nav-presence-more { margin-left: 2px; font-size: 10px; line-height: 1; }
-.nav-other .nav-presence { position: absolute; right: 2px; bottom: 1px; margin: 0; }
+.nav-other .nav-presence { position: static; margin-left: auto; }
 .nav-other .nav-presence-face { min-width: 18px; height: 18px; font-size: 9px; }
 .nav-other .nav-presence-more { font-size: 10px; }
-.nav-other .nav-count { position: absolute; top: 2px; right: 4px; margin: 0; }
+.nav-other .nav-count { position: static; margin-left: auto; }
 .sidebar-status { flex: none; display: grid; gap: 3px; padding: 9px 5px 2px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .sidebar-status strong { color: var(--text); font-weight: 650; }
 .sidebar-status-summary { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; min-width: 0; }
@@ -71,6 +76,7 @@
   .nav-primary, .nav-other, .nav-other-items { display: flex; flex: none; align-items: center; gap: 2px; padding: 0; margin: 0; border: 0; }
   .nav-other { border-left: 1px solid var(--border); padding-left: 5px; }
   .nav-other-title { display: none; }
+  .nav-other-group { flex: none; }
   .side-nav .nav-item, .side-nav .nav-item:not(.active) { flex: none; width: 40px; height: 40px; min-height: 40px; padding: 7px; }
   .side-nav .nav-label, .side-nav .nav-count { display: none; }
   .side-nav .nav-presence { position: absolute; top: 1px; right: 1px; bottom: auto; margin: 0; }
