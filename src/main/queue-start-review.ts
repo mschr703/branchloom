@@ -18,6 +18,9 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
     validateQueueDeadline(input.endAt);
   }
   const snapshot = store.snapshot(input.projectId);
+  const selectedRoute = snapshot.workflows.find((workflow) => workflow.id === input.templateWorkflowId);
+  if (input.durationHours === 0 && !input.endAt && selectedRoute?.steps.some((step) => step.agentId && !step.requireApproval))
+    throw new Error('Für eine Route mit automatisch startenden Agentenschritten zuerst eine Queue-Endzeit wählen.');
   if (snapshot.queue.autoResumeAfterRestart && input.durationHours === 0 && !input.endAt)
     throw new Error('Für die Wiederaufnahme nach App-Neustart zuerst eine Endzeit wählen.');
   if (snapshot.queue.autoResumeIdle && input.durationHours === 0 && !input.endAt)
