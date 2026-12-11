@@ -2791,7 +2791,16 @@ function createWindow(): void {
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
               if (!linkedSource || !linkedNode?.textContent?.includes('Smoke-Karte')) throw new Error('Verknüpfte Whiteboard-Box fehlt im Canvas.');
-              linkedNode.click();
+              const originalConfirm = window.confirm;
+              let discardPrompt = '';
+              try {
+                window.confirm = (question) => { discardPrompt = String(question); return true; };
+                linkedNode.click();
+              } finally { window.confirm = originalConfirm; }
+              if (!discardPrompt.includes('Ungespeicherte Änderungen an der Box verwerfen?'))
+                throw new Error('Whiteboard-Boxwechsel verlangte keine bewusste Verwerfen-Bestätigung.');
+              if ((await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === folderAfterCard.getAttribute('data-id'))?.reference?.path !== 'src')
+                throw new Error('Verworfener Whiteboard-Pfadentwurf veränderte den gespeicherten Ursprung.');
               let openLinkedCard;
               for (let attempt = 0; attempt < 100; attempt++) {
                 openLinkedCard = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Karte öffnen'));

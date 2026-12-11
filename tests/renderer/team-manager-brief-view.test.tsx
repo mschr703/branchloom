@@ -59,6 +59,103 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('marks a cited brief as older when a new confirmed run event arrives and stays stable on reconnect', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const source = { ...event, occurredAt: new Date(Date.now() - 20_000).toISOString() };
+  const newer = { ...source, sequence: 8, kind: 'succeeded' as const,
+    occurredAt: new Date(Date.now() - 5_000).toISOString() };
+  const observedAt = new Date(Date.now() - 10_000).toISOString();
+  const teamMemberRunEvents = vi.fn().mockResolvedValueOnce({ events: [source], hasMore: false })
+    .mockResolvedValue({ events: [source, newer], hasMore: false });
+  const teamManagerBrief = vi.fn().mockResolvedValueOnce({ projectId: 'project', generated: true,
+    summary: 'First reported run.', sources: [source], observedAt })
+    .mockResolvedValue({ projectId: 'project', generated: true,
+      summary: 'Both reported runs.', sources: [source, newer], observedAt: new Date().toISOString() });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents, teamManagerBrief,
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
+    const action = () => host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!;
+    await act(async () => { action().click(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('First reported run.');
+    expect(host.textContent).not.toContain('Seit dieser Zusammenfassung');
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('First reported run.');
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Seit dieser Zusammenfassung');
+    expect(action().textContent).toContain('erneut zusammenfassen');
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(teamMemberRunEvents).toHaveBeenCalledTimes(3);
+    expect(host.querySelectorAll('.team-manager-brief')).toHaveLength(1);
+    await act(async () => { action().click(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Both reported runs.');
+    expect(host.textContent).not.toContain('Seit dieser Zusammenfassung');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); vi.useRealTimers(); }
+});
+
+it('does not call a fresh brief stale because its source is newer than the previous UI poll', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const newer = { ...event, sequence: 8, occurredAt: new Date(Date.now() - 2_000).toISOString() };
+  const teamMemberRunEvents = vi.fn().mockResolvedValueOnce({ events: [event], hasMore: false })
+    .mockResolvedValue({ events: [event, newer], hasMore: false });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents,
+    teamManagerBrief: vi.fn().mockResolvedValue({ projectId: 'project', generated: true,
+      summary: 'New run was checked on the host.', sources: [newer], observedAt: new Date().toISOString() }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('New run was checked on the host.');
+    expect(host.textContent).not.toContain('Quellen der letzten Manager-Zusammenfassung');
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('New run was checked on the host.');
+    expect(host.textContent).not.toContain('Quellen der letzten Manager-Zusammenfassung');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); vi.useRealTimers(); }
+});
+
+it.each(['changed', 'missing'] as const)(
+  'hides a brief whose cited event is %s and clears it after access loss', async (sourceState) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const refreshed = sourceState === 'changed' ? [{ ...event, cardTitle: 'Renamed synthetic card' }] : [];
+  const teamMemberRunEvents = vi.fn().mockResolvedValueOnce({ events: [event], hasMore: false })
+    .mockResolvedValueOnce({ events: refreshed, hasMore: false })
+    .mockResolvedValueOnce({ events: refreshed, hasMore: false })
+    .mockRejectedValueOnce(new Error('Team access was revoked'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents,
+    teamManagerBrief: vi.fn().mockResolvedValue({ projectId: 'project', generated: true,
+      summary: 'Original card was discussed.', sources: [event], observedAt: event.occurredAt }),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+      projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
+    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Original card was discussed.');
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.textContent).toContain('Quellen der letzten Manager-Zusammenfassung haben sich geändert');
+    expect(host.querySelector('.team-manager-brief-action')?.textContent).toContain('erneut zusammenfassen');
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve(); });
+    expect(host.querySelector('.team-manager-brief')).toBeNull();
+    expect(host.textContent).not.toContain('Quellen der letzten Manager-Zusammenfassung');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); vi.useRealTimers(); }
+});
+
 it('does not offer the model action to a regular project member', async () => {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamManagerSettings: vi.fn().mockResolvedValue(settings),

@@ -14,6 +14,12 @@ const labels: Record<TeamMemberRunEvent['kind'], string> = {
   owner_resolved: 'Vom Owner geklärt',
 };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const sameRunEvent = (left: TeamMemberRunEvent, right: TeamMemberRunEvent): boolean =>
+  left.sequence === right.sequence && left.projectId === right.projectId &&
+  left.cardId === right.cardId && left.cardTitle === right.cardTitle &&
+  left.runId === right.runId && left.actorId === right.actorId &&
+  left.actorName === right.actorName && left.kind === right.kind &&
+  left.occurredAt === right.occurredAt;
 const calendarTime = (instant: string, timeZone: string): string => {
   try { return new Date(instant).toLocaleString('de-DE', {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -41,11 +47,14 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const [brief, setBrief] = useState<TeamManagerBrief | null>(null);
   const [briefError, setBriefError] = useState('');
   const [briefBusy, setBriefBusy] = useState(false);
+  const [lastActivityRead, setLastActivityRead] = useState(0);
+  const [briefActivityRead, setBriefActivityRead] = useState(0);
   const [calendar, setCalendar] = useState<TeamManagerCalendarOutlook | null>(null);
   const [calendarError, setCalendarError] = useState('');
   const [calendarBusy, setCalendarBusy] = useState(false);
   const calendarRequest = useRef(0);
   const briefRequest = useRef(0);
+  const activityRead = useRef(0);
   const settingsRevision = useRef<number | null>(null);
   const olderRequest = useRef(0);
 
@@ -55,6 +64,8 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     let readGeneration = 0;
     calendarRequest.current += 1;
     briefRequest.current += 1;
+    activityRead.current = 0;
+    setLastActivityRead(0); setBriefActivityRead(0);
     settingsRevision.current = null;
     setSettings(null); setEvents([]); setHasMoreEvents(false); setLoaded(false); setError('');
     olderRequest.current += 1; setOlderEvents([]); setOlderHasMore(null); setOlderBusy(false); setOlderError('');
@@ -74,6 +85,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       if (!active || pending || document.hidden) return;
       pending = true;
       const current = ++readGeneration;
+      activityRead.current = current;
       try {
         const [nextSettings, page] = await Promise.all([
           window.studio.teamManagerSettings(workspaceId),
@@ -87,6 +99,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
           }
           settingsRevision.current = nextSettings.revision;
           setSettings(nextSettings); setEvents(page.events); setHasMoreEvents(page.hasMore); setError(''); setLoaded(true);
+          setLastActivityRead(current);
         }
       } catch (reason) {
         if (active && current === readGeneration) {
@@ -121,6 +134,14 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
   const recentRuns = recentMemberRunCounts(events);
   const cardIds = new Set(visibleCards);
+  const currentEvents = new Map(events.map((event) => [event.sequence, event]));
+  const briefSourcesChanged = Boolean(brief && lastActivityRead > briefActivityRead &&
+    brief.sources.some((source) => {
+      const current = currentEvents.get(source.sequence);
+      return !current || !sameRunEvent(current, source);
+    }));
+  const newerBriefActivity = Boolean(brief && !briefSourcesChanged && events.some((event) =>
+    Date.parse(event.occurredAt) > Date.parse(brief.observedAt)));
   const loadOlder = async () => {
     const beforeSequence = olderEvents[0]?.sequence ?? events[0]?.sequence;
     if (!beforeSequence || olderBusy || error || document.hidden) return;
@@ -143,7 +164,9 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     const request = ++briefRequest.current;
     setBriefBusy(true); setBriefError(''); setBrief(null);
     try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId });
-      if (request === briefRequest.current && result.projectId === projectId) setBrief(result); }
+      if (request === briefRequest.current && result.projectId === projectId) {
+        setBriefActivityRead(activityRead.current); setBrief(result);
+      } }
     catch (reason) { if (request === briefRequest.current) setBriefError(messageOf(reason)); }
     finally { if (request === briefRequest.current) setBriefBusy(false); }
   };
@@ -199,13 +222,20 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     </div> : null}
     {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
       disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
-      {briefBusy ? 'Manager fasst zusammen …' : 'Aktivität zusammenfassen'}
+      {briefBusy ? 'Manager fasst zusammen …' : briefSourcesChanged || newerBriefActivity
+        ? 'Aktivität erneut zusammenfassen' : 'Aktivität zusammenfassen'}
     </button> : null}
     {isOwner && settings && !error && briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
-    {isOwner && settings && !error && brief ? <div className="team-manager-brief" role="status">
+    {isOwner && settings && !error && briefSourcesChanged ? <p role="status">
+      Quellen der letzten Manager-Zusammenfassung haben sich geändert oder sind im aktuellen
+      Ereignisausschnitt nicht mehr prüfbar. Bitte erneut zusammenfassen.
+    </p> : null}
+    {isOwner && settings && !error && brief && !briefSourcesChanged ? <div className="team-manager-brief" role="status">
       <div className="team-manager-brief-heading"><strong>{brief.generated ? 'Manager-Zusammenfassung' : 'Keine neuen Laufereignisse'}</strong>
         <time dateTime={brief.observedAt}>{new Date(brief.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
       <p>{brief.summary}</p>
+      {newerBriefActivity ? <p>Seit dieser Zusammenfassung wurden weitere bestätigte Laufereignisse
+        gemeldet. Für den aktuellen Stand erneut zusammenfassen.</p> : null}
       {brief.generated ? <p className="team-manager-brief-note">AI-Einordnung bestätigter Koordinator-Meldungen; kein Einblick in Gedanken, Dateien oder Testergebnisse.</p> : null}
       {brief.sources.length ? <details><summary>Belege ({brief.sources.length})</summary><ol>{brief.sources.map((source) =>
         <li key={source.sequence}><span>#{source.sequence} · {labels[source.kind]} · {source.actorName}</span>

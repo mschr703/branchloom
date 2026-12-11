@@ -2,6 +2,10 @@
 
 Status: 11 December 2026. This is an operational handover, not a feature-completion claim. Read [PRODUCT_VISION.md](PRODUCT_VISION.md) for user decisions and [STATUS.md](STATUS.md) for verified source and release status. Read the specific Trello card before editing a feature.
 
+The broad source Electron smoke passed after the explicit Whiteboard discard step with a 600-second bound. The default bound for this broad smoke is now ten minutes; focused modes keep their shorter explicit timeouts. The local S05 renderer slice passed 13 tests, typecheck and build; critical audit and public scan passed. A new packaged Full CI result is still required for this follow-up.
+
+CI checkpoint after `d0ad8e5a`: Fast CI passed. Manual Full CI passed Verify and all three full test shards, but both Windows package jobs timed out in the broad Electron smoke after 360 seconds. The broad smoke left a Whiteboard path edit unsaved and then selected another box; the new leave guard requires a discard confirmation. A local follow-up makes that synthetic smoke confirm the discard and verify the saved path remains unchanged. Its broad rerun is still pending at this checkpoint. A separate S05 renderer follow-up marks a manager brief older after newer source events and hides it after changed or unverifiable cited facts; 13 focused UI tests, typecheck and build passed locally. Do not claim Full CI or a release for this follow-up until rerun evidence exists.
+
 After the P01/UX02/S05/P02 follow-up described below, App-level navigation now checks unsaved local and shared Whiteboard work before leaving the view or switching projects. A successful, explicitly confirmed Whiteboard card creation still opens that card while preserving a confirmation for any other unsaved draft. The final local Whiteboard Electron smoke and 48 focused renderer tests in six files passed. This remains an unreleased source checkpoint.
 
 ## Product and working agreement

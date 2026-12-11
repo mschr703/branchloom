@@ -9,9 +9,10 @@ const explicitIndex = process.argv.indexOf('--executable');
 const explicitExecutable = explicitIndex < 0 ? null : process.argv[explicitIndex + 1];
 if (explicitIndex >= 0 && !explicitExecutable) throw new Error('--executable braucht einen Pfad');
 const timeoutIndex = process.argv.indexOf('--timeout-ms');
-// The broad smoke includes several real Git, browser, and PTY flows. A packaged
-// Windows run can approach four minutes under concurrent CI or local load.
-const timeoutMs = timeoutIndex < 0 ? 360_000 : Number(process.argv[timeoutIndex + 1]);
+// The broad smoke includes real Git, browser, and PTY flows. A local source
+// run completed after the former six-minute limit; keep a bounded ten-minute
+// cap for this broad mode while focused smokes retain their shorter limits.
+const timeoutMs = timeoutIndex < 0 ? 600_000 : Number(process.argv[timeoutIndex + 1]);
 if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 600_000) {
   throw new Error('--timeout-ms must be an integer between 30000 and 600000');
 }
