@@ -621,8 +621,8 @@ try {
   // cleared its local draft. Selection is blocked until that UI receipt lands.
   try { await waitFor(() => owner.page.evaluate(`Boolean(
     !document.querySelector('.team-wb-unsaved') &&
-    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}) &&
-    document.querySelector('.team-wb-inspector h4')?.textContent.includes('Box bearbeiten')
+    !document.querySelector('.team-wb-new-draft') &&
+    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)})
   )`), 'owner draft box save receipt', 20_000); }
   catch (error) { throw new Error(`${error.message}: ${JSON.stringify(await owner.page.evaluate(`({
     inspector: document.querySelector('.team-wb-inspector')?.textContent.slice(0, 500),
