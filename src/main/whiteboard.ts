@@ -6,6 +6,7 @@ import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDepen
 import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
+import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
 
 type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
 type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; created_at: string; updated_at: string };
@@ -466,7 +467,7 @@ export function acceptWhiteboardNodeDraft(store: StudioStore, input: { projectId
   return requiredNode(store, input.nodeId);
 }
 
-type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string };
+type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string; synthesis_sources_json: string };
 
 /** Read the real outcome before a separate, version-bound confirmation. */
 export function previewWhiteboardTaskPromotion(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string }): WhiteboardTaskPromotionPreview {
@@ -482,7 +483,7 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
     throw new Error('Only an unlinked task box, process step, or accepted idea note can become a card.');
   const requestedColumn = store.column(input.columnId);
   if (requestedColumn.projectId !== input.projectId) throw new Error('Target column belongs to another project.');
-  const idea = saved.sourceIdeaId ? store.db.prepare('SELECT id, project_id, card_id, updated_at FROM ideas WHERE id = ?')
+  const idea = saved.sourceIdeaId ? store.db.prepare('SELECT id, project_id, card_id, updated_at, synthesis_sources_json FROM ideas WHERE id = ?')
     .get(saved.sourceIdeaId) as PromotionIdea | undefined : undefined;
   if (saved.sourceIdeaId && (!idea || idea.project_id !== input.projectId)) throw new Error('Source idea is no longer available in this project.');
   if (idea && store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?")
@@ -493,10 +494,12 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
   if (!card && requestedColumn.autoStart) throw new Error('Choose a column without automatic agent start for this Whiteboard task.');
   if (!card && store.projectQueue(input.projectId).state === 'running') throw new Error('Pause the project queue before creating a card from the Whiteboard.');
   const column = card ? store.column(card.columnId) : requestedColumn;
+  const synthesisSources = idea ? reviewedSynthesisSources(store, input.projectId,
+    JSON.parse(idea.synthesis_sources_json) as Array<{ id: string; title: string; reviewedUpdatedAt: string }>) : [];
   const details = { projectId: input.projectId, nodeId: saved.id, nodeUpdatedAt: saved.updatedAt,
     mode: card ? 'link' as const : 'create' as const, title: card?.title ?? saved.title,
     description: card?.description ?? saved.description, cardId: card?.id ?? null,
-    sourceIdeaId: saved.sourceIdeaId ?? null, columnId: column.id, columnName: column.name };
+    sourceIdeaId: saved.sourceIdeaId ?? null, columnId: column.id, columnName: column.name, synthesisSources };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details, requestedColumnId: input.columnId,
     cardUpdatedAt: card?.updatedAt ?? null, ideaUpdatedAt: idea?.updated_at ?? null,
     requestedColumnAutoStart: requestedColumn.autoStart, queueState: store.projectQueue(input.projectId).state })).digest('hex');
@@ -515,8 +518,11 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: { project
     if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
       throw new Error('Whiteboard promotion needs a current preview.');
     if (preview.previewToken !== input.previewToken) throw new Error('Whiteboard task changed since preview. Reload and review it again.');
-    if (saved.reference?.kind === 'card') return store.card(saved.reference.cardId);
-    const idea = saved.sourceIdeaId ? store.db.prepare('SELECT id, project_id, card_id, updated_at FROM ideas WHERE id = ?')
+    if (saved.reference?.kind === 'card') {
+      linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, saved.reference.cardId);
+      return store.card(saved.reference.cardId);
+    }
+    const idea = saved.sourceIdeaId ? store.db.prepare('SELECT id, project_id, card_id, updated_at, synthesis_sources_json FROM ideas WHERE id = ?')
       .get(saved.sourceIdeaId) as PromotionIdea | undefined : undefined;
     const card = idea?.card_id ? store.card(idea.card_id) : store.createCard({ projectId: input.projectId, columnId: input.columnId,
       title: saved.title, description: saved.description });
@@ -528,6 +534,7 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: { project
       store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ? AND project_id = ?')
         .run(card.id, new Date().toISOString(), idea.id, input.projectId);
     }
+    linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, card.id);
     const stamp = new Date(Math.max(Date.now(), Date.parse(saved.updatedAt) + 1)).toISOString();
     store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?, folder_path = NULL, content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND updated_at = ?")
       .run(card.id, stamp, input.nodeId, input.projectId, input.expectedUpdatedAt);
