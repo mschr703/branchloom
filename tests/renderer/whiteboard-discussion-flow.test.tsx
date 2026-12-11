@@ -43,9 +43,10 @@ describe('Whiteboard selected-area discussion', () => {
       sources: [{ id: 'a', title: 'Current board title', updatedAt: '2026-01-01', planState: 'accepted', cardStatus: 'Unknown column' },
         { id: 'b', title: 'b', updatedAt: '2026-01-01', planState: 'accepted', cardStatus: 'Unknown column',
           ideaSource: { title: 'Source idea', body: 'Original source', updatedAt: '2026-01-01' } }],
-      projectSources: [], connections: [], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
+      projectSources: [], connections: [{ id: 'a-b', sourceId: 'a', targetId: 'b', label: '', updatedAt: '2026-01-01',
+        planState: 'draft', runDependency: null }], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
     Object.defineProperty(window, 'studio', { configurable: true, value: {
-      whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, { ...node('b', 420), reference: { kind: 'card', cardId: 'card-2' }, sourceIdeaId: 'idea-1' }], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, { ...node('b', 420), reference: { kind: 'card', cardId: 'card-2' }, sourceIdeaId: 'idea-1' }], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', planState: 'draft', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
       whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode, ideas,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +62,8 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.textContent).toContain('Ausgewählte Quellen · 2');
       expect(host.querySelector('.wb-discussion ol')?.textContent).toContain('Current board title');
       expect(host.querySelector('.wb-discussion ol')?.textContent).not.toContain('Old board title');
+      expect(host.querySelector('.wb-discussion-connections summary')?.textContent).toContain('Verbindungen im Bereich · 1');
+      expect(host.querySelector('.wb-discussion-connections')?.textContent).toContain('Entwurf');
       const areaFilter = host.querySelector<HTMLInputElement>('.wb-area-list input:not([type="checkbox"])')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(areaFilter, 'Current board');

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { SessionRunner } from '../../src/main/cli';
@@ -171,6 +171,30 @@ describe('selected Whiteboard discussion', () => {
     await expect(discussWhiteboardSelection(store, { projectId: project.id, nodeIds: [node.id], question: 'Is this current?' }, async (call) => {
       updateWhiteboardNode(store, { projectId: project.id, id: node.id, description: 'Changed while answering', expectedUpdatedAt: node.updatedAt });
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'Yes', citedNodeIds: [node.id], citedProjectSourceIds: [], suggestedTitle: '', suggestedDescription: '' }));
+    })).rejects.toThrow('während der Antwort');
+    store.close();
+  });
+
+  it('distinguishes draft and accepted connections and rejects a line changed during the answer', async () => {
+    const { store, project } = fixture();
+    const first = createWhiteboardNode(store, { projectId: project.id, title: 'First', x: 0, y: 0 });
+    const second = createWhiteboardNode(store, { projectId: project.id, title: 'Second', x: 240, y: 0 });
+    const edge = createWhiteboardEdge(store, { projectId: project.id, sourceId: first.id, targetId: second.id,
+      label: 'Possible relation', planState: 'draft' });
+    const input = { projectId: project.id, nodeIds: [first.id, second.id], question: 'Is this confirmed?' };
+    const reply = await discussWhiteboardSelection(store, input, async (call) => {
+      expect(call.stdin).toContain('A draft box or connection is saved only as an unapproved sketch');
+      expect(call.stdin).toContain(`"id":"${edge.id}"`);
+      expect(call.stdin).toContain('"planState":"draft"');
+      expect(call.stdin).toContain('"runDependency":null');
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The line is still a draft.', citedNodeIds: [first.id],
+        citedProjectSourceIds: [], suggestedTitle: '', suggestedDescription: '' }));
+    });
+    expect(reply.connections).toMatchObject([{ id: edge.id, planState: 'draft', runDependency: null }]);
+    await expect(discussWhiteboardSelection(store, input, async (call) => {
+      updateWhiteboardEdge(store, { projectId: project.id, id: edge.id, label: 'Changed relation', expectedUpdatedAt: edge.updatedAt });
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The line is a draft.', citedNodeIds: [first.id],
+        citedProjectSourceIds: [], suggestedTitle: '', suggestedDescription: '' }));
     })).rejects.toThrow('während der Antwort');
     store.close();
   });
