@@ -87,8 +87,11 @@ describe('Whiteboard planning surface', () => {
     const root = createRoot(host);
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    const board: WhiteboardSnapshot = { nodes: [makeNode()], edges: [], sections: [] };
-    const updateWhiteboardNode = vi.fn(async () => undefined);
+    let board: WhiteboardSnapshot = { nodes: [makeNode()], edges: [], sections: [] };
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const saved = makeNode({ ...board.nodes[0], shape: input.shape, updatedAt: '2026-01-01T00:00:01.000Z' });
+      board = { ...board, nodes: [saved] }; return saved;
+    });
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
       previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), updateWhiteboardNode } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -516,6 +519,62 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { button('Aufgabe anlegen')!.click(); });
       expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: box.updatedAt, previewToken: 'reviewed-create' });
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('offers a reviewed manual column while the project queue is running', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const box = makeNode({ shape: 'step', title: 'Review login copy', planState: 'accepted' });
+    const running = { ...snapshot, columns: [
+      { id: 'todo', name: 'To Do', autoStart: false }, { id: 'planning', name: 'Planning', autoStart: false },
+    ], queue: { state: 'running' } } as ProjectSnapshot;
+    const previewWhiteboardTaskPromotion = vi.fn(async ({ columnId }: { columnId: string }) => {
+      if (columnId === 'todo') throw new Error('Pause the project queue before creating a card in To Do from the Whiteboard.');
+      return { projectId: 'p', nodeId: box.id, nodeUpdatedAt: box.updatedAt, mode: 'create' as const,
+        title: box.title, description: box.description, cardId: null, sourceIdeaId: null,
+        columnId, columnName: 'Planning', previewToken: 'reviewed-planning' };
+    });
+    const promoteWhiteboardNodeToCard = vi.fn(async () => ({ id: 'card-1', title: box.title }));
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: vi.fn(async () => ({ nodes: [box], edges: [], sections: [] })), whiteboardFreeLines: vi.fn(async () => []),
+      previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={running} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      await act(async () => { button('Als Aufgabe ins Board')!.click(); });
+      expect(host.textContent).toContain('manuellen Spalte außerhalb von To Do');
+      const column = host.querySelector<HTMLSelectElement>('[data-wb-field="promote"]')!;
+      expect(column.value).toBe('planning');
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('Planning');
+      await act(async () => { root.render(<WhiteboardView snapshot={{ ...running, queue: { state: 'idle' } } as ProjectSnapshot}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')).toBeNull();
+      await act(async () => { root.render(<WhiteboardView snapshot={running}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')).toBeNull();
+      await act(async () => { column.value = 'todo'; column.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')).toBeNull();
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      expect(host.querySelector('.wb-promotion-error')?.textContent).toContain('Pause the project queue');
+      expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
+      await act(async () => { column.value = 'planning'; column.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
+      expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('Planning');
+      expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
+      await act(async () => { button('Aufgabe anlegen')!.click(); });
+      expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith(expect.objectContaining({ columnId: 'planning', previewToken: 'reviewed-planning' }));
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');

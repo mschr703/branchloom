@@ -364,6 +364,40 @@ describe('explicit durable project queue', () => {
     }
   });
 
+  it.each([
+    { label: 'removed', changedDeadline: null },
+    { label: 'extended', changedDeadline: new Date(Date.now() + 2 * 3_600_000).toISOString() },
+    { label: 'expired', changedDeadline: new Date(Date.now() - 1_000).toISOString() },
+  ])('does not start another card when a bounded queue deadline is $label without extra auto flags', ({ changedDeadline }) => {
+    const { store, project, template, started, workflows, queue } = fixture();
+    try {
+      const approvedDeadline = new Date(Date.now() + 3_600_000).toISOString();
+      queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id,
+        runUntil: approvedDeadline });
+      expect(started).toHaveLength(1);
+      store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
+        .run(changedDeadline, project.id);
+      queue.onBoardChanged(project.id);
+      expect(store.projectQueue(project.id).state).toBe('paused');
+      expect(store.projectQueue(project.id).pauseReason).toMatch(/Endzeit/);
+      const finished = store.finishSession(started[0]!.id, 'exited', 0);
+      workflows.onSessionFinished(finished, `Done\n${DONE_MARKER}`);
+      queue.onSessionFinished(finished);
+      expect(started).toHaveLength(1);
+    } finally { queue.dispose(); store.close(); }
+  });
+
+  it('still permits a deliberately manual queue route without a deadline', () => {
+    const { store, project, template, started, queue } = fixture();
+    try {
+      const manual = store.createWorkflow({ projectId: project.id, name: 'Manual-only route', cardIds: template.cardIds,
+        steps: [{ ...template.steps[0]!, id: 'manual', agentId: null, requireApproval: true }] });
+      queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: manual.id });
+      expect(store.projectQueue(project.id).pauseReason ?? '').not.toMatch(/Endzeit/);
+      expect(started).toHaveLength(0);
+    } finally { queue.dispose(); store.close(); }
+  });
+
   it('pauses an opted-in idle reconnect start if its deadline changes while running', () => {
     const { store, project, template, started, queue } = fixture();
     try {

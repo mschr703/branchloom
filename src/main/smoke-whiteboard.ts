@@ -1074,6 +1074,12 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       throw new Error('Idea-to-Whiteboard UI timeout: ' + label);
     };
+    await wait(() => {
+      const savedChecklist = document.querySelector('.wb-node-checklist:not(.wb-node-draft)');
+      const save = [...document.querySelectorAll('.wb-inspector button')]
+        .find((button) => button.textContent?.includes('Änderungen speichern'));
+      return savedChecklist && save && !save.disabled;
+    }, 'checklist approval settled');
     const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'ideas navigation');
     nav.click();

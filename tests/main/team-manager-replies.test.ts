@@ -364,6 +364,22 @@ it('rechecks access and settings after model execution; revocation hides stored 
   } finally { f.dispose(); }
 });
 
+it('rejects a reply when its selected agent is deleted during model execution', async () => {
+  const f = fixture();
+  try {
+    await expect(requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: f.second.id,
+      question: 'What next?', mutationId: randomUUID() }, async (invocation) => {
+      f.store.db.prepare('DELETE FROM agents WHERE id = ?').run(f.agent.id);
+      writeFileSync(invocation.outputPath, JSON.stringify({
+        answer: 'A stale answer.', citedMessageIds: [f.second.id],
+      }));
+    })).rejects.toThrow('Request a fresh reply');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
 it('omits saved AI draft messages and refuses stale cited human context', async () => {
   const f = fixture();
   try {

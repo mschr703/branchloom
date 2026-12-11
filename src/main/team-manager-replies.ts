@@ -306,12 +306,12 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
       const current = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
       const currentSettings = readTeamManagerSettings(store, input.credential);
       if (current.id !== actor.id || (current.role !== 'owner' && !currentSettings.memberQuestionsEnabled) ||
-        currentSettings.revision !== settings.revision)
+        currentSettings.revision !== settings.revision || currentSettings.agentId !== settings.agentId)
         throw new Error('Team manager access or settings changed. Request a fresh reply.');
       if (current.role !== 'owner')
         requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
-      const currentAgent = store.agent(agent.id);
-      if (!currentAgent.enabled || currentAgent.kind !== 'codex' ||
+      const currentAgent = store.agents().find((candidate) => candidate.id === agent.id);
+      if (!currentAgent || !currentAgent.enabled || currentAgent.kind !== 'codex' ||
         currentAgent.command !== agent.command || currentAgent.model !== agent.model ||
         JSON.stringify(currentAgent.args) !== JSON.stringify(agent.args))
         throw new Error('Team manager agent changed. Request a fresh reply.');

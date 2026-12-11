@@ -214,6 +214,34 @@ describe('project whiteboard', () => {
     reopened.close();
   });
 
+  it('keeps a running queue away from a Whiteboard task accepted into a manual non-To-Do column', () => {
+    const { store, file, project } = fixture();
+    const columns = store.snapshot(project.id).columns;
+    const todo = columns.find((column) => column.name.trim().toLowerCase() === 'to do')!;
+    const manual = columns.find((column) => column.id !== todo.id && !column.autoStart)!;
+    const idea = saveIdea(store, { projectId: project.id, title: 'Review a new direction', body: 'Keep the original thought', category: 'idea', turns: [] });
+    const sketch = createWhiteboardNode(store, { projectId: project.id, title: 'Build the reviewed direction',
+      x: 120, y: 80, shape: 'step', reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: sketch.id, expectedUpdatedAt: sketch.updatedAt });
+    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    expect(() => previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: sketch.id, columnId: todo.id }))
+      .toThrow('Pause the project queue');
+    const review = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: sketch.id, columnId: manual.id });
+    expect(review).toMatchObject({ mode: 'create', columnId: manual.id, title: accepted.title, sourceIdeaId: idea.id });
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: sketch.id,
+      columnId: manual.id, expectedUpdatedAt: accepted.updatedAt, previewToken: review.previewToken });
+    expect(card.columnId).toBe(manual.id);
+    expect(store.queueCandidates(project.id).some((candidate) => candidate.id === card.id)).toBe(false);
+    expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listIdeas(reopened, project.id).find((item) => item.id === idea.id)?.cardId).toBe(card.id);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === sketch.id)?.reference)
+      .toEqual({ kind: 'card', cardId: card.id });
+    expect(reopened.card(card.id).columnId).toBe(manual.id);
+    reopened.close();
+  });
+
   it('binds a task promotion to the reviewed node and destination without creating a card on a stale preview', () => {
     const { store, project } = fixture();
     const column = store.snapshot(project.id).columns[0]!;

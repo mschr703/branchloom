@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -80,8 +80,9 @@ function nodeDraftOperation(draft: NodeDraft): TeamWhiteboardOperation {
     ...fields, ...(Object.keys(fields).length ? { base } : {}) };
 }
 
-export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId }: {
+export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard }: {
   workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
+  registerLeaveGuard?: (guard: () => boolean) => () => void;
 }) {
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -311,11 +312,12 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     promotionPreview.cardId === selectedExistingCardId &&
     !pending && !dirtyDraft);
   const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
-  function mayLeave() {
+  const mayLeave = useCallback(() => {
     if (!unsaved) return true;
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
     return false;
-  }
+  }, [unsaved]);
+  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
   const flowEdges = useMemo<Edge[]>(() => snapshot?.edges.map((edge) => ({ id: edge.id, source: edge.sourceId, target: edge.targetId,
     label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
     markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined })) ?? [], [snapshot]);
