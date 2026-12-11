@@ -539,7 +539,12 @@ describe('Whiteboard planning surface', () => {
     });
     const previewWhiteboardTaskPromotion = vi.fn(async () => ({ projectId: 'p', nodeId: ideaNote.id, nodeUpdatedAt: '2026-01-01T00:00:01.000Z',
       mode: 'create' as const, title: ideaNote.title, description: ideaNote.description, cardId: null, sourceIdeaId: 'idea-1',
-      columnId: 'todo', columnName: 'To Do', previewToken: 'reviewed-idea' }));
+      columnId: 'todo', columnName: 'To Do', synthesisSources: [
+        { id: 'source-a', title: 'Current input', reviewedUpdatedAt: '2026-01-01', currentUpdatedAt: '2026-01-01', currentDisposition: 'open' },
+        { id: 'source-b', title: 'Edited input', reviewedUpdatedAt: '2026-01-01', currentUpdatedAt: '2026-01-02', currentDisposition: 'open' },
+        { id: 'source-c', title: 'Processed input', reviewedUpdatedAt: '2026-01-01', currentUpdatedAt: '2026-01-01', currentDisposition: 'processed' },
+        { id: 'source-d', title: 'Removed input', reviewedUpdatedAt: '2026-01-01', currentUpdatedAt: null, currentDisposition: 'missing' },
+      ], previewToken: 'reviewed-idea' }));
     const promoteWhiteboardNodeToCard = vi.fn(async () => ({ id: 'card-1', title: ideaNote.title }));
     const onOpenCard = vi.fn();
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
@@ -560,6 +565,11 @@ describe('Whiteboard planning surface', () => {
       expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
       await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
       expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('UrsprungIdeenraum');
+      const sourceOutcomes = host.querySelector('.wb-promotion-sources')?.textContent ?? '';
+      expect(sourceOutcomes).toContain('Current inputwird mit dieser Karte verbunden und verarbeitet');
+      expect(sourceOutcomes).toContain('Edited inputseit dem Syntheseentwurf geändert · bleibt offen');
+      expect(sourceOutcomes).toContain('Processed inputbereits verarbeitet · bleibt dort');
+      expect(sourceOutcomes).toContain('Removed inputnicht mehr vorhanden');
       await act(async () => { button('Aufgabe anlegen')!.click(); });
       expect(promoteWhiteboardNodeToCard).toHaveBeenCalledWith({ projectId: 'p', nodeId: 'n1', columnId: 'todo', expectedUpdatedAt: '2026-01-01T00:00:01.000Z', previewToken: 'reviewed-idea' });
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
