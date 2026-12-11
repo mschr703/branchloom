@@ -21,6 +21,12 @@ export interface TeamManagerBrief {
   observedAt: string;
 }
 
+const eventFacts = (event: TeamMemberRunEvent) => ({
+  sequence: event.sequence, projectId: event.projectId, cardId: event.cardId,
+  cardTitle: event.cardTitle, runId: event.runId, actorId: event.actorId,
+  actorName: event.actorName, kind: event.kind, occurredAt: event.occurredAt,
+});
+
 const schema = {
   type: 'object', additionalProperties: false, required: ['summary', 'citedSequences'],
   properties: { summary: { type: 'string' }, citedSequences: { type: 'array', items: { type: 'integer' } } },
@@ -102,6 +108,12 @@ export async function createTeamManagerBrief(store: StudioStore, input: { creden
     if (current.id !== member.id || current.role !== 'owner' ||
       readTeamManagerSettings(store, input.credential).revision !== settings.revision)
       throw new Error('Team manager access or settings changed. Request a fresh brief.');
+    const currentEvents = new Map(listTeamMemberRunEvents(store.db, input.credential, input.projectId).events
+      .map((event) => [event.sequence, event]));
+    if (events.some((event) => {
+      const currentEvent = currentEvents.get(event.sequence);
+      return !currentEvent || JSON.stringify(eventFacts(currentEvent)) !== JSON.stringify(eventFacts(event));
+    })) throw new Error('Team activity sources changed. Request a fresh manager brief.');
     return { projectId: input.projectId, generated: true, summary: answer.summary.trim(),
       sources: citedSequences.map((sequence) => bySequence.get(sequence)!)
         .sort((left, right) => left.sequence - right.sequence), observedAt };

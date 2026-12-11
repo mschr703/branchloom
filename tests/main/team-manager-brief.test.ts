@@ -12,7 +12,7 @@ import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
-  listTeamMemberRunEvents, reserveTeamMemberRun,
+  cancelTeamMemberRun, listTeamMemberRunEvents, reserveTeamMemberRun,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 
 const secure = {
@@ -116,6 +116,40 @@ it('does not return a manager brief that contains a synthetic secret despite a v
         summary: `Ein Mitglied hat eine Aufgabe reserviert. ${syntheticSecret}`,
         citedSequences: [source.sequence],
       })))).rejects.toThrow('sensitive content');
+  } finally { f.dispose(); }
+});
+
+it('rejects a brief if the card title supplied as coordinator evidence changes during the model call', async () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+      f.member.member.id, 'start_agent', true);
+    const deviceId = randomUUID();
+    const run = reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId, mutationId: randomUUID() });
+    const source = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!;
+    await expect(createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id }, async (invocation) => {
+        expect(invocation.stdin).toContain(source.cardTitle);
+        cancelTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+          runId: run.run.id, deviceId });
+        f.store.updateCard({ id: f.card.id, title: 'Revised sample task' });
+        writeFileSync(invocation.outputPath, JSON.stringify({
+          summary: 'Ein Mitglied hat die ursprüngliche Aufgabe reserviert.',
+          citedSequences: [source.sequence],
+        }));
+      })).rejects.toThrow('activity sources changed');
+    const freshSource = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!;
+    expect(freshSource.cardTitle).toBe('Revised sample task');
+    expect(await createTeamManagerBrief(f.store,
+      { credential: f.owner.credential, projectId: f.project.id }, async (invocation) => {
+        expect(invocation.stdin).toContain(freshSource.cardTitle);
+        writeFileSync(invocation.outputPath, JSON.stringify({
+          summary: 'Ein Mitglied hat die aktuelle Aufgabe reserviert.',
+          citedSequences: [freshSource.sequence],
+        }));
+      })).toMatchObject({ generated: true,
+      sources: [expect.objectContaining({ cardTitle: 'Revised sample task' })] });
   } finally { f.dispose(); }
 });
 
