@@ -88,13 +88,13 @@ describe('queued Git dependencies', () => {
       expect(f.store.projectQueue(f.project.id).pauseReason).toContain('noch nicht im Projektbranch');
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
-      const before = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 0 });
+      const before = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 1 });
       expect(before.gitDependencyWarning).toContain('noch nicht im Projektbranch');
       const review = reviewCardWorktree(f.store, f.parent.id)!;
       mergeCardWorktree(f.store, { cardId: f.parent.id, previewToken: review.previewToken, confirm: true });
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
       expect(queueUnintegratedDependencies(f.store, f.child.id)).toEqual([]);
-      const after = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 0 });
+      const after = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 1 });
       expect(after.gitDependencyWarning).toBeNull();
       expect(after.token).not.toBe(before.token);
       f.queue.setState({ projectId: f.project.id, state: 'running' });

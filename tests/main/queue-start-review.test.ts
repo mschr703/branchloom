@@ -98,16 +98,16 @@ describe('reviewed project queue start', () => {
 
   it('requires a deadline and a fresh review for idle reconnect permission', () => {
     const { store, project, template, engine, setState } = fixture();
-    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 0 as const };
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };
     const before = queueStartPreview(store, input);
     store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
-    expect(() => queueStartPreview(store, input)).toThrow('Netzrückkehr zuerst eine Endzeit wählen');
-    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('Endzeit');
-    const timed = queueStartPreview(store, { ...input, durationHours: 1 });
+    expect(() => queueStartPreview(store, { ...input, durationHours: 0 })).toThrow('Endzeit');
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('changed');
+    const timed = queueStartPreview(store, input);
     expect(timed.autoResumeIdle).toBe(true);
     const endAt = new Date(Date.now() + 60_000).toISOString();
-    expect(queueStartPreview(store, { ...input, endAt }).autoResumeIdle).toBe(true);
-    startReviewedProjectQueue(store, engine, { ...input, endAt, reviewToken: queueStartPreview(store, { ...input, endAt }).token });
+    expect(queueStartPreview(store, { ...input, durationHours: 0, endAt }).autoResumeIdle).toBe(true);
+    startReviewedProjectQueue(store, engine, { ...input, durationHours: 0, endAt, reviewToken: queueStartPreview(store, { ...input, durationHours: 0, endAt }).token });
     expect(setState).toHaveBeenCalledWith(expect.objectContaining({ runUntil: endAt }));
     store.close();
   });
@@ -147,18 +147,32 @@ describe('reviewed project queue start', () => {
     store.close();
   });
 
+  it('requires a deadline for a route that starts agent work without individual approval', () => {
+    const { store, project, template, engine, setState } = fixture();
+    expect(() => queueStartPreview(store, { projectId: project.id, templateWorkflowId: template.id, durationHours: 0 }))
+      .toThrow('automatisch startenden Agentenschritten');
+    expect(() => startReviewedProjectQueue(store, engine, { projectId: project.id, state: 'running',
+      templateWorkflowId: template.id, durationHours: 0, reviewToken: 'a'.repeat(64) }))
+      .toThrow('automatisch startenden Agentenschritten');
+    expect(setState).not.toHaveBeenCalled();
+    const approvedRoute = store.createWorkflow({ projectId: project.id, name: 'Approval route', cardIds: template.cardIds,
+      steps: template.steps.map((step) => ({ ...step, requireApproval: true })) });
+    expect(queueStartPreview(store, { projectId: project.id, templateWorkflowId: approvedRoute.id, durationHours: 0 }).endAt).toBeNull();
+    store.close();
+  });
+
   it('claims exactly the reviewed first card through the real workflow engine', () => {
     const { store, project, queued, template } = fixture();
     const runner = { start: ({ cardId, agentId }: { cardId: string; agentId: string }) => store.createSession({ cardId, agentId }),
       stop: vi.fn() } as unknown as SessionRunner;
     const workflows = new WorkflowEngine(store, runner);
     const engine = new ProjectQueueEngine(store, workflows);
-    const preview = queueStartPreview(store, { projectId: project.id, templateWorkflowId: template.id, durationHours: 0 });
+    const preview = queueStartPreview(store, { projectId: project.id, templateWorkflowId: template.id, durationHours: 1 });
     expect(preview.candidates[0]?.id).toBe(queued.id);
     const started = startReviewedProjectQueue(store, engine, { projectId: project.id, state: 'running',
-      templateWorkflowId: template.id, durationHours: 0, reviewToken: preview.token });
+      templateWorkflowId: template.id, durationHours: 1, reviewToken: preview.token });
     expect(started.state).toBe('running');
-    expect(started.runUntil).toBeNull();
+    expect(started.runUntil).toBeTruthy();
     expect(store.activeSessionForProject(project.id)?.cardId).toBe(queued.id);
     expect(store.projectQueue(project.id).activeWorkflowId).not.toBeNull();
     engine.dispose();
