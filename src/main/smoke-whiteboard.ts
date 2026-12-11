@@ -564,25 +564,58 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Direct resize handle never settled inside the canvas: ' + JSON.stringify(lastGeometry));
   })()`);
-  window.webContents.sendInputEvent({ type: 'mouseMove', x: resizeHandle.x, y: resizeHandle.y, movementX: 0, movementY: 0 });
-  await pause(120);
-  window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: resizeHandle.x, y: resizeHandle.y, clickCount: 1 });
-  await pause(120);
-  for (let step = 1; step <= 8; step++) {
-    const x = resizeHandle.x - step * 6;
-    const y = resizeHandle.y + step * 4;
-    window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -6, movementY: 4 });
-    await pause(70);
+  const dragResizeHandle = async (point: { x: number; y: number }) => {
+    window.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y, movementX: 0, movementY: 0 });
+    await pause(120);
+    window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: point.x, y: point.y, clickCount: 1 });
+    await pause(120);
+    for (let step = 1; step <= 8; step++) {
+      const x = point.x - step * 6;
+      const y = point.y + step * 4;
+      window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -6, movementY: 4 });
+      await pause(70);
+    }
+    window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: point.x - 48, y: point.y + 32, clickCount: 1 });
+    await pause(250);
+  };
+  await dragResizeHandle(resizeHandle);
+  const renderedSize = async () => runRenderer(`(() => {
+    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+    const style = node && getComputedStyle(node);
+    return { width: style && parseFloat(style.width), height: style && parseFloat(style.height) };
+  })()`);
+  const firstRender = await renderedSize();
+  if (firstRender.width === resizeHandle.width && firstRender.height === resizeHandle.height) {
+    // On a busy Windows runner the first synthetic pointer sequence can miss the
+    // handle. Retry only when the renderer itself did not resize the node.
+    const secondHandle = await runRenderer(`(async () => {
+      const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+      node?.click();
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const handle = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}] .wb-resize-handle.bottom.left');
+        const rect = handle?.getBoundingClientRect();
+        const x = rect && Math.round(rect.left + rect.width / 2);
+        const y = rect && Math.round(rect.top + rect.height / 2);
+        if (x != null && y != null && document.elementFromPoint(x, y)?.closest('.wb-resize-handle')) return { x, y };
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Direct resize retry handle is not reachable.');
+    })()`);
+    await dragResizeHandle(secondHandle);
   }
-  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: resizeHandle.x - 48, y: resizeHandle.y + 32, clickCount: 1 });
-  await pause(250);
   let handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
-  for (let attempt = 0; attempt < 100 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
+  for (let attempt = 0; attempt < 160 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
     await pause(50);
     handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   }
   if (!handleSaved || !handleSaved.width || !handleSaved.height || (handleSaved.width === 320 && handleSaved.height === 160))
-    throw new Error('Direct resize was not automatically persisted.');
+    throw new Error('Direct resize was not automatically persisted: ' + JSON.stringify(await runRenderer(`(() => ({
+      node: (() => { const element = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
+        return element ? { width: element.style.width, height: element.style.height, selected: element.classList.contains('selected') } : null; })(),
+      size: [...document.querySelectorAll('.wb-size-fields input')].map((input) => input.value),
+      status: document.querySelector('.wb-move-draft')?.textContent?.slice(0, 180),
+      error: document.querySelector('.wb-view [role="alert"]')?.textContent?.slice(0, 180)
+    }))()`)));
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
