@@ -87,6 +87,13 @@ function ShapeSelect({ value, onChange }: { value: WhiteboardNodeShape; onChange
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const visibleNodeTitle = (node: WhiteboardNode, cardTitles: ReadonlyMap<string, string>): string =>
   node.reference?.kind === 'card' ? cardTitles.get(node.reference.cardId) ?? node.title : node.title;
+const promotionSourceOutcome = (source: NonNullable<WhiteboardTaskPromotionPreview['synthesisSources']>[number]): string => {
+  if (source.currentDisposition === 'missing') return 'nicht mehr vorhanden';
+  if (source.currentDisposition === 'processed') return 'bereits verarbeitet · bleibt dort';
+  if (source.currentDisposition === 'merged') return 'bereits verbunden · bleibt dort';
+  return source.currentUpdatedAt === source.reviewedUpdatedAt
+    ? 'wird mit dieser Karte verbunden und verarbeitet' : 'seit dem Syntheseentwurf geändert · bleibt offen';
+};
 const currentDiscussionSourceState = (source: WhiteboardDiscussionReply['sources'][number],
   board: WhiteboardSnapshot, snapshot: ProjectSnapshot) => {
   const node = board.nodes.find((item) => item.id === source.id);
@@ -1279,6 +1286,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
               <button type="button" className="secondary-button" disabled={busy || promotionBusy || !promoteColumnId || contentDirty || geometryPending || snapshot.queue.state === 'running'} onClick={() => void previewPromotion()}>{promotionBusy ? 'Prüfe…' : 'Übernahmevorschau prüfen'}</button>
               {currentPromotionPreview ? <div className="wb-promotion-preview" aria-label="Übernahmevorschau"><strong>{currentPromotionPreview.title}</strong>{currentPromotionPreview.description ? <p>{currentPromotionPreview.description}</p> : null}
                 <dl><div><dt>Board</dt><dd>{currentPromotionPreview.mode === 'create' ? 'Neue Aufgabe' : `Bestehende Aufgabe · #${currentPromotionPreview.cardId?.slice(0, 8)}`}</dd></div><div><dt>Spalte</dt><dd>{currentPromotionPreview.columnName}</dd></div>{currentPromotionPreview.sourceIdeaId ? <div><dt>Ursprung</dt><dd>Ideenraum</dd></div> : null}</dl>
+                {currentPromotionPreview.synthesisSources?.length ? <div className="wb-promotion-sources"><strong>Quellen der Synthese</strong><ul>{currentPromotionPreview.synthesisSources.map((source) => <li key={source.id}><span>{source.title}</span><small>{promotionSourceOutcome(source)}</small></li>)}</ul><small>Nur unveränderte offene Eingangsnotizen wechseln nach der Bestätigung zu „Verarbeitet“. Ihre Texte bleiben erhalten.</small></div> : null}
                 <small>Whiteboard und Board verweisen danach auf dieselbe Karten-ID. Ein Agent wird nicht gestartet.</small>
                 <button type="button" className="primary-button" disabled={busy || promotionBusy || snapshot.queue.state === 'running'} onClick={() => void promoteNode()}>{currentPromotionPreview.mode === 'create' ? 'Aufgabe anlegen' : 'Mit Karte verbinden'}</button></div> : null}
               {promotionError ? <p className="wb-promotion-error" role="alert">{promotionError}</p> : null}</div> : null}

@@ -352,6 +352,11 @@
 .wb-promotion-preview dl > div { display: flex; justify-content: space-between; gap: 12px; }
 .wb-promotion-preview dt { color: var(--muted); }
 .wb-promotion-preview dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.wb-promotion-sources { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.wb-promotion-sources ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.wb-promotion-sources li { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.wb-promotion-sources li span { min-width: 0; }
+.wb-promotion-sources li small { text-align: right; }
 .wb-promotion-preview > button { justify-self: start; }
 .wb-promotion-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.4; }
 .wb-linked-task { display: grid; gap: 5px; }
