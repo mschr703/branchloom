@@ -3,20 +3,19 @@
 .topbar:has(.topbar-search-slot.is-open) .topbar-actions > .icon-button { visibility: hidden; }
 .topbar:has(.topbar-search-slot.is-open) .project-pause-button { visibility: hidden; }
 .topbar-search-slot {
-  --search-open-left: clamp(190px, 24%, 300px);
-  position: relative;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   z-index: 40;
-  flex: 0 0 clamp(220px, 22vw, 300px);
+  width: min(320px, 32vw);
   height: 42px;
   min-width: 0;
 }
 .topbar-search-slot.is-open {
-  position: absolute;
   top: 50%;
-  right: 30px;
-  left: var(--search-open-left);
-  width: auto;
-  transform: translateY(-50%);
+  width: min(520px, calc(100% - 360px));
+  transform: translate(-50%, -50%);
 }
 :root[data-theme] .topbar-search-slot .search-trigger {
   width: 100%;
@@ -89,20 +88,21 @@
 @media (prefers-reduced-motion: no-preference) {
   .topbar-search-slot.is-open { animation: search-expand 180ms ease-out; }
   .topbar-search-slot .search-results-panel { animation: search-reveal 140ms ease-out; }
-  @keyframes search-expand { from { opacity: .7; left: 40%; } to { opacity: 1; left: var(--search-open-left); } }
+  @keyframes search-expand { from { opacity: .7; width: min(320px, 32vw); } to { opacity: 1; width: min(520px, calc(100% - 360px)); } }
   @keyframes search-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 }
 @media (max-width: 1050px) {
-  .topbar-search-slot { --search-open-left: 190px; flex-basis: 190px; }
+  .topbar-search-slot { position: relative; top: auto; left: auto; transform: none; flex: 0 0 190px; width: 190px; }
+  .topbar-search-slot.is-open { position: absolute; left: 190px; right: 12px; width: auto; transform: translateY(-50%); }
   .topbar-search-slot .search-trigger kbd { display: none; }
 }
 @media (max-width: 850px) {
   .topbar { z-index: 40; }
-  .topbar-search-slot { --search-open-left: 12px; flex-basis: 38px; }
+  .topbar-search-slot { flex-basis: 38px; width: 38px; }
   :root[data-theme] .topbar-search-slot .search-trigger { width: 38px; justify-content: center; }
   .topbar-search-slot .search-trigger span,
   .topbar-search-slot .search-trigger kbd { display: none; }
-  .topbar-search-slot.is-open { position: absolute; top: calc(100% + 6px); right: 12px; transform: none; }
+  .topbar-search-slot.is-open { position: absolute; top: calc(100% + 6px); left: 12px; right: 12px; transform: none; }
   .topbar-search-slot .search-inline { inset: 0; }
   .topbar-search-slot .search-results-panel { width: 100%; }
 }
