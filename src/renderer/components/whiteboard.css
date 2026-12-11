@@ -98,6 +98,12 @@
 .wb-discussion-connections > small { color: var(--muted); font-size: 11px; }
 .wb-discussion-answer { display: grid; gap: 7px; padding-left: 9px; border-left: 2px solid var(--accent); }
 .wb-discussion-answer p { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-revision-parts { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--border); }
+.wb-revision-parts legend { padding: 0 0 3px; color: var(--text); font-size: 12px; font-weight: 600; }
+.wb-revision-parts label { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 3px 8px; color: var(--text); font-size: 12px; }
+.wb-revision-parts label input { margin: 2px 0 0; }
+.wb-revision-parts label small { grid-column: 2; max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-revision-parts > button { justify-self: start; }
 .wb-cited-sources { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .wb-cited-sources button { border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }
 .wb-cited-sources button:hover, .wb-cited-sources button.is-focused { border-color: var(--accent); color: var(--accent); }
@@ -478,10 +484,16 @@
 .wb-checklist-editor-head small { display: inline; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; font-size: 11px; white-space: nowrap; }
 .wb-checklist-edit-row { border-bottom-color: color-mix(in srgb, var(--border) 68%, transparent); }
 .wb-checklist-inline-save:disabled { visibility: hidden; }
+:root[data-theme] .wb-view .wb-heading-actions .secondary-button,
+:root[data-theme] .wb-view .wb-actions .secondary-button { transition: transform 80ms ease-out; }
+:root[data-theme='light'] .wb-view .wb-heading-actions .secondary-button,
+:root[data-theme='light'] .wb-view .wb-actions .secondary-button { background: var(--surface); border-color: var(--border); color: var(--text); }
 :root[data-theme='dark'] .wb-view .wb-heading-actions .secondary-button,
 :root[data-theme='dark'] .wb-view .wb-actions .secondary-button { background: var(--surface-2); border-color: var(--border); color: var(--text); }
 :root[data-theme='dark'] .wb-view .wb-heading-actions .secondary-button:hover:not(:disabled),
 :root[data-theme='dark'] .wb-view .wb-actions .secondary-button:hover:not(:disabled) { background: var(--surface-3); }
+:root[data-theme] .wb-view .wb-heading-actions .secondary-button:disabled,
+:root[data-theme] .wb-view .wb-actions .secondary-button:disabled { background: var(--surface-3); border-color: var(--border); color: var(--muted); opacity: 1; }
 :root[data-theme='dark'] .wb-view .wb-actions .primary-button:disabled { background: var(--surface-3); border-color: var(--border); color: var(--muted); opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .wb-context-rail button { transition: none; } }
 @media (max-width: 900px) { .wb-workspace { grid-template-columns: minmax(0, 1fr); } }

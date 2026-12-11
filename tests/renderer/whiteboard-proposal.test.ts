@@ -21,6 +21,13 @@ describe('Whiteboard AI revision staging', () => {
     expect(stageWhiteboardRevision(reply(), [node()], ['node-1'])).toEqual({
       id: 'node-1', title: 'Revised plan', description: 'Second pass', expectedUpdatedAt: '2026-01-02',
     });
+    expect(stageWhiteboardRevision(reply(), [node()], ['node-1'], { title: true, description: false })).toEqual({
+      id: 'node-1', title: 'Revised plan', description: 'First pass', expectedUpdatedAt: '2026-01-02',
+    });
+    expect(stageWhiteboardRevision(reply(), [node()], ['node-1'], { title: false, description: true })).toEqual({
+      id: 'node-1', title: 'Current plan', description: 'Second pass', expectedUpdatedAt: '2026-01-02',
+    });
+    expect(stageWhiteboardRevision(reply(), [node()], ['node-1'], { title: false, description: false })).toBeNull();
   });
 
   it('does not stage changes for an unselected node or linked Kanban card', () => {

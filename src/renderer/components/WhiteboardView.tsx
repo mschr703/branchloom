@@ -11,7 +11,7 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
-import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
+import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision, type WhiteboardRevisionParts } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
 import { createWhiteboardSectionNodes, WhiteboardSectionNode } from './WhiteboardSectionLayer';
@@ -219,6 +219,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [nodeFocusId, setNodeFocusId] = useState<string | null>(null);
   const [areaQuestion, setAreaQuestion] = useState('Wie hängen diese Boxen zusammen, und was ist noch offen?');
   const [areaReply, setAreaReply] = useState<WhiteboardDiscussionReply | null>(null);
+  const [revisionParts, setRevisionParts] = useState<WhiteboardRevisionParts>({ title: true, description: true });
   const [ideaSourceCheck, setIdeaSourceCheck] = useState<{ reply: WhiteboardDiscussionReply; states: Record<string, 'current' | 'changed' | 'removed'>; failed: boolean } | null>(null);
   const [ideaSourceCheckBusy, setIdeaSourceCheckBusy] = useState(false);
   const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
@@ -886,6 +887,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, draft, history: areaHistory.slice(-6) });
       if (latestProjectId.current === projectId && request === areaRequest.current) {
         setAreaReply(reply);
+        setRevisionParts({ title: true, description: true });
         setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500) }, { role: 'assistant' as const, text: reply.answer.slice(0, 1500) }].slice(-6));
       }
     } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(message(reason)); }
@@ -955,8 +957,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setAreaFocusId(null);
   }
 
-  function stageDiscussionRevision(reply: WhiteboardDiscussionReply) {
-    const revision = stageWhiteboardRevision(reply, board.nodes, areaIds);
+  function stageDiscussionRevision(reply: WhiteboardDiscussionReply, parts: WhiteboardRevisionParts) {
+    const revision = stageWhiteboardRevision(reply, board.nodes, areaIds, parts);
     if (!revision) return;
     setPendingRevision(revision);
     setSelectArea(false);
@@ -1106,6 +1108,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
     const selectedIds = new Set(areaIds);
     const selectedConnections = board.edges.filter((item) => selectedIds.has(item.sourceId) && selectedIds.has(item.targetId));
+    const revision = !pending && areaReply ? stageWhiteboardRevision(areaReply, board.nodes, areaIds) : null;
+    const revisionSource = revision ? board.nodes.find((item) => item.id === revision.id) : null;
+    const titleChanged = Boolean(revision && revisionSource && revision.title !== revisionSource.title);
+    const descriptionChanged = Boolean(revision && revisionSource && revision.description !== revisionSource.description);
     return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
       <h4>Ausgewählte Quellen · {areaIds.length}</h4>
       {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
@@ -1129,7 +1135,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         {areaReply.citedProjectSourceIds.length ? <small>{areaReply.citedProjectSourceIds.length} Projektindex-Beleg(e)</small> : null}
         {areaReply.citedProjectSourceIds.length ? <details><summary>Projektindex-Belege ansehen</summary><ol>{areaReply.projectSources.filter((source) => areaReply.citedProjectSourceIds.includes(source.id)).map((source) => <li key={source.id}><strong>{source.title}</strong><small>{source.kind} · {source.updatedAt}</small><span>{source.snippet}</span></li>)}</ol></details> : null}
         {pending?.kind === 'node' && areaReply.suggestedTitle ? <button className="text-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => setNewNodeDraft((current) => current ? { ...current, title: areaReply.suggestedTitle, description: areaReply.suggestedDescription } : null))}>Vorschlag in Entwurf übernehmen</button> : null}
-        {!pending && stageWhiteboardRevision(areaReply, board.nodes, areaIds) ? <button className="secondary-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionRevision(areaReply))}>Änderung an Box vorbereiten</button> : null}
+        {revision ? <fieldset className="wb-revision-parts"><legend>Änderung an Box auswählen</legend>
+          {titleChanged ? <label><input type="checkbox" checked={revisionParts.title} onChange={(event) => setRevisionParts((current) => ({ ...current, title: event.target.checked }))} /><span>Titel</span><small>Aktuell: {revisionSource?.title}<br />Vorschlag: {revision.title}</small></label> : null}
+          {descriptionChanged ? <label><input type="checkbox" checked={revisionParts.description} onChange={(event) => setRevisionParts((current) => ({ ...current, description: event.target.checked }))} /><span>Beschreibung</span><small>Aktuell: {revisionSource?.description}<br />Vorschlag: {revision.description}</small></label> : null}
+          <button className="secondary-button" type="button" disabled={proposalSourceBlocked || !stageWhiteboardRevision(areaReply, board.nodes, areaIds, revisionParts)} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionRevision(areaReply, revisionParts))}>Ausgewählte Änderung vorbereiten</button>
+          <small>Die Auswahl ändert zunächst nur den lokalen Entwurf. Speichere die Box danach ausdrücklich.</small>
+        </fieldset> : null}
         {!pending && areaReply.suggestedTitle ? <button className="secondary-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionNote(areaReply))}>Vorschlag als Notiz entwerfen</button> : null}
       </div> : null}
     </section>;
