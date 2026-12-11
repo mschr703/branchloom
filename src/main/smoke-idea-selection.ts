@@ -229,10 +229,30 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
         document.querySelector('.wb-idea-lineage')?.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));
         const bounds = document.querySelector('.wb-idea-lineage')?.getBoundingClientRect();
-        return { right: bounds?.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+        const accept = [...document.querySelectorAll('.wb-inspector button')]
+          .find((button) => button.textContent?.trim() === 'In Plan übernehmen');
+        if (!(accept instanceof HTMLButtonElement) || accept.disabled) throw new Error('Whiteboard plan button is unavailable.');
+        const paint = () => { const style = getComputedStyle(accept); return { color: style.color,
+          background: style.backgroundColor, opacity: Number(style.opacity) }; };
+        const active = paint();
+        accept.disabled = true;
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        const disabled = paint();
+        accept.disabled = false;
+        const luminance = (value) => {
+          const channels = value.replace(/[^0-9,.]/g, '').split(',').slice(0, 3).map(Number);
+          return channels.map((channel) => channel / 255).map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+            .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+        };
+        const contrast = (painted) => { const a = luminance(painted.color); const b = luminance(painted.background);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+        return { right: bounds?.right, width: window.innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          activeContrast: contrast(active), disabledContrast: contrast(disabled), active, disabled };
       })()`);
       if (!layout.right || layout.right > layout.width + 2 || layout.overflow > 2)
         throw new Error(`Whiteboard synthesis lineage overflows ${file}: ${JSON.stringify(layout)}`);
+      if (layout.activeContrast < 4.5 || layout.disabledContrast < 4.5 || layout.disabled.opacity < 1)
+        throw new Error(`Whiteboard plan button lacks readable ${theme} contrast: ${JSON.stringify(layout)}`);
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.hide(); }

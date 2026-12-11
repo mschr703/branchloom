@@ -9,6 +9,8 @@ export interface StagedWhiteboardRevision {
   expectedUpdatedAt: string;
 }
 
+export interface WhiteboardRevisionParts { title: boolean; description: boolean }
+
 /** A changed, added, or removed selected line invalidates the answer's relationship evidence. */
 export function discussionConnectionsCurrent(
   expected: readonly WhiteboardDiscussionConnection[],
@@ -60,14 +62,15 @@ export function stageWhiteboardRevision(
   reply: WhiteboardDiscussionReply,
   nodes: WhiteboardNode[],
   selectedIds: readonly string[],
+  parts: WhiteboardRevisionParts = { title: true, description: true },
 ): StagedWhiteboardRevision | null {
   const id = reply.suggestedNodeId;
   if (!id || !selectedIds.includes(id) || !reply.citedNodeIds.includes(id)) return null;
   const node = nodes.find((item) => item.id === id);
   if (!node || node.reference?.kind === 'card') return null;
   if (discussionSourceState(reply.sources.find((source) => source.id === id), node, node.title) !== 'current') return null;
-  const title = reply.suggestedTitle.trim() || node.title;
-  const description = reply.suggestedDescription.trim() || node.description;
+  const title = parts.title ? reply.suggestedTitle.trim() || node.title : node.title;
+  const description = parts.description ? reply.suggestedDescription.trim() || node.description : node.description;
   if (title === node.title && description === node.description) return null;
   return { id, title, description, expectedUpdatedAt: node.updatedAt };
 }

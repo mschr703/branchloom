@@ -123,4 +123,47 @@ describe('Whiteboard selected-area discussion', () => {
       host.remove();
     }
   });
+
+  it('lets the person prepare only the cited description before a separate save', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const saved = { ...node('a', 100), title: 'Original title', description: 'Original context', planState: 'accepted' as const };
+    const updateWhiteboardNode = vi.fn().mockResolvedValue(saved);
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [saved], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]),
+      discussWhiteboardSelection: vi.fn().mockResolvedValue({ answer: 'Clarify the context.', citedNodeIds: [saved.id],
+        citedProjectSourceIds: [], sources: [{ id: saved.id, shape: saved.shape, title: saved.title,
+          description: saved.description, reference: null, cardStatus: null, ideaSource: null,
+          updatedAt: saved.updatedAt, planState: 'accepted' }], projectSources: [], connections: [], indexedAt: null,
+        suggestedTitle: 'Proposed title', suggestedDescription: 'Proposed context', suggestedNodeId: saved.id }),
+      updateWhiteboardNode,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { button('Bereich wählen')!.click(); });
+      await act(async () => { button('Rechteck um zwei Boxen')!.click(); });
+      await act(async () => { button('Diesen Bereich erklären')!.click(); });
+      const fields = host.querySelectorAll<HTMLInputElement>('.wb-revision-parts input[type="checkbox"]');
+      expect(fields).toHaveLength(2);
+      expect(host.querySelector('.wb-revision-parts')?.textContent).toContain('Proposed context');
+      await act(async () => { fields[0]!.click(); });
+      expect(fields[0]?.checked).toBe(false);
+      await act(async () => { button('Ausgewählte Änderung vorbereiten')!.click(); });
+      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('Original title');
+      expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea')?.value).toBe('Proposed context');
+      expect(updateWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { button('Änderungen speichern')!.click(); });
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Original title', description: 'Proposed context', expectedUpdatedAt: saved.updatedAt }));
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
 });
