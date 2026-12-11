@@ -335,6 +335,8 @@ describe('project whiteboard', () => {
     const columnId = store.snapshot(project.id).columns[0]!.id;
     const first = saveIdea(store, { projectId: project.id, title: 'Review layout', body: 'Check the first screen', category: 'idea', turns: [] });
     const second = saveIdea(store, { projectId: project.id, title: 'Review setup', body: 'Check the installation', category: 'idea', turns: [] });
+    const firstSketch = createWhiteboardNode(store, { projectId: project.id, title: first.title, x: 80, y: 80,
+      shape: 'note', reference: { kind: 'idea', ideaId: first.id }, planState: 'draft' });
     const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
     const input = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
       title: 'Review release', body: 'Combine both checks', category: 'idea' as const };
@@ -344,6 +346,10 @@ describe('project whiteboard', () => {
       x: 0, y: 0, shape: 'note', reference: { kind: 'idea', ideaId: saved.id }, planState: 'draft' });
     const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
     const preview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    expect(preview.synthesisSources).toEqual([
+      { id: first.id, title: first.title, reviewedUpdatedAt: first.updatedAt, currentUpdatedAt: first.updatedAt, currentDisposition: 'open' },
+      { id: second.id, title: second.title, reviewedUpdatedAt: second.updatedAt, currentUpdatedAt: second.updatedAt, currentDisposition: 'open' },
+    ]);
     const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
       expectedUpdatedAt: accepted.updatedAt, previewToken: preview.previewToken });
     expect(store.snapshot(project.id).cards.filter((item) => item.id === card.id)).toHaveLength(1);
@@ -356,10 +362,41 @@ describe('project whiteboard', () => {
       { id: second.id, title: second.title, reviewedUpdatedAt: second.updatedAt },
     ]);
     expect(listIdeas(reopened, project.id).filter((item) => item.id === first.id || item.id === second.id)
-      .every((item) => !item.cardId && !item.acceptedPlanNodeId)).toBe(true);
+      .every((item) => item.cardId === card.id && !item.acceptedPlanNodeId && item.updatedAt === (item.id === first.id ? first.updatedAt : second.updatedAt))).toBe(true);
     expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === draft.id)?.reference)
       .toEqual({ kind: 'card', cardId: card.id });
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === firstSketch.id))
+      .toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: first.id, planState: 'draft' });
     reopened.close();
+  });
+
+  it('rejects a stale synthesis source preview and leaves changed originals open on fresh Whiteboard promotion', () => {
+    const { store, project } = fixture();
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const first = saveIdea(store, { projectId: project.id, title: 'Review layout', body: 'Original content', category: 'idea', turns: [] });
+    const second = saveIdea(store, { projectId: project.id, title: 'Review setup', body: 'Check install', category: 'idea', turns: [] });
+    const selection = previewIdeaSelection(store, { projectId: project.id, ideaIds: [first.id, second.id] });
+    const input = { projectId: project.id, ideaIds: [first.id, second.id], selectionPreviewToken: selection.previewToken,
+      title: 'Review release', body: 'One deliberate task', category: 'idea' as const };
+    const synthesis = previewIdeaSynthesis(store, input);
+    const saved = saveIdeaSynthesis(store, { ...input, previewToken: synthesis.previewToken });
+    const draft = createWhiteboardNode(store, { projectId: project.id, title: saved.title, x: 0, y: 0,
+      shape: 'note', reference: { kind: 'idea', ideaId: saved.id }, planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: draft.id, expectedUpdatedAt: draft.updatedAt });
+    const preview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    const changed = saveIdea(store, { projectId: project.id, id: second.id, title: second.title, body: 'Changed content', category: 'idea', turns: [] });
+    expect(() => promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: preview.previewToken })).toThrow('changed since preview');
+    expect(store.snapshot(project.id).cards).toHaveLength(1);
+    const fresh = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    expect(fresh.synthesisSources?.map((source) => source.currentDisposition)).toEqual(['open', 'open']);
+    expect(fresh.synthesisSources?.[1]?.currentUpdatedAt).toBe(changed.updatedAt);
+    const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId,
+      expectedUpdatedAt: accepted.updatedAt, previewToken: fresh.previewToken });
+    const current = listIdeas(store, project.id);
+    expect(current.find((item) => item.id === first.id)).toMatchObject({ cardId: card.id, updatedAt: first.updatedAt, body: first.body });
+    expect(current.find((item) => item.id === second.id)).toMatchObject({ cardId: null, updatedAt: changed.updatedAt, body: changed.body });
+    store.close();
   });
 
   it('links a later Whiteboard placement when its idea was converted earlier', () => {

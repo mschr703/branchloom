@@ -364,18 +364,8 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
     throw new Error('Die gewählte Vorgängerkarte ist nicht mehr in dieser Spalte. Prüfe die Platzierung erneut.');
   const placementLabel = card ? undefined : input.afterCardId === null ? 'Am Anfang der Spalte'
     : predecessor ? `Nach „${predecessor.title}“` : 'Am Ende der Spalte';
-  const synthesisSources = (JSON.parse(row.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>).map((source) => {
-    const current = store.db.prepare(`SELECT i.updated_at, i.card_id,
-      EXISTS (SELECT 1 FROM whiteboard_nodes n WHERE n.project_id = i.project_id AND n.idea_id = i.id
-        AND n.reference_kind = 'idea' AND n.plan_state = 'accepted') AS accepted_plan,
-      EXISTS (SELECT 1 FROM idea_match_links m WHERE m.project_id = i.project_id
-        AND m.source_kind = 'idea' AND m.source_id = i.id) AS merged
-      FROM ideas i WHERE i.id = ? AND i.project_id = ?`)
-      .get(source.id, input.projectId) as { updated_at: string; card_id: string | null; accepted_plan: number; merged: number } | undefined;
-    const currentDisposition = !current ? 'missing' as const : current.card_id || current.accepted_plan ? 'processed' as const
-      : current.merged ? 'merged' as const : 'open' as const;
-    return { ...source, currentUpdatedAt: current?.updated_at ?? null, currentDisposition };
-  });
+  const synthesisSources = reviewedSynthesisSources(store, input.projectId,
+    JSON.parse(row.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>);
   const details = { projectId: input.projectId, ideaId: row.id, ideaUpdatedAt: row.updated_at,
     requestedColumnId: input.columnId, mode: card ? 'link' as const : 'create' as const,
     title: card?.title ?? row.title, description: card?.description ?? row.body,
@@ -389,6 +379,23 @@ export function previewIdeaCardConversion(store: StudioStore, input: { projectId
   return { ...details, previewToken };
 }
 
+/** Review every source independently; only unchanged open notes qualify for the same card. */
+export function reviewedSynthesisSources(store: StudioStore, projectId: string,
+  sources: Array<{ id: string; title: string; reviewedUpdatedAt: string }>): NonNullable<IdeaCardConversionPreview['synthesisSources']> {
+  return sources.map((source) => {
+    const current = store.db.prepare(`SELECT i.updated_at, i.card_id,
+      EXISTS (SELECT 1 FROM whiteboard_nodes n WHERE n.project_id = i.project_id AND n.idea_id = i.id
+        AND n.reference_kind = 'idea' AND n.plan_state = 'accepted') AS accepted_plan,
+      EXISTS (SELECT 1 FROM idea_match_links m WHERE m.project_id = i.project_id
+        AND m.source_kind = 'idea' AND m.source_id = i.id) AS merged
+      FROM ideas i WHERE i.id = ? AND i.project_id = ?`)
+      .get(source.id, projectId) as { updated_at: string; card_id: string | null; accepted_plan: number; merged: number } | undefined;
+    const currentDisposition = !current ? 'missing' as const : current.card_id || current.accepted_plan ? 'processed' as const
+      : current.merged ? 'merged' as const : 'open' as const;
+    return { ...source, currentUpdatedAt: current?.updated_at ?? null, currentDisposition };
+  });
+}
+
 /** Creates at most one card after an explicit review; an existing Whiteboard-linked task keeps its ID. */
 export function convertIdeaToCard(store: StudioStore, input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null; previewToken: string }): Card {
   if (!input || typeof input !== 'object') throw new Error('Idea card conversion needs a current preview.');
@@ -400,7 +407,7 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
       throw new Error('Idea or card changed since preview. Reload and review it again.');
     const row = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.ideaId, input.projectId) as IdeaRow;
     if (row.card_id) {
-      linkSynthesisSourcesToCard(store, input.projectId, preview, row.card_id);
+      linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, row.card_id);
       linkPlacedIdeaToCard(store, input.projectId, row.id, row.card_id);
       return store.card(row.card_id);
     }
@@ -420,15 +427,16 @@ export function convertIdeaToCard(store: StudioStore, input: { projectId: string
     const source = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?').get(input.projectId, row.id) as { source_id: string } | undefined;
     if (source) store.db.prepare('INSERT OR IGNORE INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)').run(input.projectId, source.source_id, card.id, stamp());
     store.db.prepare('UPDATE ideas SET card_id = ?, updated_at = ? WHERE id = ?').run(card.id, stamp(), row.id);
-    linkSynthesisSourcesToCard(store, input.projectId, preview, card.id);
+    linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, card.id);
     linkPlacedIdeaToCard(store, input.projectId, row.id, card.id);
     return store.card(card.id);
   }).immediate();
 }
 
 /** An unchanged, still-open source joins the one reviewed task without rewriting its content revision. */
-function linkSynthesisSourcesToCard(store: StudioStore, projectId: string, preview: IdeaCardConversionPreview, cardId: string): void {
-  if (!preview.synthesisSources?.length) return;
+export function linkSynthesisSourcesToCard(store: StudioStore, projectId: string,
+  sources: IdeaCardConversionPreview['synthesisSources'], cardId: string): void {
+  if (!sources?.length) return;
   const attach = store.db.prepare(`UPDATE ideas SET card_id = ?
     WHERE id = ? AND project_id = ? AND card_id IS NULL AND updated_at = ?
       AND NOT EXISTS (SELECT 1 FROM whiteboard_nodes n WHERE n.project_id = ideas.project_id AND n.idea_id = ideas.id
@@ -438,10 +446,11 @@ function linkSynthesisSourcesToCard(store: StudioStore, projectId: string, previ
   const trelloSource = store.db.prepare('SELECT source_id FROM trello_idea_imports WHERE project_id = ? AND idea_id = ?');
   const trelloCard = store.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?');
   const linkTrello = store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)');
-  for (const source of preview.synthesisSources) {
+  for (const source of sources) {
     if (source.currentDisposition !== 'open' || source.currentUpdatedAt !== source.reviewedUpdatedAt) continue;
     const linked = attach.run(cardId, source.id, projectId, source.reviewedUpdatedAt);
     if (!linked.changes) continue;
+    linkPlacedIdeaToCard(store, projectId, source.id, cardId);
     const imported = trelloSource.get(projectId, source.id) as { source_id: string } | undefined;
     if (!imported) continue;
     const prior = trelloCard.get(projectId, imported.source_id) as { card_id: string } | undefined;
