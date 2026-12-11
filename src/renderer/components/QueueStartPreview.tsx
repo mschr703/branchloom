@@ -7,6 +7,16 @@ const loadReview = (projectId: string, templateId: string, hours: number, endAt?
   projectId, templateWorkflowId: templateId, durationHours: hours as 0 | 1 | 4 | 8, endAt,
 });
 
+const agentStepCount = (count: number) => `${count} ${count === 1 ? 'Agentenschritt' : 'Agentenschritte'}`;
+function routeApprovalSummary(review: QueueStartReview): string {
+  if (review.autoApproveRouteSteps) return 'Agentenschritte dieser Queue-Route vorab freigegeben';
+  const { agentStepsWithoutApproval: without, agentStepsWithApproval: withApproval } = review.route;
+  if (without && withApproval) return `${agentStepCount(without)} ohne Einzelklick, ${agentStepCount(withApproval)} mit Freigabe`;
+  if (without) return `${agentStepCount(without)} ohne Einzelklick konfiguriert`;
+  if (withApproval) return 'Einzelne Agentenfreigaben bleiben nötig';
+  return 'Keine Agentenschritte in dieser Route';
+}
+
 export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate, onClose }: {
   projectId: string; templateId: string; hours: number; endAt?: string; mutate: Mutate; onClose: () => void;
 }) {
@@ -76,7 +86,7 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
           <div><dt>Route</dt><dd><strong>{review.route.name}</strong><small>{review.route.steps.join(' → ') || 'Keine Schritte konfiguriert'}</small></dd></div>
           <div><dt>Zeitraum</dt><dd>{review.endAt ? `Bis ${new Date(review.endAt).toLocaleString('de-DE')}` : hours ? `${hours} ${hours === 1 ? 'Stunde' : 'Stunden'} ab Start` : 'Ohne Zeitlimit'}<small>Ein schon laufender Agent wird am Ende nicht abgebrochen.</small></dd></div>
           <div><dt>Agentenrechte</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? 'Codex: Voller CLI-Zugriff' : 'Codex: Projektmodus' : 'Kein Codex-Schritt in dieser Route'}<small>{review.route.usesCodex && review.codexMode === 'full' ? 'Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.' : 'Andere installierte Agenten nutzen ihre eigenen CLI-Einstellungen.'}</small></dd></div>
-          <div><dt>Schrittfreigaben</dt><dd>{review.autoApproveRouteSteps ? 'Agentenschritte dieser Queue-Route vorab freigegeben' : 'Einzelne Freigaben bleiben nötig'}<small>Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.</small></dd></div>
+          <div><dt>Schrittfreigaben</dt><dd>{routeApprovalSummary(review)}<small>Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.</small></dd></div>
           <div><dt>Folgeaktionen</dt><dd>{review.autoIntegrateUnreviewed ? 'Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test, ohne menschliche Einzelfreigabe' : review.integrationMode === 'automatic' ? 'Integration nur mit vorhandenen Review- und Testbelegen' : 'Integration bleibt manuell'}<small>{review.autoIntegrateUnreviewed ? 'Der letzte Routenschritt zeigt oben den separaten Codex-Reviewer. Er läuft schreibgeschützt; sein Urteil und aktuelle Git-/Testbelege gelten nur für diesen Queue-Start. Branchloom pusht nicht.' : 'Branchloom pusht keine Commits.'}</small></dd></div>
           <div><dt>Test nach Karte</dt><dd>{review.autoTest ? 'Freigegebenes npm-Skript vor der nächsten Karte' : 'Kein automatischer npm-Test'}<small>{review.autoTest ? 'Fehlender sauberer Karten-Commit oder Testfehler hält die Queue an.' : 'Tests können weiter einzeln im Kartendrawer gestartet werden.'}</small></dd></div>
           <div><dt>Browser-QA nach Test</dt><dd>{review.autoQa ? 'Freigegebenes Karten-Vorschauprofil · lokale Startseite · Desktop' : 'Kein automatischer Seitenaufruf'}<small>{review.autoQa ? 'Der lokale Dev-Server läuft mit deinen Benutzerrechten; die Seite führt JavaScript aus. Fehler halten die Queue an.' : 'Browser-QA kann weiter einzeln gestartet werden.'}</small></dd></div>
