@@ -297,6 +297,7 @@ describe('project whiteboard', () => {
     store.updateColumn({ id: columnId, autoStart: false });
     const before = store.snapshot(project.id).cards.length;
     const preview = previewWhiteboardTaskPromotion(store, { projectId: project.id, nodeId: accepted.id, columnId });
+    expect(preview.synthesisSources).toEqual([]);
     const card = promoteWhiteboardNodeToCard(store, { projectId: project.id, nodeId: accepted.id, columnId, expectedUpdatedAt: accepted.updatedAt, previewToken: preview.previewToken });
     expect(card).toMatchObject({ title: idea.title, description: idea.body });
     expect(whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === accepted.id))
