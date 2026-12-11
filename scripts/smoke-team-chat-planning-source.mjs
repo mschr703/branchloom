@@ -184,9 +184,6 @@ try {
   const managerAgent = await owner.page.evaluate(`window.studio.saveAgent({
     name: 'Synthetic manager CLI', kind: 'codex', command: ${JSON.stringify(fakeCodexCommand)},
     args: [], model: null, enabled: true })`);
-  await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
-    workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 0,
-    agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null, initiative: 'balanced' })`);
   const invite = await owner.page.evaluate(`window.studio.inviteTeamMember({ projectId: ${JSON.stringify(project.id)},
     role: 'editor' })`);
   await owner.page.reload();
@@ -196,6 +193,34 @@ try {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(picker, ${JSON.stringify(project.id)});
     picker.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await navigateTeam(owner.page);
+  const managerEntry = await owner.page.evaluate(`(() => {
+    const entry = [...document.querySelectorAll('.team-workspace-header-actions button')]
+      .find((button) => button.textContent?.includes('Manager & Agenten'));
+    if (!entry) throw new Error('Owner cannot find the Manager entry from Team.');
+    entry.click();
+    const settings = document.querySelector('.team-manager-settings');
+    if (!(settings instanceof HTMLDetailsElement)) throw new Error('Manager settings are missing.');
+    settings.querySelector('summary')?.click();
+    return settings.open;
+  })()`);
+  if (!managerEntry) throw new Error('Owner could not open Manager settings.');
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-settings select option')]
+    .find((option) => option.value === ${JSON.stringify(managerAgent.id)}))`), 'configured agent in Manager selector');
+  await owner.page.evaluate(`(() => {
+    const settings = document.querySelector('.team-manager-settings');
+    const agent = settings.querySelector('.team-manager-fields label:first-child select');
+    const initiative = settings.querySelector('.team-manager-fields label:last-child select');
+    if (!(agent instanceof HTMLSelectElement) || !(initiative instanceof HTMLSelectElement))
+      throw new Error('Manager profile controls are missing.');
+    const set = (field, value) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, value);
+      field.dispatchEvent(new Event('change', { bubbles: true })); };
+    set(agent, ${JSON.stringify(managerAgent.id)});
+    set(initiative, 'balanced');
+    [...settings.querySelectorAll('button')].find((button) => button.textContent === 'Auswahl speichern')?.click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`window.studio.teamManagerSettings(${JSON.stringify(hosted.workspaceId)})
+    .then((settings) => settings.revision === 1 && settings.agentId === ${JSON.stringify(managerAgent.id)} &&
+      settings.initiative === 'balanced')`), 'owner saved Manager profile through UI');
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'owner canonical card');
   await owner.page.evaluate(`[...document.querySelectorAll('.team-workspace-card')]
@@ -446,24 +471,125 @@ try {
       item.nextStep === ${JSON.stringify(tableStep)} && item.plannedDueDate === ${JSON.stringify(proposedDate)}))`),
     'admin accepted exact table proposal');
   if (tableAfter.memberRun || tableAfter.runningSince) throw new Error('Table planning acceptance started an agent.');
-  const memberGrant = await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
-    workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 1,
-    agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null,
-    initiative: 'balanced', memberQuestionsEnabled: true })`);
-  if (!memberGrant.memberQuestionsEnabled || memberGrant.revision !== 2)
-    throw new Error('Owner member-question grant was not saved on the coordinator.');
-  const memberReply = await member.page.evaluate(`window.studio.requestTeamManagerReply({
+  await owner.page.command('Page.bringToFront');
+  await owner.page.evaluate(`(() => {
+    const settings = document.querySelector('.team-manager-settings');
+    if (!(settings instanceof HTMLDetailsElement)) throw new Error('Owner Manager settings are missing.');
+    settings.open = true;
+    const grant = settings.querySelector('.team-manager-member-questions input[type="checkbox"]');
+    if (!(grant instanceof HTMLInputElement) || grant.checked) throw new Error('Member questions are not disabled by default.');
+    grant.click();
+    [...settings.querySelectorAll('button')].find((button) => button.textContent === 'Auswahl speichern')?.click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`window.studio.teamManagerSettings(${JSON.stringify(hosted.workspaceId)})
+    .then((settings) => settings.revision === 2 && settings.memberQuestionsEnabled === true)`),
+  'owner granted member questions through UI');
+  await member.page.command('Page.bringToFront');
+  await member.page.evaluate('window.focus()');
+  await navigateTeam(member.page);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-work-area-switch"))'),
+    'member team work areas after Manager grant');
+  await member.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
+    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'member card topic after Manager grant');
+  await member.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
+      [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
+  'member Manager action on saved team message');
+  await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
+    .querySelector('.team-manager-ask-link').click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-manager-ask #team-manager-question"))'),
+    'member Manager question review');
+  const memberNotice = await member.page.evaluate('document.querySelector(".team-manager-ask")?.textContent');
+  if (!memberNotice.includes(sourceBody) || !memberNotice.includes('für alle Projektmitglieder sichtbar'))
+    throw new Error('Member Manager review omitted the source or team visibility.');
+  await member.page.evaluate(`(() => {
+    const field = document.querySelector('#team-manager-question');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'What should the team check next?');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    [...document.querySelectorAll('.team-manager-ask button')]
+      .find((button) => button.textContent === 'Antwort anfordern')?.click();
+  })()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes('Gefragt: What should the team check next?') &&
+      item.textContent.includes('AI-Vorschlag · keine Planänderung') &&
+      item.querySelector('[aria-label^="Quellnachricht"]')))`), 'cited member Manager reply in UI', 30_000);
+  const memberReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
-    sourceMessageId: ${JSON.stringify(source.id)}, question: 'What should the team check next?',
-    mutationId: crypto.randomUUID() })`);
-  if (memberReply.reply.sourceMessageId !== source.id ||
-    !memberReply.reply.citedMessageIds.includes(source.id))
+    topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.question === 'What should the team check next?'))`);
+  if (!memberReply || memberReply.sourceMessageId !== source.id ||
+    !memberReply.citedMessageIds.includes(source.id))
     throw new Error('Member question lost its selected human source.');
   const ownerSeesMemberReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
-      items.some((item) => item.id === ${JSON.stringify(memberReply.reply.id)}))`);
+      items.some((item) => item.id === ${JSON.stringify(memberReply.id)}))`);
   if (!ownerSeesMemberReply) throw new Error('Owner cannot read the member-triggered manager answer.');
+  await member.page.evaluate(`document.querySelector(${JSON.stringify(`[data-manager-reply-id="${memberReply.id}"] button.team-manager-ask-link`)})?.click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-chat-planning-draft input"))'),
+    'member reply planning draft');
+  const memberStep = 'Confirm the second review checkpoint';
+  await member.page.evaluate(`(() => {
+    const draft = document.querySelector('.team-chat-planning-draft');
+    const set = (field, value) => {
+      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(draft.querySelector('input[aria-label="Planungsbereich aus Gespräch"]'), 'Review');
+    set(draft.querySelector('input[aria-label="Nächster Schritt aus Gespräch"]'), ${JSON.stringify(memberStep)});
+    set(draft.querySelector('textarea[aria-label="Begründung aus Gespräch"]'), 'The cited team discussion needs another review checkpoint.');
+    draft.querySelector('button[type="submit"]').click();
+  })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-chat-planning-draft [role="status"]')
+    ?.textContent.includes('Vorschlag eingereicht')`), 'member Manager reply submitted as proposal');
+  const memberProposal = await waitFor(() => owner.page.evaluate(`window.studio.teamCardPlanningRequests({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.nextStep === ${JSON.stringify(memberStep)}))`), 'member Manager proposal on same card');
+  if (memberProposal.status !== 'pending' || memberProposal.sourceMessageId !== source.id ||
+    memberProposal.sourceManagerReplyId !== memberReply.id)
+    throw new Error('Member Manager proposal lost its exact human and AI sources.');
+  await owner.page.command('Page.bringToFront');
+  await navigateTeam(owner.page);
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
+    .find((button) => button.textContent.trim() === 'Karten').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(memberStep)})))`),
+  'owner sees member Manager proposal');
+  await owner.page.evaluate(`(() => {
+    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+      .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}));
+    const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
+    if (!accept?.disabled) throw new Error('Owner could accept the member Manager proposal without source review.');
+    [...request.querySelectorAll('button')].find((button) => button.textContent === 'Quelle prüfen').click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}) &&
+      item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)}) &&
+      item.querySelector('.team-planning-source')?.textContent.includes('First agree on the review owner and navigation scope.')))`),
+  'owner reviewed exact member Manager sources');
+  await owner.page.evaluate(`(() => {
+    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+      .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}));
+    const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
+    if (!accept || accept.disabled) throw new Error('Reviewed member Manager proposal cannot be accepted.');
+    accept.click();
+  })()`);
+  const acceptedMemberStep = await waitFor(() => member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
+    .then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)} &&
+      item.nextStep === ${JSON.stringify(memberStep)}))`), 'owner accepted member Manager plan on same card');
+  if (acceptedMemberStep.memberRun || acceptedMemberStep.runningSince)
+    throw new Error('Member Manager plan acceptance started an agent.');
   await owner.page.evaluate(`window.studio.saveTeamManagerSettings({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 2,
     agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null,
