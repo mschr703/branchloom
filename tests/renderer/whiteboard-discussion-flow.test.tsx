@@ -13,13 +13,14 @@ vi.mock('@xyflow/react', async () => {
       const [nodes, setNodes] = React.useState(initial);
       return [nodes, setNodes, () => undefined];
     },
-    ReactFlow: ({ children, nodes, edges, onInit, onSelectionChange, selectionOnDrag }: {
+    ReactFlow: ({ children, nodes, edges, onInit, onSelectionChange, onNodeClick, selectionOnDrag }: {
       children: React.ReactNode; nodes: Array<{ id: string; selected?: boolean; className?: string }>;
       edges: Array<{ id: string; className?: string }>; onInit: (api: unknown) => void;
-      onSelectionChange: (value: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
+      onSelectionChange: (value: { nodes: Array<{ id: string }> }) => void;
+      onNodeClick: (event: unknown, node: { id: string }) => void; selectionOnDrag: boolean;
     }) => {
       React.useEffect(() => { onInit({ fitView: () => Promise.resolve(true), screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
-      return <div className="fake-flow">{selectionOnDrag ? <button type="button" onClick={() => onSelectionChange({ nodes: nodes.filter((node) => node.id !== 'whiteboard-unsaved-draft').slice(0, 2) })}>Rechteck um zwei Boxen</button> : null}{nodes.map((node) => <div key={node.id} data-node-id={node.id} data-selected={node.selected ?? false} className={node.className} />)}{edges.map((edge) => <div key={edge.id} data-edge-id={edge.id} className={edge.className} />)}{children}</div>;
+      return <div className="fake-flow">{nodes.filter((node) => node.id !== 'whiteboard-unsaved-draft').map((node) => <button type="button" key={`select:${node.id}`} onClick={() => onNodeClick(null, node)}>Box {node.id} wählen</button>)}{selectionOnDrag ? <button type="button" onClick={() => onSelectionChange({ nodes: nodes.filter((node) => node.id !== 'whiteboard-unsaved-draft').slice(0, 2) })}>Rechteck um zwei Boxen</button> : null}{nodes.map((node) => <div key={node.id} data-node-id={node.id} data-selected={node.selected ?? false} className={node.className} />)}{edges.map((edge) => <div key={edge.id} data-edge-id={edge.id} className={edge.className} />)}{children}</div>;
     },
     NodeResizer: () => null, Background: () => null, Controls: () => null, MiniMap: () => null, ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
   };
@@ -31,6 +32,48 @@ const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', t
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
 
 describe('Whiteboard selected-area discussion', () => {
+  it('asks before discarding an edited box when opening area selection', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const saved = { ...node('a', 100), title: 'Original title', planState: 'draft' as const };
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    let leaveGuard = () => true;
+    const registerLeaveGuard = (guard: () => boolean) => { leaveGuard = guard; return () => { leaveGuard = () => true; }; };
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [saved, node('b', 420)], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} registerLeaveGuard={registerLeaveGuard} />); });
+      await act(async () => { button('Box a wählen')!.click(); });
+      const title = host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(title, 'My unsaved title');
+        title.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(leaveGuard()).toBe(false);
+      await act(async () => { button('Box b wählen')!.click(); });
+      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('My unsaved title');
+      await act(async () => { button('Bereich wählen')!.click(); });
+      expect(confirm).toHaveBeenCalledWith('Ungespeicherte Änderungen an der Box verwerfen?');
+      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('My unsaved title');
+      expect(host.querySelector('.wb-discussion')).toBeNull();
+      confirm.mockReturnValue(true);
+      await act(async () => { button('Bereich wählen')!.click(); });
+      expect(host.querySelector('.wb-discussion')).not.toBeNull();
+    } finally {
+      confirm.mockRestore();
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('keeps the AI proposal as an editable note until the user explicitly saves it', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

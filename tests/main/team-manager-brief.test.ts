@@ -153,6 +153,55 @@ it('rejects a brief if the card title supplied as coordinator evidence changes d
   } finally { f.dispose(); }
 });
 
+it.each(['disabled', 'launch arguments'] as const)(
+  'rejects a brief when its selected manager agent changes during generation: %s', async (change) => {
+    const f = fixture();
+    try {
+      setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+        f.member.member.id, 'start_agent', true);
+      reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+        cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+      const source = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!;
+      const agent = f.store.agents().find((preset) => preset.name === 'Synthetic Codex')!;
+      await expect(createTeamManagerBrief(f.store,
+        { credential: f.owner.credential, projectId: f.project.id }, async (invocation) => {
+          f.store.saveAgent(change === 'disabled' ? { ...agent, enabled: false } :
+            { ...agent, args: ['--changed'] });
+          writeFileSync(invocation.outputPath, JSON.stringify({
+            summary: 'Ein Mitglied hat einen Lauf reserviert.',
+            citedSequences: [source.sequence],
+          }));
+        })).rejects.toThrow('Team manager agent changed');
+    } finally { f.dispose(); }
+  });
+
+it('returns a fresh-request conflict when the selected manager agent is deleted during a brief', async () => {
+  const f = fixture();
+  let sequence = 0;
+  const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined,
+    async (invocation) => {
+      const agentId = f.store.agents().find((agent) => agent.name === 'Synthetic Codex')!.id;
+      f.store.db.prepare('DELETE FROM agents WHERE id = ?').run(agentId);
+      writeFileSync(invocation.outputPath, JSON.stringify({
+        summary: 'Ein Mitglied hat einen Lauf reserviert.', citedSequences: [sequence],
+      }));
+    });
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
+      f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+    sequence = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!.sequence;
+    const base = await coordinator.start();
+    const result = await fetch(`${base}/v1/projects/${f.project.id}/manager/brief`, {
+      method: 'POST', headers: { Authorization: `Bearer ${f.owner.credential}`,
+        'Content-Type': 'application/json' }, body: '{}',
+    });
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ error: expect.stringContaining('Request a fresh brief') });
+  } finally { await coordinator.close(); f.dispose(); }
+});
+
 it('rechecks owner rights after the model returns and rejects a member over HTTP', async () => {
   const f = fixture();
   let sequence = 0;

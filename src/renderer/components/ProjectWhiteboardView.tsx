@@ -9,8 +9,9 @@ type Hosted = { workspaceId: string; memberId: string; canEdit: boolean; canProp
 type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
 
 /** A hosted project must never enter the local-only Whiteboard editor. */
-export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId }: {
+export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId, registerLeaveGuard }: {
   snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null;
+  registerLeaveGuard?: (guard: () => boolean) => () => void;
 }) {
   const projectId = snapshot.project.id;
   const [route, setRoute] = useState<Route>({ kind: 'loading' });
@@ -44,8 +45,8 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
     <button type="button" className="secondary-button" onClick={() => setAttempt((value) => value + 1)}>Erneut versuchen</button></div>;
   if (route.kind === 'hosted') return <TeamSharedWhiteboard key={`${route.value.workspaceId}:${projectId}:${route.value.memberId}`} workspaceId={route.value.workspaceId}
     projectId={projectId} memberId={route.value.memberId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
-    onOpenCard={onOpenCard} openNodeId={openNodeId} />;
+    onOpenCard={onOpenCard} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />;
   return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
-    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} />
+    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />
   </Suspense>;
 }

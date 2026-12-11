@@ -105,9 +105,15 @@ export async function createTeamManagerBrief(store: StudioStore, input: { creden
       throw new Error('Team manager returned sensitive content. No brief was shown.');
     const current = authenticateTeamMember(store.db, input.credential);
     requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+    const currentSettings = readTeamManagerSettings(store, input.credential);
     if (current.id !== member.id || current.role !== 'owner' ||
-      readTeamManagerSettings(store, input.credential).revision !== settings.revision)
+      currentSettings.revision !== settings.revision || currentSettings.agentId !== settings.agentId)
       throw new Error('Team manager access or settings changed. Request a fresh brief.');
+    const currentAgent = store.agents().find((candidate) => candidate.id === agent.id);
+    if (!currentAgent || !currentAgent.enabled || currentAgent.kind !== 'codex' ||
+      currentAgent.command !== agent.command || currentAgent.model !== agent.model ||
+      JSON.stringify(currentAgent.args) !== JSON.stringify(agent.args))
+      throw new Error('Team manager agent changed. Request a fresh brief.');
     const currentEvents = new Map(listTeamMemberRunEvents(store.db, input.credential, input.projectId).events
       .map((event) => [event.sequence, event]));
     if (events.some((event) => {

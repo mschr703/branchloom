@@ -67,17 +67,26 @@ export function App() {
   const currentView = useRef(view);
   currentView.current = view;
   const ideasLeaveGuard = useRef<(() => boolean) | null>(null);
+  const whiteboardLeaveGuard = useRef<(() => boolean) | null>(null);
   const registerIdeaLeaveGuard = useCallback((guard: () => boolean) => {
     ideasLeaveGuard.current = guard;
     return () => { if (ideasLeaveGuard.current === guard) ideasLeaveGuard.current = null; };
   }, []);
-  const canLeaveIdeas = useCallback(() => currentView.current !== 'ideas' || !ideasLeaveGuard.current || ideasLeaveGuard.current(), []);
+  const registerWhiteboardLeaveGuard = useCallback((guard: () => boolean) => {
+    whiteboardLeaveGuard.current = guard;
+    return () => { if (whiteboardLeaveGuard.current === guard) whiteboardLeaveGuard.current = null; };
+  }, []);
+  const canLeaveCurrentView = useCallback(() => {
+    if (currentView.current === 'ideas') return !ideasLeaveGuard.current || ideasLeaveGuard.current();
+    if (currentView.current === 'whiteboard') return !whiteboardLeaveGuard.current || whiteboardLeaveGuard.current();
+    return true;
+  }, []);
   const setView = useCallback((destination: View): boolean => {
-    if (destination !== currentView.current && !canLeaveIdeas()) return false;
+    if (destination !== currentView.current && !canLeaveCurrentView()) return false;
     currentView.current = destination;
     setCurrentView(destination);
     return true;
-  }, [canLeaveIdeas]);
+  }, [canLeaveCurrentView]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('app');
   const [chatDockOpen, setChatDockOpen] = useState(false);
   const [chatScope, setChatScope] = useState<'private' | 'team'>('private');
@@ -335,7 +344,7 @@ export function App() {
       setError('Das Projekt dieses Inbox-Eintrags ist nicht mehr vorhanden.');
       return;
     }
-    if (projectId !== item.projectId && !canLeaveIdeas()) return;
+    if (projectId !== item.projectId && !canLeaveCurrentView()) return;
     setPendingGlobalItem(item);
     if (projectId !== item.projectId) setProjectId(item.projectId);
   }
@@ -415,7 +424,7 @@ export function App() {
 
   async function createProject(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canLeaveIdeas()) return;
+    if (!canLeaveCurrentView()) return;
     const created = await mutate(() => window.studio.createProject(newProject));
     if (!created) return;
     await loadProjects();
@@ -446,7 +455,7 @@ export function App() {
   async function importProjectPackage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!importPreview) return;
-    if (!canLeaveIdeas()) return;
+    if (!canLeaveCurrentView()) return;
     const created = await mutate(() => window.studio.importProjectPackage({ fingerprint: importPreview.fingerprint, ...importTarget }));
     if (!created) return;
     await loadProjects();
@@ -470,7 +479,7 @@ export function App() {
       {projects.length ? <div className="sidebar-projects">
         <span className="side-section-title">{ui('project')}</span>
         {remoteBoard ? <div className="sidebar-shared-project" title={remoteBoard.projectName}>Gemeinsam · {remoteBoard.projectName}</div> : null}
-        <ProjectSwitcher projects={projects} projectId={projectId} organization={projectOrganization} language={language} onSelect={(id) => { if (!canLeaveIdeas()) return; setPendingGlobalItem(null); setRemoteBoard(null); setProjectId(id); }} onOrganizationChange={setProjectOrganization} onError={setError} />
+        <ProjectSwitcher projects={projects} projectId={projectId} organization={projectOrganization} language={language} onSelect={(id) => { if (!canLeaveCurrentView()) return; setPendingGlobalItem(null); setRemoteBoard(null); setProjectId(id); }} onOrganizationChange={setProjectOrganization} onError={setError} />
         <details className="project-actions" ref={projectMenuRef}><summary><MoreHorizontal size={17} aria-hidden="true" /> {ui('projectActions')}</summary><div className="project-actions-menu">
           <button type="button" onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; setCreatingProject(true); }}><Plus size={15} aria-hidden="true" /> {ui('addFolder')}</button>
           <button type="button" onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; void previewProjectPackage(); }}><Upload size={15} aria-hidden="true" /> {ui('importPackage')}</button>
@@ -478,7 +487,7 @@ export function App() {
         </div></details>
       </div> : null}
       {/* The source Electron smoke still drives this non-interactive selector while its UI scripts migrate. */}
-      <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => { if (!canLeaveIdeas()) return; setPendingGlobalItem(null); setProjectId(event.target.value || null); }}>
+      <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => { if (!canLeaveCurrentView()) return; setPendingGlobalItem(null); setProjectId(event.target.value || null); }}>
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select>
       {projectId ? <WorkspaceNavigation activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(snapshot, projectId)} teammates={teammates} /> : remoteBoard ? <nav className="side-nav" aria-label="Gemeinsames Projekt">
@@ -518,7 +527,7 @@ export function App() {
         </div>
       </header>
       {projectId ? <div className="mobile-workspace">
-        <ProjectSwitcher compact projects={projects} projectId={projectId} organization={projectOrganization} language={language} onSelect={(id) => { if (!canLeaveIdeas()) return; setPendingGlobalItem(null); setRemoteBoard(null); setProjectId(id); }} onOrganizationChange={setProjectOrganization} onError={setError} />
+        <ProjectSwitcher compact projects={projects} projectId={projectId} organization={projectOrganization} language={language} onSelect={(id) => { if (!canLeaveCurrentView()) return; setPendingGlobalItem(null); setRemoteBoard(null); setProjectId(id); }} onOrganizationChange={setProjectOrganization} onError={setError} />
         <button className="icon-button" type="button" onClick={() => setCreatingProject(true)} aria-label={ui('addFolder')} title={ui('addFolder')}><Plus size={18} /></button>
         <button className="icon-button" type="button" onClick={() => void previewProjectPackage()} aria-label={ui('importPackage')} title={ui('importPackage')}><Upload size={18} /></button>
         <button className="icon-button" type="button" disabled={!projectId} onClick={() => void exportProjectPackage()} aria-label={ui('exportProject')} title={ui('exportProject')}><Download size={18} /></button>
@@ -555,7 +564,7 @@ export function App() {
           onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} /> : null}
         {view === 'workflows' ? <WorkflowView snapshot={snapshot} mutate={mutate} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} /> : null}
         {view === 'decisions' ? <DecisionInbox snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); setView('workflows'); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={(target) => { setTeamFocusRequest(target); setView('team'); }} /> : null}
-        {view === 'whiteboard' ? <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} /> : null}
+        {view === 'whiteboard' ? <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={registerWhiteboardLeaveGuard} /> : null}
         {view === 'memory' ? <MemoryView snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
         {view === 'milestones' ? <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} /> : null}
         {view === 'agents' ? <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>Zur Aufgabenklärung zurück</button></div> : null}<AgentView snapshot={snapshot} mutate={mutate} onOpenBrowserSettings={() => openSettings('browser')} /></> : null}

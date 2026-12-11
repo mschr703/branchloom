@@ -492,7 +492,9 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
   const card = cardId ? store.card(cardId) : null;
   if (card && card.projectId !== input.projectId) throw new Error('Linked card belongs to another project.');
   if (!card && requestedColumn.autoStart) throw new Error('Choose a column without automatic agent start for this Whiteboard task.');
-  if (!card && store.projectQueue(input.projectId).state === 'running') throw new Error('Pause the project queue before creating a card from the Whiteboard.');
+  const queueState = store.projectQueue(input.projectId).state;
+  if (!card && requestedColumn.name.trim().toLocaleLowerCase('de-DE') === 'to do' && queueState === 'running')
+    throw new Error('Pause the project queue before creating a card in To Do from the Whiteboard.');
   const column = card ? store.column(card.columnId) : requestedColumn;
   const synthesisSources = idea ? reviewedSynthesisSources(store, input.projectId,
     JSON.parse(idea.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>) : [];
@@ -502,7 +504,7 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
     sourceIdeaId: saved.sourceIdeaId ?? null, columnId: column.id, columnName: column.name, synthesisSources };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details, requestedColumnId: input.columnId,
     cardUpdatedAt: card?.updatedAt ?? null, ideaUpdatedAt: idea?.updated_at ?? null,
-    requestedColumnAutoStart: requestedColumn.autoStart, queueState: store.projectQueue(input.projectId).state })).digest('hex');
+    requestedColumnAutoStart: requestedColumn.autoStart, queueState })).digest('hex');
   return { ...details, previewToken };
 }
 

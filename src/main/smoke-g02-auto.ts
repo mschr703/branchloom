@@ -120,12 +120,17 @@ export async function runG02AutoSmoke(window: BrowserWindow, store: StudioStore,
   })()`);
   if (advanceAutomaticIntegrations(store).length || git(repo, ['rev-parse', 'HEAD']) !== targetHead)
     throw new Error('G02 automatic integration ignored the project pause.');
+  const pausedIntegration = integrationQueue(store, project.id)[0];
+  if (pausedIntegration?.state !== 'ready' || !pausedIntegration.reason?.includes('Projekt ist sicher angehalten'))
+    throw new Error(`G02 pause reason was not stored: ${pausedIntegration?.state ?? 'missing'} / ${pausedIntegration?.reason ?? 'no reason'}`);
   await window.webContents.executeJavaScript(`(async () => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 200; i++) {
       if (document.querySelector('.card-drawer [aria-label="Integrationswarteschlange"]')?.textContent?.includes('Projekt ist sicher angehalten')) return true;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw new Error('G02 pause reason was not visible in the queue.');
+    const current = (await window.studio.integrationQueue(${JSON.stringify(project.id)}))[0];
+    throw new Error('G02 pause reason was not visible in the queue. API=' + (current?.reason ?? 'missing')
+      + ' / panel=' + document.querySelector('.card-drawer [aria-label="Integrationswarteschlange"]')?.textContent?.slice(-400));
   })()`);
   setProjectRunPause(store, { projectId: project.id, paused: false });
   await window.webContents.executeJavaScript(`(async () => {

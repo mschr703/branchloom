@@ -285,7 +285,11 @@ export class ProjectQueueEngine {
     const until = current.runUntil ?? null;
     const deadline = until ? Date.parse(until) : null;
     const unattended = current.autoResumeIdle || current.autoResumeAfterRestart || current.autoApproveRouteSteps || current.autoIntegrateUnreviewed;
-    const unbound = unattended && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
+    const activeStart = this.store.db.prepare(`SELECT run_until AS runUntil FROM queue_activations
+      WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
+      .get(projectId) as { runUntil: string | null } | undefined;
+    const requiresBoundDeadline = unattended || until !== null || activeStart?.runUntil != null;
+    const unbound = requiresBoundDeadline && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
     if (!unbound && (deadline === null || deadline > Date.now())) return false;
     const activeId = current.activeWorkflowId;
     if (activeId && this.store.workflow(activeId).state === 'running') {

@@ -913,6 +913,8 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager access or settings changed. Request a fresh brief.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Team manager agent changed. Request a fresh brief.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Only the team owner can configure the manager.') {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Only the team owner can request a manager brief.') {
