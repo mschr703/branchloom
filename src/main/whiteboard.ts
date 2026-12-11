@@ -467,7 +467,7 @@ export function acceptWhiteboardNodeDraft(store: StudioStore, input: { projectId
   return requiredNode(store, input.nodeId);
 }
 
-type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string; synthesis_sources_json: string };
+type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string; synthesis_sources_json: string | null };
 
 /** Read the real outcome before a separate, version-bound confirmation. */
 export function previewWhiteboardTaskPromotion(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string }): WhiteboardTaskPromotionPreview {
@@ -495,7 +495,7 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
   if (!card && store.projectQueue(input.projectId).state === 'running') throw new Error('Pause the project queue before creating a card from the Whiteboard.');
   const column = card ? store.column(card.columnId) : requestedColumn;
   const synthesisSources = idea ? reviewedSynthesisSources(store, input.projectId,
-    JSON.parse(idea.synthesis_sources_json) as Array<{ id: string; title: string; reviewedUpdatedAt: string }>) : [];
+    JSON.parse(idea.synthesis_sources_json ?? '[]') as Array<{ id: string; title: string; reviewedUpdatedAt: string }>) : [];
   const details = { projectId: input.projectId, nodeId: saved.id, nodeUpdatedAt: saved.updatedAt,
     mode: card ? 'link' as const : 'create' as const, title: card?.title ?? saved.title,
     description: card?.description ?? saved.description, cardId: card?.id ?? null,
