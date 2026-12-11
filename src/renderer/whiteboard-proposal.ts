@@ -1,12 +1,31 @@
-import type { WhiteboardDiscussionReply, WhiteboardDiscussionSource } from '../shared/whiteboard-discussion';
+import type { WhiteboardDiscussionConnection, WhiteboardDiscussionReply, WhiteboardDiscussionSource } from '../shared/whiteboard-discussion';
 import type { Idea } from '../shared/ideas';
-import type { WhiteboardNode } from '../shared/types';
+import type { WhiteboardEdge, WhiteboardNode } from '../shared/types';
 
 export interface StagedWhiteboardRevision {
   id: string;
   title: string;
   description: string;
   expectedUpdatedAt: string;
+}
+
+/** A changed, added, or removed selected line invalidates the answer's relationship evidence. */
+export function discussionConnectionsCurrent(
+  expected: readonly WhiteboardDiscussionConnection[],
+  edges: readonly WhiteboardEdge[],
+  selectedIds: readonly string[],
+): boolean {
+  const ids = new Set(selectedIds);
+  const current = edges.filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId)).slice(0, 24)
+    .map((edge) => ({ id: edge.id, sourceId: edge.sourceId, targetId: edge.targetId, label: edge.label,
+      updatedAt: edge.updatedAt, planState: edge.planState ?? 'accepted', runDependency: edge.runDependency ?? null }));
+  return current.length === expected.length && current.every((item, index) => {
+    const source = expected[index];
+    return item.id === source?.id && item.sourceId === source.sourceId && item.targetId === source.targetId
+      && item.label === source.label && item.updatedAt === source.updatedAt && item.planState === source.planState
+      && item.runDependency?.childCardId === source.runDependency?.childCardId
+      && item.runDependency?.prerequisiteCardId === source.runDependency?.prerequisiteCardId;
+  });
 }
 
 /** A cited answer describes the source at reply time, not necessarily the current canvas. */

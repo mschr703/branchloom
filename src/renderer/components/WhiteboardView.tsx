@@ -11,7 +11,7 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
-import { discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
+import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
 import { createWhiteboardSectionNodes, WhiteboardSectionNode } from './WhiteboardSectionLayer';
@@ -262,7 +262,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     return savedState === 'current' && ideaSourceCheck?.reply === areaReply
       ? ideaSourceCheck.states[id] ?? 'current' : savedState;
   };
-  const staleAreaSources = areaReply?.sources.some((source) => citedSourceState(source.id) !== 'current') ?? false;
+  const staleAreaSources = Boolean(areaReply && (areaReply.sources.some((source) => citedSourceState(source.id) !== 'current')
+    || !discussionConnectionsCurrent(areaReply.connections, board.edges, areaIds)));
   const ideaSourceCheckPending = Boolean(areaReply?.sources.some((source) => source.ideaSource) && ideaSourceCheck?.reply !== areaReply);
   const proposalSourceBlocked = staleAreaSources || ideaSourceCheckPending || ideaSourceCheckBusy
     || Boolean(ideaSourceCheck && ideaSourceCheck.reply === areaReply && ideaSourceCheck.failed);
@@ -910,7 +911,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const request = areaRequest.current;
     if (!await verifyIdeaSources(reply) || request !== areaRequest.current) return;
     const latest = latestDiscussionEvidence.current;
-    if (reply.sources.some((source) => currentDiscussionSourceState(source, latest.board, latest.snapshot) !== 'current')) return;
+    if (reply.sources.some((source) => currentDiscussionSourceState(source, latest.board, latest.snapshot) !== 'current')
+      || !discussionConnectionsCurrent(reply.connections, latest.board.edges, areaIds)) return;
     stage();
   }
 
@@ -1095,23 +1097,28 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
+    const selectedIds = new Set(areaIds);
+    const selectedConnections = board.edges.filter((item) => selectedIds.has(item.sourceId) && selectedIds.has(item.targetId));
     return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
       <h4>Ausgewählte Quellen · {areaIds.length}</h4>
       {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
         : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
+      {selectedConnections.length ? <details className="wb-discussion-connections"><summary>Verbindungen im Bereich · {Math.min(selectedConnections.length, 24)}{selectedConnections.length > 24 ? ` von ${selectedConnections.length}` : ''}</summary>
+        <ol>{selectedConnections.slice(0, 24).map((item) => <li key={item.id}><strong>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</strong><small>{item.label ? `${item.label} · ` : ''}{item.planState === 'draft' ? 'Entwurf' : item.runDependency ? 'Plan · bestätigte Startbedingung' : 'Plan · nur erklärend'}</small></li>)}</ol>
+        {selectedConnections.length > 24 ? <small>Nur die ersten 24 Verbindungen werden an den Agenten gegeben.</small> : null}</details> : null}
       {areaOmitted > 0 ? <p className="wb-impact-error" role="alert">{areaOmitted} weitere Boxen im Rechteck. Bitte den Bereich auf höchstens 12 Boxen eingrenzen.</p> : null}
       {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} disabled={!areaIds.includes(node.id) && areaIds.length >= 12} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
       {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{areaHistory.slice(0, areaReply ? -2 : undefined).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
       <label>{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
       <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim() || areaOmitted > 0}
         onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
-      <small>Der Agent erhält die ausgewählten gespeicherten Boxen mit ihrem Freigabestatus, ihre Verbindungen, bei verknüpften Ideen einen begrenzten aktuellen Quellausschnitt sowie bis zu vier Projektindex-Treffer. Erst dein Klick startet das Gespräch; keine Änderung wird automatisch übernommen.</small>
+      <small>Der Agent erhält die ausgewählten gespeicherten Boxen und bis zu 24 Verbindungen mit ihrem Freigabestatus, bei verknüpften Ideen einen begrenzten aktuellen Quellausschnitt sowie bis zu vier Projektindex-Treffer. Erst dein Klick startet das Gespräch; keine Änderung wird automatisch übernommen.</small>
       {areaError ? <p className="wb-impact-error" role="alert">{areaError}</p> : null}
       {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
         const state = citedSourceState(id);
         return <button key={id} type="button" className={areaFocusId === id ? 'is-focused' : ''} aria-pressed={areaFocusId === id} onClick={() => focusDiscussionSource(id)} disabled={state === 'removed'} title="Box auf der Arbeitsfläche hervorheben">{areaReply.sources.find((item) => item.id === id)?.title ?? id}{state !== 'current' ? <small> · {state === 'removed' ? 'Quelle entfernt' : 'Quelle geändert'}</small> : null}</button>;
       }) : <small>Keine Box zitiert</small>}</div>
-        {staleAreaSources ? <p className="wb-discussion-stale">Eine ausgewählte Quelle hat sich seit der Antwort geändert. Stelle die Frage erneut, bevor du den Vorschlag vorbereitest.</p> : ideaSourceCheckPending || ideaSourceCheckBusy ? <p className="wb-discussion-stale">Ideenquellen werden vor dem Vorschlag geprüft…</p> : ideaSourceCheck?.reply === areaReply && ideaSourceCheck.failed ? <p className="wb-discussion-stale">Ideenquellen konnten nicht geprüft werden. Stelle die Frage erneut.</p> : null}
+        {staleAreaSources ? <p className="wb-discussion-stale">Eine ausgewählte Quelle oder Verbindung hat sich seit der Antwort geändert. Stelle die Frage erneut, bevor du den Vorschlag vorbereitest.</p> : ideaSourceCheckPending || ideaSourceCheckBusy ? <p className="wb-discussion-stale">Ideenquellen werden vor dem Vorschlag geprüft…</p> : ideaSourceCheck?.reply === areaReply && ideaSourceCheck.failed ? <p className="wb-discussion-stale">Ideenquellen konnten nicht geprüft werden. Stelle die Frage erneut.</p> : null}
         {areaReply.citedProjectSourceIds.length ? <small>{areaReply.citedProjectSourceIds.length} Projektindex-Beleg(e)</small> : null}
         {areaReply.citedProjectSourceIds.length ? <details><summary>Projektindex-Belege ansehen</summary><ol>{areaReply.projectSources.filter((source) => areaReply.citedProjectSourceIds.includes(source.id)).map((source) => <li key={source.id}><strong>{source.title}</strong><small>{source.kind} · {source.updatedAt}</small><span>{source.snippet}</span></li>)}</ol></details> : null}
         {pending?.kind === 'node' && areaReply.suggestedTitle ? <button className="text-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => setNewNodeDraft((current) => current ? { ...current, title: areaReply.suggestedTitle, description: areaReply.suggestedDescription } : null))}>Vorschlag in Entwurf übernehmen</button> : null}

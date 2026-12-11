@@ -25,6 +25,16 @@ export interface WhiteboardDiscussionSource {
   planState: 'draft' | 'accepted';
 }
 
+export interface WhiteboardDiscussionConnection {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label: string;
+  updatedAt: string;
+  planState: 'draft' | 'accepted';
+  runDependency: { childCardId: string; prerequisiteCardId: string } | null;
+}
+
 export interface WhiteboardDiscussionReply {
   answer: string;
   citedNodeIds: string[];
@@ -32,7 +42,7 @@ export interface WhiteboardDiscussionReply {
   sources: WhiteboardDiscussionSource[];
   projectSources: Array<{ id: string; title: string; kind: string; snippet: string; updatedAt: string }>;
   indexedAt: string | null;
-  connections: Array<{ sourceId: string; targetId: string; label: string }>;
+  connections: WhiteboardDiscussionConnection[];
   suggestedTitle: string;
   suggestedDescription: string;
   /** Selected source node to revise, or empty when the suggestion is a new note. */

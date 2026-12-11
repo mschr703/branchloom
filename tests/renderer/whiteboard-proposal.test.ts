@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardDiscussionReply } from '../../src/shared/whiteboard-discussion';
-import type { WhiteboardNode } from '../../src/shared/types';
-import { discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision } from '../../src/renderer/whiteboard-proposal';
+import type { WhiteboardEdge, WhiteboardNode } from '../../src/shared/types';
+import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision } from '../../src/renderer/whiteboard-proposal';
 
 const node = (reference: WhiteboardNode['reference'] = null): WhiteboardNode => ({
   id: 'node-1', projectId: 'project', title: 'Current plan', description: 'First pass',
@@ -46,5 +46,20 @@ describe('Whiteboard AI revision staging', () => {
     expect(discussionIdeaSourceState(source, linkedNode, [idea])).toBe('current');
     expect(discussionIdeaSourceState(source, linkedNode, [{ ...idea, body: 'Edited idea', updatedAt: '2026-01-03' }])).toBe('changed');
     expect(discussionIdeaSourceState(source, linkedNode, [])).toBe('removed');
+  });
+
+  it('invalidates an answer if a selected connection changes, appears, or disappears', () => {
+    const edge = { id: 'edge-1', projectId: 'project', sourceId: 'node-1', targetId: 'node-2', label: 'Maybe',
+      planState: 'draft' as const, updatedAt: '2026-01-02', createdAt: '2026-01-01', lineStyle: 'solid' as const,
+      endMarker: 'none' as const, cardId: null } satisfies WhiteboardEdge;
+    const expected = [{ id: edge.id, sourceId: edge.sourceId, targetId: edge.targetId, label: edge.label,
+      planState: 'draft' as const, updatedAt: edge.updatedAt, runDependency: null }];
+    const selected = ['node-1', 'node-2'];
+    expect(discussionConnectionsCurrent(expected, [edge], selected)).toBe(true);
+    expect(discussionConnectionsCurrent(expected, [{ ...edge, planState: 'accepted' }], selected)).toBe(false);
+    expect(discussionConnectionsCurrent(expected, [{ ...edge, label: 'Confirmed' }], selected)).toBe(false);
+    expect(discussionConnectionsCurrent(expected, [{ ...edge, runDependency: { childCardId: 'b', prerequisiteCardId: 'a' } }], selected)).toBe(false);
+    expect(discussionConnectionsCurrent(expected, [], selected)).toBe(false);
+    expect(discussionConnectionsCurrent([], [edge], selected)).toBe(false);
   });
 });
