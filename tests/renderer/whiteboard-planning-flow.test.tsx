@@ -50,6 +50,7 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
   Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(element, value);
   element.dispatchEvent(new Event('input', { bubbles: true }));
 };
+const settleAutosave = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 720)); }); };
 
 describe('Whiteboard planning surface', () => {
   it('rejects invalid direct-resize geometry without showing an unsavable draft', async () => {
@@ -105,10 +106,10 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { shape.value = 'decision'; shape.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')?.value).toBe('decision');
       expect(updateWhiteboardNode).not.toHaveBeenCalled();
-      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find((button) => button.textContent?.includes('Änderungen speichern'))!.click(); });
+      await settleAutosave();
       expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1', shape: 'decision' }));
       await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="empty-pane"]')!.click(); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Notiz entwerfen"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Notiz hinzufügen"]')!.click(); });
       const newShape = host.querySelector<HTMLSelectElement>('.wb-inspector select[data-wb-field="shape"]')!;
       expect(newShape.value).toBe('note');
       await act(async () => { newShape.value = 'step'; newShape.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -223,36 +224,68 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
-  it('keeps unsaved checklist edits when leaving via empty canvas or another node is cancelled', async () => {
+  it('automatically persists a finished move and resize', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    let board: WhiteboardSnapshot = { nodes: [makeNode()], edges: [], sections: [] };
+    let revision = 1;
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const current = board.nodes[0]!;
+      const saved = makeNode({ ...current, x: input.x ?? current.x, y: input.y ?? current.y,
+        width: input.width === undefined ? current.width : input.width, height: input.height === undefined ? current.height : input.height,
+        updatedAt: `2026-01-01T00:00:0${revision++}.000Z` });
+      board = { ...board, nodes: [saved] }; return saved;
+    });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
+      whiteboardFreeLines: vi.fn(async () => []), updateWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+      await settleAutosave();
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ x: 340, y: 180 }));
+      expect(board.nodes[0]).toMatchObject({ x: 340, y: 180 });
+      await act(async () => { mockResizeCallbacks.onResizeEnd?.(null, { x: 340, y: 180, width: 320, height: 160 }); });
+      await settleAutosave();
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ width: 320, height: 160 }));
+      expect(board.nodes[0]).toMatchObject({ width: 320, height: 160 });
+    } finally {
+      mockResizeCallbacks.shouldResize = null; mockResizeCallbacks.onResizeEnd = null;
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('saves checklist edits when leaving the canvas without a discard prompt', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorConfirm = Object.getOwnPropertyDescriptor(window, 'confirm');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    const board: WhiteboardSnapshot = { nodes: [makeNode({ contentKind: 'checklist', checklistItems: [{ id: 'step-1', text: 'Original task', done: false }] }),
+    let board: WhiteboardSnapshot = { nodes: [makeNode({ contentKind: 'checklist', checklistItems: [{ id: 'step-1', text: 'Original task', done: false }] }),
       makeNode({ id: 'n2', title: 'Another node', x: 420 })], edges: [], sections: [] };
     const confirm = vi.fn(() => false);
     Object.defineProperty(window, 'confirm', { configurable: true, value: confirm });
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => { const saved = makeNode({ ...board.nodes[0], checklistItems: input.checklistItems,
+      updatedAt: '2026-01-01T00:00:01.000Z' }); board = { ...board, nodes: [saved, board.nodes[1]!] }; return saved; });
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
-      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })) } });
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), updateWhiteboardNode } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
       await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')!, 'Edited task'); });
-      expect(host.textContent).toContain('Ungespeicherte Änderungen');
+      expect(host.textContent).toContain('Speichert automatisch');
       await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="empty-pane"]')!.click(); });
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ checklistItems: [expect.objectContaining({ text: 'Edited task' })] }));
       await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n2"]')!.click(); });
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
-      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-heading-actions button')].find((item) => item.textContent?.includes('Git-Struktur ansehen'))!.click(); });
-      expect(confirm).toHaveBeenCalledTimes(3);
-      expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')?.value).toBe('Edited task');
-      confirm.mockReturnValue(true);
-      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n2"]')!.click(); });
-      expect(host.textContent).not.toContain('Ungespeicherte Änderungen');
+      expect(confirm).not.toHaveBeenCalled();
       expect(host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1"]')).toBeNull();
     } finally {
       await act(async () => { root.unmount(); });
@@ -287,6 +320,8 @@ describe('Whiteboard planning surface', () => {
       previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardSection, chooseWhiteboardImage, replaceWhiteboardImage, whiteboardImage } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const drop = async (selector: string) => {
+      if (selector.startsWith('.wb-tool-palette') && !host.querySelector('.wb-tool-palette'))
+        await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
       const tool = host.querySelector<HTMLButtonElement>(selector)!;
       expect(tool.draggable).toBe(true);
       const payload = new Map<string, string>();
@@ -303,30 +338,30 @@ describe('Whiteboard planning surface', () => {
     const discard = async () => { await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find((item) => item.textContent?.trim() === 'Verwerfen')!.click(); }); };
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
-      await drop('.wb-quick-note');
+      await drop('.wb-tool-shortcut[aria-label="Notiz hinzufügen"]');
       expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-x')).toBe('389');
       expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-y')).toBe('310');
       await discard();
-      await drop('.wb-quick-link');
+      await drop('.wb-tool-palette [data-wb-tool="material"]');
       expect(host.querySelector('.wb-unsaved-node.wb-shape-document')?.getAttribute('data-x')).toBe('389');
       await discard();
-      await drop('.wb-quick-checklist');
+      await drop('.wb-tool-palette [data-wb-tool="checklist"]');
       expect(host.querySelector('.wb-unsaved-node.wb-node-checklist')?.getAttribute('data-y')).toBe('310');
       await discard();
-      await drop('.wb-quick-image');
+      await drop('.wb-tool-palette [data-wb-tool="image"]');
       expect(chooseWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ x: 350, y: 260 }));
       expect(host.querySelector<HTMLImageElement>('.wb-node-image img[alt="Preview image"]')?.src).toBe('data:image/png;base64,AAAA');
       await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-context-rail button')].find((item) => item.textContent?.includes('Ersetzen'))!.click(); });
       expect(replaceWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', nodeId: 'image-1' }));
       expect(whiteboardImage.mock.calls.length).toBeGreaterThanOrEqual(2);
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
-      await drop('.wb-shape-rail-group button[aria-label="Prozess entwerfen"]');
+      await drop('.wb-tool-palette [data-wb-shape="step"]');
       expect(host.querySelector('.wb-unsaved-node.wb-shape-step')?.getAttribute('data-x')).toBe('389');
       await discard();
-      await drop('.wb-quick-section');
+      await drop('.wb-tool-palette [data-wb-tool="section"]');
       expect(createWhiteboardSection).toHaveBeenCalledWith(expect.objectContaining({ x: 330, y: 160 }));
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
-      await drop('.wb-shape-rail-group [title^="Gerade Linie"]');
+      await drop('.wb-tool-shortcut[aria-label="Linie zeichnen"]');
       expect(host.querySelector<HTMLInputElement>('.wb-line-coordinates input')?.value).toBe('430');
     } finally {
       await act(async () => { root.unmount(); });
@@ -343,11 +378,11 @@ describe('Whiteboard planning surface', () => {
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
     const createWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
-      const node = makeNode({ title: input.title, contentKind: input.contentKind, checklistItems: input.checklistItems, width: input.width ?? null });
+      const node = makeNode({ title: input.title, description: input.description, contentKind: input.contentKind, checklistItems: input.checklistItems, width: input.width ?? null });
       board = { ...board, nodes: [node] }; return node;
     });
     const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
-      const node = makeNode({ ...board.nodes[0], title: input.title, checklistItems: input.checklistItems, updatedAt: '2026-01-01T00:00:01.000Z' });
+      const node = makeNode({ ...board.nodes[0], title: input.title, description: input.description, checklistItems: input.checklistItems, updatedAt: '2026-01-01T00:00:01.000Z' });
       board = { ...board, nodes: [node] }; return node;
     });
     const acceptWhiteboardNodeDraft = vi.fn(async () => {
@@ -359,19 +394,22 @@ describe('Whiteboard planning surface', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-quick-checklist')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-palette [data-wb-tool="checklist"]')!.click(); });
       expect(host.querySelector('.wb-context-rail')).not.toBeNull();
-      expect(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')?.value).toBe('Neue Aufgabenliste');
+      expect(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')?.value).toBe('');
       await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')!, 'Launch checklist'); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-unsaved-node .wb-checklist-add')!.click(); });
       await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node input[aria-label="Aufgabe 1"]')!, 'Review onboarding'); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-unsaved-node .wb-checklist-inline-save')!.click(); });
+      await settleAutosave();
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Launch checklist', shape: 'note', contentKind: 'checklist', planState: 'draft', checklistItems: [expect.objectContaining({ text: 'Review onboarding', done: false })] }));
       expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
       await act(async () => { host.querySelector<HTMLInputElement>('.wb-node-checklist input[aria-label="Aufgabe 1 erledigt"]')!.click(); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-node-checklist .wb-checklist-inline-save')!.click(); });
+      await settleAutosave();
       expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ checklistItems: [expect.objectContaining({ text: 'Review onboarding', done: true })] }));
       expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+      expect(([...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('In Plan übernehmen'))!).disabled,
+        host.querySelector('.wb-inspector')?.textContent ?? '').toBe(false);
       await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('In Plan übernehmen'))!.click(); });
       expect(acceptWhiteboardNodeDraft).toHaveBeenCalledOnce();
     } finally {
@@ -405,7 +443,7 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { setText(thought, 'Plan the review\nCheck the source'); });
       expect(host.querySelector('[data-node-id="whiteboard-unsaved-draft"]')).not.toBeNull();
       expect(createWhiteboardNode).not.toHaveBeenCalled();
-      await act(async () => { button('Entwurf speichern')!.click(); });
+      await settleAutosave();
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Plan the review', description: 'Check the source', shape: 'note', planState: 'draft' }));
       expect(host.textContent).toContain('noch kein freigegebener Plankontext');
       await act(async () => { button('In Plan übernehmen')!.click(); });
@@ -413,6 +451,41 @@ describe('Whiteboard planning surface', () => {
       expect(previewRepoMap).not.toHaveBeenCalled();
       await act(async () => { button('Git-Struktur ansehen')!.click(); });
       expect(previewRepoMap).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('removes an untouched decision on outside click and autosaves one after inline typing', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
+    const createWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const created = makeNode({ title: input.title, description: input.description, shape: input.shape, planState: 'draft' });
+      board = { ...board, nodes: [created] }; return created;
+    });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board),
+      whiteboardFreeLines: vi.fn(async () => []), createWhiteboardNode } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-palette [data-wb-shape="decision"]')!.click(); });
+      expect(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-inline-draft-input')?.value).toBe('');
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="empty-pane"]')!.click(); });
+      expect(host.querySelector('.wb-unsaved-node')).toBeNull();
+      expect(createWhiteboardNode).not.toHaveBeenCalled();
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Entscheidung hinzufügen"]')!.click(); });
+      await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-inline-draft-input')!, 'Approve scope'); });
+      await settleAutosave();
+      expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Approve scope', shape: 'decision', planState: 'draft' }));
+      expect(host.querySelector('.wb-unsaved-node')).toBeNull();
+      expect(host.querySelector('.wb-node-draft')).not.toBeNull();
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
@@ -437,12 +510,13 @@ describe('Whiteboard planning surface', () => {
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
-      await act(async () => { button('Weblink')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-palette [data-wb-tool="material"]')!.click(); });
       const url = host.querySelector<HTMLInputElement>('.wb-inspector input[type="url"]')!;
       await act(async () => { setText(url, 'https://example.org/planning'); });
       expect(host.querySelector<HTMLInputElement>('.wb-inspector input[maxlength="120"]')?.value).toBe('example.org');
       expect(fetchSpy).not.toHaveBeenCalled();
-      await act(async () => { button('Entwurf speichern')!.click(); });
+      await settleAutosave();
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ materialUrl: 'https://example.org/planning', planState: 'draft' }));
       expect(openWhiteboardMaterialUrl).not.toHaveBeenCalled();
       await act(async () => { button('Link im Standardbrowser öffnen')!.click(); });
@@ -473,14 +547,15 @@ describe('Whiteboard planning surface', () => {
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === label);
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
-      await act(async () => { button('Bereich')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-palette [data-wb-tool="section"]')!.click(); });
       expect(createWhiteboardSection).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', title: 'Neuer Bereich' }));
       expect(host.querySelector('[data-node-id="whiteboard-section:s1"]')).not.toBeNull();
       expect(host.textContent).toContain('Gruppiert Elemente auf der Fläche');
       await act(async () => { button('Notiz')!.click(); });
       const thought = host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')!;
       await act(async () => { setText(thought, 'A first thought'); });
-      await act(async () => { button('Entwurf speichern')!.click(); });
+      await settleAutosave();
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'A first thought', sectionId: 's1', planState: 'draft' }));
     } finally {
       await act(async () => { root.unmount(); });
@@ -758,7 +833,7 @@ describe('Whiteboard planning surface', () => {
       expect(host.querySelector('.wb-linked-task')?.textContent).toContain('To Do');
       expect(host.querySelector('.wb-inspector label input[maxlength="120"]')).toBeNull();
       await act(async () => { setText(host.querySelector<HTMLTextAreaElement>('.wb-linked-task textarea')!, 'Updated planning context'); });
-      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Änderungen speichern'))!.click(); });
+      await settleAutosave();
       expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: undefined, description: 'Updated planning context' }));
       await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Karte öffnen'))!.click(); });
       expect(onOpenCard).toHaveBeenCalledWith('card-1');

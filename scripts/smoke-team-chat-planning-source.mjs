@@ -21,11 +21,15 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => { prompt += chunk; });
 process.stdin.on('end', () => {
   const source = prompt.match(/Selected message ID:\\s*([0-9a-f-]{36})/i)?.[1];
+  const overview = prompt.includes('Team question: "Was ist bisher im Projekt geplant?"');
+  const cardLine = prompt.match(/Project cards \\([^\\n]+\\): (\\[[^\\n]*\\])/i)?.[1];
+  const cards = cardLine ? JSON.parse(cardLine) : [];
   const index = process.argv.indexOf('--output-last-message');
   if (!source || index < 0 || !process.argv[index + 1]) process.exit(2);
   fs.writeFileSync(process.argv[index + 1], JSON.stringify({
-    answer: 'First agree on the review owner and navigation scope.',
+    answer: overview ? 'The saved plan includes the review card.' : 'First agree on the review owner and navigation scope.',
     citedMessageIds: [source],
+    citedCardIds: overview && cards[0] ? [cards[0].id] : [],
   }));
 });
 `);
@@ -522,6 +526,22 @@ try {
     .find((item) => item.textContent.includes('Gefragt: What should the team check next?') &&
       item.textContent.includes('AI-Vorschlag · keine Planänderung') &&
       item.querySelector('[aria-label^="Quellnachricht"]')))`), 'cited member Manager reply in UI', 30_000);
+  if (process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE) {
+    await member.page.evaluate(`document.querySelector('.team-project-discussion')?.scrollIntoView({ block: 'start' })`);
+    await delay(150);
+    const captured = await member.page.command('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    writeFileSync(process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE, Buffer.from(captured.data, 'base64'));
+    if (process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE_NARROW) {
+      await member.page.command('Emulation.setDeviceMetricsOverride', { width: 430, height: 760,
+        deviceScaleFactor: 1, mobile: false });
+      await member.page.evaluate(`document.querySelector('.theme-toggle')?.click()`);
+      await member.page.evaluate(`document.querySelector('.team-project-discussion')?.scrollIntoView({ block: 'start' })`);
+      await delay(150);
+      const narrow = await member.page.command('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE_NARROW, Buffer.from(narrow.data, 'base64'));
+      await member.page.command('Emulation.clearDeviceMetricsOverride');
+    }
+  }
   const memberReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
@@ -534,6 +554,23 @@ try {
     topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
       items.some((item) => item.id === ${JSON.stringify(memberReply.id)}))`);
   if (!ownerSeesMemberReply) throw new Error('Owner cannot read the member-triggered manager answer.');
+  await member.page.evaluate(`(() => {
+    const field = document.querySelector('#team-discussion-body');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field,
+      'Was ist bisher im Projekt geplant?');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.team-discussion-ask-button')?.click();
+  })()`);
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes('Gefragt: Was ist bisher im Projekt geplant?') &&
+      item.textContent.includes('The saved plan includes the review card.') &&
+      item.querySelector('.team-manager-card-source')))`), 'direct project overview with card source', 30_000);
+  const overviewReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
+    topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
+      item.question === 'Was ist bisher im Projekt geplant?'))`);
+  if (overviewReply?.citedCards?.[0]?.id !== card.id || overviewReply.sourceMessageId === source.id)
+    throw new Error('Direct manager overview lost its new message or exact card citation.');
   await member.page.evaluate(`document.querySelector(${JSON.stringify(`[data-manager-reply-id="${memberReply.id}"] button.team-manager-ask-link`)})?.click()`);
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-chat-planning-draft input"))'),
     'member reply planning draft');

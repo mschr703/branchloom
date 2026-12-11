@@ -430,7 +430,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   const contentChanged = title !== existing.title || description !== existing.description || shape !== existing.shape
     || contentKind !== existing.contentKind || JSON.stringify(checklistItems) !== JSON.stringify(existing.checklistItems ?? [])
     || JSON.stringify(reference) !== JSON.stringify(existing.reference) || materialUrl !== (existing.materialUrl ?? null);
-  const planState = existing.planState === 'accepted' && (existing.contentKind === 'checklist' || contentKind === 'checklist' || contentKind === 'image') && contentChanged
+  const planState = existing.planState === 'accepted' && contentChanged
     ? 'draft' : existing.planState;
   if ((JSON.stringify(reference) !== JSON.stringify(existing.reference) || planState === 'draft') &&
     store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id

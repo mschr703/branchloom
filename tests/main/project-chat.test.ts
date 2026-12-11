@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { discussProject, projectChatSources } from '../../src/main/project-chat';
+import { asksForProjectPlan } from '../../src/main/project-card-context';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
 const roots: string[] = [];
@@ -21,6 +22,12 @@ function fixture(withCard = true) {
 }
 
 describe('project conversation', () => {
+  it('recognizes plain-language project overview questions while keeping specific-card questions scoped', () => {
+    for (const question of ['Was ist bisher geplant?', 'Was haben wir geplant?',
+      'Woran arbeiten wir gerade?', 'What is planned for the project?'])
+      expect(asksForProjectPlan(question)).toBe(true);
+    expect(asksForProjectPlan('Was ist für diese Karte geplant?')).toBe(false);
+  });
   it('uses bounded local evidence, cites it and leaves the board unchanged', async () => {
     const { root, store, project } = fixture();
     const before = store.snapshot(project.id).cards;
@@ -112,6 +119,24 @@ describe('project conversation', () => {
     const newTopic = await projectChatSources(store, project.id, 'What is the billing export status?', [earlier]);
     expect(newTopic.sources.some((source) => source.sourceId === billing.id)).toBe(true);
     expect(newTopic.sources.some((source) => source.sourceId === preview.id)).toBe(false);
+    store.close();
+  });
+
+  it('includes every project card for a broad planning question instead of the latest eight index hits', async () => {
+    const { store, project } = fixture(false);
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const cards = Array.from({ length: 27 }, (_, index) => store.createCard({ projectId: project.id,
+      columnId, title: `Planned item ${index}`, description: `Description ${index}` }));
+    const result = await discussProject(store, { projectId: project.id,
+      turns: [{ role: 'user', text: 'Was ist bisher im Projekt geplant?' }] }, async (call) => {
+      const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
+      expect(supplied).toHaveLength(cards.length);
+      expect(supplied.map((source) => source.id)).toContain(`task:${cards[0]!.id}`);
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
+        citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
+        suggestionBody: '', suggestionSteps: [] }));
+    });
+    expect(result.sources.map((source) => source.sourceId)).toEqual([cards[0]!.id]);
     store.close();
   });
 

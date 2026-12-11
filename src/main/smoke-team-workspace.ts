@@ -611,7 +611,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const ownerCreated = await window.webContents.executeJavaScript(`(async () => {
       const wait = async (predicate, label) => {
         for (let attempt = 0; attempt < 120; attempt += 1) {
-          const value = predicate(); if (value) return value;
+          const value = await predicate(); if (value) return value;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         throw new Error('Shared Whiteboard smoke timed out: ' + label);
@@ -624,20 +624,21 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         .find((button) => button.textContent === 'Whiteboard'), 'Whiteboard tab');
       tab.click();
       await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live canvas');
-      const add = [...document.querySelectorAll('.team-wb-toolbar button')]
-        .find((button) => button.textContent?.includes('Bereich'));
-      if (!(add instanceof HTMLButtonElement)) throw new Error('New area tool is missing.');
+      const add = document.querySelector('.team-wb-tool-add');
+      if (!(add instanceof HTMLButtonElement)) throw new Error('Whiteboard add tool is missing.');
       add.click();
+      const area = await wait(() => document.querySelector('.team-wb-tool-palette button[data-shape="card"]'), 'area in element palette');
+      if (!(area instanceof HTMLButtonElement)) throw new Error('New area tool is missing.');
+      area.click();
       const title = await wait(() => document.querySelector('.team-wb-inspector input'), 'new area title');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       if (!(title instanceof HTMLInputElement) || !setter) throw new Error('New area input is missing.');
       setter.call(title, 'Shared product direction'); title.dispatchEvent(new Event('input', { bubbles: true }));
-      const save = await wait(() => [...document.querySelectorAll('.team-wb-inspector button')]
-        .find((button) => button.textContent?.includes('Entwurf speichern') && !button.disabled), 'save draft');
-      save.click();
-      await wait(() => document.querySelector('.team-wb-node')?.textContent?.includes('Shared product direction'), 'saved draft node');
-      const nodes = await window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
-      const first = nodes.nodes.find((node) => node.title === 'Shared product direction');
+      await wait(() => document.querySelector('.team-wb-node:not(.team-wb-new-draft)')?.textContent?.includes('Shared product direction'), 'automatically saved draft node');
+      const first = await wait(async () => {
+        const nodes = await window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
+        return nodes.nodes.find((node) => node.title === 'Shared product direction');
+      }, 'host saved draft node');
       if (!first || first.planState !== 'draft') throw new Error('The visible sketch was not stored as a draft.');
       return first.id;
     })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
@@ -676,6 +677,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         try {
           window.setSize(1440, 900);
           window.showInactive();
+          await window.webContents.executeJavaScript(`(() => {
+            document.querySelector('.team-shared-whiteboard')?.scrollIntoView({ block: 'start' });
+            document.querySelector('.team-wb-tool-add')?.click();
+          })()`);
           await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
           writeFileSync(whiteboardScreenshot, (await window.capturePage()).toPNG());
         } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }

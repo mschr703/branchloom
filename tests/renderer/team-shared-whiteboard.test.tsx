@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
@@ -10,17 +10,21 @@ vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Controls: () => null, Handle: () => null,
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
-  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, children }: {
-    nodes: Array<{ id: string; selected?: boolean; data: { label: string }; position: { x: number; y: number } }>;
+  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick, children }: {
+    nodes: Array<{ id: string; selected?: boolean; data: { label: string; editor?: unknown }; position: { x: number; y: number } }>;
     edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
     onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
-    onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void;
+    onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; onPaneClick: () => void;
     children: unknown;
   }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
+    {nodes.map((node) => node.data.editor ? <div key={`editor:${node.id}`}>{node.data.editor as ReactNode}</div> : null)}
+    <button type="button" data-pane onClick={onPaneClick}>Canvas background</button>
     <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>,
 }));
+
+async function waitForAutoSave() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); }); }
 
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
@@ -81,7 +85,29 @@ it('shows shared drafts and accepted objects separately, and blocks edits to acc
     expect(view.host.textContent).toContain('Freigegeben');
     expect(view.host.querySelector<HTMLButtonElement>('button[type="submit"]')).toBeNull();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    expect(view.host.textContent).toContain('Entwurf speichern');
+    expect(view.host.textContent).toContain('Alle Änderungen gespeichert');
+  } finally { await view.cleanup(); }
+});
+
+it('shows the compact tool palette, drops an empty canvas draft and automatically creates a filled one', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [], edges: [] });
+  try {
+    await view.render();
+    expect(view.host.querySelector('.team-wb-tool-add')).toBeTruthy();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-add')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-palette button[data-shape="card"]')!.click());
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')).toBeTruthy();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-pane]')!.click());
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')).toBeNull();
+    expect(view.mutate).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-add')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-palette button[data-shape="card"]')!.click());
+    const title = view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Shared direction');
+      title.dispatchEvent(new Event('input', { bubbles: true })); });
+    await waitForAutoSave();
+    expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: expect.objectContaining({
+      kind: 'create-node', shape: 'card', title: 'Shared direction' }) }));
   } finally { await view.cleanup(); }
 });
 
@@ -112,7 +138,7 @@ it('keeps a local text edit while rebasing an unrelated live position change', a
     await act(async () => view.emit({ type: 'connected' }));
     expect(view.host.querySelector<HTMLInputElement>('.team-wb-coordinates input')?.value).toBe('220');
     expect(description.value).toBe('Local context');
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    await waitForAutoSave();
     expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
       kind: 'update-node', id: 'draft', expectedRevision: 1,
       description: 'Local context', base: { description: '' },
@@ -137,7 +163,7 @@ it('keeps typing queued before the live refresh paints', async () => {
     expect(description.value).toBe('Queued typing');
     expect(view.host.querySelector<HTMLInputElement>('.team-wb-coordinates input')?.value).toBe('220');
     expect(view.host.querySelector('[data-node="draft"]')?.getAttribute('data-x')).toBe('220');
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    await waitForAutoSave();
     expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
       kind: 'update-node', id: 'draft', expectedRevision: 2,
       description: 'Queued typing', base: { description: '' },
@@ -160,7 +186,7 @@ it('does not rebase a local Whiteboard text edit over a colleague edit to the sa
       nodes: [{ ...node('draft'), description: 'Colleague context', revision: 2 }, node('accepted', 'accepted')], edges: [] });
     await act(async () => view.emit({ type: 'connected' }));
     expect(description.value).toBe('Local context');
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-inspector button[type="submit"]')!.click());
+    await waitForAutoSave();
     expect(view.mutate).toHaveBeenCalledWith(expect.objectContaining({ operation: {
       kind: 'update-node', id: 'draft', expectedRevision: 1,
       description: 'Local context', base: { description: '' },
@@ -213,10 +239,13 @@ it('retains an uncertain mutation ID for deliberate retry and refreshes from coo
   const view = setup(); view.mutate.mockRejectedValueOnce(new Error('Network lost')).mockResolvedValueOnce({ revision: 2, repeated: true });
   try { await view.render();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    await act(async () => view.host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Unsent edit');
+      description.dispatchEvent(new Event('input', { bubbles: true })); });
+    await waitForAutoSave();
     expect(view.host.textContent).toContain('Eine geschützte lokale Kopie ist nicht bestätigt');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
-    expect(view.host.textContent).toContain('Es gibt einen nicht gespeicherten Entwurf');
+    expect(view.host.textContent).toContain('Änderung nicht bestätigt. Erneut senden');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(view.host.textContent).toContain('Änderung nicht bestätigt');
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-unsaved button')!.click());
@@ -233,7 +262,10 @@ it('restores a protected uncertain mutation after remount and retries only on an
   first.mutate.mockImplementationOnce(async (input) => { stored.push({ ...input, state: 'uncertain' }); throw new Error('Network lost'); });
   try { await first.render();
     await act(async () => first.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
-    await act(async () => first.host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    const description = first.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Unsent edit');
+      description.dispatchEvent(new Event('input', { bubbles: true })); });
+    await waitForAutoSave();
     expect(stored).toHaveLength(1);
     expect(first.host.textContent).toContain('Antwort unklar');
     expect(first.host.textContent).toContain('geschützten lokalen Warteliste');

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { WhiteboardNodeShape } from '../../shared/types';
@@ -14,6 +14,8 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
   { id: 'card', label: 'Bereich' }, { id: 'step', label: 'Schritt' }, { id: 'decision', label: 'Entscheidung' },
   { id: 'document', label: 'Dokument' }, { id: 'note', label: 'Notiz' }, { id: 'text', label: 'Text' },
 ];
+const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
+const draftNodeId = 'team-whiteboard-new-draft';
 type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
 type NodeDraft = NodeFields & { id: string; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
@@ -30,8 +32,8 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
   }
 }
 
-function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape }>>) {
-  return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content"><strong>{data.label}</strong>
+function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode }>>) {
+  return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content">{data.editor ?? <strong>{data.label}</strong>}
     {data.description ? <small>{data.description}</small> : null}</div><Handle type="source" position={Position.Right} /></>;
 }
 const nodeTypes = { sharedBox: SharedBox };
@@ -95,6 +97,11 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const [newShape, setNewShape] = useState<WhiteboardNodeShape | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newPosition, setNewPosition] = useState({ x: 100, y: 100 });
+  const [toolPaletteOpen, setToolPaletteOpen] = useState(false);
+  const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const newDraftRef = useRef({ title: newTitle, description: newDescription, shape: newShape });
+  newDraftRef.current = { title: newTitle, description: newDescription, shape: newShape };
   const [edgeDraft, setEdgeDraft] = useState<{ sourceId: string; targetId: string } | null>(null);
   const [edgeAppearance, setEdgeAppearance] = useState({ label: '', lineStyle: 'solid' as 'solid' | 'dashed', endMarker: 'arrow' as 'none' | 'arrow' });
   const [promotionColumnId, setPromotionColumnId] = useState('');
@@ -314,17 +321,64 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   const mayLeave = useCallback(() => {
     if (!unsaved) return true;
+    if (newShape && newTitle.trim() && writable && !busy && !pending) {
+      void submit({ kind: 'create-node', shape: newShape, title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true);
+      setNotice('Entwurf wird gespeichert…'); return false;
+    }
+    if (dirtyDraft && draft && selectedEditable && !busy && !pending && draft.title.trim()) {
+      void submit(nodeDraftOperation(draft), true);
+      setNotice('Änderung wird gespeichert…'); return false;
+    }
+    if (busy) { setNotice('Speichern läuft. Bitte kurz warten.'); return false; }
+    if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.'); return false; }
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
     return false;
-  }, [unsaved]);
+  }, [unsaved, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable]);
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
   const flowEdges = useMemo<Edge[]>(() => snapshot?.edges.map((edge) => ({ id: edge.id, source: edge.sourceId, target: edge.targetId,
     label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
     markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined })) ?? [], [snapshot]);
+  const canvasNodes = useMemo<Node[]>(() => newShape ? [...nodes, { id: draftNodeId, type: 'sharedBox', position: newPosition,
+    className: `team-wb-node team-wb-new-draft shape-${newShape}`, selectable: false, draggable: writable,
+    data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
+      ? <textarea autoFocus className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
+          placeholder="Hier schreiben…" rows={3} maxLength={2121} value={[newTitle, newDescription].filter(Boolean).join('\n')}
+          onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+          onChange={(event) => { const [first = '', ...rest] = event.currentTarget.value.replace(/\r\n?/g, '\n').split('\n');
+            setNewTitle(first.slice(0, 120)); setNewDescription([first.slice(120), ...rest].filter(Boolean).join('\n').slice(0, 2000)); }} />
+      : <input autoFocus className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
+          placeholder={`${shapes.find((item) => item.id === newShape)?.label} beschriften…`} maxLength={120} value={newTitle}
+          onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+          onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : nodes,
+    [nodes, newShape, newPosition, newTitle, newDescription, writable]);
+
+  useEffect(() => {
+    if (!newShape || !newTitle.trim() || !writable || busy || pending) return;
+    const timer = window.setTimeout(() => { void submit({ kind: 'create-node', shape: newShape, title: newTitle.trim(),
+      description: newDescription.trim(), ...newPosition }, true); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [newShape, newTitle, newDescription, newPosition, writable, busy, pending, workspaceId, projectId]);
+
+  useEffect(() => {
+    if (!draft || !dirtyDraft || !selectedEditable || busy || pending || !draft.title.trim()
+      || !Number.isFinite(draft.x) || !Number.isFinite(draft.y)) return;
+    const timer = window.setTimeout(() => { void submit(nodeDraftOperation(draft), true); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [draft, dirtyDraft, selectedEditable, busy, pending, workspaceId, projectId]);
+
+  function placeShape(shape: WhiteboardNodeShape, point?: { x: number; y: number }) {
+    if (!writable || busy || pending || !mayLeave()) return;
+    const canvas = document.querySelector('.team-wb-canvas .react-flow')?.getBoundingClientRect();
+    const position = flowApi.current?.screenToFlowPosition(point ?? { x: (canvas?.left ?? 0) + (canvas?.width ?? 600) / 2,
+      y: (canvas?.top ?? 0) + (canvas?.height ?? 400) / 2 });
+    setNewPosition({ x: Math.round((position?.x ?? 200) - 100), y: Math.round((position?.y ?? 150) - 45) });
+    setNewShape(shape); setNewTitle(''); setNewDescription(''); setToolPaletteOpen(false);
+    setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setEdgeDraft(null); setPending(null); setNotice('');
+  }
 
   function chooseNode(node: TeamWhiteboardNode) {
     if (!mayLeave()) return;
-    setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice('');
+    setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice(''); setToolPaletteOpen(false);
     setDraft(nodeDraft(node));
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
     setPromotionMode('create'); setPromotionExistingCardId('');
@@ -471,16 +525,27 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
   }
 
-  async function submit(operation: TeamWhiteboardOperation) {
+  async function submit(operation: TeamWhiteboardOperation, automatic = false) {
     if (!writable || busy) return;
     const next = pendingRef.current?.operation.kind === operation.kind && JSON.stringify(pendingRef.current.operation) === JSON.stringify(operation)
       ? pendingRef.current : { mutationId: crypto.randomUUID(), operation };
     pendingRef.current = next; setPending(next); setBusy(true); setError(''); setNotice('');
     try {
-      await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: next.mutationId, operation: next.operation });
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
-      setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
-      setNotice('Host hat die Änderung bestätigt.'); await Promise.all([refreshOutbox(), refresh()]);
+      setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
+      if (automatic && result.node) {
+        if (operation.kind === 'create-node') {
+          const latest = newDraftRef.current;
+          const nextDraft = { ...nodeDraft(result.node), title: latest.title, description: latest.description };
+          draftRef.current = nextDraft; setDraft(nextDraft); setSelectedId(result.node.id); setSelectedIds([result.node.id]);
+        } else if (operation.kind === 'update-node') {
+          const current = draftRef.current;
+          const rebased = current?.id === result.node.id ? rebaseNodeDraft(current, result.node) : nodeDraft(result.node);
+          draftRef.current = rebased; setDraft(rebased);
+        }
+      } else { draftRef.current = null; setDraft(null); }
+      setNotice(automatic ? '' : 'Host hat die Änderung bestätigt.'); await Promise.all([refreshOutbox(), refresh()]);
     } catch (reason) {
       if (generation.current !== scope) return;
       const items = await refreshOutbox();
@@ -509,11 +574,17 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
         {connection === 'live' ? 'Live verbunden' : connection === 'connecting' ? 'Verbindung läuft' : 'Verbindung unterbrochen'}
         <button type="button" onClick={() => void refresh()} aria-label="Whiteboard aktualisieren"><RefreshCw size={16} /></button></div></div>
     <div className="team-wb-toolbar" role="toolbar" aria-label="Whiteboard-Werkzeuge">
-      {shapes.map((item) => <button key={item.id} type="button" disabled={!writable || !snapshot || busy} onClick={() => { if (!mayLeave()) return;
-        setNewShape(item.id); setNewTitle(''); setNewDescription(''); setSelectedId(''); setSelectedEdgeId(''); setEdgeDraft(null); setPending(null);
-      }} aria-pressed={newShape === item.id}><Plus size={15} />{item.label}</button>)}
-      <button type="button" disabled={!writable || (snapshot?.nodes.length ?? 0) < 2 || busy} onClick={() => { if (!mayLeave()) return; setEdgeDraft({ sourceId: '', targetId: '' }); setNewShape(null); setSelectedId(''); }}><Link2 size={15} />Verbinden</button>
-      <span className="team-wb-toolbar-hint"><Link2 size={15} /> Boxen an den Griffen verbinden</span>
+      <button className="team-wb-tool-add" type="button" disabled={!writable || !snapshot || busy} aria-expanded={toolPaletteOpen}
+        aria-controls="team-wb-tool-palette" onClick={() => setToolPaletteOpen((open) => !open)}><Plus size={17} /> Hinzufügen</button>
+      <span className="team-wb-tool-divider" aria-hidden="true" />
+      <button className="team-wb-tool-connect" type="button" disabled={!writable || (snapshot?.nodes.length ?? 0) < 2 || busy} onClick={() => { if (!mayLeave()) return; setEdgeDraft({ sourceId: '', targetId: '' }); setNewShape(null); setSelectedId(''); setToolPaletteOpen(false); }}><Link2 size={17} />Verbinden</button>
+      {toolPaletteOpen ? <div id="team-wb-tool-palette" className="team-wb-tool-palette" role="group" aria-label="Weitere Whiteboard-Elemente" onKeyDown={(event) => { if (event.key === 'Escape') setToolPaletteOpen(false); }}>
+        <div className="team-wb-tool-palette-head"><strong>Elemente</strong><button type="button" aria-label="Elementauswahl schließen" onClick={() => setToolPaletteOpen(false)}>×</button></div>
+        {shapes.map((item) => <button key={item.id} type="button" data-shape={item.id} disabled={!writable || busy}
+          draggable={writable && !busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, item.id); event.dataTransfer.effectAllowed = 'copy'; }}
+          onClick={() => placeShape(item.id)}><span className={`team-wb-tool-icon shape-${item.id}`} aria-hidden="true" />{item.label}</button>)}
+        <small>Klicken setzt in die Mitte. Ziehen platziert auf der Fläche.</small>
+      </div> : null}
     </div>
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
@@ -538,22 +609,25 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
         </li>)}</ul></section> : null}
     {pending ? <div className="team-wb-unsaved" role="status">Änderung nicht bestätigt.
       <button type="button" disabled={busy} onClick={() => void submit(pending.operation)}>Erneut senden</button>
-      <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">Lokale Änderung noch nicht gespeichert.
+      <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">{busy ? 'Speichert…' : 'Speichert automatisch…'}
         <button type="button" onClick={discardAndReload}>Entwurf verwerfen</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
         <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">Antrag noch ungeklärt.
         <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : bundlePending ?
           <div className="team-wb-unsaved" role="status">Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.
             <button type="button" onClick={discardAndReload}>Auswahl verwerfen und Stand laden</button></div> : null}
     <div className="team-wb-workspace">
-      <div className="team-wb-canvas" aria-label="Whiteboard-Zeichenfläche">
-        {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={nodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+      <div className="team-wb-canvas" aria-label="Whiteboard-Zeichenfläche" onDragOver={(event) => { if (event.dataTransfer.types.includes(shapeDragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+        onDrop={(event) => { const shape = event.dataTransfer.getData(shapeDragType); if (shapes.some((item) => item.id === shape)) { event.preventDefault(); placeShape(shape as WhiteboardNodeShape, { x: event.clientX, y: event.clientY }); } }}>
+        {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+          onInit={(instance) => { flowApi.current = instance; }}
           onNodeClick={(_event, node) => { const source = snapshot.nodes.find((item) => item.id === node.id); if (source) chooseNode(source); }}
-          onNodeDragStop={(_event, node) => { const source = snapshot.nodes.find((item) => item.id === node.id); if (!source || !writable || pending || busy || source.planState !== 'draft' || !mayLeave()) return;
+          onNodeDragStop={(_event, node) => { if (node.id === draftNodeId) { setNewPosition({ x: node.position.x, y: node.position.y }); return; }
+            const source = snapshot.nodes.find((item) => item.id === node.id); if (!source || !writable || pending || busy || source.planState !== 'draft' || !mayLeave()) return;
             setSelectedId(source.id); setSelectedEdgeId(''); setDraft((current) => ({
               ...(current?.id === source.id ? current : nodeDraft(source)), x: node.position.x, y: node.position.y,
             })); }}
           onEdgeClick={(_event, edge) => { if (!mayLeave()) return; const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
-            setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null);
+            setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null); setToolPaletteOpen(false);
             setEdgeAppearance({ label: source.label, lineStyle: source.lineStyle, endMarker: source.endMarker }); }}
           onSelectionChange={({ nodes: chosen }) => { const ids = chosen.map((node) => node.id).sort();
             if (unsaved && selectedIds.join('\0') !== ids.join('\0')) return;
@@ -561,7 +635,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
           onConnect={(connection: Connection) => { if (writable && mayLeave() && connection.source && connection.target && connection.source !== connection.target) {
             setEdgeDraft({ sourceId: connection.source, targetId: connection.target }); setSelectedId(''); setSelectedEdgeId(''); setNewShape(null);
           } }}
-          onPaneClick={() => { if (!mayLeave()) return; setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); }} nodesDraggable={writable && !unsaved && !busy} nodesConnectable={writable && !unsaved && !busy}
+          onPaneClick={() => { if (newShape && !newTitle.trim()) { setNewShape(null); setNewDescription(''); return; } if (!mayLeave()) return; setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setToolPaletteOpen(false); }} nodesDraggable={writable && !unsaved && !busy} nodesConnectable={writable && !unsaved && !busy}
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
           fitView minZoom={0.25} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
@@ -570,11 +644,13 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       </div>
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
         {newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,
-          title: newTitle.trim(), description: newDescription.trim(), x: 100 + (snapshot?.nodes.length ?? 0) * 28, y: 100 + (snapshot?.nodes.length ?? 0) * 28 }); }}>
+          title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true); }}>
           <h4>Neue {shapes.find((item) => item.id === newShape)?.label}</h4>
-          <label>Titel<input autoFocus value={newTitle} maxLength={120} disabled={Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
+          <p>Direkt auf der Fläche schreiben. Der Inhalt wird automatisch als Entwurf gespeichert.</p>
+          <label>Titel<input value={newTitle} maxLength={120} disabled={Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
           <label>Beschreibung<textarea value={newDescription} maxLength={2000} disabled={Boolean(pending)} onChange={(event) => setNewDescription(event.currentTarget.value)} /></label>
-          <div className="team-wb-actions"><button type="submit" disabled={!writable || !newTitle.trim() || busy || Boolean(pending)}>Entwurf speichern</button><button type="button" onClick={discardAndReload}>Verwerfen</button></div>
+          <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : newTitle.trim() ? 'Speichert automatisch…' : 'Noch leer · verschwindet beim Wegklicken'}</p>
+          <div className="team-wb-actions"><button type="button" onClick={discardAndReload}>Verwerfen</button></div>
         </form> : edgeDraft ? <div><h4>Verbindung</h4><p>Wähle Quelle und Ziel. Die Linie wird erst nach Bestätigung gespeichert.</p>
           <label>Von<select value={edgeDraft.sourceId} onChange={(event) => setEdgeDraft({ ...edgeDraft, sourceId: event.currentTarget.value })}><option value="">Box wählen</option>
             {snapshot?.nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label>
@@ -598,7 +674,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
               setDraft((current) => current?.id === draft.id ? { ...current, x } : current); }} /></label>
               <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const y = Number(event.currentTarget.value);
                 setDraft((current) => current?.id === draft.id ? { ...current, y } : current); }} /></label></div>
-            <div className="team-wb-actions">{selectedEditable ? <button type="submit" disabled={busy || Boolean(pending) || !draft.title.trim()}>Entwurf speichern</button> : null}
+            {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : dirtyDraft ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p> : null}
+            <div className="team-wb-actions">
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
               {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <button type="button" className="team-wb-danger" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })}><Trash2 size={15} />Löschen</button> : null}</div>
             {canPromote ? <section className="team-wb-promotion" aria-label="Skizze als Aufgabe freigeben"><h5>Als Aufgabe übernehmen</h5>

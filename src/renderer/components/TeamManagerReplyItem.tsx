@@ -43,7 +43,12 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
             aria-label={`Quellnachricht ${id} anzeigen`}>Nachricht {id.slice(0, 8)}</button>
           : <button key={id} type="button" disabled={loadingSourceId === id}
             onClick={() => { void inspectOlderSource(id); }}
-            aria-label={`Ältere Quellnachricht ${id} prüfen`}>Nachricht {id.slice(0, 8)} · älter</button>)}</div>
+            aria-label={`Ältere Quellnachricht ${id} prüfen`}>Nachricht {id.slice(0, 8)} · älter</button>)}
+        {reply.citedCards?.map((card) => <details key={card.id} className="team-manager-card-source">
+          <summary>Karte · {card.title}</summary>
+          <span>{card.column} · Stand {new Date(card.updatedAt).toLocaleString('de-DE',
+            { dateStyle: 'short', timeStyle: 'short' })} · {card.id.slice(0, 8)}</span>
+        </details>)}</div>
       {loadingSourceId ? <p role="status" className="team-manager-source-state">Lade Quellnachricht …</p> : null}
       {sourceError ? <p role="alert" className="team-manager-source-state">Quellnachricht nicht erreichbar: {sourceError}</p> : null}
       {source ? <section className="team-manager-source-review" aria-label="Ältere Quellnachricht">

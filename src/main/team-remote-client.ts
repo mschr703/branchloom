@@ -281,7 +281,13 @@ function checkedTeamManagerReply(value: unknown, projectId: string): TeamManager
     !Array.isArray(item.citedMessageIds) || item.citedMessageIds.length < 1 || item.citedMessageIds.length > 8 ||
     item.citedMessageIds.some((id) => !UUID.test(String(id))) ||
     !item.citedMessageIds.includes(item.sourceMessageId) ||
-    new Set(item.citedMessageIds).size !== item.citedMessageIds.length)
+    new Set(item.citedMessageIds).size !== item.citedMessageIds.length ||
+    (item.citedCards !== undefined && (!Array.isArray(item.citedCards) || item.citedCards.length > 8 ||
+      item.citedCards.some((card) => { const source = record(card); return !source || !UUID.test(String(source.id)) ||
+        typeof source.title !== 'string' || !source.title.trim() || source.title.length > 160 ||
+        typeof source.column !== 'string' || !source.column.trim() || source.column.length > 160 ||
+        !validDate(source.updatedAt); }) ||
+      new Set(item.citedCards.map((card) => record(card)?.id)).size !== item.citedCards.length)))
     throw new Error('Coordinator returned an invalid manager reply.');
   return item as unknown as TeamManagerReply;
 }

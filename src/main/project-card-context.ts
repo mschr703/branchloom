@@ -1,0 +1,26 @@
+import type { Card, Column } from '../shared/types';
+
+export const MAX_PLANNING_CONTEXT_CARDS = 300;
+
+/** An overview request needs the whole card inventory, including cards that an index search would miss. */
+export function asksForProjectPlan(question: string): boolean {
+  if (/(?:diese|dieser|this|selected|konkrete|specific)\s+(?:karte|card|nachricht|message)/iu.test(question)) return false;
+  return /(?:alle|all|gesamte|entire|überblick|overview|bisher|roadmap|overall|projektplan|project plan|welche\s+karten|which\s+cards)/iu.test(question)
+    && /(?:projekt|project|karte|card|aufgabe|task|plan|roadmap|geplant|planned|bisher)/iu.test(question)
+    || /(?:im|in the)\s+(?:ganzen\s+)?(?:projekt|project).*(?:geplant|planned|plan|status|offen)/iu.test(question)
+    || /\b(?:was|what)\b.*(?:geplant|planned|plan(?:ung)?|ansteht|working on)/iu.test(question)
+    || /\b(?:woran|what)\b.*(?:arbeiten|working on)/iu.test(question);
+}
+
+export function planningCardCatalog(cards: readonly Card[], columns: readonly Column[]) {
+  if (cards.length > MAX_PLANNING_CONTEXT_CARDS) throw new Error(
+    `Der Projektüberblick enthält mehr als ${MAX_PLANNING_CONTEXT_CARDS} Karten. Bitte eine Spalte oder Aufgabe eingrenzen.`);
+  const names = new Map(columns.map((column) => [column.id, column.name]));
+  return cards.map((card) => ({
+    id: card.id, title: card.title, column: names.get(card.columnId) ?? 'Unbekannte Spalte',
+    description: card.description.slice(0, 320), planningArea: card.planningArea ?? null,
+    nextStep: card.nextStep ?? null, plannedDueDate: card.plannedDueDate ?? null,
+    priority: card.priority, archived: card.archivedAt !== null,
+    updatedAt: card.updatedAt,
+  }));
+}
