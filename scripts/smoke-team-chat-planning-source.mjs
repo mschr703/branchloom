@@ -193,6 +193,9 @@ try {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(picker, ${JSON.stringify(project.id)});
     picker.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await navigateTeam(owner.page);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-header-actions button')]
+    .find((button) => button.textContent?.includes('Manager & Agenten')))`),
+    'owner Manager entry after Team connections load');
   const managerEntry = await owner.page.evaluate(`(() => {
     const entry = [...document.querySelectorAll('.team-workspace-header-actions button')]
       .find((button) => button.textContent?.includes('Manager & Agenten'));
