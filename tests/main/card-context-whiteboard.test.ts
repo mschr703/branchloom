@@ -7,7 +7,11 @@ import { addCardContextReferenceFromWhiteboardNode, cardContextCandidateFromWhit
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const stores: StudioStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) if (store.db.open) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-wb-context-')); roots.push(root);
@@ -16,6 +20,7 @@ function fixture() {
   writeFileSync(join(repo, 'docs', 'other.md'), '# Other synthetic file');
   const file = join(root, 'studio.sqlite');
   const store = new StudioStore(file);
+  stores.push(store);
   const project = store.createProject({ name: 'Synthetic Whiteboard context', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Context card' });
   const node = createWhiteboardNode(store, { projectId: project.id, title: 'Guide box', x: 0, y: 0, reference: { kind: 'file', path: 'docs/guide.md' } });
@@ -48,7 +53,7 @@ describe('Whiteboard file to card context', () => {
       .toMatchObject([{ kind: 'file', target: 'docs/guide.md', available: true }]);
     expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: node.id, expectedKind: target.kind, expectedTarget: target.target })).toThrow('bereits');
     store.close();
-    const reopened = new StudioStore(file);
+    const reopened = new StudioStore(file); stores.push(reopened);
     expect(cardContextReferences(reopened, card.id)).toMatchObject([{ target: 'docs/guide.md', available: true }]);
     reopened.close();
   });
@@ -73,7 +78,9 @@ describe('Whiteboard file to card context', () => {
   it('rejects changed or deleted boxes and missing or escaping paths at confirmation', () => {
     const { store, repo, root, project, card, node } = fixture();
     const target = cardContextCandidateFromWhiteboardNode(store, { cardId: card.id, nodeId: node.id });
-    updateWhiteboardNode(store, { projectId: project.id, id: node.id, reference: { kind: 'file', path: 'docs/other.md' } });
+    const changed = updateWhiteboardNode(store, { projectId: project.id, id: node.id, reference: { kind: 'file', path: 'docs/other.md' } });
+    expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: node.id, expectedKind: target.kind, expectedTarget: target.target })).toThrow('Accept the Whiteboard draft');
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: node.id, expectedUpdatedAt: changed.updatedAt });
     expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: node.id, expectedKind: target.kind, expectedTarget: target.target })).toThrow('geändert');
     expect(cardContextReferences(store, card.id)).toEqual([]);
     rmSync(join(repo, 'docs', 'other.md'));
@@ -97,7 +104,7 @@ describe('Whiteboard file to card context', () => {
     expect(reference).toMatchObject({ kind: 'folder', target: 'docs', available: true });
     expect(previewCardContextReference(store, { cardId: card.id, referenceId: reference!.id })).toMatchObject({ kind: 'folder', text: null, truncated: false, note: expect.stringContaining('nicht gelesen') });
     store.close();
-    const reopened = new StudioStore(file);
+    const reopened = new StudioStore(file); stores.push(reopened);
     expect(cardContextReferences(reopened, card.id)).toMatchObject([{ kind: 'folder', target: 'docs', available: true }]);
     reopened.close();
   });
@@ -106,9 +113,12 @@ describe('Whiteboard file to card context', () => {
     const { store, project, card, repo, root } = fixture();
     const folder = createWhiteboardNode(store, { projectId: project.id, title: 'Docs', x: 0, y: 0, reference: { kind: 'folder', path: 'docs' } });
     const candidate = cardContextCandidateFromWhiteboardNode(store, { cardId: card.id, nodeId: folder.id });
-    updateWhiteboardNode(store, { projectId: project.id, id: folder.id, reference: { kind: 'file', path: 'docs/guide.md' } });
+    const changed = updateWhiteboardNode(store, { projectId: project.id, id: folder.id, reference: { kind: 'file', path: 'docs/guide.md' } });
+    expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: folder.id, expectedKind: candidate.kind, expectedTarget: candidate.target })).toThrow('Accept the Whiteboard draft');
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: folder.id, expectedUpdatedAt: changed.updatedAt });
     expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: folder.id, expectedKind: candidate.kind, expectedTarget: candidate.target })).toThrow('geändert');
-    updateWhiteboardNode(store, { projectId: project.id, id: folder.id, reference: { kind: 'folder', path: 'docs' } });
+    const restored = updateWhiteboardNode(store, { projectId: project.id, id: folder.id, reference: { kind: 'folder', path: 'docs' } });
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: folder.id, expectedUpdatedAt: restored.updatedAt });
     rmSync(join(repo, 'docs'), { recursive: true });
     expect(() => addCardContextReferenceFromWhiteboardNode(store, { cardId: card.id, nodeId: folder.id, expectedKind: candidate.kind, expectedTarget: candidate.target })).toThrow('nicht gefunden');
     mkdirSync(join(root, 'outside'));

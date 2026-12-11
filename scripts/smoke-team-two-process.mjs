@@ -594,7 +594,11 @@ try {
   const ownerText = 'Owner text stays local while Member moves this draft.';
   const memberX = 428;
   await owner.page.evaluate(`(async () => {
-    const tool = [...document.querySelectorAll('.team-wb-toolbar button')]
+    const add = document.querySelector('.team-wb-toolbar .team-wb-tool-add');
+    if (!(add instanceof HTMLButtonElement) || add.disabled) throw new Error('Add tool is unavailable.');
+    add.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const tool = [...document.querySelectorAll('.team-wb-tool-palette button')]
       .find((button) => button.textContent.trim() === 'Bereich');
     if (!(tool instanceof HTMLButtonElement) || tool.disabled) throw new Error('Draft box tool is unavailable.');
     tool.click();
@@ -613,13 +617,18 @@ try {
   'owner-created shared draft box', 20_000);
   if (sharedDraftBox.planState !== 'draft' || sharedDraftBox.reference !== null)
     throw new Error('The new shared box was implicitly accepted as a task.');
-  // The host can expose the saved node before the owner's async submit has
+  // The host can expose the saved node before the owner's automatic save has
   // cleared its local draft. Selection is blocked until that UI receipt lands.
-  await waitFor(() => owner.page.evaluate(`Boolean(
-    document.querySelector('.team-wb-notice')?.textContent.includes('Host hat die Änderung bestätigt.') &&
+  try { await waitFor(() => owner.page.evaluate(`Boolean(
     !document.querySelector('.team-wb-unsaved') &&
-    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)})
-  )`), 'owner draft box save receipt', 20_000);
+    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}) &&
+    document.querySelector('.team-wb-inspector h4')?.textContent.includes('Box bearbeiten')
+  )`), 'owner draft box save receipt', 20_000); }
+  catch (error) { throw new Error(`${error.message}: ${JSON.stringify(await owner.page.evaluate(`({
+    inspector: document.querySelector('.team-wb-inspector')?.textContent.slice(0, 500),
+    unsaved: document.querySelector('.team-wb-unsaved')?.textContent,
+    node: Boolean(document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}))
+  })`))}`); }
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}))`),
     'member sees same draft box without manual reload', 20_000);
   for (const profile of [owner, member]) {
@@ -635,7 +644,7 @@ try {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(ownerText)} &&
-    document.querySelector('.team-wb-unsaved')?.textContent.includes('Lokale Änderung')`), 'unsaved owner text');
+    document.querySelector('.team-wb-save-status')?.textContent.includes('Speichert automatisch')`), 'pending owner autosave');
   await member.page.evaluate(`(async () => {
     const form = document.querySelector('.team-wb-inspector form');
     const x = form?.querySelector('.team-wb-coordinates input[type="number"]');
@@ -652,12 +661,11 @@ try {
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-coordinates input[type="number"]')?.value === ${JSON.stringify(String(memberX))} &&
     document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(ownerText)}`),
   'foreign X update beside unsaved local text', 20_000);
-  await owner.page.evaluate(`document.querySelector('.team-wb-inspector form').requestSubmit()`);
   const mergedDraft = await waitFor(() => owner.page.evaluate(`window.studio.teamWhiteboard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((snapshot) => snapshot.nodes.find((node) => node.id === ${JSON.stringify(sharedDraftBox.id)} &&
     node.x === ${memberX} && node.description === ${JSON.stringify(ownerText)}))`),
-  'both draft fields confirmed after stale-revision merge', 20_000);
+  'both draft fields confirmed after concurrent autosave', 20_000);
   if (mergedDraft.planState !== 'draft' || mergedDraft.reference !== null)
     throw new Error('A concurrent draft edit implicitly accepted a card.');
   for (const profile of [owner, member]) {

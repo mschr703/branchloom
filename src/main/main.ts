@@ -211,6 +211,7 @@ if (smokeDataDirectory) {
     'echo [JARVIS_STEP_DONE]',
   ].join('\r\n'));
   mkdirSync(join(smokeDataDirectory, 'src'));
+  mkdirSync(join(smokeDataDirectory, 'docs'));
   writeFileSync(join(smokeDataDirectory, 'src', 'widget.ts'), 'export const widget = 1;');
   writeFileSync(join(smokeDataDirectory, 'screen.ts'), "import './src/widget';");
   writeFileSync(join(smokeDataDirectory, 'src', 'theme.css'), ':root { --smoke-ink: #243b32; }\n');
@@ -2778,7 +2779,7 @@ function createWindow(): void {
               const pathInput = [...document.querySelectorAll('.wb-inspector label')].find((item) => item.textContent?.includes('Relativer Ordnerpfad'))?.querySelector('input');
               const pathSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
               if (!pathInput || !pathSetter) throw new Error('Whiteboard-Pfadeditor fehlt.');
-              pathSetter.call(pathInput, 'anderer-pfad');
+              pathSetter.call(pathInput, 'docs');
               pathInput.dispatchEvent(new Event('input', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && document.querySelector('.wb-impact-result'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('.wb-impact-result')) throw new Error('Veralteter Whiteboard-Importbeleg bleibt nach Pfadänderung sichtbar.');
@@ -2791,16 +2792,32 @@ function createWindow(): void {
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
               if (!linkedSource || !linkedNode?.textContent?.includes('Smoke-Karte')) throw new Error('Verknüpfte Whiteboard-Box fehlt im Canvas.');
-              const originalConfirm = window.confirm;
-              let discardPrompt = '';
-              try {
-                window.confirm = (question) => { discardPrompt = String(question); return true; };
-                linkedNode.click();
-              } finally { window.confirm = originalConfirm; }
-              if (!discardPrompt.includes('Ungespeicherte Änderungen an der Box verwerfen?'))
-                throw new Error('Whiteboard-Boxwechsel verlangte keine bewusste Verwerfen-Bestätigung.');
-              if ((await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === folderAfterCard.getAttribute('data-id'))?.reference?.path !== 'src')
-                throw new Error('Verworfener Whiteboard-Pfadentwurf veränderte den gespeicherten Ursprung.');
+              linkedNode.click();
+              for (let attempt = 0; attempt < 100; attempt++) {
+                if ((await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === folderAfterCard.getAttribute('data-id'))?.reference?.path === 'docs') break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              const savedFolderDraft = (await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === folderAfterCard.getAttribute('data-id'));
+              if (savedFolderDraft?.reference?.path !== 'docs' || savedFolderDraft.planState !== 'draft')
+                throw new Error('Automatisch gespeicherte Whiteboard-Änderung blieb nicht als Entwurf geschützt.');
+              const savedFolderElement = [...document.querySelectorAll('.wb-node')].find((item) => item.getAttribute('data-id') === savedFolderDraft.id);
+              if (!savedFolderElement) throw new Error('Gespeicherte Whiteboard-Box fehlt im Canvas.');
+              savedFolderElement.click();
+              let acceptFolder;
+              for (let attempt = 0; attempt < 100; attempt++) {
+                acceptFolder = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('In Plan übernehmen'));
+                if (acceptFolder && !acceptFolder.disabled) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if (!acceptFolder || acceptFolder.disabled) throw new Error('Bewusste Whiteboard-Planübernahme fehlt: ' + document.querySelector('.wb-inspector')?.textContent?.slice(0, 400));
+              acceptFolder.click();
+              for (let attempt = 0; attempt < 100; attempt++) {
+                if ((await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === savedFolderDraft.id)?.planState === 'accepted') break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if ((await window.studio.whiteboard(boardProject.id)).nodes.find((item) => item.id === savedFolderDraft.id)?.planState !== 'accepted')
+                throw new Error('Whiteboard-Entwurf wurde nicht bewusst in den Plan übernommen.');
+              linkedNode.click();
               let openLinkedCard;
               for (let attempt = 0; attempt < 100; attempt++) {
                 openLinkedCard = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Karte öffnen'));
