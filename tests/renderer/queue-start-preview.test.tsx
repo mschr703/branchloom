@@ -107,6 +107,22 @@ describe('queue start preview', () => {
     expect(host?.textContent).toContain('Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an');
   });
 
+  it('discloses ungated route steps even without the separate queue-wide approval', async () => {
+    const mixed = { ...route, steps: [...route.steps, { ...route.steps[0]!, id: 'review', requireApproval: true }] };
+    const mixedSnapshot = { ...snapshot, workflows: [mixed] };
+    const review = queueStartReview(mixedSnapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
+      { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
+    vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
+      mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host?.textContent).toContain('1 Agentenschritt ohne Einzelklick, 1 Agentenschritt mit Freigabe');
+    expect(host?.textContent).not.toContain('Einzelne Freigaben bleiben nötig');
+    expect(review.route.agentStepsWithoutApproval).toBe(1);
+    expect(review.route.agentStepsWithApproval).toBe(1);
+  });
+
   it('states when a time-bounded queue may integrate locally without per-card review', async () => {
     const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
       { projectId: 'project', mode: 'automatic', updatedAt: null }, 1);
@@ -153,6 +169,7 @@ describe('queue start preview', () => {
     expect(host?.textContent).toContain('Build login');
     expect(host?.textContent).toContain('Projektmodus');
     expect(host?.textContent).toContain('Integration bleibt manuell');
+    expect(host?.textContent).toContain('1 Agentenschritt ohne Einzelklick konfiguriert');
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
     await act(async () => button('Queue starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
