@@ -83,7 +83,6 @@ jobs:
       - run: node scripts/check-public.mjs
 
   full-portable-windows:
-    needs: full-verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-latest
     env:
@@ -161,3 +160,32 @@ jobs:
           name: branchloom-windows-installer
           path: out/installer/Branchloom-Setup-*.exe
           if-no-files-found: error
+
+  # Packaging can run beside source verification. The final gate retains the
+  # full-suite and package requirements before this workflow is green.
+  full-result:
+    needs: [full-tests, full-verify, full-installer-windows, full-portable-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require complete verification and packages
+        shell: bash
+        env:
+          TEST_RESULT: ${{ needs.full-tests.result }}
+          VERIFY_RESULT: ${{ needs.full-verify.result }}
+          INSTALLER_RESULT: ${{ needs.full-installer-windows.result }}
+          PORTABLE_RESULT: ${{ needs.full-portable-windows.result }}
+        run: |
+          if [[ "$TEST_RESULT" != "success" || "$VERIFY_RESULT" != "success" ]]; then
+            echo "::error::Complete tests or source verification failed."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if [[ "$INSTALLER_RESULT" != "success" || "$PORTABLE_RESULT" != "success" ]]; then
+              echo "::error::Installer or portable package verification failed."
+              exit 1
+            fi
+          elif [[ "$INSTALLER_RESULT" != "skipped" || "$PORTABLE_RESULT" != "skipped" ]]; then
+            echo "::error::Unexpected package job outside main."
+            exit 1
+          fi
