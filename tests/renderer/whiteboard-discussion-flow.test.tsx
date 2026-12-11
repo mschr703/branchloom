@@ -32,17 +32,18 @@ const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', t
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
 
 describe('Whiteboard selected-area discussion', () => {
-  it('asks before discarding an edited box when opening area selection', async () => {
+  it('automatically saves an edited box before changing context', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const saved = { ...node('a', 100), title: 'Original title', planState: 'draft' as const };
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => ({ ...saved, title: input.title ?? saved.title, updatedAt: '2026-01-02' }));
     let leaveGuard = () => true;
     const registerLeaveGuard = (guard: () => boolean) => { leaveGuard = guard; return () => { leaveGuard = () => true; }; };
     Object.defineProperty(window, 'studio', { configurable: true, value: {
-      whiteboard: vi.fn().mockResolvedValue({ nodes: [saved, node('b', 420)], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]),
+      whiteboard: vi.fn().mockResolvedValue({ nodes: [saved, node('b', 420)], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]), updateWhiteboardNode,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
@@ -55,15 +56,12 @@ describe('Whiteboard selected-area discussion', () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(title, 'My unsaved title');
         title.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      expect(leaveGuard()).toBe(false);
+      await act(async () => { expect(leaveGuard()).toBe(false); });
       await act(async () => { button('Box b wählen')!.click(); });
-      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('My unsaved title');
+      expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', title: 'My unsaved title' }));
+      expect(confirm).not.toHaveBeenCalled();
       await act(async () => { button('Bereich wählen')!.click(); });
-      expect(confirm).toHaveBeenCalledWith('Ungespeicherte Änderungen an der Box verwerfen?');
-      expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('My unsaved title');
-      expect(host.querySelector('.wb-discussion')).toBeNull();
-      confirm.mockReturnValue(true);
-      await act(async () => { button('Bereich wählen')!.click(); });
+      expect(confirm).not.toHaveBeenCalled();
       expect(host.querySelector('.wb-discussion')).not.toBeNull();
     } finally {
       confirm.mockRestore();
@@ -157,7 +155,7 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.textContent).toContain('Notiz · Entwurf');
       expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')?.value).toBe('Review the connection\nCheck the handoff.');
       expect(createWhiteboardNode).not.toHaveBeenCalled();
-      await act(async () => { button('Entwurf speichern')!.click(); });
+      await act(async () => { button('Vorschlag als Entwurf speichern')!.click(); });
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', shape: 'note', title: 'Review the connection', description: 'Check the handoff.', planState: 'draft' }));
     } finally {
       await act(async () => { root.unmount(); });
@@ -200,7 +198,7 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')?.value).toBe('Original title');
       expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea')?.value).toBe('Proposed context');
       expect(updateWhiteboardNode).not.toHaveBeenCalled();
-      await act(async () => { button('Änderungen speichern')!.click(); });
+      await act(async () => { button('Vorschlag speichern')!.click(); });
       expect(updateWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Original title', description: 'Proposed context', expectedUpdatedAt: saved.updatedAt }));
     } finally {
       await act(async () => { root.unmount(); });

@@ -76,6 +76,20 @@ describe('project whiteboard', () => {
     store.close();
   });
 
+  it('keeps autosaved plain text out of agent plan context until renewed acceptance', () => {
+    const { store, project } = fixture();
+    const created = createWhiteboardNode(store, { projectId: project.id, title: 'Review scope', x: 20, y: 30,
+      shape: 'decision', planState: 'draft' });
+    const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: created.id, expectedUpdatedAt: created.updatedAt });
+    expect(savedWhiteboardProjectContext(store, project.id)).toContain('Review scope');
+    const moved = updateWhiteboardNode(store, { projectId: project.id, id: created.id, x: 45, expectedUpdatedAt: accepted.updatedAt });
+    expect(moved.planState).toBe('accepted');
+    const edited = updateWhiteboardNode(store, { projectId: project.id, id: created.id, title: 'Revised scope', expectedUpdatedAt: moved.updatedAt });
+    expect(edited.planState).toBe('draft');
+    expect(savedWhiteboardProjectContext(store, project.id)).toBe('');
+    store.close();
+  });
+
   it('rejects invalid checklists without creating or changing Whiteboard data', () => {
     const { store, project } = fixture();
     const input = { projectId: project.id, title: 'Tasks', x: 0, y: 0, shape: 'note' as const,

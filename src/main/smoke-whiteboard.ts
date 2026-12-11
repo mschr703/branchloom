@@ -158,6 +158,18 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
         throw new Error('Whiteboard box finder did not show the matching saved box.');
       })()`);
     }
+    if (process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_TOOLS === '1') {
+      await runRenderer(`(async () => {
+        const open = document.querySelector('.wb-tool-add');
+        if (!(open instanceof HTMLButtonElement)) throw new Error('Compact Whiteboard tools are missing.');
+        open.click();
+        for (let attempt = 0; attempt < 60; attempt++) {
+          if (document.querySelector('#wb-tool-palette button')) return true;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Whiteboard tool palette did not open.');
+      })()`);
+    }
     window.showInactive();
     try {
       await new Promise((resolve) => setTimeout(resolve, 750));
@@ -254,15 +266,17 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   await runRenderer(`(async () => {
     const findButton = (label) => [...document.querySelectorAll('.wb-heading-actions button, .wb-shape-rail button, .wb-inspector button')].find((item) => item.textContent?.includes(label));
     findButton('Auswahl beenden')?.click();
-    for (let attempt = 0; attempt < 100 && !findButton('Entscheidung'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-    findButton('Entscheidung')?.click();
+    for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-tool-add'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    document.querySelector('.wb-tool-add')?.click();
+    for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-tool-palette [data-wb-shape="decision"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    document.querySelector('.wb-tool-palette [data-wb-shape="decision"]')?.click();
     for (let attempt = 0; attempt < 100; attempt++) {
-      if (document.querySelector('.wb-unsaved-node') && findButton('Entwurf speichern')) return true;
+      if (document.querySelector('.wb-unsaved-node .wb-inline-draft-input')) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Unsaved node draft is not visible.');
   })()`);
-  if (whiteboardSnapshot(store, project.id).nodes.length !== before.nodes.length) throw new Error('A node draft wrote before explicit acceptance.');
+  if (whiteboardSnapshot(store, project.id).nodes.length !== before.nodes.length) throw new Error('An empty node wrote to the database.');
   const draftZoom = await runRenderer(`(async () => {
     const zoomOut = document.querySelector('.react-flow__controls-zoomout');
     if (!zoomOut) throw new Error('Whiteboard zoom control is missing.');
@@ -279,8 +293,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     return zoom;
   })()`);
   await runRenderer(`(async () => {
-    const button = [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('Entwurf speichern'));
-    button?.click();
+    const input = document.querySelector('.wb-unsaved-node .wb-inline-draft-input');
+    if (!(input instanceof HTMLInputElement)) throw new Error('Decision draft has no inline editor.');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Neue Entscheidung');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
     for (let attempt = 0; attempt < 100; attempt++) {
       if (!document.querySelector('.wb-unsaved-node') && [...document.querySelectorAll('.wb-node')].some((node) => node.textContent?.includes('Neue Entscheidung'))) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -392,8 +408,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
     if (!library) throw new Error('Shape library is missing.');
-    const documentButton = [...library.querySelectorAll('button')].find((button) => button.textContent?.includes('Dokument'));
-    if (!documentButton || documentButton.disabled || documentButton.tabIndex < 0) throw new Error('Document shape has no keyboard route.');
+    library.querySelector('.wb-tool-add')?.click();
+    for (let attempt = 0; attempt < 60 && !document.querySelector('.wb-tool-palette [data-wb-shape="document"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const documentButton = document.querySelector('.wb-tool-palette [data-wb-shape="document"]');
+    if (!documentButton || documentButton.disabled || documentButton.tabIndex < 0) throw new Error('Document shape has no keyboard route: ' + JSON.stringify({
+      found: Boolean(documentButton), disabled: documentButton?.disabled, tabIndex: documentButton?.tabIndex,
+      paletteOpen: library.querySelector('.wb-tool-add')?.getAttribute('aria-expanded'), context: library.className,
+      inspector: document.querySelector('.wb-inspector')?.textContent?.slice(0, 180) }));
     documentButton.focus();
     if (document.activeElement !== documentButton) throw new Error('Document shape cannot receive keyboard focus.');
     documentButton.click();
@@ -405,11 +426,12 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     throw new Error('Keyboard activation did not create the document draft.');
   })()`);
-  if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount) throw new Error('Shape library draft wrote before acceptance.');
+  if (whiteboardSnapshot(store, project.id).nodes.length !== libraryCount) throw new Error('Empty document draft was persisted.');
   await runRenderer(`(() => {
-    const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Entwurf speichern'));
-    if (!save) throw new Error('Shape draft cannot be saved.');
-    save.click();
+    const input = document.querySelector('.wb-unsaved-node .wb-inline-draft-input');
+    if (!(input instanceof HTMLInputElement)) throw new Error('Document draft has no inline editor.');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Neues Dokument');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await runRenderer(`(async () => {
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -444,7 +466,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
-    const dataButton = [...library.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Daten');
+    library.querySelector('.wb-tool-add')?.click();
+    for (let attempt = 0; attempt < 60 && !document.querySelector('.wb-tool-palette [data-wb-shape="data"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const dataButton = document.querySelector('.wb-tool-palette [data-wb-shape="data"]');
     const canvas = document.querySelector('.wb-canvas');
     const pane = canvas?.querySelector('.react-flow__pane');
     if (!dataButton || !canvas || !pane) throw new Error('Drag-to-place fixture is incomplete.');
@@ -498,23 +522,11 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     };
     setNumber(fields[0], '320');
     setNumber(fields[1], '160');
-    await wait(() => [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen') && !button.disabled), 'unsaved size draft');
+    await wait(() => !document.querySelector('.wb-move-draft') && document.querySelector('.wb-inspector')?.textContent?.includes('Alle Änderungen gespeichert'), 'automatic size save');
     return true;
   })()`);
-  if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== null)
-    throw new Error('Editing geometry wrote before explicit acceptance.');
-  await runRenderer(`(async () => {
-    const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
-    if (!save || save.disabled) throw new Error('Geometry draft cannot be accepted.');
-    save.click();
-    for (let attempt = 0; attempt < 80; attempt++) {
-      if (![...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen'))) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('Geometry save did not finish.');
-  })()`);
   const resized = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
-  if (resized?.width !== 320 || resized.height !== 160) throw new Error('Accepted geometry was not persisted.');
+  if (resized?.width !== 320 || resized.height !== 160) throw new Error('Automatic geometry save was not persisted.');
   window.setSize(1280, 900);
   const resizeHandle = await runRenderer(`(async () => {
     document.querySelector('.react-flow__controls-fitview')?.click();
@@ -564,140 +576,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   }
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: resizeHandle.x - 48, y: resizeHandle.y + 32, clickCount: 1 });
   await pause(250);
-  await runRenderer(`(async () => {
-    for (let attempt = 0; attempt < 80; attempt++) {
-      const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
-      const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
-      const discard = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.trim() === 'Verwerfen');
-      if (inputs.length === 2 && Number(inputs[0].value) > 0 && Number(inputs[1].value) > 0
-        && (Number(inputs[0].value) !== 320 || Number(inputs[1].value) !== 160)
-        && accept && !accept.disabled && discard) {
-        discard.click();
-        let lastRendered = null;
-        for (let followup = 0; followup < 40; followup++) {
-          const restored = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
-          if (restored[0]?.value === '320' && restored[1]?.value === '160'
-            && ![...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen'))) {
-            const box = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-            const size = box && getComputedStyle(box);
-            lastRendered = size && [parseFloat(size.width), parseFloat(size.height)];
-            if (size && Math.abs(parseFloat(size.width) - ${resizeHandle.width}) <= 2 && Math.abs(parseFloat(size.height) - ${resizeHandle.height}) <= 2)
-              return true;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-        throw new Error('Discarding direct resize did not restore saved geometry: ' + JSON.stringify({
-          values: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
-          pending: [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Größe und Position übernehmen')),
-          rendered: lastRendered, before: [${resizeHandle.width}, ${resizeHandle.height}] }));
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-    const handle = document.elementFromPoint(${resizeHandle.x}, ${resizeHandle.y});
-    throw new Error('Dragging the resize handle did not produce an unsaved geometry draft: ' + JSON.stringify({
-      fields: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
-      nodeClass: node?.getAttribute('class'),
-      renderedSize: node && [getComputedStyle(node).width, getComputedStyle(node).height],
-      handleHit: handle?.getAttribute('class'),
-      handleVisible: [...(node?.querySelectorAll('.wb-resize-handle') ?? [])].some((item) => getComputedStyle(item).visibility === 'visible'),
-    }));
-  })()`);
-  if (whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id)?.width !== 320)
-    throw new Error('Direct resize persisted before acceptance.');
-  const findSecondHandle = async () => {
-    const handle = await runRenderer(`(async () => {
-      let previous = '';
-      let stableSince = Date.now();
-      let lastGeometry = null;
-      for (let attempt = 0; attempt < 80; attempt++) {
-        const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-        const handle = node?.querySelector('.wb-resize-handle.bottom.left');
-        const corner = handle?.getBoundingClientRect();
-        const canvas = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
-        const visible = Boolean(handle && getComputedStyle(handle).visibility === 'visible');
-        if (!visible && attempt % 20 === 0) node?.click();
-        const x = corner && Math.round(corner.left + corner.width / 2);
-        const y = corner && Math.round(corner.top + corner.height / 2);
-        const key = x != null && y != null && canvas ? [x, y, Math.round(canvas.x), Math.round(canvas.y)].join(':') : '';
-        if (key !== previous) stableSince = Date.now();
-        previous = key;
-        const reachable = x != null && y != null && document.elementFromPoint(x, y)?.closest('.wb-resize-handle');
-        lastGeometry = { x, y, visible, reachable: Boolean(reachable), stableMs: Date.now() - stableSince };
-        if (visible && reachable && Date.now() - stableSince > 600 && canvas
-          && x > canvas.left && y > canvas.top && x < canvas.right && y < canvas.bottom)
-          return { x, y, hit: 'wb-resize-handle' };
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      return { x: 0, y: 0, hit: 'missing or unreachable', lastGeometry };
-    })()`);
-    if (!String(handle.hit).includes('wb-resize-handle'))
-      throw new Error('Saved box has no reachable direct resize handle: ' + JSON.stringify(handle));
-    return handle;
-  };
-  const dragSecondHandle = async (handle: { x: number; y: number }) => {
-    window.webContents.sendInputEvent({ type: 'mouseMove', x: handle.x, y: handle.y, movementX: 0, movementY: 0 });
-    await pause(120);
-    window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: handle.x, y: handle.y, clickCount: 1 });
-    await pause(120);
-    for (let step = 1; step <= 5; step++) {
-      const x = handle.x - step * 8;
-      const y = handle.y + step * 5;
-      window.webContents.sendInputEvent({ type: 'mouseMove', x, y, movementX: -8, movementY: 5 });
-      await pause(70);
-    }
-    window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: handle.x - 40, y: handle.y + 25, clickCount: 1 });
-    await pause(250);
-  };
-  const inspectSecondResize = (handle: { x: number; y: number }) => runRenderer(`(async () => {
-    for (let attempt = 0; attempt < 80; attempt++) {
-      const inputs = [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')];
-      const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
-      if (inputs.length === 2 && Number(inputs[0].value) > 0 && Number(inputs[1].value) > 0
-        && (Number(inputs[0].value) !== 320 || Number(inputs[1].value) !== 160)
-        && accept && !accept.disabled) {
-        accept.click();
-        return { state: 'accepted' };
-      }
-      const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-      const size = node && getComputedStyle(node);
-      const unchanged = inputs[0]?.value === '320' && inputs[1]?.value === '160' && !accept
-        && size && Math.abs(parseFloat(size.width) - 320) <= 2 && Math.abs(parseFloat(size.height) - 160) <= 2;
-      if (attempt >= 20 && unchanged) return { state: 'unchanged', fields: inputs.map((input) => input.value) };
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    const node = document.querySelector('.react-flow__node[data-id=${JSON.stringify(savedDocument.id)}]');
-    const accept = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Größe und Position übernehmen'));
-    return { state: 'invalid',
-      fields: [...document.querySelectorAll('.wb-inspector [role="group"][aria-label="Boxgröße"] input')].map((input) => input.value),
-      nodeClass: node?.getAttribute('class'),
-      renderedSize: node && [getComputedStyle(node).width, getComputedStyle(node).height],
-      acceptDisabled: accept?.disabled ?? null,
-      handleHit: document.elementFromPoint(${handle.x}, ${handle.y})?.getAttribute('class') };
-  })()`);
-  let secondHandle = await findSecondHandle();
-  await dragSecondHandle(secondHandle);
-  let secondResult = await inspectSecondResize(secondHandle);
-  let resizeAttempts = 1;
-  if (secondResult.state === 'unchanged') {
-    const savedAfterFirst = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
-    if (savedAfterFirst?.width !== 320 || savedAfterFirst.height !== 160)
-      throw new Error('Second direct resize changed saved geometry before retry.');
-    // Retry one real drag only after the previous attempt left no invalid or pending draft.
-    secondHandle = await findSecondHandle();
-    await dragSecondHandle(secondHandle);
-    secondResult = await inspectSecondResize(secondHandle);
-    resizeAttempts++;
-  }
-  if (secondResult.state !== 'accepted')
-    throw new Error('Second direct resize did not reach its save action: ' + JSON.stringify({ resizeAttempts, result: secondResult }));
   let handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
-  for (let attempt = 0; attempt < 80 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
+  for (let attempt = 0; attempt < 100 && handleSaved?.width === 320 && handleSaved?.height === 160; attempt++) {
     await pause(50);
     handleSaved = whiteboardSnapshot(store, project.id).nodes.find((node) => node.id === savedDocument.id);
   }
   if (!handleSaved || !handleSaved.width || !handleSaved.height || (handleSaved.width === 320 && handleSaved.height === 160))
-    throw new Error('Direct resize was not persisted after acceptance.');
+    throw new Error('Direct resize was not automatically persisted.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
@@ -942,10 +827,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     setter.call(editor, 'Release outline\\nReview visual changes before shipping');
     editor.dispatchEvent(new Event('input', { bubbles: true }));
-    await wait(() => [...document.querySelectorAll('.wb-inspector button')].some((button) => button.textContent?.includes('Entwurf speichern') && !button.disabled), 'draft save');
+    await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Release outline'), 'automatic draft save');
     return true;
   })()`);
-  if (whiteboardSnapshot(store, planningProject.id).nodes.length) throw new Error('Unsaved free-planning note wrote to the database.');
   await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
@@ -956,7 +840,6 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       throw new Error('Free-planning UI timeout: ' + label);
     };
     const button = (label) => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes(label));
-    button('Entwurf speichern')?.click();
     await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Release outline') && button('In Plan übernehmen'), 'persisted planning draft');
     if (button('Als Aufgabe ins Board')) throw new Error('An unaccepted planning draft became promotable.');
     return true;
@@ -976,7 +859,12 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
     for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
-    button('Bereich')?.click();
+    document.querySelector('.wb-tool-add')?.click();
+    for (let attempt = 0; attempt < 80 && !document.querySelector('.wb-tool-palette [data-wb-tool="section"]'); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    const sectionTool = document.querySelector('.wb-tool-palette [data-wb-tool="section"]');
+    if (!sectionTool) throw new Error('Planning section tool did not open.');
+    sectionTool.click();
     for (let attempt = 0; attempt < 80; attempt++) {
       if (document.querySelector('.react-flow__node[data-id^="whiteboard-section:"]') && document.querySelector('.wb-inspector h3')?.textContent === 'Bereich') return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1011,8 +899,6 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const task = await wait(() => document.querySelector('.wb-unsaved-node input[aria-label="Aufgabe 1"]'), 'first checklist task');
     inputSetter.call(task, 'Review the draft with the team');
     task.dispatchEvent(new Event('input', { bubbles: true }));
-    const save = await wait(() => [...document.querySelectorAll('.wb-unsaved-node button')].find((item) => item.textContent?.includes('Entwurf speichern') && !item.disabled), 'inline checklist save');
-    save.click();
     await wait(() => document.querySelector('.wb-node-checklist:not(.wb-unsaved-node) .wb-checklist-title')?.value === 'Release checklist', 'saved checklist');
     return true;
   } catch (error) { return 'CHECKLIST_UI_ERROR: ' + String(error) + ' / ' + JSON.stringify({
@@ -1053,8 +939,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   }
   await runRenderer(`(async () => {
     const button = () => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes('In Plan übernehmen'));
-    for (let attempt = 0; attempt < 120 && !button(); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-    if (!button()) throw new Error('Saved checklist has no explicit plan action.');
+    for (let attempt = 0; attempt < 120 && (!button() || button().disabled); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!button() || button().disabled) throw new Error('Saved checklist has no ready explicit plan action.');
     button().click();
     return true;
   })()`);
@@ -1076,9 +962,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     };
     await wait(() => {
       const savedChecklist = document.querySelector('.wb-node-checklist:not(.wb-node-draft)');
-      const save = [...document.querySelectorAll('.wb-inspector button')]
-        .find((button) => button.textContent?.includes('Änderungen speichern'));
-      return savedChecklist && save && !save.disabled;
+      return savedChecklist && document.querySelector('.wb-inspector')?.textContent?.includes('Alle Änderungen gespeichert');
     }, 'checklist approval settled');
     const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'ideas navigation');

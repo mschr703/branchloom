@@ -348,7 +348,7 @@ it('shows a cited manager reply as AI, not a human post, and clears it after a f
       button.textContent === 'Manager zu dieser Nachricht fragen')!;
     await act(async () => { ask.click(); });
     expect(view.host.textContent).toContain('Quelle: Alex Morgan');
-    expect(view.host.textContent).toContain('bis zu sieben ältere Nachrichten dieses Themas gehen an den Modellanbieter');
+    expect(view.host.textContent).toContain('bis zu sieben ältere Nachrichten dieses Themas sowie passende gemeinsame Karten gehen an den Modellanbieter');
     expect(view.host.textContent).toContain('Deine Frage und die AI-Antwort werden für alle Projektmitglieder');
     const request = [...view.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort anfordern')!;
     await act(async () => { request.click(); });
@@ -363,6 +363,44 @@ it('shows a cited manager reply as AI, not a human post, and clears it after a f
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
     expect(view.host.textContent).not.toContain('First agree on navigation scope.');
     expect(view.host.textContent).toContain('Teamgespräch nicht erreichbar');
+  } finally { await view.unmount(); }
+});
+
+it('posts a direct team question once and requests a sourced manager answer from the composer', async () => {
+  const messages: TeamProjectMessage[] = [];
+  const replies: Array<Record<string, unknown>> = [];
+  const postTeamProjectMessage = vi.fn(async (input: { body: string; mutationId: string }) => {
+    const message = sample({ id: 'direct-question', authorId: memberId, authorName: 'Me',
+      body: input.body, mutationId: input.mutationId });
+    messages.push(message);
+    return { message, repeated: false };
+  });
+  const requestTeamManagerReply = vi.fn(async (input: { mutationId: string; sourceMessageId: string; question: string }) => {
+    const reply = { id: 'direct-answer', projectId, mutationId: input.mutationId,
+      sourceMessageId: input.sourceMessageId, sourceCreatedAt: messages[0]!.createdAt, topicCardId: null,
+      question: input.question, body: 'The project plan has one card.', citedMessageIds: [messages[0]!.id],
+      citedCards: [{ id: 'card-1', title: 'Plan the launch', column: 'To Do',
+        updatedAt: '2026-11-29T05:00:00.000Z' }],
+      agentId: 'agent-id', agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' };
+    replies.push(reply);
+    return { reply, repeated: false };
+  });
+  const view = mount({ listTeamProjectMessages: vi.fn(async () => messages),
+    listTeamManagerReplies: vi.fn(async () => replies), postTeamProjectMessage, requestTeamManagerReply }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Was ist bisher geplant?');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-ask-button')!.click(); });
+    expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
+    expect(requestTeamManagerReply).toHaveBeenCalledWith(expect.objectContaining({
+      sourceMessageId: 'direct-question', question: 'Was ist bisher geplant?' }));
+    expect(view.host.textContent).toContain('The project plan has one card.');
+    expect(view.host.textContent).toContain('Plan the launch');
+    expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
   } finally { await view.unmount(); }
 });
 
@@ -681,15 +719,15 @@ it('keeps unsent text with its original topic when switching threads', async () 
   try {
     await act(async () => { view.root.render(view.view()); });
     await typeInto(view.host.querySelector('textarea')!, 'General draft');
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    const choose = async (value: string) => act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const cardChannel = view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button[title="Planning card"]')!;
+    const generalChannel = view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button:first-of-type')!;
+    const choose = async (value: string) => act(async () => { (value ? cardChannel : generalChannel).click(); });
     await choose(cardId);
+    expect(cardChannel.getAttribute('aria-current')).toBe('page');
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
     await typeInto(view.host.querySelector('textarea')!, 'Card draft');
     await choose('');
+    expect(generalChannel.getAttribute('aria-current')).toBe('page');
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('General draft');
     await choose(cardId);
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Card draft');
@@ -785,7 +823,7 @@ it('shows real project messages to a read-only member without a composer or AI c
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.textContent).toContain('Alex Morgan');
     expect(view.host.textContent).toContain('Let us review the plan together.');
-    expect(view.host.textContent).toContain('Das AI-Projektgespräch ist ein eigener Bereich.');
+    expect(view.host.textContent).toContain('Gemeinsamer Kanal für dieses Projekt');
     expect(view.host.querySelector('textarea')).toBeNull();
     expect(view.host.textContent).toContain('Zum Schreiben brauchst du Entwurfsrechte');
     expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: null });

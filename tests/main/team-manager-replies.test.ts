@@ -86,6 +86,60 @@ it('persists a cited read-only reply, allows another reader, and idempotently re
   } finally { f.dispose(); }
 });
 
+it('lets a planning question inspect the whole authorized card catalog and saves cited card snapshots', async () => {
+  const f = fixture();
+  try {
+    const columnId = f.store.snapshot(f.project.id).columns[0]!.id;
+    const cards = Array.from({ length: 14 }, (_, index) => f.store.createCard({ projectId: f.project.id,
+      columnId, title: `Planning card ${index}`, description: `Host-only detail ${index}` }));
+    const result = await requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: f.second.id,
+      question: 'Was ist bisher im Projekt geplant?', mutationId: randomUUID() }, async (call) => {
+      expect(call.stdin).toContain(cards[0]!.id);
+      expect(call.stdin).toContain(cards.at(-1)!.id);
+      expect(call.stdin).not.toContain('Host-only detail');
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
+        citedMessageIds: [f.second.id], citedCardIds: [cards[0]!.id] }));
+    });
+    expect(result.reply.citedCards).toMatchObject([{ id: cards[0]!.id, title: cards[0]!.title }]);
+    expect(f.store.snapshot(f.project.id).cards).toHaveLength(cards.length);
+  } finally { f.dispose(); }
+});
+
+it('rejects a project overview without card evidence and invented card citations', async () => {
+  const f = fixture();
+  try {
+    const columnId = f.store.snapshot(f.project.id).columns[0]!.id;
+    f.store.createCard({ projectId: f.project.id, columnId, title: 'Actual plan', description: '' });
+    const input = { credential: f.owner.credential, projectId: f.project.id,
+      sourceMessageId: f.second.id, question: 'Was ist im Projekt geplant?' };
+    await expect(requestTeamManagerReply(f.store, { ...input, mutationId: randomUUID() }, async (call) => {
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'A plan exists.', citedMessageIds: [f.second.id] }));
+    })).rejects.toThrow('did not cite');
+    await expect(requestTeamManagerReply(f.store, { ...input, mutationId: randomUUID() }, async (call) => {
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'An invented plan exists.',
+        citedMessageIds: [f.second.id], citedCardIds: [randomUUID()] }));
+    })).rejects.toThrow('did not cite');
+  } finally { f.dispose(); }
+});
+
+it('drops a manager overview if a cited planning card changes during generation', async () => {
+  const f = fixture();
+  try {
+    const card = f.store.createCard({ projectId: f.project.id,
+      columnId: f.store.snapshot(f.project.id).columns[0]!.id, title: 'Initial plan', description: '' });
+    await expect(requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: f.second.id,
+      question: 'Was ist bisher im Projekt geplant?', mutationId: randomUUID() }, async (call) => {
+      f.store.updateCard({ id: card.id, title: 'Changed plan' });
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The initial plan exists.',
+        citedMessageIds: [f.second.id], citedCardIds: [card.id] }));
+    })).rejects.toThrow('Team cards changed');
+    expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, topicCardId: null })).toEqual([]);
+  } finally { f.dispose(); }
+});
+
 it.each([
   { field: 'question', value: `sk-${'A'.repeat(24)}` },
   { field: 'selected message', value: 'C:\\Users\\synthetic\\private.txt' },
