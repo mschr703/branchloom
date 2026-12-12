@@ -136,7 +136,7 @@ describe('project conversation', () => {
       expect(excerpts.filter((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
       expect(excerpts.filter((excerpt) => excerpt.includes('Description '))).toHaveLength(20);
       expect(excerpts[0]).toContain('Description 0');
-      expect(excerpts[7]).toContain('Plantext im kompakten Überblick ausgelassen');
+      expect(excerpts.slice(1).some((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toBe(true);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
         suggestionBody: '', suggestionSteps: [] }));

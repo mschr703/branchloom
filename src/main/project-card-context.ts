@@ -22,7 +22,7 @@ export function planningCardCatalog(cards: readonly Card[], columns: readonly Co
   const namedInQuestion = (card: Card) => {
     if (loweredQuestion.includes(card.id.toLocaleLowerCase())) return true;
     const title = card.title.trim().toLocaleLowerCase();
-    if (title.length < 4) return false;
+    if (title.length < 2) return false;
     for (let at = loweredQuestion.indexOf(title); at !== -1; at = loweredQuestion.indexOf(title, at + 1)) {
       if (!isWordCharacter(loweredQuestion[at - 1] ?? '') &&
         !isWordCharacter(loweredQuestion[at + title.length] ?? '')) return true;

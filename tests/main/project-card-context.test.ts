@@ -32,4 +32,9 @@ it('keeps every card in a long planning overview while spending details on curre
   expect(planningCardCatalog(cards, columns, `Plan für ${cards[0]!.id}?`)[0]!.detailsIncluded).toBe(true);
   expect(planningCardCatalog(cards, columns, 'Plan für Task 10?')[1]!.detailsIncluded).toBe(false);
   expect(planningCardCatalog(cards, columns, 'Plan für Task 29?')[29]!.detailsIncluded).toBe(true);
+  cards[0]!.title = 'UI';
+  expect(planningCardCatalog(cards, columns, 'Was ist für UI im Projekt geplant?')[0]!.detailsIncluded).toBe(true);
+  expect(planningCardCatalog(cards, columns, 'Was ist im Projekt für GUIDs geplant?')[0]!.detailsIncluded).toBe(false);
+  cards[1]!.title = 'API';
+  expect(planningCardCatalog(cards, columns, 'Was ist für API im Projekt geplant?')[1]!.detailsIncluded).toBe(true);
 });

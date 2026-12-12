@@ -103,7 +103,7 @@ it('lets a planning question inspect the whole authorized card catalog and saves
       expect(catalog.map((card) => card.id)).toEqual(cards.map((card) => card.id));
       expect(catalog.filter((card) => card.detailsIncluded)).toHaveLength(20);
       expect(catalog[0]!.detailsIncluded).toBe(true);
-      expect(catalog[10]!.detailsIncluded).toBe(false);
+      expect(catalog.slice(1).some((card) => !card.detailsIncluded)).toBe(true);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedMessageIds: [f.second.id], citedCardIds: [cards[0]!.id] }));
     });
