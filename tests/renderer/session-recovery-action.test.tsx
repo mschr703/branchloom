@@ -12,6 +12,7 @@ const session: Session = { id: 'run', projectId: 'project', cardId: card.id, age
 const columns: Column[] = [
   { id: 'execute', projectId: 'project', name: 'Executing', position: 0, autoStart: false, agentId: null, model: null, effort: null },
   { id: 'review', projectId: 'project', name: 'Review', position: 1, autoStart: false, agentId: null, model: null, effort: null },
+  { id: 'done', projectId: 'project', name: 'Done', position: 2, autoStart: false, agentId: null, model: null, effort: null },
 ];
 const receipt = { stopRequestedAt: stamp, processExitedAt: stamp, processExitCode: 1, gitCapture: 'failed' as const, gitCaptureFinishedAt: stamp, reviewMarkedAt: null, reviewColumnId: null };
 const ready: SessionRecoveryState = { sessionId: session.id, signal: 'online', checkedAt: stamp, sessionState: 'stopped', process: 'ended', events: [],
