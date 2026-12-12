@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
@@ -40,6 +41,43 @@ const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_EN
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+});
+
+it('does not render the previous project roster or presence while a new project is loading', async () => {
+  const projectA = 'project-a'; const projectB = 'project-b';
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team', role: 'owner', memberId: 'owner' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' }, projects: [
+      { id: projectA, name: 'Project A', canEditDraft: true, canManageTask: true, canProposePlan: true, canAcceptPlan: true },
+      { id: projectB, name: 'Project B', canEditDraft: true, canManageTask: true, canProposePlan: true, canAcceptPlan: true },
+    ] }),
+    teamBoard: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
+      ? Promise.resolve({ projectName: 'Project A', columns: [], cards: [], observedAt: '2026-12-12T00:00:00.000Z', truncated: false })
+      : new Promise(() => undefined)),
+    teamProjectMembers: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
+      ? Promise.resolve([{ id: 'alice', displayName: 'Alice from A', role: 'editor', roleRevision: 0,
+        projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false,
+        colorKey: 'blue', colorRevision: 0, lastCardChangeAt: null }]) : new Promise(() => undefined)),
+    teamProjectPresence: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
+      ? Promise.resolve([{ memberId: 'alice', displayName: 'Alice from A', view: 'team', cardId: null,
+        lastSeenAt: '2026-12-12T00:00:00.000Z' }]) : new Promise(() => undefined)),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TeamWorkspaceView projectId={projectA} />));
+    expect(host.textContent).toContain('Alice from A');
+    expect(host.textContent).toContain('Online · Team');
+    const projectSelect = host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')[1]!;
+    await act(async () => {
+      flushSync(() => { projectSelect.value = projectB;
+        projectSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.textContent).not.toContain('Alice from A');
+      expect(host.querySelector('.team-workspace-board-layout')).toBeNull();
+    });
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 it('opens a plan request in its linked workspace when another saved workspace is listed first', async () => {
