@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/types';
-import { readableSessionOutput, serializeSessionTranscript, sessionMemoryDraft, sessionTranscriptFileName, sourceSessionIdFromNote } from '../../src/renderer/activity-transcript';
+import { readableSessionOutput, serializeSessionTranscript, sessionMemoryDraft, sessionTranscriptFileName, sourceSessionIdFromNote, usesTerminalScreen } from '../../src/renderer/activity-transcript';
 
 const session: Session = {
   id: 'abc-123', projectId: 'p', cardId: 'c', agentId: 'a', state: 'exited',
@@ -9,6 +9,12 @@ const session: Session = {
 };
 
 describe('historical activity transcripts', () => {
+  it('distinguishes a redrawn terminal screen from a colored text log', () => {
+    expect(usesTerminalScreen('\x1b[?1049h\x1b[HStep one\x1b[2JStep two')).toBe(true);
+    expect(usesTerminalScreen('Schritt 1\rSchritt 2')).toBe(true);
+    expect(usesTerminalScreen('\x1b[32mFertig\x1b[0m\r\nErgebnis')).toBe(false);
+  });
+
   it('renders stored output as readable plain text without terminal control sequences', () => {
     expect(readableSessionOutput(session.output)).toBe('Fertig\nErgebnis');
     const text = serializeSessionTranscript(session, 'Aufgabe', 'Codex');

@@ -1,5 +1,10 @@
 import type { MemoryNote, Session } from '../shared/types';
 
+/** Interactive CLIs redraw their screen; stripping ANSI alone joins overwritten rows. */
+export function usesTerminalScreen(output: string): boolean {
+  return /\x1b\[\?1049[hl]|\x1b\[[0-9;]*[ABCDHfGJK]|\r(?!\n)/.test(output);
+}
+
 export function readableSessionOutput(output: string): string {
   const clean = output
     .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
