@@ -175,7 +175,7 @@ it('joins from the visible member form without a local project and reports the s
   } });
   try {
     await act(async () => { root.render(<TeamWorkspaceSettings onConnectionChange={changed} />); });
-    const form = host.querySelector<HTMLFormElement>('.team-workspace-join form')!;
+    const form = host.querySelector<HTMLFormElement>('.team-workspace-join:not(.team-workspace-owner-connect) form')!;
     expect(form.textContent).toContain('Auf beiden Geräten dieselbe aktuelle Branchloom-Version');
     const inputs = form.querySelectorAll<HTMLInputElement>('input');
     await act(async () => {
@@ -198,6 +198,64 @@ it('joins from the visible member form without a local project and reports the s
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     host.remove();
+  }
+});
+
+it('connects a hosted owner without echoing the key and manages remote invitations and revocation', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const connection = { workspaceId: 'hosted-workspace', memberId: 'hosted-owner', displayName: 'Ada',
+    role: 'owner' as const, coordinatorUrl: 'https://team.example.org' };
+  const connect = vi.fn().mockResolvedValue(connection);
+  const invite = vi.fn().mockResolvedValue({ coordinatorUrl: connection.coordinatorUrl,
+    inviteSecret: 'synthetic-one-time-code', expiresAt: '2026-12-19T12:00:00.000Z' });
+  const revoke = vi.fn().mockResolvedValue(undefined);
+  const ownerMember = { id: connection.memberId, displayName: 'Ada', role: 'owner', roleRevision: 0,
+    projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true };
+  const editorMember = { ...ownerMember, id: 'editor', displayName: 'Bea', role: 'editor' };
+  const members = vi.fn().mockResolvedValueOnce([ownerMember, editorMember]).mockResolvedValueOnce([ownerMember]);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([connection]),
+    pendingTeamJoin: vi.fn().mockResolvedValue(null), ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
+    connectHostedOwner: connect, teamWorkspace: vi.fn().mockResolvedValue({ member: ownerMember,
+      projects: [{ id: 'project', name: 'Synthetic project' }] }),
+    teamProjectMembers: members, inviteHostedMember: invite, revokeHostedMember: revoke,
+  } });
+  try {
+    await act(async () => { root.render(<TeamWorkspaceSettings />); });
+    const form = host.querySelector<HTMLFormElement>('.team-workspace-owner-connect form')!;
+    const inputs = form.querySelectorAll<HTMLInputElement>('input');
+    expect(inputs[1]?.type).toBe('password');
+    await act(async () => { setInput(inputs[0]!, connection.coordinatorUrl); setInput(inputs[1]!, 'private-test-key'); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(connect).toHaveBeenCalledWith({ coordinatorUrl: connection.coordinatorUrl, credential: 'private-test-key' });
+    expect(inputs[1]?.value).toBe('');
+    expect(host.textContent).not.toContain('private-test-key');
+    const panel = host.querySelector<HTMLElement>('.team-workspace-remote-owner')!;
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Aktualisieren')!.click(); });
+    expect(panel.textContent).toContain('Synthetic project');
+    expect(panel.textContent).toContain('Bea');
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Gehostete Einladung erstellen')!.click(); });
+    expect(invite).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, role: 'editor' });
+    expect(panel.querySelectorAll<HTMLInputElement>('.team-workspace-invitation input')[1]?.value)
+      .toBe('synthetic-one-time-code');
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Aus Workspace entfernen')!.click(); });
+    expect(revoke).not.toHaveBeenCalled();
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Für ganzen Workspace bestätigen')!.click(); });
+    expect(revoke).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, memberId: 'editor' });
+    expect(panel.textContent).not.toContain('Bea');
+  } finally {
+    await act(async () => { root.unmount(); }); host.remove();
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   }
 });
 

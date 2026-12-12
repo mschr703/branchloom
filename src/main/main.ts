@@ -383,6 +383,9 @@ function installIpc(): void {
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('joinTeam', (input: Parameters<StudioAPI['joinTeam']>[0]) => teamRemoteClient.beginJoin(input));
+  bind('connectHostedOwner', (input: Parameters<StudioAPI['connectHostedOwner']>[0]) => teamRemoteClient.connectHostedOwner(input));
+  bind('inviteHostedMember', (input: Parameters<StudioAPI['inviteHostedMember']>[0]) => teamRemoteClient.inviteHostedMember(input));
+  bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
   bind('teamWorkspace', (workspaceId: string) => teamRemoteClient.workspace(workspaceId));

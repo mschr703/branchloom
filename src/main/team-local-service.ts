@@ -233,15 +233,17 @@ export class TeamLocalService {
     const result: OwnedTeamWorkspace[] = [];
     for (const saved of await this.connections.list()) {
       if (saved.role !== 'owner' || teamCoordinatorTransport(saved.coordinatorUrl) !== 'loopback') continue;
-      const connection = await this.ownerConnection(saved.workspaceId);
-      const member = authenticateTeamMember(this.store.db, connection.credential);
-      if (member.id !== saved.memberId || member.workspaceId !== saved.workspaceId) continue;
+      // A private SSH tunnel may also use loopback; it is not a workspace in this local database.
       const row = this.store.db.prepare(`SELECT workspace.name,
         (SELECT COUNT(*) FROM team_projects WHERE workspace_id = workspace.id) AS projectCount,
         (SELECT COUNT(*) FROM team_members WHERE workspace_id = workspace.id AND revoked_at IS NULL) AS memberCount
         FROM team_workspaces workspace WHERE workspace.id = ?`).get(saved.workspaceId) as
         { name: string; projectCount: number; memberCount: number } | undefined;
-      if (row) result.push({ workspaceId: saved.workspaceId, ...row });
+      if (!row) continue;
+      const connection = await this.ownerConnection(saved.workspaceId);
+      const member = authenticateTeamMember(this.store.db, connection.credential);
+      if (member.id !== saved.memberId || member.workspaceId !== saved.workspaceId) continue;
+      result.push({ workspaceId: saved.workspaceId, ...row });
     }
     return result;
   }

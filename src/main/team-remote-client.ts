@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { SavedTeamConnection } from './team-connection-store';
-import { TeamConnectionStore, teamCoordinatorTransport } from './team-connection-store';
+import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
@@ -734,6 +734,55 @@ export class TeamRemoteClient {
     if (teamCoordinatorTransport(new URL(target).origin) === 'tailnet') await this.checkTailnet();
     if (isLanHttpsOrigin(new URL(target).origin) && this.request === fetch) enableLanSystemTrust();
     return this.request(target, { ...init, redirect: 'error' });
+  }
+
+  /** Enroll an offline-bootstrap owner without placing the bearer in a URL or saved renderer state. */
+  async connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<SavedTeamConnection> {
+    const coordinatorUrl = checkedCoordinatorUrl(input.coordinatorUrl);
+    const transport = teamCoordinatorTransport(coordinatorUrl);
+    if (transport !== 'remote-https' || !/^[A-Za-z0-9_-]{43}$/.test(input.credential))
+      throw new Error('Hosted owner address or access key is invalid.');
+    let response: Response;
+    try {
+      response = await this.guardedRequest(`${coordinatorUrl}/v1/workspace`, {
+        method: 'GET', headers: { Authorization: `Bearer ${input.credential}` },
+        redirect: 'error', signal: AbortSignal.timeout(15_000),
+      });
+    } catch { throw new Error('Coordinator is unavailable.'); }
+    if (response.status === 401 || response.status === 403) throw new Error('Owner access key was rejected.');
+    if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
+    const value = record(await limitedJson(response));
+    const member = checkedMember(value?.member);
+    if (member.role !== 'owner' || typeof value?.accountId !== 'string' || !UUID.test(value.accountId) ||
+      !Array.isArray(value.projects) || value.projects.length > 500 ||
+      value.projects.some((item: unknown) => !record(item) || !UUID.test(String(record(item)?.id)) ||
+        typeof record(item)?.name !== 'string' || String(record(item)?.name).length > 200))
+      throw new Error('Coordinator did not confirm a hosted owner account.');
+    const existing = await this.connections.get(member.workspaceId);
+    if (existing && (existing.memberId !== member.id || existing.coordinatorUrl !== coordinatorUrl))
+      throw new Error('This device already has another member for this workspace.');
+    return this.connections.save({ workspaceId: member.workspaceId, memberId: member.id,
+      displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
+  }
+
+  async inviteHostedMember(input: { workspaceId: string; role: Exclude<TeamRole, 'owner'> }):
+    Promise<{ inviteSecret: string; coordinatorUrl: string; expiresAt: string }> {
+    if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const value = record(await this.authenticated(input.workspaceId, '/v1/workspace/invitations',
+      { role: input.role }, MAX_RESPONSE, connection.memberId));
+    if (!value || typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
+      typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
+      throw new Error('Coordinator returned an invalid invitation.');
+    return { inviteSecret: value.secret, coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
+  }
+
+  async revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void> {
+    if (!UUID.test(input.memberId)) throw new Error('Invalid team member.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/workspace/members/${input.memberId}/revoke`, {}));
+    if (value?.revoked !== true) throw new Error('Coordinator did not confirm member revocation.');
   }
 
   async beginJoin(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<SavedTeamConnection> {

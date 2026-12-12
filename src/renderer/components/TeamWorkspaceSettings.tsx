@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
+import type { TeamProjectMember } from '../../main/team-remote-client';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
@@ -24,6 +25,15 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
   const [coordinatorUrl, setCoordinatorUrl] = useState('');
   const [inviteSecret, setInviteSecret] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [ownerCoordinatorUrl, setOwnerCoordinatorUrl] = useState('');
+  const [ownerCredential, setOwnerCredential] = useState('');
+  const [remoteOwnerChoice, setRemoteOwnerChoice] = useState('');
+  const [remoteOwnerWorkspace, setRemoteOwnerWorkspace] = useState<Awaited<ReturnType<typeof window.studio.teamWorkspace>> | null>(null);
+  const [remoteProjectChoice, setRemoteProjectChoice] = useState('');
+  const [remoteMembers, setRemoteMembers] = useState<TeamProjectMember[]>([]);
+  const [remoteRole, setRemoteRole] = useState<InviteRole>('editor');
+  const [remoteInvitation, setRemoteInvitation] = useState<FreshInvitation | null>(null);
+  const [remoteRevokeCandidate, setRemoteRevokeCandidate] = useState<string | null>(null);
   const [revokeCandidate, setRevokeCandidate] = useState<string | null>(null);
   const [grantCandidate, setGrantCandidate] = useState<string | null>(null);
   const [startCandidate, setStartCandidate] = useState<string | null>(null);
@@ -190,8 +200,73 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     finally { setBusy(false); }
   }
 
+  async function connectOwner(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const saved = await window.studio.connectHostedOwner({ coordinatorUrl: ownerCoordinatorUrl.trim(),
+        credential: ownerCredential.trim() });
+      setConnections(await window.studio.teamConnections());
+      setRemoteOwnerChoice(saved.workspaceId); setRemoteOwnerWorkspace(null); setRemoteInvitation(null);
+      onConnectionChange?.();
+      setNotice('Owner-Zugang geschützt auf diesem Gerät gespeichert.');
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setOwnerCredential(''); setBusy(false); }
+  }
+
+  async function openRemoteOwner(workspaceId: string) {
+    if (busy || !workspaceId) return;
+    setBusy(true); setError(''); setNotice(''); setRemoteInvitation(null); setRemoteRevokeCandidate(null);
+    try {
+      const workspace = await window.studio.teamWorkspace(workspaceId);
+      if (workspace.member.role !== 'owner') throw new Error('Dieser Zugang ist kein Owner-Zugang.');
+      const firstProject = workspace.projects[0]?.id ?? '';
+      const members = firstProject ? await window.studio.teamProjectMembers({ workspaceId, projectId: firstProject }) : [];
+      setRemoteOwnerChoice(workspaceId); setRemoteOwnerWorkspace(workspace);
+      setRemoteProjectChoice(firstProject); setRemoteMembers(members);
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function selectRemoteProject(projectId: string) {
+    if (busy || !remoteOwnerChoice) return;
+    setBusy(true); setError(''); setRemoteInvitation(null); setRemoteRevokeCandidate(null);
+    try {
+      setRemoteMembers(await window.studio.teamProjectMembers({ workspaceId: remoteOwnerChoice, projectId }));
+      setRemoteProjectChoice(projectId);
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function inviteRemote() {
+    if (busy || !remoteOwnerChoice) return;
+    setBusy(true); setError(''); setNotice(''); setRemoteInvitation(null);
+    try {
+      setRemoteInvitation(await window.studio.inviteHostedMember({ workspaceId: remoteOwnerChoice, role: remoteRole }));
+      setNotice('Einladung erstellt. Der Code wird nur jetzt angezeigt.');
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function revokeRemote(memberId: string) {
+    if (busy || !remoteOwnerChoice || !remoteProjectChoice) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await window.studio.revokeHostedMember({ workspaceId: remoteOwnerChoice, memberId });
+      setRemoteMembers(await window.studio.teamProjectMembers({ workspaceId: remoteOwnerChoice,
+        projectId: remoteProjectChoice }));
+      setRemoteRevokeCandidate(null);
+      setNotice('Zugriff widerrufen. Neue Anfragen werden abgewiesen.');
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+
+  const remoteOwnerConnections = connections.filter((connection) => connection.role === 'owner' &&
+    !owned.some((item) => item.workspaceId === connection.workspaceId));
+
   return <section className="team-workspace-settings" aria-label="Team-Workspace">
-    <header><h3>Team-Workspace</h3><p>Projekte gemeinsam verwalten – auf diesem Gerät, über Tailscale oder mit einem eigenen HTTPS-Proxy im lokalen Netz.</p></header>
+    <header><h3>Team-Workspace</h3><p>Projekte gemeinsam verwalten – auf diesem Gerät, über Tailscale oder über einen gehosteten Koordinator.</p></header>
     {loading ? <p className="team-workspace-muted">Teamzugang wird geladen…</p> : null}
     {!loading && !hosted && projectId ? <form className="team-workspace-form" onSubmit={(event) => void create(event)}>
       <label>Workspace-Name<input value={workspaceName} onChange={(event) => setWorkspaceName(event.currentTarget.value)} maxLength={80} required placeholder="Produktteam" /></label>
@@ -290,6 +365,54 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
             ? 'Das HTTPS-Zertifikat muss auf dem zweiten Gerät vertrauenswürdig sein.' : 'Dieser Link funktioniert nur auf diesem Rechner.'}</small>
       </div> : null}
     </div> : null}
+    <details className="team-workspace-join team-workspace-owner-connect"><summary>Gehosteten Owner-Zugang verbinden</summary>
+      <form className="team-workspace-form" onSubmit={(event) => void connectOwner(event)}>
+        <label>HTTPS-Adresse<input value={ownerCoordinatorUrl} onChange={(event) => setOwnerCoordinatorUrl(event.currentTarget.value)}
+          required maxLength={300} placeholder="https://team.example.org" autoComplete="url" /></label>
+        <label>Owner-Zugangsschlüssel<input type="password" value={ownerCredential}
+          onChange={(event) => setOwnerCredential(event.currentTarget.value)} required maxLength={64} autoComplete="off" /></label>
+        <small>Nur mit deinem eigenen Koordinator verbinden. Der Schlüssel wird auf diesem Gerät verschlüsselt gespeichert.</small>
+        <button type="submit" className="secondary-button" disabled={busy}>Owner-Zugang verbinden</button>
+      </form>
+    </details>
+    {remoteOwnerConnections.length ? <section className="team-workspace-remote-owner" aria-label="Gehosteten Workspace verwalten">
+      <div className="team-workspace-title"><strong>Gehosteten Workspace verwalten</strong></div>
+      <div className="team-workspace-remote-choice"><label>Zugang<select value={remoteOwnerChoice} disabled={busy}
+        onChange={(event) => { setRemoteOwnerChoice(event.currentTarget.value); setRemoteOwnerWorkspace(null);
+          setRemoteInvitation(null); setRemoteRevokeCandidate(null); setRemoteMembers([]); }}>
+        <option value="">Zugang wählen</option>{remoteOwnerConnections.map((item) =>
+          <option key={item.workspaceId} value={item.workspaceId}>{item.displayName} · {item.coordinatorUrl}</option>)}</select></label>
+        <button type="button" className="secondary-button" disabled={busy || !remoteOwnerChoice}
+          onClick={() => void openRemoteOwner(remoteOwnerChoice)}>Aktualisieren</button></div>
+      {remoteOwnerWorkspace ? <>
+        {remoteOwnerWorkspace.projects.length ? <label className="team-workspace-remote-project">Projekt<select value={remoteProjectChoice}
+          disabled={busy} onChange={(event) => void selectRemoteProject(event.currentTarget.value)}>
+          {remoteOwnerWorkspace.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label> : <p className="team-workspace-muted">Dieser Zugang hat noch kein Projekt.</p>}
+        <div className="team-workspace-invite"><label>Rolle<select value={remoteRole} disabled={busy}
+          onChange={(event) => setRemoteRole(event.currentTarget.value as InviteRole)}>
+          <option value="editor">Mitglied · Entwürfe und Vorschläge</option>
+          <option value="developer">Entwicklung · Entwürfe</option><option value="viewer">Ansicht · lesen</option>
+          <option value="admin">Admin · erweiterte Rechte</option>
+        </select></label><button type="button" className="secondary-button" disabled={busy}
+          onClick={() => void inviteRemote()}>Gehostete Einladung erstellen</button></div>
+        {remoteInvitation ? <div className="team-workspace-invitation" role="status">
+          <p>Einmaliger Code, gültig bis {new Date(remoteInvitation.expiresAt).toLocaleString('de-DE')}.</p>
+          <label>Koordinator<input readOnly value={remoteInvitation.coordinatorUrl} onFocus={(event) => event.currentTarget.select()} /></label>
+          <label>Einladungscode<input readOnly value={remoteInvitation.inviteSecret} onFocus={(event) => event.currentTarget.select()} /></label>
+          <small>Beide Werte nur an die eingeladene Person geben.</small>
+        </div> : null}
+        {remoteProjectChoice ? <><p className="team-workspace-muted">Mitglieder mit Zugang zu diesem Projekt. Ein Widerruf entfernt die Person aus dem ganzen Workspace und allen Projekten.</p>
+          <ul className="team-workspace-members">{remoteMembers.map((member) => <li key={member.id}>
+            <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{member.role}</small></span>
+              {member.role !== 'owner' ? remoteRevokeCandidate === member.id ? <span className="team-workspace-confirm">
+                <button type="button" disabled={busy} onClick={() => void revokeRemote(member.id)}>Für ganzen Workspace bestätigen</button>
+                <button type="button" disabled={busy} onClick={() => setRemoteRevokeCandidate(null)}>Abbrechen</button>
+              </span> : <button type="button" className="text-button" disabled={busy}
+                onClick={() => setRemoteRevokeCandidate(member.id)}>Aus Workspace entfernen</button> : null}</div>
+          </li>)}</ul></> : null}
+      </> : null}
+    </section> : null}
     <details className="team-workspace-join"><summary>Einladung annehmen</summary>
       {pendingJoin ? <div className="team-workspace-pending"><p>Eine Einladung von {pendingJoin.coordinatorUrl} für {pendingJoin.displayName} wartet auf Wiederholung.</p>
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void resume()}>Erneut verbinden</button>
@@ -298,7 +421,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
           <label>Koordinator-Adresse<input value={coordinatorUrl} onChange={(event) => setCoordinatorUrl(event.currentTarget.value)} required placeholder="http://127.0.0.1:…" /></label>
           <label>Einladungscode<input value={inviteSecret} onChange={(event) => setInviteSecret(event.currentTarget.value)} required autoComplete="off" /></label>
           <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)} maxLength={80} required /></label>
-          <small>Auf beiden Geräten dieselbe aktuelle Branchloom-Version verwenden. Der Host muss den Team-Zugang eingeschaltet lassen.</small>
+          <small>Auf beiden Geräten dieselbe aktuelle Branchloom-Version verwenden. Der Koordinator muss erreichbar sein.</small>
           <button type="submit" className="secondary-button" disabled={busy}>Verbinden</button>
         </form>}
     </details>
