@@ -67,19 +67,22 @@
 .changelog-source code, .changelog-commit-meta code, .changelog-editorial code { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--soft); }
 .changelog-card-stories { padding: 22px 0; border-bottom: 1px solid var(--border); }
 .changelog-card-stories header { margin-bottom: 12px; }
-.changelog-card-stories h3 { margin: 0 0 5px; font-size: 16px; letter-spacing: -.015em; }
-.changelog-card-stories header p { margin: 0; max-width: 76ch; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.changelog-card-stories h3 { margin: 0 0 5px; font-size: clamp(20px, 2vw, 26px); letter-spacing: -.025em; }
+.changelog-card-stories header p { margin: 0; max-width: 76ch; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .changelog-card-stories ol { list-style: none; margin: 0; padding: 0; }
-.changelog-card-stories > ol > li { padding: 10px 0 12px; border-top: 1px solid var(--border); }
-.changelog-story-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 18px; }
+.changelog-card-stories > ol > li { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 0 24px; padding: 13px 0 15px; border-top: 1px solid var(--border); }
+.changelog-story-heading { display: flex; align-items: flex-start; flex-direction: column; gap: 0; }
 .changelog-story-heading time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.changelog-story-evidence { display: flex; flex-wrap: wrap; gap: 4px 17px; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.changelog-story-outcome { grid-column: 2; grid-row: 1; align-self: center; min-width: 0; margin: 0; color: var(--soft); font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.changelog-story-outcome.is-present { color: var(--accent); }
+.changelog-story-outcome.is-missing { color: var(--danger); }
+.changelog-story-evidence { grid-column: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 17px; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .changelog-story-evidence span { overflow-wrap: anywhere; }
 .changelog-story-evidence strong { color: var(--text); font-weight: 600; }
 .changelog-story-evidence button { border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .changelog-story-evidence button:focus-visible, .changelog-evidence-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .changelog-story-evidence button:disabled { display: none; }
-.changelog-story-details { margin-top: 7px; }
+.changelog-story-details { grid-column: 2; margin-top: 7px; }
 .changelog-story-details > summary { width: fit-content; min-height: 32px; padding: 5px 0; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .changelog-story-details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .changelog-story-detail-group { max-width: 760px; padding: 7px 0 4px; }
@@ -193,7 +196,10 @@
   .changelog-current > p { min-height: 0; margin-bottom: 14px; }
   .changelog-commit-rail { border-top: 1px solid var(--border); padding-top: 20px; }
   .changelog-controls-primary > button { margin-left: 0; }
-  .changelog-story-heading { align-items: flex-start; flex-direction: column; }
+  .changelog-card-stories > ol > li { grid-template-columns: minmax(0, 1fr); }
+  .changelog-story-heading { align-items: flex-start; }
+  .changelog-story-outcome, .changelog-story-evidence, .changelog-story-details { grid-column: 1; grid-row: auto; }
+  .changelog-story-outcome { margin-top: 4px; }
   .changelog-story-detail-group li { align-items: flex-start; flex-direction: column; gap: 0; }
   .changelog-deliveries, .changelog-checks, .changelog-runs { display: block; }
   .changelog-deliveries header, .changelog-checks header, .changelog-runs header { margin-bottom: 14px; }
@@ -217,4 +223,6 @@
   .changelog-live li { display: block; }
   .changelog-live li .changelog-event-source { margin-top: 3px; }
   .changelog-bar-label { font-size: 9px; }
+  .changelog-story-heading { align-items: flex-start; flex-direction: column; gap: 0; }
+  .changelog-story-evidence { grid-template-columns: minmax(0, 1fr); }
 }

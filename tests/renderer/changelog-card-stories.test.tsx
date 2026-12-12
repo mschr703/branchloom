@@ -38,8 +38,8 @@ describe('card-focused changelog evidence', () => {
     const markup = renderToStaticMarkup(createElement(ChangelogReport, {
       result: report, onOpenCard: () => undefined, onOpenSession: () => undefined, onOpenQaReport: () => undefined,
     }));
-    expect(markup).toContain('Arbeit nach Karte');
-    expect(markup).toContain('Übernahme</strong> Nicht mehr im aktuellen Projekt-HEAD');
+    expect(markup).toContain('Ergebnisse nach Karte');
+    expect(markup).toContain('Übernahmebeleg: Nicht mehr im aktuellen Projekt-HEAD');
     expect(markup).toContain('Agent</strong> Codex: Ergebnis ungeklärt');
     expect(markup).toContain('Sitzung öffnen');
     expect(markup).toContain('Bericht öffnen');
@@ -59,6 +59,22 @@ describe('card-focused changelog evidence', () => {
     const markup = renderToStaticMarkup(createElement(ChangelogReport, { result: onlyGit }));
     expect(markup).toContain('Keine kartengebundenen Belege im Zeitraum');
     expect(markup).toContain('Git-HEAD-Commits ohne gespeicherte Kartenzuordnung');
+  });
+
+  it('keeps every loaded card visible in the project overview without inferring completion from a run', () => {
+    const runs = Array.from({ length: 10 }, (_, index) => ({ ...report.agentRuns[0]!, id: `run-${index}`,
+      cardId: `card-${index}`, cardTitle: `Aufgabe ${index}`, exitCode: 0 }));
+    const multi: ProjectChangelog = { ...report, commits: [], integrationReceipts: [], integrationTotal: 0,
+      qaObservations: [], qaTotal: 0, reviewActivity: [], reviewTotal: 0, agentRuns: runs, agentRunTotal: runs.length };
+    const markup = renderToStaticMarkup(createElement(ChangelogReport, { result: multi }));
+    const cardSection = markup.match(/<section id="project-results" class="changelog-card-stories"[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(cardSection).toContain('Aufgabe 0');
+    expect(cardSection).toContain('Aufgabe 9');
+    expect(cardSection).toContain('Keine Kartenübernahme im gewählten Zeitraum belegt');
+    expect(cardSection).not.toContain('als abgeschlossen markiert');
+    expect(cardSection).not.toContain('höchstens acht Karten');
+    expect(changelogMarkdown(multi)).toContain('Aufgabe 9');
+    expect(markup.indexOf('Ergebnisse nach Karte')).toBeLessThan(markup.indexOf('Zeitlicher Projektüberblick'));
   });
 
   it('uses the last observed output time for an active session instead of making every refresh new work', () => {
@@ -82,7 +98,7 @@ describe('card-focused changelog evidence', () => {
     expect(story?.runs.map((run) => run.id)).toEqual(['run-1', 'run-2']);
     expect(story?.worktreeCommits.map((commit) => commit.hash)).toEqual(['b'.repeat(40)]);
     const markup = renderToStaticMarkup(createElement(ChangelogReport, { result: multi, onOpenSession: () => undefined }));
-    const cardSection = markup.match(/<section class="changelog-card-stories"[\s\S]*?<\/section>/)?.[0] ?? '';
+    const cardSection = markup.match(/<section id="project-results" class="changelog-card-stories"[\s\S]*?<\/section>/)?.[0] ?? '';
     expect(cardSection).toContain('2 geladene Agentenläufe · 1 Karten-Worktree-Commit ansehen');
     expect(cardSection).toContain('Claude</strong> · fehlgeschlagen (Exit 1)');
     expect(cardSection).toContain('Card branch change');
