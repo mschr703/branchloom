@@ -299,6 +299,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     let zoom = await settledZoom();
     for (let step = 0; step < 16 && zoom >= 0.85; step++) {
       zoomOut.click();
+        // A quiet viewport can precede the first animation frame on loaded CI workers.
+        let changed = false;
+        for (let attempt = 0; attempt < 60; attempt++) {
+          if (readZoom() < zoom - 0.01) { changed = true; break; }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (!changed) throw new Error('Whiteboard zoom-out control did not start: ' + readZoom());
       const next = await settledZoom();
       if (next >= zoom - 0.01) throw new Error('Whiteboard zoom-out control did not change the viewport: ' + next);
       zoom = next;
