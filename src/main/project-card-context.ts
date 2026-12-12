@@ -1,6 +1,7 @@
 import type { Card, Column } from '../shared/types';
 
 export const MAX_PLANNING_CONTEXT_CARDS = 300;
+export const MAX_DETAILED_PLANNING_CARDS = 20;
 
 /** An overview request needs the whole card inventory, including cards that an index search would miss. */
 export function asksForProjectPlan(question: string): boolean {
@@ -16,10 +17,18 @@ export function planningCardCatalog(cards: readonly Card[], columns: readonly Co
   if (cards.length > MAX_PLANNING_CONTEXT_CARDS) throw new Error(
     `Der Projektüberblick enthält mehr als ${MAX_PLANNING_CONTEXT_CARDS} Karten. Bitte eine Spalte oder Aufgabe eingrenzen.`);
   const names = new Map(columns.map((column) => [column.id, column.name]));
+  // Keep the entire task inventory, while spending the detail budget on current work.
+  // The source IDs and order remain stable; omitted fields must never look like empty plans.
+  const detailed = new Set([...cards].sort((left, right) =>
+    Number(left.archivedAt !== null) - Number(right.archivedAt !== null) ||
+    right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
+    .slice(0, MAX_DETAILED_PLANNING_CARDS).map((card) => card.id));
   return cards.map((card) => ({
     id: card.id, title: card.title, column: names.get(card.columnId) ?? 'Unbekannte Spalte',
-    description: card.description.slice(0, 320), planningArea: card.planningArea ?? null,
-    nextStep: card.nextStep ?? null, plannedDueDate: card.plannedDueDate ?? null,
+    description: detailed.has(card.id) ? card.description.slice(0, 320) : '',
+    planningArea: detailed.has(card.id) ? card.planningArea ?? null : null,
+    nextStep: detailed.has(card.id) ? card.nextStep ?? null : null,
+    detailsIncluded: detailed.has(card.id), plannedDueDate: card.plannedDueDate ?? null,
     priority: card.priority, archived: card.archivedAt !== null,
     updatedAt: card.updatedAt,
   }));

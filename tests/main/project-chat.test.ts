@@ -132,6 +132,9 @@ describe('project conversation', () => {
       const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
       expect(supplied).toHaveLength(cards.length);
       expect(supplied.map((source) => source.id)).toContain(`task:${cards[0]!.id}`);
+      const excerpts = supplied.map((source) => (source as { excerpt: string }).excerpt);
+      expect(excerpts.filter((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
+      expect(excerpts.filter((excerpt) => excerpt.includes('Description '))).toHaveLength(20);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
         suggestionBody: '', suggestionSteps: [] }));

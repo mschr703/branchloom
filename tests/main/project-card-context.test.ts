@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest';
+import { MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from '../../src/main/project-card-context';
+import type { Card, Column } from '../../src/shared/types';
+
+it('keeps every card in a long planning overview while spending details on current active cards', () => {
+  const projectId = '00000000-0000-4000-8000-000000000001';
+  const columnId = '00000000-0000-4000-8000-000000000002';
+  const cards = Array.from({ length: 30 }, (_, index): Card => ({
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    projectId, columnId, title: `Task ${index}`, description: `Description ${index}`,
+    priority: 'medium', labels: [], wireframeRequired: false, position: index,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    archivedAt: index === 29 ? '2026-01-02T00:00:00.000Z' : null,
+    assigneeMemberId: null, planningArea: `Area ${index}`, nextStep: `Next ${index}`,
+  }));
+  const columns = [{ id: columnId, name: 'To Do' }] as Column[];
+  const catalog = planningCardCatalog(cards, columns);
+  expect(catalog).toHaveLength(cards.length);
+  expect(catalog.map((card) => card.id)).toEqual(cards.map((card) => card.id));
+  expect(catalog.filter((card) => card.detailsIncluded)).toHaveLength(MAX_DETAILED_PLANNING_CARDS);
+  expect(catalog[0]).toMatchObject({ title: 'Task 0', detailsIncluded: false,
+    description: '', planningArea: null, nextStep: null, archived: false });
+  expect(catalog[28]).toMatchObject({ title: 'Task 28', detailsIncluded: true,
+    description: 'Description 28', planningArea: 'Area 28', nextStep: 'Next 28' });
+  expect(catalog[29]).toMatchObject({ title: 'Task 29', detailsIncluded: false, archived: true });
+  expect(planningCardCatalog(cards.slice(0, 2), columns).every((card) => card.detailsIncluded)).toBe(true);
+});
