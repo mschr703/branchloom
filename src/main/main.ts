@@ -164,11 +164,12 @@ let runner: SessionRunner | null = null;
 let commandRunner: CommandTerminalRunner | null = null;
 let devEnvironmentRunner: DevEnvironmentRunner | null = null;
 let projectStaticPreviewManager: ProjectStaticPreviewManager | null = null;
-const projectStaticPreviewWindows = new Map<string, BrowserWindow>();
-function closeProjectStaticPreviewWindow(projectId: string): void {
-  const preview = projectStaticPreviewWindows.get(projectId);
+const projectStaticPreviewWindows = new Map<string, { id: string; window: BrowserWindow }>();
+function closeProjectStaticPreviewWindow(projectId: string, expectedId?: string): void {
+  const entry = projectStaticPreviewWindows.get(projectId);
+  if (expectedId && entry?.id !== expectedId) return;
   projectStaticPreviewWindows.delete(projectId);
-  if (preview && !preview.isDestroyed()) preview.close();
+  if (entry && !entry.window.isDestroyed()) entry.window.close();
 }
 let devAccountBrowser: DevAccountBrowser | null = null;
 let apiContractHttp: ApiContractHttp | null = null;
@@ -1164,7 +1165,7 @@ function installIpc(): void {
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
   bind('projectStaticPreviewStatus', async (projectId: string) => {
     const state = await projectStaticPreviewManager!.status(projectId);
-    if (state?.state !== 'live') closeProjectStaticPreviewWindow(projectId);
+    if (state?.state !== 'live') closeProjectStaticPreviewWindow(projectId, state?.id);
     return state;
   });
   bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
@@ -1178,7 +1179,7 @@ function installIpc(): void {
   });
   bind('openProjectStaticPreview', async (projectId: string) => {
     const state = await projectStaticPreviewManager!.status(projectId);
-    const url = projectStaticPreviewManager!.url(projectId);
+    const url = projectStaticPreviewManager!.url(projectId, state?.id);
     if (state?.state !== 'live' || !url) throw new Error('Diese Projektvorschau ist nicht mehr live.');
     closeProjectStaticPreviewWindow(projectId);
     const source = new URL(url);
@@ -1199,8 +1200,8 @@ function installIpc(): void {
     preview.webContents.on('will-navigate', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
     preview.webContents.on('will-redirect', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
     preview.once('ready-to-show', () => { if (!preview.isDestroyed()) preview.show(); });
-    preview.on('closed', () => { if (projectStaticPreviewWindows.get(projectId) === preview) projectStaticPreviewWindows.delete(projectId); });
-    projectStaticPreviewWindows.set(projectId, preview);
+    preview.on('closed', () => { if (projectStaticPreviewWindows.get(projectId)?.window === preview) projectStaticPreviewWindows.delete(projectId); });
+    projectStaticPreviewWindows.set(projectId, { id: state.id, window: preview });
     try {
       await preview.loadURL(url);
       const screenshotDir = smokeChangelog ? process.env.BRANCHLOOM_CHANGELOG_SCREENSHOT_DIR : undefined;
@@ -1210,7 +1211,7 @@ function installIpc(): void {
         writeFileSync(join(screenshotDir, 'static-preview-window.png'), (await preview.capturePage()).toPNG());
       }
     }
-    catch { closeProjectStaticPreviewWindow(projectId); throw new Error('Die statische Projektvorschau konnte nicht geöffnet werden.'); }
+    catch { closeProjectStaticPreviewWindow(projectId, state.id); throw new Error('Die statische Projektvorschau konnte nicht geöffnet werden.'); }
   });
   bind('integrationPolicy', (projectId: string) => integrationPolicy(db, projectId));
   bind('setIntegrationPolicy', (input: Parameters<StudioAPI['setIntegrationPolicy']>[0]) => setIntegrationPolicy(db, input));

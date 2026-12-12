@@ -22,6 +22,11 @@ const report: ProjectChangelog = {
     occurredAt: '2026-01-01T04:00:00Z', fromColumnName: 'To Do', toColumnName: 'Planning' }], cardEventTotal: 1,
   integrationReceipts: [], integrationTotal: 0,
 };
+const previewApi = {
+  projectStaticPreviewStatus: vi.fn().mockResolvedValue(null),
+  projectStaticPreviewAvailability: vi.fn().mockResolvedValue({ head: report.head, available: false,
+    reason: 'Keine index.html im Projektstamm des aktuellen Git-Stands.' }),
+};
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -34,7 +39,7 @@ describe('changelog filters', () => {
     const onOpenCard = vi.fn();
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    Object.defineProperty(window, 'studio', { configurable: true, value: { projectChangelog } });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { projectChangelog, ...previewApi } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<ChangelogView projectId="synthetic" onOpenSession={onOpenSession} onOpenCard={onOpenCard} />); });
@@ -86,6 +91,7 @@ describe('changelog filters', () => {
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       projectChangelog: vi.fn(({ projectId }: { projectId: string }) => projectId === 'synthetic' ? Promise.resolve(report) : next),
+      ...previewApi,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
@@ -117,6 +123,7 @@ describe('changelog filters', () => {
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       projectChangelog,
+      ...previewApi,
       onSessionEvent: (callback: typeof emit) => { emit = callback; return () => {}; },
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

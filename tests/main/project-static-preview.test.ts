@@ -107,6 +107,18 @@ it('refuses a project without committed root index.html', async () => {
   } finally { manager.dispose(); f.store.close(); }
 });
 
+it('rejects a project path inside a Git repository instead of its root', async () => {
+  const f = fixture();
+  const nested = join(f.repo, 'nested'); mkdirSync(nested);
+  const project = f.store.createProject({ name: 'Nested synthetic project', path: nested });
+  const manager = new ProjectStaticPreviewManager(f.store);
+  try {
+    await expect(manager.start(project.id)).rejects.toThrow('Git-Projektwurzelverzeichnis');
+    expect(await manager.availability(project.id)).toMatchObject({ available: false });
+    expect(manager.url(project.id)).toBeNull();
+  } finally { manager.dispose(); f.store.close(); }
+});
+
 it('aborts a timed-out preparation without leaving a listener or a receipt', async () => {
   const f = fixture();
   const manager = new ProjectStaticPreviewManager(f.store, 0);
@@ -162,6 +174,48 @@ it('does not let an old HEAD read mark a newer preview stale or stop it', async 
     release();
     expect(await pendingStatus).toMatchObject({ id: newer.id, state: 'live', head: newer.head });
     expect(manager.url(f.project.id)).not.toBeNull();
+    expect((await fetch(manager.url(f.project.id)!)).status).toBe(200);
+  } finally { release(); manager.dispose(); f.store.close(); }
+});
+
+it('scopes a late automatic stale stop to its original preview ID', async () => {
+  const f = fixture();
+  const manager = new ProjectStaticPreviewManager(f.store);
+  try {
+    const older = await manager.start(f.project.id);
+    commit(f.repo, 'new.css', 'body { color: green }');
+    const newer = await manager.start(f.project.id);
+    expect(manager.url(f.project.id, older.id)).toBeNull();
+    expect(manager.url(f.project.id, newer.id)).not.toBeNull();
+    const stopActive = manager as unknown as { stopActive: (projectId: string, reason: 'head-changed', expectedId: string) => Promise<void> };
+    await stopActive.stopActive(f.project.id, 'head-changed', older.id);
+    expect(await manager.status(f.project.id)).toMatchObject({ id: newer.id, state: 'live' });
+    expect((await fetch(manager.url(f.project.id)!)).status).toBe(200);
+  } finally { manager.dispose(); f.store.close(); }
+});
+
+it('does not let a delayed asset check from an old preview cancel its replacement', async () => {
+  const f = fixture();
+  let holdNext = false;
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredRead = new Promise<void>((done) => { entered = done; });
+  const heldRead = new Promise<void>((done) => { release = done; });
+  const manager = new ProjectStaticPreviewManager(f.store, 45_000, async (path) => {
+    if (holdNext) { holdNext = false; entered(); await heldRead; }
+    return git(path, ['rev-parse', 'HEAD']);
+  });
+  try {
+    await manager.start(f.project.id);
+    const oldUrl = manager.url(f.project.id)!;
+    commit(f.repo, 'new.css', 'body { color: green }');
+    holdNext = true;
+    const oldRequest = fetch(oldUrl).then((response) => response.status).catch(() => 0);
+    await enteredRead;
+    const newer = await manager.start(f.project.id);
+    release();
+    expect([0, 410]).toContain(await oldRequest);
+    expect(await manager.status(f.project.id)).toMatchObject({ id: newer.id, state: 'live' });
     expect((await fetch(manager.url(f.project.id)!)).status).toBe(200);
   } finally { release(); manager.dispose(); f.store.close(); }
 });

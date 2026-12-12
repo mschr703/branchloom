@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { extname, resolve } from 'node:path';
+import { extname } from 'node:path';
 import type { ProjectStaticPreview, ProjectStaticPreviewAvailability } from '../shared/project-static-preview';
 import type { StudioStore } from './store';
 
@@ -41,11 +41,9 @@ function git(root: string, args: string[], maxBuffer = 8 * 1024 * 1024, signal?:
 }
 
 async function repositoryHead(projectPath: string, signal?: AbortSignal): Promise<string> {
-  const root = (await git(projectPath, ['rev-parse', '--show-toplevel'], undefined, signal)).toString('utf8').trim();
-  const same = process.platform === 'win32'
-    ? resolve(root).toLowerCase() === resolve(projectPath).toLowerCase()
-    : resolve(root) === resolve(projectPath);
-  if (!same) throw new Error('Die statische Vorschau braucht das Git-Projektwurzelverzeichnis.');
+  await git(projectPath, ['rev-parse', '--show-toplevel'], undefined, signal);
+  const prefix = (await git(projectPath, ['rev-parse', '--show-prefix'], undefined, signal)).toString('utf8').trim();
+  if (prefix) throw new Error('Die statische Vorschau braucht das Git-Projektwurzelverzeichnis.');
   const head = (await git(projectPath, ['rev-parse', '--verify', 'HEAD'], undefined, signal)).toString('utf8').trim();
   if (!/^[a-f0-9]{40,64}$/u.test(head)) throw new Error('Kein prüfbarer Projekt-HEAD vorhanden.');
   return head;
@@ -179,7 +177,7 @@ export class ProjectStaticPreviewManager {
       void headCheck.then((current) => {
         if (!current || this.active.get(projectId)?.id !== id) {
           response.writeHead(410, { 'Cache-Control': 'no-store' }).end('Vorschau veraltet');
-          if (!current && this.active.get(projectId)?.id === id) void this.stop(projectId, 'head-changed');
+          if (!current) void this.stopActive(projectId, 'head-changed', id).catch(() => undefined);
           return;
         }
         response.writeHead(200, { 'Content-Type': file.mime, 'Content-Length': file.bytes.length,
@@ -219,7 +217,7 @@ export class ProjectStaticPreviewManager {
       try { head = await this.readCurrentHead(active.projectPath); } catch { /* Stale. */ }
       // Another start or stop may have replaced this listener while Git was read.
       if (this.active.get(projectId)?.id !== active.id) return this.status(projectId);
-      if (head !== active.head) { await this.stop(projectId, 'head-changed'); return this.status(projectId); }
+      if (head !== active.head) { await this.stopActive(projectId, 'head-changed', active.id); return this.status(projectId); }
     }
     return view(row, this.active.get(projectId)?.id === row.id);
   }
@@ -231,23 +229,24 @@ export class ProjectStaticPreviewManager {
     return this.status(projectId);
   }
 
-  private async stopActive(projectId: string, reason: 'stopped' | 'head-changed'): Promise<void> {
+  private async stopActive(projectId: string, reason: 'stopped' | 'head-changed', expectedId?: string): Promise<void> {
     const active = this.active.get(projectId);
-    if (active) {
+    if (active && (!expectedId || active.id === expectedId)) {
       this.store.db.prepare(`UPDATE project_static_previews SET stopped_at = ?, stop_reason = ? WHERE id = ?`)
         .run(new Date().toISOString(), reason, active.id);
       this.active.delete(projectId);
       await new Promise<void>((done) => {
         active.server.close(() => done());
-        active.server.closeAllConnections();
+        setImmediate(() => active.server.closeAllConnections());
       });
     }
   }
 
   /** Main-process only. Never return the bearer URL through renderer IPC. */
-  url(projectId: string): string | null {
+  url(projectId: string, expectedId?: string): string | null {
     const active = this.active.get(projectId);
-    return active ? `http://127.0.0.1:${active.port}/${active.token}/` : null;
+    return active && (!expectedId || active.id === expectedId)
+      ? `http://127.0.0.1:${active.port}/${active.token}/` : null;
   }
 
   dispose(): void {
