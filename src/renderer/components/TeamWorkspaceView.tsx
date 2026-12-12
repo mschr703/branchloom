@@ -339,11 +339,13 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [workspaceId, refreshToken]);
 
   const projectAuthorized = Boolean(workspace?.projects.some((item) => item.id === remoteProjectId));
-  const reloadBoard = async () => {
+  const reloadBoard = async (onLoaded?: (next: CollaborativeTeamBoard) => void) => {
     const generation = ++boardReadGeneration.current;
     try {
       const next = await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId });
-      if (generation === boardReadGeneration.current) { setBoard(next); setBoardScope(`${workspaceId}/${remoteProjectId}`); setError(''); }
+      if (generation === boardReadGeneration.current) {
+        setBoard(next); setBoardScope(`${workspaceId}/${remoteProjectId}`); setError(''); onLoaded?.(next);
+      }
     } catch (reason) {
       if (generation === boardReadGeneration.current) {
         const message = messageOf(reason);
@@ -552,7 +554,11 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
           board={board} canCreate={canCreateCard}
           canPropose={workspace?.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
           onOpenWhiteboard={() => setWorkArea('whiteboard')}
-          onCreated={async (createdCardId) => { await reloadBoard(); setCardId(createdCardId);
+          onCreated={async (createdCardId) => {
+            let visible = false;
+            await reloadBoard((next) => { visible = next.cards.some((card) => card.id === createdCardId); });
+            if (!visible) throw new Error(`Aufgabe angelegt, im begrenzten Team-Board aber noch nicht sichtbar. Kartenkennung: ${createdCardId}. Im Projekt-Board suchen oder später erneut prüfen.`);
+            setCardId(createdCardId);
             setActionNotice('Aufgabe im gemeinsamen Board angelegt.'); }} />
         <div className="team-workspace-columns">{board.columns.filter((column) => board.cards.some((card) => card.columnId === column.id)).map((column) => <section key={column.id} aria-label={`Spalte ${column.name}`}>
           <h4>{column.name} <small>{board.cards.filter((card) => card.columnId === column.id).length}</small></h4>

@@ -42,7 +42,7 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
     setPending(null); setOpen(false); setTitle(''); setColumnId('');
   };
   const resume = async (command: PendingTeamCardCreate) => {
-    if (busy || (board.queueState === 'running' && !command.cardId)) return;
+    if (busy) return;
     setBusy(true); setError('');
     try {
       const cardId = command.cardId ?? (await window.studio.createTeamCard({ workspaceId, projectId,
@@ -76,9 +76,9 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
       pending ? <div className="team-card-create-pending" role="status">
         <div><strong>{pending.cardId ? 'Aufgabe angelegt' : 'Anlage noch nicht bestätigt'}</strong>
           <p>{pending.title} · {board.columns.find((column) => column.id === pending.columnId)?.name ?? 'Spalte nicht mehr verfügbar'}</p>
-          <p>{pending.cardId ? 'Die Karte wird nach dem Nachladen geöffnet.' :
+          <p>{pending.cardId ? 'Die Karte ist bestätigt. Prüfe, ob sie im gemeinsamen Board angezeigt wird.' :
             'Die Antwort kann verloren gegangen sein. Prüfe dieselbe Anlage mit ihrer gespeicherten Kennung.'}</p></div>
-        <button type="button" className="secondary-button" disabled={busy || (board.queueState === 'running' && !pending.cardId)}
+        <button type="button" className="secondary-button" disabled={busy}
           onClick={() => void resume(pending)}>{busy ? 'Wird geprüft…' : 'Anlage prüfen'}</button>
       </div> : error ? <div className="team-card-create-pending" role="alert">
         <p>Offene Anlagen konnten nicht geprüft werden. Bis dahin ist keine neue Anlage möglich. {error}</p>

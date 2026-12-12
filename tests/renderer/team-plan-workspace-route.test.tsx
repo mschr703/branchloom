@@ -26,6 +26,7 @@ vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarV
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: ({ onCardChanged }: { onCardChanged?: () => void }) =>
   <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
 vi.mock('../../src/renderer/components/TeamCardPlanLinks', () => ({ TeamCardPlanLinks: () => null }));
+vi.mock('../../src/renderer/components/TeamCardCreateControl', () => ({ TeamCardCreateControl: () => null }));
 vi.mock('../../src/renderer/components/TeamCardAssigneeControl', () => ({ TeamCardAssigneeControl: () => null }));
 vi.mock('../../src/renderer/components/TeamCardPlanningRequests', () => ({ TeamCardPlanningRequests: ({ focusRequestId, focusToken }: {
   focusRequestId?: string | null; focusToken?: number;

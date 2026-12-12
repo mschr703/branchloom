@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 interface Encryptor {
@@ -150,7 +150,9 @@ export class TeamCardCreateOutboxStore {
     const sealed = await this.secure.encryptStringAsync(serialized);
     const temporary = `${this.file}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporary, sealed, { mode: 0o600, flag: 'wx' });
+      const handle = await open(temporary, 'wx', 0o600);
+      try { await handle.writeFile(sealed); await handle.sync(); }
+      finally { await handle.close(); }
       await rename(temporary, this.file);
     } finally { await rm(temporary, { force: true }); }
   }
