@@ -4,6 +4,7 @@ import { languageText, type LanguagePreference } from '../language';
 import type { ThemePreference } from '../theme';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
+import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
 import './app-language-settings.css';
@@ -61,6 +62,7 @@ export function ProjectSettingsView({ project, language = 'de', onLanguageChange
           <section id="settings-panel-project" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-project" hidden={active !== 'project'}>
             <div className="app-settings-panel-heading"><h3>{languageText(language, 'projectPermissionsTitle')}</h3><p>{language === 'en' ? 'Controls for new agent runs in this project.' : 'Freigaben für neue Agentenläufe in diesem Projekt.'}</p></div>
             <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} />
+            <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
           </section>
           <section id="settings-panel-agents" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden={active !== 'agents'}>
             <div className="app-settings-panel-heading"><h3>{sectionLabels.agents[language]}</h3><p>{language === 'en' ? 'Agent profiles, local CLI checks, and model access are managed in the Agents view.' : 'Agentenprofile, lokale CLI-Prüfung und Modellzugang verwaltest du in der Agentenansicht.'}</p></div>

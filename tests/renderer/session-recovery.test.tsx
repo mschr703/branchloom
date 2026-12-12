@@ -37,4 +37,14 @@ describe('session recovery wording', () => {
     expect(html).toContain('Stoppen angefordert');
     expect(html).toContain('Terminalbeleg');
   });
+
+  it('explains a source-backed skipped Review move without claiming card completion', () => {
+    const html = renderToStaticMarkup(createElement(SessionRecoveryDetails, { state: {
+      ...base, sessionState: 'exited', process: 'ended',
+      autoReview: { sessionId: 'synthetic', state: 'skipped', reason: 'revision', resolvedAt: '2026-12-12T12:00:00.000Z' },
+    } }));
+    expect(html).toContain('Automatischer Review-Wechsel blieb aus');
+    expect(html).toContain('Karte oder aktueller Lauf haben sich geändert');
+    expect(html).not.toContain('Karte abgeschlossen');
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Card, Column, Session } from '../../shared/types';
 import type { SessionRecoveryState } from '../../shared/session-recovery';
+import { obviousTerminalColumnName } from '../../shared/review-destination';
 import type { Mutate } from './shared';
 import './session-recovery.css';
 
@@ -26,7 +27,9 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
           && old.finalization?.reviewMarkedAt === result.finalization?.reviewMarkedAt
           && old.review?.eligible === result.review?.eligible
           && old.review?.sourceColumnId === result.review?.sourceColumnId
-          && old.review?.cardUpdatedAt === result.review?.cardUpdatedAt ? old : result);
+          && old.review?.cardUpdatedAt === result.review?.cardUpdatedAt
+          && old.autoReview?.state === result.autoReview?.state
+          && old.autoReview?.reason === result.autoReview?.reason ? old : result);
         setError(false);
       } })
       .catch(() => { if (active) { setState(null); setError(true); } }); };
@@ -37,8 +40,10 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('online', check); window.removeEventListener('offline', check); };
   }, [session.id]);
 
-  const targets = columns?.filter((column) => column.projectId === session.projectId
-    && column.id !== state?.review?.sourceColumnId && !column.autoStart) ?? [];
+  const projectColumns = columns?.filter((column) => column.projectId === session.projectId) ?? [];
+  const lastPosition = Math.max(...projectColumns.map((column) => column.position));
+  const targets = projectColumns.filter((column) => column.id !== state?.review?.sourceColumnId
+    && !column.autoStart && column.position < lastPosition && !obviousTerminalColumnName(column.name));
   const cardMatchesReview = Boolean(card && state?.review?.sourceColumnId === card.columnId
     && state.review.cardUpdatedAt === card.updatedAt);
 
@@ -72,7 +77,7 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
       {state.finalization?.gitCapture === 'failed' ? <p>Die Git-Ergebnisaufnahme ist fehlgeschlagen. Prüfe Dateien und Verlauf selbst, bevor du die Karte verschiebst.</p> : null}
       {targets.length ? <><label>Zielspalte für Review<select value={targetColumnId} disabled={!cardMatchesReview} onChange={(event) => setTargetColumnId(event.target.value)}><option value="">Spalte wählen</option>{targets.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
         <button type="button" className="secondary-button small" disabled={!cardMatchesReview || !targetColumnId || marking} onClick={() => void markForReview()}>{marking ? 'Vormerken…' : 'Für Review vormerken'}</button></>
-        : <p>Keine geeignete Zielspalte vorhanden. Lege eine Spalte ohne automatischen Agentenstart an.</p>}
+        : <p>Keine geeignete Review-Spalte vorhanden. Lege eine Spalte vor dem Abschluss ohne automatischen Agentenstart an.</p>}
     </div> : null}
   </section>;
 }
@@ -91,6 +96,16 @@ export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState 
                 : 'Dieser Lauf ist beendet. Sein gespeicherter Verlauf bleibt lesbar.'}</p>
       {state.finalization?.processExitedAt ? <p>Prozessende erfasst: <time dateTime={state.finalization.processExitedAt}>{time(state.finalization.processExitedAt)}</time>. Git-Ergebnisaufnahme: {state.finalization.gitCapture === 'pending' ? 'läuft noch' : state.finalization.gitCapture === 'captured' ? 'gespeichert' : 'fehlgeschlagen'}.</p> : null}
       {state.finalization?.reviewMarkedAt ? <p>Zur Prüfung vorgemerkt: <time dateTime={state.finalization.reviewMarkedAt}>{time(state.finalization.reviewMarkedAt)}</time>.</p> : null}
+      {state.autoReview?.state === 'moved' ? <p>Nach der ausdrücklich gewählten Projektregel in die Review-Spalte verschoben. Ergebnis und Qualität sind noch zu prüfen.</p> : null}
+      {state.autoReview?.state === 'pending' ? <p>Automatischer Review-Wechsel wartet auf die Abschlussbelege. Nach einem Neustart werden gespeicherte Belege erneut geprüft.</p> : null}
+      {state.autoReview?.state === 'skipped' ? <p>Automatischer Review-Wechsel blieb aus: {state.autoReview.reason === 'turn' ? 'ein strukturierter Codex-Turn-Abschluss fehlt oder ein Fehler wurde gemeldet.'
+        : state.autoReview.reason === 'git' ? 'die Git-Ergebnisaufnahme fehlt oder ist fehlgeschlagen.'
+          : state.autoReview.reason === 'no-change' ? 'kein neuer Git-Commit oder eine nach sauberem Start erfasste Dateiänderung ist belegt.'
+          : state.autoReview.reason === 'process' ? 'ein erfolgreicher Prozessabschluss ist nicht belegt.'
+            : state.autoReview.reason === 'revision' ? 'Karte oder aktueller Lauf haben sich geändert.'
+              : state.autoReview.reason === 'route' ? 'das gewählte Review-Ziel wurde geändert oder ist nicht mehr geeignet.'
+                : state.autoReview.reason === 'session' ? 'dieser Lauf entspricht nicht mehr dem direkten Codex-Einzelstart.'
+                  : 'die Kartenverschiebung konnte nicht sicher gespeichert werden.'}</p> : null}
       {state.signal === 'offline' ? <p>Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.</p> : null}
       {state.events.length ? <details><summary>Netzbeobachtungen ({state.events.length})</summary><ol>{state.events.slice(0, 6).map((event, index) => <li key={`${event.observedAt}-${index}`}><time dateTime={event.observedAt}>{time(event.observedAt)}</time> · {event.signal === 'offline' ? 'offline' : 'online'}</li>)}</ol></details> : <p>Für diesen Lauf ist noch kein Netzwechsel gespeichert.</p>}
     </>;

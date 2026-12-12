@@ -108,6 +108,7 @@ import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { markDirectSessionForReview } from './session-finalization';
+import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -984,6 +985,8 @@ function installIpc(): void {
   bind('detectAgents', () => detectAgents(db.agents()));
   bind('agentCapabilityEvidence', () => db.agentCapabilityEvidence());
   bind('sessionRecovery', (sessionId: string) => recoveryMonitor?.state(sessionId));
+  bind('directReviewRoute', (projectId: string) => directReviewRoute(db, projectId));
+  bind('setDirectReviewRoute', (input: Parameters<StudioAPI['setDirectReviewRoute']>[0]) => setDirectReviewRoute(db, input));
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
@@ -998,7 +1001,7 @@ function installIpc(): void {
     return gate;
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => db.saveAgent(input));
-  bind('startSession', (input: { cardId: string; agentId?: string; prompt?: string; useWorktree?: boolean }) => runner?.start(input));
+  bind('startSession', (input: Parameters<StudioAPI['startSession']>[0]) => runner?.start({ ...input, directCardStart: true }));
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));

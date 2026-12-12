@@ -15,6 +15,7 @@ import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
+import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { savedWhiteboardCardContext } from './whiteboard-card-context';
@@ -291,7 +292,7 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
     const card = this.store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     assertNoTeamMemberRun(this.store.db, card.id);
@@ -419,6 +420,10 @@ export class SessionRunner {
       recordSessionLaunch(this.store, { sessionId: row.id, agentName: agent.name, agentKind: agent.kind, mode,
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
         profileArgumentCount: agent.args.length, sources, promptDelivery, git: runGit });
+      if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
+        try { reserveDirectAutoReview(this.store, row.id); }
+        catch { /* An optional route can fail closed without losing the real CLI launch. */ }
+      }
       this.checkVersion(row.id, agent, launcher);
     } catch { this.store.appendOutput(row.id, '\n[Startbeleg konnte nicht gespeichert werden.]\n'); }
     if ((input.mode ?? 'interactive') === 'interactive' && agent.kind !== 'codex' && agent.kind !== 'antigravity' && prompt) {
@@ -607,6 +612,10 @@ export class SessionRunner {
           try { recordGitCaptureSettled(this.store, row.id, captured); }
           catch { /* Leave the receipt pending and the manual Review gate closed if persistence fails. */ }
           finally { this.endCheckoutCapture(captureKey); this.sessionCheckoutKeys.delete(row.id); }
+        }
+        if (!this.disposed) {
+          const moved = settleDirectAutoReview(this.store, row.id);
+          if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
         if (!this.disposed && finished) this.onFinished(finished, finalMessage);
       };

@@ -1,4 +1,5 @@
 import type { SessionState } from './types';
+import type { DirectAutoReviewOutcome } from './direct-auto-review';
 
 export type ConnectionSignal = 'online' | 'offline';
 
@@ -34,4 +35,5 @@ export interface SessionRecoveryState {
   events: SessionConnectionEvent[];
   finalization?: SessionFinalizationReceipt | null;
   review?: DirectSessionReviewGate;
+  autoReview?: DirectAutoReviewOutcome | null;
 }

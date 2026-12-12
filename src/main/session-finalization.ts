@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
 import type { DirectSessionReviewGate, SessionFinalizationReceipt } from '../shared/session-recovery';
 import type { StudioStore } from './store';
+import { obviousTerminalColumnName } from '../shared/review-destination';
 
 interface ReceiptRow {
   stop_requested_at: string | null;
@@ -73,7 +74,7 @@ export function directSessionReviewGate(store: StudioStore, sessionId: string): 
   if (card.archivedAt) return blocked('Archivierte Karte zuerst wiederherstellen.');
   const origin = store.db.prepare('SELECT origin FROM session_usage_origins WHERE session_id = ?').get(sessionId) as { origin: string } | undefined;
   const launch = store.db.prepare('SELECT mode FROM session_run_evidence WHERE session_id = ?').get(sessionId) as { mode: string } | undefined;
-  if (origin?.origin !== 'direct' || !['interactive', 'resume'].includes(launch?.mode ?? '')) return blocked('Nur direkte interaktive Kartenläufe können hier manuell zur Prüfung vorgemerkt werden.');
+  if (origin?.origin !== 'direct' || !['interactive', 'resume', 'one-shot'].includes(launch?.mode ?? '')) return blocked('Nur direkte Kartenläufe können hier manuell zur Prüfung vorgemerkt werden.');
   if (store.latestSession(card.id)?.id !== sessionId || store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id))
     return blocked('Ein anderer Kartenlauf ist inzwischen aktuell oder läuft noch.');
   const receipt = sessionFinalization(store, sessionId);
@@ -99,6 +100,8 @@ export function markDirectSessionForReview(store: StudioStore, input: {
     const target = store.column(input.targetColumnId);
     if (target.projectId !== input.projectId || target.id === gate.sourceColumnId) throw new Error('Andere Zielspalte dieses Projekts wählen.');
     if (target.autoStart) throw new Error('Automatisch startende Zielspalte ist für die manuelle Review-Vormerkung nicht geeignet.');
+    if (obviousTerminalColumnName(target.name) || !store.db.prepare('SELECT 1 FROM columns WHERE project_id = ? AND position > ? LIMIT 1')
+      .get(input.projectId, target.position)) throw new Error('Abschluss-Spalte ist für die Review-Vormerkung nicht geeignet.');
     const moved = store.moveCard({ id: input.cardId, columnId: target.id });
     const changed = store.db.prepare('UPDATE session_finalizations SET review_marked_at = ?, review_column_id = ? WHERE session_id = ? AND review_marked_at IS NULL')
       .run(new Date().toISOString(), target.id, session.id);

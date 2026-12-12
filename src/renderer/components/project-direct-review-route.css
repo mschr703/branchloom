@@ -1,0 +1,9 @@
+.project-direct-review-route { display: grid; gap: 8px; padding: 18px 0 0; border-top: 1px solid var(--border); }
+.project-direct-review-route h3 { margin: 0; color: var(--text); font-size: 17px; font-weight: 620; }
+.project-direct-review-route p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.project-direct-review-route form { display: grid; justify-items: start; gap: 12px; margin-top: 5px; }
+.project-direct-review-toggle { display: flex; align-items: flex-start; gap: 9px; color: var(--text); font-size: 13px; line-height: 1.5; cursor: pointer; }
+.project-direct-review-toggle input { width: 16px; height: 16px; flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.project-direct-review-target { display: grid; gap: 5px; width: min(100%, 300px); color: var(--text); font-size: 13px; font-weight: 600; }
+.project-direct-review-target select { width: 100%; min-height: 38px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 6px 9px; }
+.project-direct-review-route input:focus-visible, .project-direct-review-route select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

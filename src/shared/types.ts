@@ -25,6 +25,7 @@ import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection } 
 import type { CardWireframe, CardWireframeKey, ProjectWireframeIndex, SaveCardWireframeInput, WireframeArtboard, WireframeProposal } from './card-wireframe';
 import type { SaveWireframeComponentInput, WireframeComponent } from './wireframe-components';
 import type { SessionRecoveryState } from './session-recovery';
+import type { DirectReviewRoute } from './direct-auto-review';
 import type { CardRunGate } from './parallel-runs';
 import type { ProjectMemoryIndexStatus, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput } from './project-memory-index';
 import type { ReleaseUpdateState } from './release-update';
@@ -476,6 +477,8 @@ export interface StudioAPI {
   detectAgents(): Promise<AgentDetection[]>;
   agentCapabilityEvidence(): Promise<AgentCapabilityEvidence[]>;
   sessionRecovery(sessionId: string): Promise<SessionRecoveryState>;
+  directReviewRoute(projectId: string): Promise<DirectReviewRoute>;
+  setDirectReviewRoute(input: { projectId: string; enabled: boolean; targetColumnId: string | null; expectedRevision: number }): Promise<DirectReviewRoute>;
   markDirectSessionForReview(input: { projectId: string; cardId: string; sessionId: string; targetColumnId: string;
     expectedColumnId: string; expectedCardUpdatedAt: string }): Promise<Card>;
   cardRunGate(cardId: string): Promise<CardRunGate>;
@@ -483,7 +486,7 @@ export interface StudioAPI {
   setCardRunDependencies(input: { cardId: string; prerequisiteCardIds: string[] }): Promise<CardRunGate>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
-  startSession(input: { cardId: string; agentId?: string; prompt?: string; useWorktree?: boolean }): Promise<Session>;
+  startSession(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean }): Promise<Session>;
   resumeCodexSession(input: { sessionId: string; picker?: boolean }): Promise<Session>;
   acknowledgeInterruptedSession(input: { projectId: string; sessionId: string }): Promise<void>;
   sendSession(input: { sessionId: string; text: string }): Promise<void>;
