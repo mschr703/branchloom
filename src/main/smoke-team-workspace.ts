@@ -749,19 +749,26 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const topbarWasVisible = window.isVisible();
   try {
     window.showInactive();
-    window.setSize(1280, 800);
-    await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    const topbar = await window.webContents.executeJavaScript(`(() => {
-      const search = document.querySelector('.topbar-search-slot:not(.is-open)')?.getBoundingClientRect();
-      const pause = document.querySelector('.topbar-context .project-pause-button')?.getBoundingClientRect();
-      const bar = document.querySelector('.topbar')?.getBoundingClientRect();
-      return search && pause && bar ? { gap: pause.left - search.right,
-        centerOffset: Math.abs((search.left + search.right) / 2 - (bar.left + bar.right) / 2) } : null;
-    })()` ) as { gap: number; centerOffset: number } | null;
-    if (!topbar || topbar.gap < 8 || topbar.centerOffset > 2)
-      throw new Error(`The centered project search overlaps Safe Stop at laptop width: ${JSON.stringify(topbar)}`);
-    if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
-      writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT, (await window.capturePage()).toPNG());
+    for (const width of [1280, 1260, 1240, 1200, 1024, 960, 850, 760]) {
+      window.setSize(width, 800);
+      await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      const topbar = await window.webContents.executeJavaScript(`(() => {
+        const searchElement = document.querySelector('.topbar-search-slot:not(.is-open)');
+        const pauseElement = document.querySelector('.topbar-context .project-pause-button');
+        const search = searchElement?.getBoundingClientRect();
+        const pause = pauseElement?.getBoundingClientRect();
+        const bar = document.querySelector('.topbar')?.getBoundingClientRect();
+        return search && pause && bar ? { viewportWidth: window.innerWidth, gap: pause.left - search.right,
+          centerOffset: Math.abs((search.left + search.right) / 2 - (bar.left + bar.right) / 2),
+          searchPosition: getComputedStyle(searchElement).position, searchWidth: search.width,
+          pauseWidth: pause.width } : null;
+      })()`) as { viewportWidth: number; gap: number; centerOffset: number;
+        searchPosition: string; searchWidth: number; pauseWidth: number } | null;
+      if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
+        writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT.replace(/\.png$/, `-${width}.png`), (await window.capturePage()).toPNG());
+      if (!topbar || topbar.gap < 8 || (topbar.viewportWidth > 1200 && topbar.centerOffset > 2))
+        throw new Error(`The project search overlaps Safe Stop at laptop width ${width}: ${JSON.stringify(topbar)}`);
+    }
   } finally { window.setSize(topbarSize[0]!, topbarSize[1]!); if (!topbarWasVisible) window.hide(); }
   const screenshot = process.env.BRANCHLOOM_TEAM_WORKSPACE_SCREENSHOT;
   if (screenshot) {
