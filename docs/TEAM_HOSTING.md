@@ -13,6 +13,8 @@ The product direction is a local-first team workspace with an optional paid host
 
 The hosted source launcher now runs a separate loopback-only coordinator with private SQLite data, distinct member accounts, invitation and revocation, and a bootstrap Owner credential. A synthetic VPS workspace is reachable through a trusted HTTPS proxy; source-client HTTPS authentication, invitation, write and revocation were exercised. An offline bundle can recover its one bootstrap project, SQLite database and Owner credential after a service stop. This is a limited test deployment, not an accepted team service: physical two-device collaboration, broader data recovery, entitlements, billing, credential recovery and a server worker remain open. The local coordinator entry point below is separate and must not be exposed directly. `teamCoordinatorTransport` classifies saved connections from their URLs so a remote HTTPS connection cannot start or mutate a local coordinator.
 
+Hosted startup checks that `owner-bootstrap.secret` is a private regular file and still authenticates an active hosted Owner before opening the listener. If the file is lost, altered or unsafe, startup fails; restore a verified offline bundle before restarting. A desktop copy of the credential does not repair the missing server file. Credential rotation and a safe recovery path without a full bundle remain open.
+
 ## Possible revenue, in build order
 
 1. **Managed workspace subscription:** charge for the always-on coordinator, synchronized project data, invitations, storage, backups and operational support. Keep local personal collaboration usable without this service. Decide actual seat and viewer rules after measuring hosting costs and team behavior.

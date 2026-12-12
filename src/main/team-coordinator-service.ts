@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { StudioStore } from './store';
 import { TeamCoordinatorHttp } from './team-coordinator-http';
+import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 
 let openServices = 0;
 let previousUmask: number | null = null;
@@ -53,6 +54,7 @@ export async function startLoopbackTeamCoordinator(dataDirectory: string, port =
       WHERE member.role = 'owner' AND member.revoked_at IS NULL AND account.disabled_at IS NULL LIMIT 1`).get()) {
       throw new Error('Hosted coordinator needs an offline owner bootstrap.');
     }
+    if (hostedAccountsRequired) assertHostedOwnerSecret(store.db, join(dataDirectory, 'owner-bootstrap.secret'));
     // The coordinator cannot run a CLI or start a card agent until a separate worker protocol exists.
     const coordinator = new TeamCoordinatorHttp(store, undefined, Date.now, undefined,
       async () => { throw new Error('This coordinator has no server agent worker.'); }, hostedAccountsRequired);
