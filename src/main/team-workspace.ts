@@ -295,6 +295,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
   );
   CREATE INDEX IF NOT EXISTS idx_team_card_commands_member_change
     ON team_card_commands(project_id, actor_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_team_card_creations_member_change
+    ON team_card_creations(project_id, actor_id, created_at DESC);
   CREATE TABLE IF NOT EXISTS team_calendar_events (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
@@ -1152,6 +1154,9 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
           WHERE command.project_id = ? AND command.actor_id = member.id
             AND command.committed_revision > command.base_revision
         UNION ALL
+        SELECT MAX(creation.created_at) AS changed_at FROM team_card_creations creation
+          WHERE creation.project_id = ? AND creation.actor_id = member.id
+        UNION ALL
         SELECT MAX(draft.applied_at) AS changed_at FROM team_card_draft_mutations draft
           WHERE draft.project_id = ? AND draft.actor_id = member.id AND draft.changed = 1
       )) AS last_card_change_at
@@ -1160,7 +1165,7 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
     LEFT JOIN team_project_member_colors colors ON colors.project_id = ? AND colors.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
     ORDER BY member.display_name COLLATE NOCASE, member.id`)
-    .all(projectId, projectId, projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
+    .all(projectId, projectId, projectId, projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
       color_key: string | null; color_revision: number; last_card_change_at: string | null;
       hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null }>;
   const grantRows = db.prepare(`SELECT member_id, capability FROM team_project_capability_grants WHERE project_id = ?`)

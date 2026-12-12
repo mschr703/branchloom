@@ -8,7 +8,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { applyTeamCardDraftUpdate } from '../../src/main/team-card-draft';
 import { acceptTeamMemberInvite, addTeamProject, changeTeamMemberColor, createTeamMemberInvite,
-  createTeamWorkspace, listTeamProjectMembers, memberColor, revokeTeamMember,
+  createTeamCard, createTeamWorkspace, listTeamProjectMembers, memberColor, revokeTeamMember,
   setTeamCardPriority } from '../../src/main/team-workspace';
 
 it('keeps color per project with owner/self rights, revision conflicts, retry and restart', () => {
@@ -85,6 +85,26 @@ it('reports only persisted card commands and changed drafts as last member card 
       .run('2099-01-01T00:00:00.000Z', noOpId);
     expect(roster().find((item) => item.id === owner.owner.id)?.lastCardChangeAt).toBe(ownerChangeAt);
     doc.destroy();
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('counts a new canonical team card as the actor’s last change without inventing a second change on retry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-created-card-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Team project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id, ownerName: 'Owner' });
+    const input = { credential: owner.credential, projectId: project.id,
+      columnId: store.snapshot(project.id).columns[0]!.id, title: 'Real team card', mutationId: randomUUID() };
+    const lastChange = () => listTeamProjectMembers(store.db, owner.credential, project.id)
+      .find((item) => item.id === owner.owner.id)?.lastCardChangeAt;
+    expect(lastChange()).toBeNull();
+    const created = createTeamCard(store, input);
+    expect(created.repeated).toBe(false);
+    const changedAt = lastChange();
+    expect(changedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(createTeamCard(store, input)).toMatchObject({ cardId: created.cardId, repeated: true });
+    expect(lastChange()).toBe(changedAt);
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
