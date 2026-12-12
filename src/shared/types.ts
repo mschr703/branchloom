@@ -161,7 +161,8 @@ export interface StudioAPI {
   setTeamCapabilityGrant(input: { projectId: string; memberId: string; capability: import('../main/team-workspace').TeamCapability; grant: boolean }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
-  joinTeam(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
+  inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
+  joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   inviteHostedMember(input: { workspaceId: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;

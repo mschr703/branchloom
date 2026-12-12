@@ -31,6 +31,7 @@ const studio: StudioAPI = {
   setTeamCapabilityGrant: (input) => invoke('setTeamCapabilityGrant', input),
   teamConnections: () => invoke('teamConnections'),
   pendingTeamJoin: () => invoke('pendingTeamJoin'),
+  inspectTeamInviteCode: (inviteCode) => invoke('inspectTeamInviteCode', inviteCode),
   joinTeam: (input) => invoke('joinTeam', input),
   connectHostedOwner: (input) => invoke('connectHostedOwner', input),
   inviteHostedMember: (input) => invoke('inviteHostedMember', input),

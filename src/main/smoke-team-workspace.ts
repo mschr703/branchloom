@@ -14,6 +14,7 @@ import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integr
 import { runTeamMemberWorker, type TeamMemberRunRemote } from './team-member-worker';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import { memberColor } from '../shared/team-member-color';
+import { readTeamInviteCode } from '../shared/team-invite-code';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
 
@@ -251,7 +252,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       return document.querySelector('.team-workspace-hosted');
     }, 'hosted workspace', 400).catch((error) => {
       const current = document.querySelector('.team-workspace-settings');
-      const pendingForm = current?.querySelector('.team-workspace-form');
+      const pendingForm = createForm();
       const submit = pendingForm?.querySelector('button[type="submit"]');
       throw new Error(error.message + '; form=' + Boolean(pendingForm)
         + '; valid=' + (pendingForm?.checkValidity() ?? 'missing')
@@ -264,11 +265,13 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (hosted.name !== 'Synthetic team' || hosted.members.length !== 1) throw new Error('Team creation was not persisted.');
     const inviteButton = [...section.querySelectorAll('button')].find((button) => button.textContent === 'Einladung erstellen');
     inviteButton.click();
-    const secret = await wait(() => section.querySelectorAll('.team-workspace-invitation input')[1]?.value, 'invitation');
-    if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('Team invitation is malformed.');
+    const code = await wait(() => section.querySelector('.team-workspace-invitation input')?.value, 'invitation');
+    if (!/^BL1\./.test(code)) throw new Error('Team invitation is malformed.');
     if (!section.isConnected || !document.querySelector('.team-workspace-invitation')) throw new Error('Team settings disappeared during the visible flow.');
-    return { workspaceId: hosted.workspaceId, coordinatorUrl: hosted.coordinatorUrl, secret };
-  })()`) as { workspaceId: string; coordinatorUrl: string; secret: string };
+    return { workspaceId: hosted.workspaceId, coordinatorUrl: hosted.coordinatorUrl, code };
+  })()`) as { workspaceId: string; coordinatorUrl: string; code: string };
+  const parsedInvite = readTeamInviteCode(result.code);
+  if (parsedInvite.coordinatorUrl !== result.coordinatorUrl) throw new Error('Team invitation points to another coordinator.');
   const response = await fetch(`${result.coordinatorUrl}/v1/workspace`, { headers: {
     Authorization: `Bearer ${'invalid'.padEnd(43, '_')}`,
   } });
@@ -284,7 +287,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     new TeamProjectMessageOutboxStore(guestRoot,
       new TeamSecretStorage(guestRoot, safeStorage, 'team-project-message-outbox')));
   const joined = await guest.beginJoin({ coordinatorUrl: result.coordinatorUrl,
-    inviteSecret: result.secret, displayName: 'Guest' });
+    inviteSecret: parsedInvite.inviteSecret, displayName: 'Guest' });
   if (joined.workspaceId !== result.workspaceId) throw new Error('Guest joined another workspace.');
   const firstRoster = await guest.projectMembers({ workspaceId: result.workspaceId, projectId: project.id });
   if (firstRoster.length !== 2 || !firstRoster.some((member) => member.id === joined.memberId && member.canEditDraft)
@@ -1547,7 +1550,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     .get(project.id, offlineMessageMutationId) as { count: number }).count !== 1)
     throw new Error('The manual team message retry did not create exactly one host row.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.secret)})`);
+  const hidden = await window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(result.code)})`);
   if (hidden) throw new Error('A one-time invitation remained visible after reload.');
   const connections = await window.webContents.executeJavaScript('window.studio.teamConnections()') as Array<{ workspaceId: string }>;
   if (!connections.some((item) => item.workspaceId === result.workspaceId)) throw new Error('Encrypted owner connection was not retained.');

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
+import { readTeamInviteCode } from '../shared/team-invite-code';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
@@ -16,7 +17,7 @@ import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, reso
 import { TeamReviewHttp } from './team-review-http';
 import { createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardCardComments, teamBoardComments, teamBoardInvites } from './team-board';
 import { TeamBoardHttp } from './team-board-http';
-import { TeamConnectionStore } from './team-connection-store';
+import { TeamConnectionStore, checkedCoordinatorUrl } from './team-connection-store';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
@@ -394,7 +395,11 @@ function installIpc(): void {
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
-  bind('joinTeam', (input: Parameters<StudioAPI['joinTeam']>[0]) => teamRemoteClient.beginJoin(input));
+  bind('inspectTeamInviteCode', (inviteCode: string) => ({
+    coordinatorUrl: checkedCoordinatorUrl(readTeamInviteCode(inviteCode).coordinatorUrl),
+  }));
+  bind('joinTeam', (input: Parameters<StudioAPI['joinTeam']>[0]) => teamRemoteClient.beginJoin(
+    'inviteCode' in input ? { ...readTeamInviteCode(input.inviteCode), displayName: input.displayName } : input));
   bind('connectHostedOwner', (input: Parameters<StudioAPI['connectHostedOwner']>[0]) => teamRemoteClient.connectHostedOwner(input));
   bind('inviteHostedMember', (input: Parameters<StudioAPI['inviteHostedMember']>[0]) => teamRemoteClient.inviteHostedMember(input));
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));

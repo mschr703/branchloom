@@ -312,8 +312,11 @@ try {
   await openDraft(owner.page, card.title);
 
   member = await launch('member');
-  const joined = await member.page.evaluate(`window.studio.joinTeam({ coordinatorUrl: ${JSON.stringify(invite.coordinatorUrl)},
-    inviteSecret: ${JSON.stringify(invite.inviteSecret)}, displayName: 'Member' })`);
+  const inviteCode = `BL1.${Buffer.from(invite.coordinatorUrl, 'ascii').toString('base64url')}.${invite.inviteSecret}`;
+  const preview = await member.page.evaluate(`window.studio.inspectTeamInviteCode(${JSON.stringify(inviteCode)})`);
+  if (preview.coordinatorUrl !== invite.coordinatorUrl) throw new Error('The one-value invitation hid its destination.');
+  const joined = await member.page.evaluate(`window.studio.joinTeam({ inviteCode: ${JSON.stringify(inviteCode)},
+    displayName: 'Member' })`);
   if (joined.workspaceId !== hosted.workspaceId || joined.memberId === hosted.members[0]?.id) {
     throw new Error('The second app did not obtain an independent member identity.');
   }
