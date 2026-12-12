@@ -31,7 +31,7 @@ function privateExistingFile(file: string): void {
 }
 
 /** Local development bootstrap for the future standalone coordinator. Never binds a public interface. */
-export async function startLoopbackTeamCoordinator(dataDirectory: string, port = 0): Promise<{
+export async function startLoopbackTeamCoordinator(dataDirectory: string, port = 0, hostedAccountsRequired = false): Promise<{
   address: string;
   close: () => Promise<void>;
 }> {
@@ -48,9 +48,14 @@ export async function startLoopbackTeamCoordinator(dataDirectory: string, port =
       for (const suffix of ['', '-wal', '-shm']) privateExistingFile(join(dataDirectory, `team.sqlite${suffix}`));
     }
     store = new StudioStore(join(dataDirectory, 'team.sqlite'));
+    if (hostedAccountsRequired && !store.db.prepare(`SELECT 1 FROM team_members member
+      JOIN hosted_accounts account ON account.id = member.hosted_account_id
+      WHERE member.role = 'owner' AND member.revoked_at IS NULL AND account.disabled_at IS NULL LIMIT 1`).get()) {
+      throw new Error('Hosted coordinator needs an offline owner bootstrap.');
+    }
     // The coordinator cannot run a CLI or start a card agent until a separate worker protocol exists.
     const coordinator = new TeamCoordinatorHttp(store, undefined, Date.now, undefined,
-      async () => { throw new Error('This coordinator has no server agent worker.'); });
+      async () => { throw new Error('This coordinator has no server agent worker.'); }, hostedAccountsRequired);
     const address = await coordinator.start(port, '127.0.0.1');
     const activeStore = store;
     return { address, close: async () => {
@@ -61,4 +66,10 @@ export async function startLoopbackTeamCoordinator(dataDirectory: string, port =
     try { store?.close(); } finally { releaseUmask(); }
     throw error;
   }
+}
+
+/** Fixed loopback port for a future private TLS proxy; no public bind or implicit bootstrap. */
+export function startHostedLoopbackTeamCoordinator(dataDirectory: string, port: number) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Hosted coordinator needs a fixed loopback port.');
+  return startLoopbackTeamCoordinator(dataDirectory, port, true);
 }

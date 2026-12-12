@@ -31,6 +31,7 @@ import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shar
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
+import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
 
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 4_096;
@@ -153,7 +154,8 @@ export class TeamCoordinatorHttp {
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
     private readonly now: () => number = Date.now,
     private readonly liveState = new TeamCoordinatorLiveState(),
-    private readonly managerExecutor: PlannerExecutor = executePlanner) {
+    private readonly managerExecutor: PlannerExecutor = executePlanner,
+    private readonly hostedAccountsRequired = false) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -240,12 +242,14 @@ export class TeamCoordinatorHttp {
       }
       if (request.method === 'POST' && path === '/v1/invitations/accept') {
         const value = await body(request);
-        const member = claimTeamMemberInvite(this.store.db, { inviteSecret: value.secret as string,
-          displayName: value.displayName as string, credential: value.credential as string,
-          requestId: value.requestId as string });
+        const claim = { inviteSecret: value.secret as string, displayName: value.displayName as string,
+          credential: value.credential as string, requestId: value.requestId as string };
+        const member = this.hostedAccountsRequired
+          ? claimHostedTeamInvite(this.store.db, claim).member : claimTeamMemberInvite(this.store.db, claim);
         return reply(response, 201, { member });
       }
       const actorCredential = credential(request);
+      const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
       if (path === '/v1/workspace/manager' && request.method === 'GET') {
         return reply(response, 200, readTeamManagerSettings(this.store, actorCredential));
       }
@@ -316,7 +320,7 @@ export class TeamCoordinatorHttp {
           LEFT JOIN team_project_defaults defaults ON defaults.project_id = project.id
           WHERE linked.workspace_id = ? AND (? = 'owner' OR COALESCE(permission.access, defaults.access, 'edit') != 'none')
           ORDER BY project.name, project.id`).all(actor.id, actor.workspaceId, actor.role) as Array<{ id: string; name: string }>;
-        return reply(response, 200, { member: actor,
+        return reply(response, 200, { member: actor, ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
@@ -963,7 +967,8 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team agent worker is unavailable.') {
         reply(response, 503, { error: message });
-      } else if (message === 'Unauthorized' || message === 'Team credential is unavailable.') {
+      } else if (message === 'Unauthorized' || message === 'Team credential is unavailable.' ||
+        message === 'Hosted account is unavailable.') {
         reply(response, 401, { error: 'Team credential is unavailable' });
       } else if (message.includes('not permitted') || message.includes('cannot invite') || message.includes('cannot be removed')) {
         reply(response, 403, { error: 'Team action is not permitted' });

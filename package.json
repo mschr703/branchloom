@@ -9,6 +9,7 @@
     "dev": "npm run build:main && concurrently -k \"vite --host 127.0.0.1 --port 5181\" \"wait-on http://127.0.0.1:5181 && node scripts/launch-electron.mjs --dev\"",
     "build:main": "tsc -p tsconfig.main.json",
     "team:coordinator:local": "npm run build:main && node scripts/start-team-coordinator-local.mjs",
+    "team:coordinator:maintenance": "npm run build:main && node scripts/team-coordinator-maintenance.mjs",
     "build": "npm run build:main && vite build",
     "package:win": "npm run build && electron-forge package --platform=win32",
     "make:win": "node scripts/prepare-trello-public-app.mjs && npm run build && electron-forge make --platform=win32",

@@ -62,6 +62,7 @@ import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
+import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay } from './bug-replay';
 import { installQaCoverage } from './qa-coverage';
 import { installQaFixCards } from './qa-fix-card';
@@ -255,6 +256,7 @@ export class StudioStore {
     installTeamReview(this.db);
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
+    installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
