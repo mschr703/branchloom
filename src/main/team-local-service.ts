@@ -281,7 +281,7 @@ export class TeamLocalService {
 
   async invite(projectId: string, role: Exclude<TeamRole, 'owner'>,
     transport: 'local' | 'tailnet' | 'lan' = 'local', lanOrigin?: string): Promise<{
-    inviteSecret: string; coordinatorUrl: string; expiresAt: string;
+    inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string;
   }> {
     if (transport !== 'local' && transport !== 'tailnet' && transport !== 'lan') throw new Error('Invalid team invitation transport.');
     const hosted = await this.hostedProject(projectId);
@@ -291,7 +291,7 @@ export class TeamLocalService {
       ? await this.verifyLan(lanOrigin ?? '', hosted.coordinatorUrl) : null;
     const owner = await this.ownerConnection(hosted.workspaceId);
     const invitation = createTeamMemberInvite(this.store.db, owner.credential, hosted.workspaceId, role);
-    return { inviteSecret: invitation.secret,
+    return { inviteId: invitation.inviteId, inviteSecret: invitation.secret,
       coordinatorUrl: transport === 'tailnet' ? this.tailnetUrl! : verifiedLanOrigin ?? hosted.coordinatorUrl,
       expiresAt: invitation.expiresAt };
   }

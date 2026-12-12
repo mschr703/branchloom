@@ -100,6 +100,9 @@ export interface TeamActiveMemberRunPage {
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
 type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; expires_at: string;
   revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null };
+export interface ActiveTeamInvitation {
+  id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; createdAt: string; expiresAt: string;
+}
 
 const secret = (): string => randomBytes(32).toString('base64url');
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -1376,11 +1379,21 @@ export function createTeamMemberInvite(db: Database.Database, actorCredential: s
 
 export function revokeTeamMemberInvite(db: Database.Database, actorCredential: string, inviteId: string): void {
   const actor = authenticateTeamMember(db, actorCredential);
-  if (!allowed(actor.role, 'manage_members')) throw new Error('Team member cannot revoke invitations.');
+  if (!allowed(actor.role, 'manage_members')) throw new Error('Team invitation revocation is not permitted.');
   const changed = db.prepare(`UPDATE team_member_invites SET revoked_at = ?
     WHERE id = ? AND workspace_id = ? AND accepted_member_id IS NULL AND revoked_at IS NULL`)
     .run(new Date().toISOString(), inviteId, actor.workspaceId);
   if (changed.changes !== 1) throw new Error('Team invitation is unavailable.');
+}
+
+/** Active invitation metadata only: neither the secret nor its hash leaves the coordinator. */
+export function listActiveTeamMemberInvites(db: Database.Database, actorCredential: string): ActiveTeamInvitation[] {
+  const actor = authenticateTeamMember(db, actorCredential);
+  if (!allowed(actor.role, 'manage_members')) throw new Error('Team invitation listing is not permitted.');
+  return (db.prepare(`SELECT id, role, created_at AS createdAt, expires_at AS expiresAt
+    FROM team_member_invites WHERE workspace_id = ? AND revoked_at IS NULL
+      AND accepted_member_id IS NULL AND expires_at > ?
+    ORDER BY created_at DESC, id DESC LIMIT 20`).all(actor.workspaceId, new Date().toISOString()) as ActiveTeamInvitation[]);
 }
 
 export function acceptTeamMemberInvite(db: Database.Database, inviteSecret: string, displayName: string): {

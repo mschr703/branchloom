@@ -4,7 +4,7 @@ import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } 
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
+import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
@@ -773,16 +773,41 @@ export class TeamRemoteClient {
   }
 
   async inviteHostedMember(input: { workspaceId: string; role: Exclude<TeamRole, 'owner'> }):
-    Promise<{ inviteSecret: string; coordinatorUrl: string; expiresAt: string }> {
+    Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }> {
     if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     const value = record(await this.authenticated(input.workspaceId, '/v1/workspace/invitations',
       { role: input.role }, MAX_RESPONSE, connection.memberId));
-    if (!value || typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
+    if (!value || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
+      typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
       throw new Error('Coordinator returned an invalid invitation.');
-    return { inviteSecret: value.secret, coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
+    return { inviteId: value.inviteId, inviteSecret: value.secret,
+      coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
+  }
+
+  async teamInvitations(workspaceId: string): Promise<ActiveTeamInvitation[]> {
+    const value = record(await this.authenticated(workspaceId, '/v1/workspace/invitations'));
+    if (!value || !Array.isArray(value.invitations) || value.invitations.length > 20)
+      throw new Error('Coordinator returned an invalid invitation list.');
+    return value.invitations.map((item) => {
+      const row = record(item);
+      if (!row || typeof row.id !== 'string' || !UUID.test(row.id) ||
+        !['admin', 'editor', 'developer', 'viewer'].includes(String(row.role)) ||
+        typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
+        typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)))
+        throw new Error('Coordinator returned an invalid invitation list.');
+      return { id: row.id, role: row.role as ActiveTeamInvitation['role'],
+        createdAt: row.createdAt, expiresAt: row.expiresAt };
+    });
+  }
+
+  async revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void> {
+    if (!UUID.test(input.inviteId)) throw new Error('Invalid team invitation.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/workspace/invitations/${input.inviteId}/revoke`, {}));
+    if (value?.revoked !== true) throw new Error('Coordinator did not confirm invitation revocation.');
   }
 
   async revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void> {

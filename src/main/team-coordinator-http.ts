@@ -5,8 +5,8 @@ import { dirname } from 'node:path';
 import type { StudioStore } from './store';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
-import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
-  claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
+import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites,
+  claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember, revokeTeamMemberInvite,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
@@ -290,6 +290,14 @@ export class TeamCoordinatorHttp {
         const invite = createTeamMemberInvite(this.store.db, actorCredential, actor.workspaceId,
           value.role as Exclude<TeamRole, 'owner'>);
         return reply(response, 201, invite);
+      }
+      if (request.method === 'GET' && path === '/v1/workspace/invitations') {
+        return reply(response, 200, { invitations: listActiveTeamMemberInvites(this.store.db, actorCredential) });
+      }
+      const inviteRevoke = /^\/v1\/workspace\/invitations\/([0-9a-f-]{36})\/revoke$/.exec(path);
+      if (request.method === 'POST' && inviteRevoke && UUID.test(inviteRevoke[1]!)) {
+        revokeTeamMemberInvite(this.store.db, actorCredential, inviteRevoke[1]!);
+        return reply(response, 200, { revoked: true });
       }
       const memberRevoke = /^\/v1\/workspace\/members\/([0-9a-f-]{36})\/revoke$/.exec(path);
       if (request.method === 'POST' && memberRevoke) {

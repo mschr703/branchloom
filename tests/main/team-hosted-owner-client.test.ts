@@ -55,6 +55,17 @@ it('enrolls a hosted owner and manages an invited member through the remote clie
     const invitation = await client.inviteHostedMember({ workspaceId: owner.workspaceId, role: 'editor' });
     expect(invitation.coordinatorUrl).toBe(coordinatorUrl);
     expect(invitation.inviteSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await client.teamInvitations(owner.workspaceId))[0]?.id).toBe(invitation.inviteId);
+    const unused = await client.inviteHostedMember({ workspaceId: owner.workspaceId, role: 'viewer' });
+    await client.revokeTeamInvitation({ workspaceId: owner.workspaceId, inviteId: unused.inviteId });
+    expect(await client.teamInvitations(owner.workspaceId))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: invitation.inviteId })]));
+    expect((await client.teamInvitations(owner.workspaceId)).some((row) => row.id === unused.inviteId)).toBe(false);
+    const deniedUnused = await fetch(`${service.address}/v1/invitations/accept`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: unused.inviteSecret, displayName: 'Too late',
+        credential: randomBytes(32).toString('base64url'), requestId: randomUUID() }) });
+    expect(deniedUnused.status).toBe(400);
     const memberCredential = randomBytes(32).toString('base64url');
     const accepted = await fetch(`${service.address}/v1/invitations/accept`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' },

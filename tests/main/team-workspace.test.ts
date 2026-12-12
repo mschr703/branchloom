@@ -7,7 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { acceptTeamMemberInvite, addTeamProject, authenticateTeamMember, changeTeamMemberRole,
   createTeamMemberInvite, createTeamWorkspace,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
-  revokeTeamMemberInvite, setTeamCardPriority, moveTeamCard, teamAgentLaunch,
+  revokeTeamMemberInvite, listActiveTeamMemberInvites, setTeamCardPriority, moveTeamCard, teamAgentLaunch,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
@@ -77,7 +77,12 @@ it('expires and revokes invitation secrets without creating members', () => {
     f.store.db.prepare('UPDATE team_member_invites SET expires_at = ? WHERE id = ?').run('2020-01-01T00:00:00.000Z', expired.inviteId);
     expect(() => acceptTeamMemberInvite(f.store.db, expired.secret, 'Late member')).toThrow('unavailable');
     const revoked = createTeamMemberInvite(f.store.db, owner.credential, owner.workspaceId, 'viewer');
+    expect(listActiveTeamMemberInvites(f.store.db, owner.credential)).toEqual([{
+      id: revoked.inviteId, role: 'viewer', createdAt: expect.any(String), expiresAt: revoked.expiresAt,
+    }]);
+    expect(JSON.stringify(listActiveTeamMemberInvites(f.store.db, owner.credential))).not.toContain(revoked.secret);
     revokeTeamMemberInvite(f.store.db, owner.credential, revoked.inviteId);
+    expect(listActiveTeamMemberInvites(f.store.db, owner.credential)).toEqual([]);
     expect(() => acceptTeamMemberInvite(f.store.db, revoked.secret, 'Revoked member')).toThrow('unavailable');
     expect(() => revokeTeamMemberInvite(f.store.db, owner.credential, revoked.inviteId)).toThrow('unavailable');
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM team_members').get() as { count: number }).count).toBe(1);

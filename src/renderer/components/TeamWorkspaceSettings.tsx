@@ -2,11 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import type { TeamProjectMember } from '../../main/team-remote-client';
+import type { ActiveTeamInvitation } from '../../main/team-workspace';
 import { makeTeamInviteCode } from '../../shared/team-invite-code';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
-type FreshInvitation = { code: string; coordinatorUrl: string; expiresAt: string };
+type FreshInvitation = { id: string; code: string; coordinatorUrl: string; expiresAt: string };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { projectId?: string; onConnectionChange?: () => void }) {
@@ -20,6 +21,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
   const [ownerName, setOwnerName] = useState('');
   const [role, setRole] = useState<InviteRole>('editor');
   const [invitation, setInvitation] = useState<FreshInvitation | null>(null);
+  const [localInvitations, setLocalInvitations] = useState<ActiveTeamInvitation[]>([]);
   const [tailnet, setTailnet] = useState<TeamTailnetStatus>({ enabled: false, coordinatorUrl: null, reconnecting: false });
   const [inviteTransport, setInviteTransport] = useState<'local' | 'tailnet' | 'lan'>('local');
   const [lanOrigin, setLanOrigin] = useState('');
@@ -37,6 +39,8 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
   const [remoteMembers, setRemoteMembers] = useState<TeamProjectMember[]>([]);
   const [remoteRole, setRemoteRole] = useState<InviteRole>('editor');
   const [remoteInvitation, setRemoteInvitation] = useState<FreshInvitation | null>(null);
+  const [remoteInvitations, setRemoteInvitations] = useState<ActiveTeamInvitation[]>([]);
+  const [revokeInviteCandidate, setRevokeInviteCandidate] = useState<string | null>(null);
   const [remoteRevokeCandidate, setRemoteRevokeCandidate] = useState<string | null>(null);
   const [revokeCandidate, setRevokeCandidate] = useState<string | null>(null);
   const [grantCandidate, setGrantCandidate] = useState<string | null>(null);
@@ -75,6 +79,16 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     }, 5_000);
     return () => { active = false; clearInterval(timer); };
   }, [hosted?.workspaceId, projectId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!hosted) { setLocalInvitations([]); return; }
+    setLocalInvitations([]); setRevokeInviteCandidate(null);
+    void window.studio.teamInvitations(hosted.workspaceId).then((rows) => {
+      if (active) setLocalInvitations(rows);
+    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+    return () => { active = false; };
+  }, [hosted?.workspaceId]);
 
   useEffect(() => {
     let active = true;
@@ -120,8 +134,9 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     try {
       const created = await window.studio.inviteTeamMember({ projectId, role, transport: inviteTransport,
         ...(inviteTransport === 'lan' ? { lanOrigin: lanOrigin.trim() } : {}) });
-      setInvitation({ code: makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret),
+      setInvitation({ id: created.inviteId, code: makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret),
         coordinatorUrl: created.coordinatorUrl, expiresAt: created.expiresAt });
+      setLocalInvitations(await window.studio.teamInvitations(hosted!.workspaceId));
       setNotice('Einladung erstellt. Der Code wird nur jetzt angezeigt.');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
@@ -236,13 +251,17 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
   async function openRemoteOwner(workspaceId: string) {
     if (busy || !workspaceId) return;
     setBusy(true); setError(''); setNotice(''); setRemoteInvitation(null); setRemoteRevokeCandidate(null);
+    setRemoteInvitations([]); setRevokeInviteCandidate(null);
     try {
       const workspace = await window.studio.teamWorkspace(workspaceId);
       if (workspace.member.role !== 'owner') throw new Error('Dieser Zugang ist kein Owner-Zugang.');
       const firstProject = workspace.projects[0]?.id ?? '';
-      const members = firstProject ? await window.studio.teamProjectMembers({ workspaceId, projectId: firstProject }) : [];
+      const [members, invitations] = await Promise.all([
+        firstProject ? window.studio.teamProjectMembers({ workspaceId, projectId: firstProject }) : Promise.resolve([]),
+        window.studio.teamInvitations(workspaceId),
+      ]);
       setRemoteOwnerChoice(workspaceId); setRemoteOwnerWorkspace(workspace);
-      setRemoteProjectChoice(firstProject); setRemoteMembers(members);
+      setRemoteProjectChoice(firstProject); setRemoteMembers(members); setRemoteInvitations(invitations);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
@@ -262,8 +281,9 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     setBusy(true); setError(''); setNotice(''); setRemoteInvitation(null);
     try {
       const created = await window.studio.inviteHostedMember({ workspaceId: remoteOwnerChoice, role: remoteRole });
-      setRemoteInvitation({ code: makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret),
+      setRemoteInvitation({ id: created.inviteId, code: makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret),
         coordinatorUrl: created.coordinatorUrl, expiresAt: created.expiresAt });
+      setRemoteInvitations(await window.studio.teamInvitations(remoteOwnerChoice));
       setNotice('Einladung erstellt. Der Code wird nur jetzt angezeigt.');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
@@ -287,9 +307,38 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
     catch { setError('Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn manuell.'); }
   }
 
+  async function revokeInvitation(workspaceId: string, inviteId: string, remote: boolean) {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await window.studio.revokeTeamInvitation({ workspaceId, inviteId });
+      if (remote) { setRemoteInvitations((rows) => rows.filter((row) => row.id !== inviteId));
+        if (remoteInvitation?.id === inviteId) setRemoteInvitation(null); }
+      else { setLocalInvitations((rows) => rows.filter((row) => row.id !== inviteId));
+        if (invitation?.id === inviteId) setInvitation(null); }
+      setRevokeInviteCandidate(null);
+      setNotice('Einladung zurückgezogen. Der Code funktioniert nicht mehr.');
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+
   const remoteOwnerConnections = connections.filter((connection) => connection.role === 'owner' &&
     !owned.some((item) => item.workspaceId === connection.workspaceId));
   const reviewedOrigin = invitePreview?.code === inviteCode.trim() ? invitePreview.coordinatorUrl : null;
+  const roleLabel: Record<InviteRole, string> = { admin: 'Admin', editor: 'Mitglied',
+    developer: 'Entwicklung', viewer: 'Ansicht' };
+  function invitationList(rows: ActiveTeamInvitation[], workspaceId: string, remote: boolean) {
+    if (!rows.length) return null;
+    return <div className="team-workspace-active-invites"><strong>Offene Einladungen</strong>
+      <ul>{rows.map((row) => <li key={row.id}><span>{roleLabel[row.role]} · bis {new Date(row.expiresAt).toLocaleString('de-DE')}</span>
+        {revokeInviteCandidate === row.id ? <span className="team-workspace-confirm">
+          <button type="button" disabled={busy} onClick={() => void revokeInvitation(workspaceId, row.id, remote)}>Zurückziehen bestätigen</button>
+          <button type="button" disabled={busy} onClick={() => setRevokeInviteCandidate(null)}>Abbrechen</button>
+        </span> : <button type="button" className="text-button" disabled={busy}
+          onClick={() => setRevokeInviteCandidate(row.id)}>Code zurückziehen</button>}</li>)}</ul>
+      <small>Hier stehen keine Geheimcodes. Ein zurückgezogener Code kann nicht mehr verwendet werden.</small>
+    </div>;
+  }
 
   return <section className="team-workspace-settings" aria-label="Team-Workspace">
     <header><h3>Team-Workspace</h3><p>Projekte gemeinsam verwalten – auf diesem Gerät, über Tailscale oder über einen gehosteten Koordinator.</p></header>
@@ -417,6 +466,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
           ? 'Der Tailscale-Zugang muss auf beiden Geräten aktiv bleiben.' : inviteTransport === 'lan'
             ? 'Das HTTPS-Zertifikat muss auf dem zweiten Gerät vertrauenswürdig sein.' : 'Dieser Code funktioniert nur auf diesem Rechner.'}</small>
       </div> : null}
+      {invitationList(localInvitations, hosted.workspaceId, false)}
     </div> : null}
     <details className="team-workspace-join team-workspace-owner-connect"><summary>Gehosteten Owner-Zugang verbinden</summary>
       <form className="team-workspace-form" onSubmit={(event) => void connectOwner(event)}>
@@ -456,6 +506,7 @@ export function TeamWorkspaceSettings({ projectId, onConnectionChange }: { proje
             <button type="button" className="secondary-button" onClick={() => void copyInvitation(remoteInvitation.code)}>Code kopieren</button></div>
           <small>Der Code enthält die Serveradresse und berechtigt einmalig zum Beitritt. Gib ihn nur der eingeladenen Person.</small>
         </div> : null}
+        {invitationList(remoteInvitations, remoteOwnerChoice, true)}
         {remoteProjectChoice ? <><p className="team-workspace-muted">Mitglieder mit Zugang zu diesem Projekt. Ein Widerruf entfernt die Person aus dem ganzen Workspace und allen Projekten.</p>
           <ul className="team-workspace-members">{remoteMembers.map((member) => <li key={member.id}>
             <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{member.role}</small></span>

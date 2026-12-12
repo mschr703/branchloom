@@ -151,7 +151,7 @@ export interface StudioAPI {
   createLocalTeamWorkspace(input: { projectId: string; workspaceName: string; ownerName: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   ownedTeamWorkspaces(): Promise<import('../main/team-local-service').OwnedTeamWorkspace[]>;
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
-  inviteTeamMember(input: { projectId: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; transport?: 'local' | 'tailnet' | 'lan'; lanOrigin?: string }): Promise<{ inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
+  inviteTeamMember(input: { projectId: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; transport?: 'local' | 'tailnet' | 'lan'; lanOrigin?: string }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   openTeamLanGuide(): Promise<void>;
   teamTailnetStatus(projectId: string): Promise<import('../main/team-local-service').TeamTailnetStatus>;
   enableTeamTailnet(projectId: string): Promise<import('../main/team-local-service').TeamTailnetStatus>;
@@ -164,7 +164,9 @@ export interface StudioAPI {
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
-  inviteHostedMember(input: { workspaceId: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
+  inviteHostedMember(input: { workspaceId: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
+  teamInvitations(workspaceId: string): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
+  revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void>;
   revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;

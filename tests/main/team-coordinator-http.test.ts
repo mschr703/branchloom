@@ -30,6 +30,11 @@ it('authenticates two separate HTTP clients, rejects stale writes, and survives 
     const editorInvite = await invite('editor');
     expect(editorInvite.status).toBe(201);
     const editorSecret = (await editorInvite.json() as { secret: string }).secret;
+    const activeInvites = () => fetch(`${base}/v1/workspace/invitations`,
+      { headers: { Authorization: `Bearer ${owner.credential}` } });
+    const beforeClaim = await activeInvites();
+    expect(beforeClaim.status).toBe(200);
+    expect((await beforeClaim.json() as { invitations: Array<{ role: string }> }).invitations[0]?.role).toBe('editor');
     const editorCredential = randomBytes(32).toString('base64url');
     const editorRequestId = randomUUID();
     const editorResponse = await accept(editorSecret, 'Colleague', editorCredential, editorRequestId);
@@ -45,6 +50,17 @@ it('authenticates two separate HTTP clients, rejects stale writes, and survives 
       viewerCredential, randomUUID());
     const viewer = { member: (await viewerResponse.json() as { member: TeamMember }).member, credential: viewerCredential };
     expect((await invite('editor', viewer.credential)).status).toBe(403);
+    const withdrawnResponse = await invite('viewer');
+    const withdrawn = await withdrawnResponse.json() as { inviteId: string; secret: string };
+    const revokeInvite = (credential: string, inviteId: string) => fetch(`${base}/v1/workspace/invitations/${inviteId}/revoke`,
+      { method: 'POST', headers: { Authorization: `Bearer ${credential}` } });
+    expect((await fetch(`${base}/v1/workspace/invitations`,
+      { headers: { Authorization: `Bearer ${viewer.credential}` } })).status).toBe(403);
+    expect((await revokeInvite(viewer.credential, withdrawn.inviteId)).status).toBe(403);
+    expect((await activeInvites()).status).toBe(200);
+    expect((await revokeInvite(owner.credential, withdrawn.inviteId)).status).toBe(200);
+    expect((await activeInvites().then((response) => response.json()) as { invitations: unknown[] }).invitations).toEqual([]);
+    expect((await accept(withdrawn.secret, 'Late', randomBytes(32).toString('base64url'), randomUUID())).status).toBe(400);
     const getBoard = (key: string, projectId = project.id) => fetch(`${base}/v1/projects/${projectId}/board`,
       { headers: { Authorization: `Bearer ${key}` } });
     const getWorkspace = (key: string) => fetch(`${base}/v1/workspace`,

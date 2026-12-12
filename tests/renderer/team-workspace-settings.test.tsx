@@ -7,6 +7,7 @@ import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
 import { makeTeamInviteCode } from '../../src/shared/team-invite-code';
 
 const testSecret = 'a'.repeat(43);
+const testInviteId = '11111111-1111-4111-8111-111111111111';
 
 const owner = { id: 'owner', workspaceId: 'workspace', displayName: 'Owner', role: 'owner' as const, revokedAt: null,
   projectAccess: null, extraCapabilities: [] };
@@ -30,8 +31,13 @@ it('creates a local workspace, exposes an invitation once, and requires a second
   const create = vi.fn().mockResolvedValue(workspace);
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  const invite = vi.fn().mockResolvedValue({ coordinatorUrl: workspace.coordinatorUrl, inviteSecret: testSecret,
-    expiresAt: '2026-11-27T12:00:00.000Z' });
+  let invitationOpen = false;
+  const invite = vi.fn().mockImplementation(async () => { invitationOpen = true; return {
+    inviteId: testInviteId, coordinatorUrl: workspace.coordinatorUrl, inviteSecret: testSecret,
+    expiresAt: '2026-11-27T12:00:00.000Z' }; });
+  const teamInvitations = vi.fn().mockImplementation(async () => invitationOpen ? [{ id: testInviteId,
+    role: 'editor', createdAt: '2026-11-26T12:00:00.000Z', expiresAt: '2026-11-27T12:00:00.000Z' }] : []);
+  const revokeInvitation = vi.fn().mockImplementation(async () => { invitationOpen = false; return []; });
   const revoke = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, revokedAt: '2026-11-26T12:00:00.000Z' }] });
   const setProjectAccess = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, projectAccess: 'read' }] });
   const setCapabilityGrant = vi.fn().mockResolvedValue({ ...workspace, members: [owner,
@@ -42,6 +48,7 @@ it('creates a local workspace, exposes an invitation once, and requires a second
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
     pendingTeamJoin: vi.fn().mockResolvedValue(null), createLocalTeamWorkspace: create,
     inviteTeamMember: invite, revokeTeamMember: revoke,
+    teamInvitations, revokeTeamInvitation: revokeInvitation,
     openTeamLanGuide: vi.fn().mockResolvedValue(undefined),
     teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
     enableTeamTailnet: vi.fn().mockResolvedValue({ enabled: true, coordinatorUrl: 'http://100.73.95.17:4567' }),
@@ -65,6 +72,14 @@ it('creates a local workspace, exposes an invitation once, and requires a second
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-invitation button')]
       .find((button) => button.textContent === 'Code kopieren')!.click(); });
     expect(writeText).toHaveBeenCalledWith(makeTeamInviteCode(workspace.coordinatorUrl, testSecret));
+    expect(host.textContent).toContain('Offene Einladungen');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
+      .find((button) => button.textContent === 'Code zurückziehen')!.click(); });
+    expect(revokeInvitation).not.toHaveBeenCalled();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
+      .find((button) => button.textContent === 'Zurückziehen bestätigen')!.click(); });
+    expect(revokeInvitation).toHaveBeenCalledWith({ workspaceId: workspace.workspaceId, inviteId: testInviteId });
+    expect(host.querySelector('.team-workspace-invitation')).toBeNull();
     hosted = { ...workspace, members: [owner, colleague] };
     await act(async () => { root.render(<TeamWorkspaceSettings key="second" projectId="project" />); });
     expect(host.querySelector('.team-workspace-invitation')).toBeNull();
@@ -153,6 +168,7 @@ it('labels an interrupted tailnet listener and lets the owner cancel its automat
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     hostedTeamProject: vi.fn().mockResolvedValue(workspace), teamConnections: vi.fn().mockResolvedValue([]),
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]), pendingTeamJoin: vi.fn().mockResolvedValue(null),
+    teamInvitations: vi.fn().mockResolvedValue([]),
     teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: true }),
     disableTeamTailnet: disable,
   } });
@@ -246,8 +262,13 @@ it('connects a hosted owner without echoing the key and manages remote invitatio
   const connection = { workspaceId: 'hosted-workspace', memberId: 'hosted-owner', displayName: 'Ada',
     role: 'owner' as const, coordinatorUrl: 'https://team.example.org' };
   const connect = vi.fn().mockResolvedValue(connection);
-  const invite = vi.fn().mockResolvedValue({ coordinatorUrl: connection.coordinatorUrl,
-    inviteSecret: testSecret, expiresAt: '2026-12-19T12:00:00.000Z' });
+  let invitationOpen = false;
+  const invite = vi.fn().mockImplementation(async () => { invitationOpen = true; return {
+    inviteId: testInviteId, coordinatorUrl: connection.coordinatorUrl,
+    inviteSecret: testSecret, expiresAt: '2026-12-19T12:00:00.000Z' }; });
+  const teamInvitations = vi.fn().mockImplementation(async () => invitationOpen ? [{ id: testInviteId,
+    role: 'editor', createdAt: '2026-12-12T12:00:00.000Z', expiresAt: '2026-12-19T12:00:00.000Z' }] : []);
+  const revokeInvitation = vi.fn().mockImplementation(async () => { invitationOpen = false; return []; });
   const revoke = vi.fn().mockResolvedValue(undefined);
   const ownerMember = { id: connection.memberId, displayName: 'Ada', role: 'owner', roleRevision: 0,
     projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true };
@@ -259,6 +280,7 @@ it('connects a hosted owner without echoing the key and manages remote invitatio
     connectHostedOwner: connect, teamWorkspace: vi.fn().mockResolvedValue({ member: ownerMember,
       projects: [{ id: 'project', name: 'Synthetic project' }] }),
     teamProjectMembers: members, inviteHostedMember: invite, revokeHostedMember: revoke,
+    teamInvitations, revokeTeamInvitation: revokeInvitation,
   } });
   try {
     await act(async () => { root.render(<TeamWorkspaceSettings />); });
@@ -280,6 +302,12 @@ it('connects a hosted owner without echoing the key and manages remote invitatio
     expect(invite).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, role: 'editor' });
     expect(panel.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value)
       .toBe(makeTeamInviteCode(connection.coordinatorUrl, testSecret));
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
+      .find((button) => button.textContent === 'Code zurückziehen')!.click(); });
+    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
+      .find((button) => button.textContent === 'Zurückziehen bestätigen')!.click(); });
+    expect(revokeInvitation).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, inviteId: testInviteId });
+    expect(panel.querySelector('.team-workspace-invitation')).toBeNull();
     await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'Aus Workspace entfernen')!.click(); });
     expect(revoke).not.toHaveBeenCalled();
@@ -308,7 +336,7 @@ it('adds a second project only after an explicit confirmation and shows its priv
     hostedTeamProject: vi.fn().mockResolvedValue(null), teamConnections: vi.fn().mockResolvedValue([]),
     pendingTeamJoin: vi.fn().mockResolvedValue(null), ownedTeamWorkspaces: vi.fn().mockResolvedValue([
       { workspaceId: 'workspace', name: 'Sample team', projectCount: 1, memberCount: 2 }]),
-    addProjectToTeamWorkspace: add,
+    addProjectToTeamWorkspace: add, teamInvitations: vi.fn().mockResolvedValue([]),
   } });
   try {
     await act(async () => { root.render(<TeamWorkspaceSettings projectId="second-project" />); });
