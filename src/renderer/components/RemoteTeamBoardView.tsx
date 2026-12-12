@@ -15,6 +15,7 @@ import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTa
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
+import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
@@ -392,6 +393,9 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={() => setSelectedId(null)} aria-label="Karte schließen">×</button></header>
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
+      {rights.canAcceptPlan && canApplyPlanning && !offline ? <TeamCardTitleControl key={`title:${selected.id}`}
+        workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload}
+        onSaved={() => setNotice('Titel gespeichert.')} /> : null}
       <TeamCardPlanLinks workspaceId={workspaceId} projectId={projectId} cardId={selected.id} offline={offline}
         onOpenNode={(nodeId) => onTeam(nodeId)} />
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}

@@ -77,6 +77,7 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:team-member-worker-event', listener);
   },
   setTeamCardPriority: (input) => invoke('setTeamCardPriority', input),
+  setTeamCardTitle: (input) => invoke('setTeamCardTitle', input),
   setTeamCardPlanning: (input) => invoke('setTeamCardPlanning', input),
   teamCardPlanningRequests: (input) => invoke('teamCardPlanningRequests', input),
   pendingCardPlanningDecisions: (input) => invoke('pendingCardPlanningDecisions', input),

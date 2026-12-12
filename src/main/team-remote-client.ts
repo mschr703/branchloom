@@ -1532,6 +1532,25 @@ export class TeamRemoteClient {
     return { memberId: input.memberId, role: input.role, revision: value.revision as number, repeated: value.repeated };
   }
 
+  async setCardTitle(input: { workspaceId: string; projectId: string; cardId: string;
+    title: string; expectedRevision: number; mutationId: string }): Promise<{
+    cardId: string; title: string; revision: number; repeated: boolean;
+  }> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
+      typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 160 ||
+      /[\x00-\x1f\x7f]/.test(input.title) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+      throw new Error('Invalid team card title command.');
+    const title = input.title.trim();
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/title`, {
+        title, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+      }));
+    if (!value || value.cardId !== input.cardId || value.title !== title ||
+      !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid card title result.');
+    return { cardId: input.cardId, title, revision: value.revision as number, repeated: value.repeated };
+  }
+
   async setCardPriority(input: { workspaceId: string; projectId: string; cardId: string;
     priority: CardPriority; expectedRevision: number; mutationId: string }): Promise<{
     cardId: string; revision: number; priority: CardPriority; repeated: boolean;

@@ -6,7 +6,7 @@ import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { assertProjectCanStart } from './project-pause';
-import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
+import { assertSafeModelContext, redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
 export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
@@ -773,6 +773,54 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
         input.projectId, input.columnId, title, card.id, new Date().toISOString());
     return { cardId: card.id, repeated: false };
+  }).immediate();
+}
+
+/** A revisioned business command. Free-form collaborative text uses a separate document path. */
+export function setTeamCardTitle(store: StudioStore, input: {
+  credential: string; projectId: string; cardId: string; title: string;
+  expectedRevision: number; mutationId: string;
+}): { cardId: string; title: string; revision: number; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!input || ![input.projectId, input.cardId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
+    typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 160 ||
+    /[\x00-\x1f\x7f]/.test(input.title) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+    throw new Error('Invalid team card title command.');
+  const title = input.title.trim();
+  if (redactSensitiveText(title).redacted) throw new Error('Team card title contains sensitive content.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    requireTeamProjectCapability(store.db, input.credential, input.projectId, 'accept_plan');
+    if (actor.role !== 'owner' && actor.role !== 'admin')
+      throw new Error('Only a project owner or admin may change a team card title.');
+    const payload = JSON.stringify({ title });
+    const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
+      FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
+        command: string; payload_json: string; base_revision: number; committed_revision: number } | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
+        previous.command !== 'set_title' || previous.payload_json !== payload || previous.base_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another card title action.');
+      return { cardId: input.cardId, title, revision: previous.committed_revision, repeated: true };
+    }
+    const card = store.card(input.cardId);
+    if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    assertNoTeamMemberRun(store.db, card.id);
+    if (store.projectQueue(input.projectId).state === 'running' ||
+      store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id) ||
+      store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
+        .get(input.projectId, `%"${card.id}"%`))
+      throw new Error('Team card is active. Pause the queue and finish its run before changing its title.');
+    const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+    if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
+    store.updateCard({ id: card.id, title });
+    const after = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+    store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
+      command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'set_title', payload,
+        current.content_revision, after.content_revision, new Date().toISOString());
+    return { cardId: card.id, title, revision: after.content_revision, repeated: false };
   }).immediate();
 }
 

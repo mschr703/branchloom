@@ -7,7 +7,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
-  createTeamCard, setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
@@ -787,6 +787,7 @@ export class TeamCoordinatorHttp {
         return;
       }
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
+      const title = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/title$/.exec(path);
       const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning$/.exec(path);
       const planningRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests$/.exec(path);
       const planningDecisions = /^\/v1\/projects\/([0-9a-f-]{36})\/planning-decisions$/.exec(path);
@@ -843,6 +844,15 @@ export class TeamCoordinatorHttp {
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
         reply(response, 200, result);
         if (!result.repeated) this.broadcastCard(priority[1]!, priority[2]!, result.revision);
+        return;
+      }
+      if (request.method === 'POST' && title) {
+        const value = await body(request);
+        const result = setTeamCardTitle(this.store, { credential: actorCredential,
+          projectId: title[1]!, cardId: title[2]!, title: value.title as string,
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(title[1]!, title[2]!, result.revision);
         return;
       }
       const assignment = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/assignee$/.exec(path);
@@ -905,9 +915,11 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
-      } else if (message === 'Only a project owner or admin may apply card planning directly.') {
+      } else if (message === 'Only a project owner or admin may apply card planning directly.' ||
+        message === 'Only a project owner or admin may change a team card title.') {
         reply(response, 403, { error: message });
-      } else if (message === 'Mutation ID was already used for another card planning action.') {
+      } else if (message === 'Mutation ID was already used for another card planning action.' ||
+        message === 'Mutation ID was already used for another card title action.') {
         reply(response, 409, { error: message });
       } else if (message === 'Card changed. Reload before proposing planning.' ||
         message === 'Card changed. Review the current card before deciding.' ||
@@ -960,6 +972,10 @@ export class TeamCoordinatorHttp {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Team card is active. Pause the queue and finish its run before changing its title.') {
+        reply(response, 423, { error: message });
+      } else if (message === 'Team card title contains sensitive content.') {
+        reply(response, 400, { error: message });
       } else if (message === 'Pause the project queue before creating a team card.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team card creation ID was already used for another action.') {

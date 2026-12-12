@@ -8,6 +8,7 @@ import { memberRunReportLabel } from '../member-run-freshness';
 import { viewName } from './WorkspaceNavigation';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
+import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
@@ -490,6 +491,12 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         </section>)}</div></div>
         <div className="team-workspace-detail">{selectedCard ? <>
           {actionNotice ? <p className="inline-note" role="status">{actionNotice}</p> : null}
+          {workspace && (workspace.member.role === 'owner' || workspace.member.role === 'admin') &&
+            workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan &&
+            workspace.projects.find((item) => item.id === remoteProjectId)?.canManageTask &&
+            !isTransportOutage(error) ? <TeamCardTitleControl key={`title:${selectedCard.id}`}
+              workspaceId={workspaceId} projectId={remoteProjectId} card={selectedCard} onReload={reloadBoard}
+              onSaved={() => setActionNotice('Titel gespeichert.')} /> : null}
           <TeamCardPlanLinks workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id}
             offline={isTransportOutage(error)} onOpenNode={(nodeId) => { setFocusNodeId(nodeId); setWorkArea('whiteboard'); }} />
           <TeamCardAssigneeControl key={`assignee:${selectedCard.id}:${selectedCard.revision}`}
