@@ -28,6 +28,11 @@ it('keeps an unsaved title visible when another team view changes the card', asy
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
     expect(update).not.toHaveBeenCalled();
     await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    expect(reload).not.toHaveBeenCalled();
+    expect(input.value).toBe('My title');
+    expect(host.textContent).toContain('ungespeicherte Eingabe');
+    expect(host.querySelector<HTMLButtonElement>('.text-button')!.textContent).toContain('verwerfen');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
     expect(reload).toHaveBeenCalledOnce();
     expect(input.value).toBe('Changed elsewhere');
   } finally {
@@ -61,6 +66,9 @@ it('retries an uncertain title change with the same mutation ID', async () => {
     const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => { submit.click(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('kann bereits gespeichert sein');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    expect(reload).not.toHaveBeenCalled();
+    expect(input.value).toBe('My title');
     await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
     expect(input.value).toBe('My title');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Eingabe bleibt erhalten');

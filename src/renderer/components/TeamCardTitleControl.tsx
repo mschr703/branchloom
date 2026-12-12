@@ -13,6 +13,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const pending = useRef<{ title: string; expectedRevision: number; mutationId: string } | null>(null);
   const latestCard = useRef(card);
   latestCard.current = card;
@@ -44,6 +45,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
       setEdit({ cardId: card.id, title: saved.title, baseTitle: saved.title, baseRevision: saved.revision });
       pending.current = null;
       setUncertain(false);
+      setConfirmReplace(false);
       onSaved?.();
       try { await onReload(); }
       catch { setError('Titel gespeichert. Der aktuelle Teamstand konnte noch nicht geladen werden.'); }
@@ -59,6 +61,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
 
   async function refresh() {
     if (busy) return;
+    if (changed && !confirmReplace) { setConfirmReplace(true); return; }
     setBusy(true);
     try {
       await onReload();
@@ -66,6 +69,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
       setEdit({ cardId: current.id, title: current.title, baseTitle: current.title, baseRevision: current.revision });
       pending.current = null;
       setUncertain(false);
+      setConfirmReplace(false);
       setError('');
     } catch { setError('Aktueller Stand nicht erreichbar. Deine Eingabe bleibt erhalten; du kannst dieselbe Änderung erneut prüfen.'); }
     finally { setBusy(false); }
@@ -80,12 +84,14 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
           const title = event.currentTarget.value;
           setEdit((current) => ({ ...current, title }));
           pending.current = null; setUncertain(false); setError('');
+          setConfirmReplace(false);
         }} />
         <button type="submit" className="secondary-button small" disabled={busy || !changed || !valid || (stale && !uncertain)}>
           {uncertain ? 'Dieselbe Änderung prüfen' : 'Titel übernehmen'}</button></div>
       {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">Die Karte hat sich geändert. Deine Eingabe bleibt hier stehen. Prüfe den aktuellen Stand vor dem Übernehmen.</p> : null}
-      {(stale || error) ? <button type="button" className="text-button" disabled={busy}
-        onClick={() => void refresh()}>Aktuellen Stand laden</button> : null}
+      {(stale || error) ? <><button type="button" className="text-button" disabled={busy}
+        onClick={() => void refresh()}>{confirmReplace ? 'Eingabe verwerfen und Stand laden' : 'Aktuellen Stand laden'}</button>
+        {confirmReplace ? <p className="team-card-title-stale" role="status">Deine ungespeicherte Eingabe wird beim Laden ersetzt. Kopiere sie vorher, falls du sie behalten möchtest.</p> : null}</> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </>}
   </form>;

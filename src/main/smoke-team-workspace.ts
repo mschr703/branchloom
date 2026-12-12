@@ -510,6 +510,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       'visible title revision conflict');
     if (input.value !== 'Owner pending title') throw new Error('A concurrent edit discarded the owner title input.');
     document.querySelector('.team-card-title-control > .text-button')?.click();
+    await wait(() => document.querySelector('.team-card-title-control > .text-button')?.textContent?.includes('verwerfen'),
+      'explicit title replacement confirmation');
+    if (input.value !== 'Owner pending title') throw new Error('The first reload click discarded the owner title input.');
+    document.querySelector('.team-card-title-control > .text-button')?.click();
     await wait(() => input.value === 'Host intervened title' && !document.querySelector('.team-card-title-stale'),
       'explicit current title reload');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -741,6 +745,24 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   if ((await guest.cardDraft({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id })).revision !== 3) {
     throw new Error('A later poll replayed the same offline edit twice.');
   }
+  const topbarSize = window.getSize();
+  const topbarWasVisible = window.isVisible();
+  try {
+    window.showInactive();
+    window.setSize(1280, 800);
+    await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const topbar = await window.webContents.executeJavaScript(`(() => {
+      const search = document.querySelector('.topbar-search-slot:not(.is-open)')?.getBoundingClientRect();
+      const pause = document.querySelector('.topbar-context .project-pause-button')?.getBoundingClientRect();
+      const bar = document.querySelector('.topbar')?.getBoundingClientRect();
+      return search && pause && bar ? { gap: pause.left - search.right,
+        centerOffset: Math.abs((search.left + search.right) / 2 - (bar.left + bar.right) / 2) } : null;
+    })()` ) as { gap: number; centerOffset: number } | null;
+    if (!topbar || topbar.gap < 8 || topbar.centerOffset > 2)
+      throw new Error(`The centered project search overlaps Safe Stop at laptop width: ${JSON.stringify(topbar)}`);
+    if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
+      writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT, (await window.capturePage()).toPNG());
+  } finally { window.setSize(topbarSize[0]!, topbarSize[1]!); if (!topbarWasVisible) window.hide(); }
   const screenshot = process.env.BRANCHLOOM_TEAM_WORKSPACE_SCREENSHOT;
   if (screenshot) {
     window.showInactive();

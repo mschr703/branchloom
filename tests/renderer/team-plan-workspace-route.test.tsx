@@ -71,12 +71,14 @@ it('does not render the previous project roster or presence while a new project 
     await act(async () => root.render(<TeamWorkspaceView projectId={projectA} />));
     expect(host.textContent).toContain('Alice from A');
     expect(host.textContent).toContain('Online · Team');
+    expect(host.querySelector('.team-workspace-card-jump')?.textContent).toContain('0 Karten');
     const projectSelect = host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')[1]!;
     await act(async () => {
       flushSync(() => { projectSelect.value = projectB;
         projectSelect.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(host.textContent).not.toContain('Alice from A');
       expect(host.querySelector('.team-workspace-board-layout')).toBeNull();
+      expect(host.querySelector('.team-workspace-card-jump')).toBeNull();
     });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

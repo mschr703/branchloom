@@ -64,6 +64,31 @@ describe('team member overview', () => {
     expect(unavailable).not.toContain('Online · Team');
   });
 
+  it('names the open card from the authorized board and opens that exact card', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onOpenCard = vi.fn();
+    const member = { id: 'editor', displayName: 'Editor', role: 'editor' as const, roleRevision: 0,
+      projectAccess: 'edit' as const, canEditDraft: true, canManageTask: false, canStartAgent: false };
+    const presence = [{ memberId: 'editor', displayName: 'Editor', view: 'board' as const,
+      cardId: 'card-1', observedAt: '2026-12-12T12:15:01.000Z' }];
+    const cards = [{ id: 'card-1', title: 'Review navigation', columnId: 'todo', priority: 'none' as const,
+      planningArea: null, nextStep: null, runningSince: null, revision: 1, assigneeMemberId: null,
+      plannedDueDate: null, completedAt: null, memberRun: null }];
+    try {
+      await act(async () => { root.render(<TeamMemberOverview hosted={null} projectMembers={[member]}
+        presence={presence} presenceState="live" cards={cards} onOpenCard={onOpenCard} />); });
+      const link = host.querySelector<HTMLButtonElement>('.team-member-card-link')!;
+      expect(link.textContent).toBe('Review navigation');
+      await act(async () => { link.click(); });
+      expect(onOpenCard).toHaveBeenCalledWith('card-1');
+      await act(async () => { root.render(<TeamMemberOverview hosted={null} projectMembers={[member]}
+        presence={presence} presenceState="live" cards={[]} onOpenCard={onOpenCard} />); });
+      expect(host.textContent).toContain('Karte geöffnet');
+      expect(host.textContent).not.toContain('Review navigation');
+    } finally { await act(async () => { root.unmount(); }); host.remove(); }
+  });
+
   it('saves a self-selected color for only the current project', async () => {
     const previous = window.studio;
     const changeTeamMemberColor = vi.fn().mockResolvedValue({ memberId: 'editor', colorKey: 'blue', revision: 1, repeated: false });
