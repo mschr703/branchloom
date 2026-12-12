@@ -1,3 +1,5 @@
+import type { CodexMachineEvent } from './codex-observed-events';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
 const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
@@ -16,11 +18,50 @@ function toolResult(status: unknown): string {
   return status === 'completed' ? 'beendet' : 'mit unklarem Ergebnis';
 }
 
+/** Only schema fields, never command text, output, file paths or error messages. */
+function observedEvent(record: Record<string, unknown>): CodexMachineEvent | null {
+  if (record.type === 'turn.started') return { kind: 'turn-started' };
+  if (record.type === 'turn.completed') return { kind: 'turn-completed' };
+  if (record.type === 'turn.failed' || record.type === 'error') return { kind: 'error', result: 'failed' };
+  const item = record.item && typeof record.item === 'object' ? record.item as Record<string, unknown> : null;
+  if (!item) return null;
+  if (record.type === 'item.started' && item.type === 'command_execution') return { kind: 'command-started' };
+  if (record.type !== 'item.completed' && record.type !== 'item.failed') return null;
+  if (item.type === 'command_execution') {
+    const exitCode = typeof item.exit_code === 'number' && Number.isInteger(item.exit_code)
+      && item.exit_code >= -32768 && item.exit_code <= 65535 ? item.exit_code : null;
+    const result = record.type === 'item.failed' || item.status === 'failed' || exitCode !== null && exitCode !== 0
+      ? 'failed' : exitCode === 0 ? 'completed' : 'unknown';
+    return { kind: 'command-finished', result, exitCode };
+  }
+  if (item.type === 'file_change') {
+    const paths = Array.isArray(item.changes) ? item.changes.flatMap((change) =>
+      change && typeof change === 'object' && 'path' in change && typeof change.path === 'string'
+        ? [change.path] : []) : null;
+    const fileCount = paths && paths.length <= 999 ? new Set(paths).size : null;
+    const result = record.type === 'item.failed' || item.status === 'failed' ? 'failed'
+      : item.status === 'completed' ? 'completed' : 'unknown';
+    return { kind: 'file-change', result, fileCount };
+  }
+  if (item.type === 'error') return { kind: 'error', result: 'failed' };
+  return null;
+}
+
 /** Decode the Codex CLI's JSONL event stream without trusting agent text as a thread identifier. */
 export class CodexJsonlOutput {
   private pending = '';
   private droppingOversizedLine = false;
   private threadId: string | null = null;
+  private observed: CodexMachineEvent[] = [];
+
+  constructor(private readonly ephemeral = false) {}
+
+  /** Drain metadata after feed/flush; the readable transcript API stays unchanged. */
+  drainEvents(): CodexMachineEvent[] {
+    const events = this.observed;
+    this.observed = [];
+    return events;
+  }
 
   feed(chunk: string): { display: string; threadId: string | null } {
     if (this.droppingOversizedLine) {
@@ -78,11 +119,18 @@ export class CodexJsonlOutput {
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
+    const observed = observedEvent(record);
+    if (observed) {
+      if (this.observed.length >= 100) this.observed.shift();
+      this.observed.push(observed);
+    }
     if (record.type === 'thread.started' && typeof record.thread_id === 'string' && UUID.test(record.thread_id)) {
       if (this.threadId && this.threadId !== record.thread_id) return { display: '[Codex meldete eine weitere Gesprächs-ID; Zuordnung bleibt unverändert.]\r\n', threadId: null };
       if (this.threadId) return { display: '', threadId: null };
       this.threadId = record.thread_id;
-      return { display: `Codex-Gespräch: ${record.thread_id}\r\n`, threadId: record.thread_id };
+      return { display: this.ephemeral
+        ? `Codex-Lauf-ID (nicht zum Fortsetzen gespeichert): ${record.thread_id}\r\n`
+        : `Codex-Gespräch: ${record.thread_id}\r\n`, threadId: record.thread_id };
     }
     if (record.type === 'turn.started') return { display: 'Codex bearbeitet den Auftrag.\r\n', threadId: null };
     if (record.type === 'turn.completed') return { display: 'Codex-Durchlauf beendet.\r\n', threadId: null };

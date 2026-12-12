@@ -358,7 +358,8 @@ describe('session recovery after a device network signal changes', () => {
     expect(f.monitor.state(manual.id).signal).toBe('online');
     expect(f.store.snapshot(f.project.id).sessions).toHaveLength(before);
     f.store.finishSession(manual.id, 'stopped', null);
-    expect(f.monitor.state(manual.id).process).toBe('ended');
+    // A stored stop state without an onExit receipt does not prove process exit.
+    expect(f.monitor.state(manual.id).process).toBe('unconfirmed');
     f.queue.dispose(); f.store.close();
   });
 });

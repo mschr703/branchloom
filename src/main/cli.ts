@@ -13,6 +13,8 @@ import { buildAntigravityArgs } from './antigravity';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CodexJsonlOutput } from './codex-jsonl';
+import { recordCodexObservedEvents } from './codex-observed-events';
+import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { savedWhiteboardCardContext } from './whiteboard-card-context';
@@ -186,7 +188,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
   if (agent.kind === 'antigravity') return buildAntigravityArgs(agent.args, prompt, mode, column?.model ?? agent.model, column?.effort ?? null);
   const profileArgs = agent.kind === 'codex' && mode === 'one-shot' ? codexWorkflowProfileArgs(agent.args) : [];
   const args = mode === 'one-shot' && agent.kind === 'codex'
-    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
+    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', '--ephemeral', ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
@@ -343,7 +345,8 @@ export class SessionRunner {
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
-    const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path });
+    const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
+      codexEphemeral: agent.kind === 'codex' && input.mode === 'one-shot' });
     if (prompt) {
       recordSessionApiContract(this.store, card.id, row.id);
       recordSessionComponentChoices(this.store, card.id, row.id);
@@ -442,6 +445,7 @@ export class SessionRunner {
   resumeCodex(input: { sessionId: string; picker?: boolean }): Session {
     const previous = this.store.session(input.sessionId);
     if (previous.state === 'running') throw new Error('Laufende Sitzung kann nicht erneut geöffnet werden.');
+    if (previous.codexEphemeral) throw new Error('Dieser Codex-Einzellauf wurde ohne gespeichertes Codex-Gespräch gestartet. Starte für die Karte einen neuen Lauf.');
     const card = this.store.card(previous.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     const project = this.store.project(card.projectId);
@@ -514,7 +518,22 @@ export class SessionRunner {
   }
 
   private attachProcess(row: Session, child: AgentProcess, codexJson = false): void {
-    const decoder = codexJson ? new CodexJsonlOutput() : null;
+    const decoder = codexJson ? new CodexJsonlOutput(row.codexEphemeral === true) : null;
+    let canPersistObservedEvents = true;
+    const persistObservedEvents = () => {
+      const events = decoder?.drainEvents() ?? [];
+      if (!events.length || !canPersistObservedEvents) return;
+      try { recordCodexObservedEvents(this.store, row.id, events); }
+      catch {
+        canPersistObservedEvents = false;
+        // Telemetry failure must not stop the actual CLI process.
+        const notice = '[Strukturierte Codex-Ereignisse konnten nicht gespeichert werden.]\r\n';
+        try {
+          this.store.appendOutput(row.id, notice);
+          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data: notice });
+        } catch { /* A closed profile cannot receive the notice. */ }
+      }
+    };
     if (decoder) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
     this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: 'Agent started', state: 'running' });
@@ -528,6 +547,7 @@ export class SessionRunner {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
       if (decoder) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
+      persistObservedEvents();
       if (parsed?.threadId) {
         try { this.store.linkCodexThread(row.id, parsed.threadId); }
         catch (reason) { parsed.display += `Codex-Gespräch konnte nicht zugeordnet werden: ${reason instanceof Error ? reason.message : String(reason)}\r\n`; }
@@ -540,6 +560,7 @@ export class SessionRunner {
     child.onExit(({ exitCode }) => {
       const tail = decoder?.flush();
       if (tail && !this.disposed && this.store.session(row.id).state === 'running') {
+        persistObservedEvents();
         if (tail.threadId) {
           try { this.store.linkCodexThread(row.id, tail.threadId); }
           catch { /* The terminal still reports the CLI's event; stale or contradictory IDs are not linked. */ }
@@ -565,6 +586,7 @@ export class SessionRunner {
       this.pendingCaptureForSession.delete(row.id);
       let finished: Session | null;
       try {
+        recordProcessExited(this.store, row.id, Number.isInteger(exitCode) ? exitCode : null);
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
@@ -576,11 +598,16 @@ export class SessionRunner {
       // Emit the terminal state now. Wait only to advance a workflow in this
       // checkout, so its next agent cannot contaminate the exiting run's Git snapshot.
       const finalize = async () => {
+        let captured = false;
         try {
-          const saved = await this.recordGitResult(this.store, row.id, checkoutPath);
-          if (saved && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
+          captured = await this.recordGitResult(this.store, row.id, checkoutPath);
+          if (captured && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
         } catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
-        finally { this.endCheckoutCapture(captureKey); this.sessionCheckoutKeys.delete(row.id); }
+        finally {
+          try { recordGitCaptureSettled(this.store, row.id, captured); }
+          catch { /* Leave the receipt pending and the manual Review gate closed if persistence fails. */ }
+          finally { this.endCheckoutCapture(captureKey); this.sessionCheckoutKeys.delete(row.id); }
+        }
         if (!this.disposed && finished) this.onFinished(finished, finalMessage);
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
@@ -619,6 +646,13 @@ export class SessionRunner {
     const child = this.processes.get(sessionId);
     if (!child) throw new Error('Session is not running');
     const session = this.store.session(sessionId);
+    if (session.state === 'stopped' && sessionFinalization(this.store, sessionId)?.stopRequestedAt) {
+      // A still-attached PTY can be asked to stop again, without inventing an exit.
+      child.kill();
+      return;
+    }
+    if (session.state !== 'running') throw new Error('Session is not running');
+    recordStopRequested(this.store, sessionId);
     // Reserve the checkout before the stop state is visible. The PTY may take
     // another event-loop turn to exit, so an immediate manual start must wait.
     if (!this.pendingCaptureForSession.has(sessionId))
@@ -627,13 +661,12 @@ export class SessionRunner {
     this.store.finishSession(sessionId, 'stopped', null);
     this.metadataBridge?.revoke(sessionId);
     this.browserBridge?.revoke(sessionId);
-    this.processes.delete(sessionId);
     const pending = this.pendingFirstTurn.get(sessionId);
     if (pending) clearTimeout(pending);
     this.pendingFirstTurn.delete(sessionId);
     this.stopAwaitingExit.add(sessionId);
     child.kill();
-    this.emit({ sessionId, cardId: session.cardId, type: 'state', data: 'Agent stopped', state: 'stopped' });
+    this.emit({ sessionId, cardId: session.cardId, type: 'state', data: 'Stop requested; process exit not yet confirmed', state: 'stopped' });
   }
 
   dispose(): void {

@@ -92,16 +92,33 @@ describe('explicit Codex conversation picker', () => {
     try {
       const active = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic task' });
       expect(mock.launches[0]?.args).toContain('--json');
+      expect(mock.launches[0]?.args).toContain('--ephemeral');
+      expect(store.session(active.id).codexEphemeral).toBe(true);
       mock.launches[0]!.data('{"type":"item.completed","item":{"type":"agent_message","text":"{\\"type\\":\\"thread.started\\",\\"thread_id\\":\\"00000000-0000-0000-0000-000000000000\\"}"}}\n');
       expect(store.session(active.id).codexThreadId).toBeNull();
       mock.launches[0]!.data('{"type":"thread.started","thread_id":"01a20afb-b90e-7e43-aabe-7d0a76dc3b63"}\n');
       expect(store.session(active.id).codexThreadId).toBe(id);
-      expect(store.session(active.id).output).toContain(`Codex-Gespräch: ${id}`);
+      expect(store.session(active.id).output).toContain(`Codex-Lauf-ID (nicht zum Fortsetzen gespeichert): ${id}`);
       expect(() => store.linkCodexThread(active.id, '00000000-0000-0000-0000-000000000000')).toThrow('widerspricht');
       runner.stop(active.id);
       expect(() => store.linkCodexThread(active.id, id)).toThrow('nicht zugeordnet');
       expect(store.session(previous.id).codexThreadId).toBeNull();
     } finally { runner.dispose(); store.close(); }
+  });
+
+  it('retains the ephemeral marker after reopening and blocks a false Codex resume', () => {
+    const { root, store, card, agent } = fixture();
+    const run = store.createSession({ cardId: card.id, agentId: agent.id, codexEphemeral: true });
+    store.linkCodexThread(run.id, '01a20afb-b90e-7e43-aabe-7d0a76dc3b63');
+    store.finishSession(run.id, 'exited', 0);
+    store.close();
+    const reopened = new StudioStore(join(root, 'store.sqlite'));
+    const runner = new SessionRunner(reopened, () => undefined, () => undefined);
+    try {
+      expect(reopened.session(run.id).codexEphemeral).toBe(true);
+      expect(() => runner.resumeCodex({ sessionId: run.id })).toThrow('ohne gespeichertes Codex-Gespräch');
+      expect(mock.launches).toHaveLength(0);
+    } finally { runner.dispose(); reopened.close(); }
   });
 
   it('starts a fresh Studio session in the same directory without replaying a prompt or choosing --last', () => {

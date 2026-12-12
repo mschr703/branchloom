@@ -36,6 +36,36 @@ function commit(repository: string, index: number, subject: string, date: string
 }
 
 describe('project changelog', () => {
+  it('uses persisted card completion and column-move events without inferring completion from a move', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Visible card' });
+      const otherPath = join(project.path, 'other-project'); mkdirSync(otherPath);
+      const other = store.createProject({ name: 'Other project', path: otherPath });
+      const otherCard = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Other card' });
+      store.db.exec(`CREATE TABLE IF NOT EXISTS card_column_events (id TEXT PRIMARY KEY, card_id TEXT NOT NULL,
+        from_column_id TEXT NOT NULL, to_column_id TEXT NOT NULL, from_column_name TEXT NOT NULL,
+        to_column_name TEXT NOT NULL, recorded_at TEXT NOT NULL)`);
+      const completion = store.db.prepare(`INSERT INTO card_schedule_events
+        (id, card_id, kind, before_value, after_value, recorded_at) VALUES (?, ?, 'completion', ?, ?, ?)`);
+      completion.run('complete', card.id, null, '2026-01-03T10:00:00.000Z', '2026-01-03T10:00:00.000Z');
+      completion.run('reopen', card.id, '2026-01-03T10:00:00.000Z', null, '2026-01-03T11:00:00.000Z');
+      completion.run('outside', card.id, null, '2025-12-01T10:00:00.000Z', '2025-12-01T10:00:00.000Z');
+      completion.run('other', otherCard.id, null, '2026-01-03T10:30:00.000Z', '2026-01-03T10:30:00.000Z');
+      const move = store.db.prepare(`INSERT INTO card_column_events
+        (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at)
+        VALUES (?, ?, 'a', 'b', ?, ?, ?)`);
+      move.run('move', card.id, 'Planning', 'Review', '2026-01-03T10:30:00.000Z');
+      move.run('other-move', otherCard.id, 'Planning', 'Review', '2026-01-03T10:30:00.000Z');
+      const result = await projectChangelog(store, project.id, 'day', new Date('2026-01-03T12:00:00.000Z'));
+      expect(result.cardEventTotal).toBe(3);
+      expect(result.cardEvents).toEqual([
+        { id: 'reopen', cardId: card.id, cardTitle: 'Visible card', kind: 'reopened', occurredAt: '2026-01-03T11:00:00.000Z' },
+        { id: 'move', cardId: card.id, cardTitle: 'Visible card', kind: 'moved', occurredAt: '2026-01-03T10:30:00.000Z', fromColumnName: 'Planning', toColumnName: 'Review' },
+        { id: 'complete', cardId: card.id, cardTitle: 'Visible card', kind: 'completed', occurredAt: '2026-01-03T10:00:00.000Z' },
+      ]);
+    } finally { store.close(); }
+  });
   it('shows recorded card sessions in the right project and period without treating exit as integration', async () => {
     const { repository, store, project } = fixture();
     try {

@@ -65,7 +65,7 @@ describe('real CLI process transports', () => {
     const { store, card } = fixture();
     const script = join(roots[roots.length - 1]!, 'codex-fixture.cjs');
     const shim = join(roots[roots.length - 1]!, 'codex.cmd');
-    writeFileSync(script, 'console.log(JSON.stringify({type:"turn.started",private_prompt:"synthetic secret"})); console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Visible result"}}));');
+    writeFileSync(script, 'console.log(JSON.stringify({type:"turn.started",private_prompt:"synthetic secret"})); console.log(JSON.stringify({type:"item.completed",item:{type:"command_execution",command:"synthetic command",exit_code:0,aggregated_output:""}})); console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Visible result"}})); console.log(JSON.stringify({type:"turn.completed"}));');
     writeFileSync(shim, '@ECHO off\r\n"%_prog%" "%dp0%\\codex-fixture.cjs" %*\r\n');
     const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: shim, args: [], model: null, enabled: true });
     let finish!: (id: string) => void;
@@ -80,6 +80,12 @@ describe('real CLI process transports', () => {
       expect(saved.output).not.toContain('synthetic secret');
       expect(raw.text).toContain('synthetic secret');
       expect(raw.truncatedCharacters).toBe(0);
+      const observed = store.db.prepare('SELECT kind, result, exit_code, file_count FROM codex_observed_events WHERE session_id = ? ORDER BY id').all(session.id);
+      expect(observed).toEqual([
+        { kind: 'turn-started', result: null, exit_code: null, file_count: null },
+        { kind: 'command-finished', result: 'completed', exit_code: 0, file_count: null },
+        { kind: 'turn-completed', result: null, exit_code: null, file_count: null },
+      ]);
     } finally { runner.dispose(); store.close(); }
   }, 15_000);
   it('streams output, persists it, and records a successful exit', async () => {

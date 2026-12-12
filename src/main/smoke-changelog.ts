@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { projectChangelog } from './changelog';
 import { worktreeRepositoryKey } from './git-worktree';
@@ -26,6 +26,8 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   const landed = commit(repo, 'landed\n');
   const project = store.createProject({ name: 'Changelog Smoke', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Changelog evidence card' });
+  store.moveCard({ id: card.id, columnId: store.snapshot(project.id).columns[1]!.id });
+  store.setCardCompleted({ id: card.id, completed: true });
   const agent = store.saveAgent({ name: 'Synthetic changelog CLI', kind: 'custom', command: process.execPath,
     args: [], model: null, enabled: true });
   const session = store.createSession({ cardId: card.id, agentId: agent.id });
@@ -48,6 +50,10 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   if (first.integrationReceipts[0]?.headPresence !== 'present' || !first.integrationReceipts[0]?.review?.matchesSnapshot
     || !first.integrationReceipts[0]?.test?.matchesSnapshot) throw new Error('Saved receipt was not bound to the current Git HEAD and matching checks.');
   if (first.agentRunTotal !== 1 || first.agentRuns[0]?.id !== session.id) throw new Error('Saved agent session is missing from the changelog.');
+  if (!first.cardEvents?.some((event) => event.cardId === card.id && event.kind === 'completed')
+    || !first.cardEvents.some((event) => event.cardId === card.id && event.kind === 'moved')) {
+    throw new Error('Stored card transition evidence is missing from the changelog.');
+  }
 
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await window.webContents.executeJavaScript(`(async () => {
@@ -86,6 +92,62 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Changelog evidence card'), 'linked card');
     return true;
   })()`);
+
+  const screenshotDir = process.env.BRANCHLOOM_CHANGELOG_SCREENSHOT_DIR;
+  if (screenshotDir) {
+    if (!isAbsolute(screenshotDir)) throw new Error('Changelog screenshot directory must be absolute.');
+    mkdirSync(screenshotDir, { recursive: true });
+    await window.webContents.executeJavaScript(`(async () => {
+      [...document.querySelectorAll('.sidebar button')].find((button) => button.textContent?.trim() === 'Changelog')?.click();
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (document.querySelector('.changelog-dashboard') && document.querySelector('.changelog-timeline')) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Changelog dashboard did not reopen for screenshot.');
+    })()`);
+    const originalBounds = window.getBounds();
+    await window.webContents.executeJavaScript(`(() => {
+      const style = document.createElement('style');
+      style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+      document.head.append(style);
+    })()`);
+    const captureStyles: Array<{ file: string; theme: string; buttonBackground: string; buttonColor: string; buttonDisabled: boolean }> = [];
+    for (const [theme, width, height, file] of [
+      ['light', 1440, 900, 'changelog-light-desktop.png'],
+      ['dark', 1440, 900, 'changelog-dark-desktop.png'],
+      ['light', 430, 760, 'changelog-light-narrow.png'],
+      ['dark', 430, 760, 'changelog-dark-narrow.png'],
+    ] as const) {
+      window.setSize(width, height);
+      const observed = await window.webContents.executeJavaScript(`(async () => {
+        document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+        document.querySelector(${JSON.stringify(width === 430 ? '.mobile-workspace' : '.changelog-page')})?.scrollIntoView({ block: 'start' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const button = document.querySelector('.changelog-controls-primary > button');
+        const style = button && getComputedStyle(button);
+        return { theme: document.documentElement.dataset.theme, buttonBackground: style?.backgroundColor ?? '',
+          buttonColor: style?.color ?? '', buttonDisabled: button?.disabled ?? false };
+      })()`);
+      captureStyles.push({ file, ...observed });
+      if (observed.theme !== theme || observed.buttonBackground !== (theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(40, 40, 43)')) {
+        throw new Error(`Changelog screenshot captured with stale theme styles: ${file} ${JSON.stringify(observed)}`);
+      }
+      // capturePage can otherwise return the frame just before a theme or
+      // window-size repaint, even though the DOM state has already changed.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      writeFileSync(join(screenshotDir, file), (await window.capturePage()).toPNG());
+      if (width === 430) {
+        await window.webContents.executeJavaScript(`(async () => {
+          document.querySelector('.changelog-activity-chart')?.scrollIntoView({ block: 'start' });
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        })()`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        writeFileSync(join(screenshotDir, file.replace('.png', '-feed.png')), (await window.capturePage()).toPNG());
+      }
+    }
+    writeFileSync(join(screenshotDir, 'capture-styles.json'), JSON.stringify(captureStyles, null, 2));
+    window.setBounds(originalBounds);
+  }
 
   git(repo, ['reset', '--hard', base]);
   const afterReset = await projectChangelog(store, project.id, 'week');

@@ -2,7 +2,7 @@ import type { ChangelogCommit, ProjectChangelog } from '../shared/changelog';
 
 export type DigestEntry = {
   id: string;
-  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run';
+  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run' | 'card' | 'codex';
   at: string;
   title: string;
   detail: string;
@@ -18,7 +18,7 @@ export type DigestEntry = {
 
 export type DigestDay = { day: string; entries: DigestEntry[] };
 export type ChangelogDigest = { days: DigestDay[]; hidden: number; visible: number };
-export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run';
+export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run' | 'card' | 'codex';
 
 function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']): boolean {
   return scope === 'head' || commit.sources?.some((source) => source.kind === 'project-head') === true;
@@ -48,16 +48,43 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
     detail: `${review.count} Diff-Kommentar${review.count === 1 ? '' : 'e'} · keine Freigabe`, source: 'Gespeicherte Review-Aktivität',
     cardId: review.cardId,
   });
-  for (const run of result.agentRuns) entries.push({
-    id: `run:${run.id}`, kind: 'run', at: run.state === 'running' ? result.checkedAt : run.endedAt ?? run.startedAt,
-    title: run.cardTitle,
-    detail: run.state === 'running' ? `${run.agentName} arbeitet noch`
-      : run.state === 'exited' && run.exitCode === 0 ? `${run.agentName} hat den Lauf beendet (Exit 0)`
-        : run.state === 'stopped' ? `${run.agentName} wurde gestoppt`
-          : `${run.agentName} endete ohne erfolgreichen Exit${run.exitCode === null ? '' : ` (Exit ${run.exitCode})`}`,
-    source: run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Kartenlauf',
-    cardId: run.cardId, sessionId: run.id, agentName: run.agentName,
+  for (const card of result.cardEvents ?? []) entries.push({
+    id: `card:${card.id}`, kind: 'card', at: card.occurredAt, title: card.cardTitle,
+    detail: card.kind === 'completed' ? 'Karte als abgeschlossen markiert'
+      : card.kind === 'reopened' ? 'Karte wieder geöffnet'
+        : `Von „${card.fromColumnName ?? 'unbekannt'}“ nach „${card.toColumnName ?? 'unbekannt'}“ verschoben`,
+    source: 'Gespeicherte Kartenänderung', cardId: card.cardId,
   });
+  for (const codex of result.codexEvents ?? []) {
+    const detail = codex.kind === 'turn-started' ? 'Codex-Turn gestartet'
+      : codex.kind === 'turn-completed' ? 'Codex-Turn beendet · Karte damit nicht abgeschlossen'
+        : codex.kind === 'command-started' ? 'Befehl gestartet'
+          : codex.kind === 'command-finished' ? `Befehl beendet${codex.exitCode === undefined ? ' · Exit unbekannt' : ` · Exit ${codex.exitCode}`}`
+            : codex.kind === 'file-change' ? `Dateiänderung gemeldet${codex.fileCount === undefined ? '' : ` · ${codex.fileCount} Pfade`}`
+              : 'Fehler gemeldet · Einzelheiten im Laufverlauf';
+    entries.push({
+      id: `codex:${codex.id}`, kind: 'codex', at: codex.observedAt, title: codex.cardTitle,
+      detail: `${codex.agentName}: ${detail}`, source: 'Codex-CLI-Ereignis · kein geprüfter Gitstand',
+      agentName: codex.agentName, cardId: codex.cardId, sessionId: codex.sessionId,
+      ...(codex.result === 'failed' ? { status: 'failed' as const } : {}),
+    });
+  }
+  for (const run of result.agentRuns) {
+    // An active process is a current state, not a fresh timeline event on
+    // every refresh. Keep its actual start time; older starts stay in the
+    // separate live summary and outside this period's chronology.
+    if (run.state === 'running' && run.startedAt < result.since) continue;
+    entries.push({
+      id: `run:${run.id}`, kind: 'run', at: run.state === 'running' ? run.startedAt : run.endedAt ?? run.startedAt,
+      title: run.cardTitle,
+      detail: run.state === 'running' ? `${run.agentName} arbeitet noch`
+        : run.state === 'exited' && run.exitCode === 0 ? `${run.agentName} hat den Lauf beendet (Exit 0)`
+          : run.state === 'stopped' ? `${run.agentName} wurde gestoppt`
+            : `${run.agentName} endete ohne erfolgreichen Exit${run.exitCode === null ? '' : ` (Exit ${run.exitCode})`}`,
+      source: run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Kartenlauf',
+      cardId: run.cardId, sessionId: run.id, agentName: run.agentName,
+    });
+  }
   for (const receipt of result.integrationReceipts) entries.push({
     id: `integration:${receipt.cardId}:${receipt.integratedAt}`, kind: 'integration', at: receipt.integratedAt,
     title: receipt.cardTitle,
@@ -69,7 +96,7 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
   });
   const selected = entries.filter((entry) => {
     if (filter.gitAuthor && (entry.kind !== 'head' && entry.kind !== 'worktree' || entry.authorName !== filter.gitAuthor)) return false;
-    if (filter.agentName && (entry.kind !== 'run' || entry.agentName !== filter.agentName)) return false;
+    if (filter.agentName && (entry.kind !== 'run' && entry.kind !== 'codex' || entry.agentName !== filter.agentName)) return false;
     if (!filter.kind || filter.kind === 'all') return true;
     return filter.kind === 'code' ? entry.kind === 'head' || entry.kind === 'worktree' : entry.kind === filter.kind;
   });

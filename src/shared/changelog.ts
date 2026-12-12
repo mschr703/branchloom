@@ -38,6 +38,17 @@ export interface ChangelogReviewActivity {
   lastAt: string;
 }
 
+/** A persisted card change. A column move alone does not mean work was completed. */
+export interface ChangelogCardEvent {
+  id: string;
+  cardId: string;
+  cardTitle: string;
+  kind: 'completed' | 'reopened' | 'moved';
+  occurredAt: string;
+  fromColumnName?: string | null;
+  toColumnName?: string | null;
+}
+
 /** Recorded CLI session outcome. This does not imply the card was delivered or its output reviewed. */
 export interface ChangelogAgentRun {
   id: string;
@@ -49,6 +60,22 @@ export interface ChangelogAgentRun {
   exitCode: number | null;
   startedAt: string;
   endedAt: string | null;
+  /** Persisted last output timestamp; silence does not imply completion. */
+  lastOutputAt?: string | null;
+}
+
+/** Observed structured one-shot Codex CLI metadata, never a verified code or task result. */
+export interface ChangelogCodexEvent {
+  id: string;
+  sessionId: string;
+  cardId: string;
+  cardTitle: string;
+  agentName: string;
+  kind: 'turn-started' | 'turn-completed' | 'command-started' | 'command-finished' | 'file-change' | 'error';
+  observedAt: string;
+  result?: 'completed' | 'failed' | 'unknown';
+  exitCode?: number | null;
+  fileCount?: number | null;
 }
 
 /** A durable integration receipt; Git presence is checked again for the displayed HEAD. */
@@ -82,8 +109,14 @@ export interface ProjectChangelog {
   qaTotal: number;
   reviewActivity: ChangelogReviewActivity[];
   reviewTotal: number;
+  /** Present in current reports; optional for older stored/rendered report fixtures. */
+  cardEvents?: ChangelogCardEvent[];
+  cardEventTotal?: number;
   agentRuns: ChangelogAgentRun[];
   agentRunTotal: number;
+  /** Latest retained per-session metadata within the selected period. */
+  codexEvents?: ChangelogCodexEvent[];
+  codexEventTotal?: number;
   integrationReceipts: ChangelogIntegrationReceipt[];
   integrationTotal: number;
 }

@@ -18,6 +18,8 @@ const report: ProjectChangelog = {
   reviewActivity: [], reviewTotal: 0,
   agentRuns: [{ id: 'run-1', cardId: 'card-1', cardTitle: 'Agent card', agentName: 'Codex', origin: 'queue',
     state: 'exited', exitCode: 0, startedAt: '2026-01-03T11:15:00Z', endedAt: '2026-01-03T11:30:00Z' }], agentRunTotal: 1,
+  cardEvents: [{ id: 'move-1', cardId: 'card-1', cardTitle: 'Agent card', kind: 'moved',
+    occurredAt: '2026-01-01T04:00:00Z', fromColumnName: 'To Do', toColumnName: 'Planning' }], cardEventTotal: 1,
   integrationReceipts: [], integrationTotal: 0,
 };
 
@@ -29,14 +31,25 @@ describe('changelog filters', () => {
     const root = createRoot(host);
     const projectChangelog = vi.fn().mockResolvedValue(report);
     const onOpenSession = vi.fn();
+    const onOpenCard = vi.fn();
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     Object.defineProperty(window, 'studio', { configurable: true, value: { projectChangelog } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<ChangelogView projectId="synthetic" onOpenSession={onOpenSession} />); });
+      await act(async () => { root.render(<ChangelogView projectId="synthetic" onOpenSession={onOpenSession} onOpenCard={onOpenCard} />); });
       expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Browser check');
       expect(host.querySelector('.changelog-runs')?.textContent).toContain('Agent card');
+      const bars = [...host.querySelectorAll<HTMLButtonElement>('.changelog-bar')];
+      expect(bars).toHaveLength(7);
+      expect(bars.reduce((sum, bar) => sum + Number(bar.querySelector('.changelog-bar-count')?.textContent || 0), 0)).toBe(5);
+      await act(async () => { bars[0]?.click(); });
+      expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Von „To Do“ nach „Planning“ verschoben');
+      expect(host.querySelector('.changelog-timeline')?.textContent).not.toContain('Browser check');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.changelog-event-card .changelog-event-source')?.click(); });
+      expect(onOpenCard).toHaveBeenCalledWith('card-1');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.changelog-clear-period')?.click(); });
+      expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Browser check');
       const controls = [...host.querySelectorAll<HTMLSelectElement>('.changelog-controls select')];
       const events = controls[2]!;
       const agents = controls[3]!;
@@ -58,6 +71,73 @@ describe('changelog filters', () => {
       expect(host.querySelector('.changelog-checks')?.textContent).toContain('Browser check');
     } finally {
       await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('does not show the previous project while the next project report is loading', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    let resolveNext!: (value: ProjectChangelog) => void;
+    const next = new Promise<ProjectChangelog>((resolve) => { resolveNext = resolve; });
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      projectChangelog: vi.fn(({ projectId }: { projectId: string }) => projectId === 'synthetic' ? Promise.resolve(report) : next),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<ChangelogView projectId="synthetic" />); });
+      expect(host.querySelector('.changelog-commit-rail')?.textContent).toContain('Alex commit');
+      await act(async () => { root.render(<ChangelogView projectId="another-project" />); });
+      expect(host.querySelector('.changelog-dashboard')).toBeNull();
+      expect(host.textContent).not.toContain('Alex commit');
+      expect(host.textContent).not.toContain('Alex Git');
+      await act(async () => { resolveNext({ ...report, projectId: 'another-project', commits: [
+        { hash: 'c'.repeat(40), committedAt: '2026-01-03T10:00:00Z', subject: 'Next project commit' },
+      ] }); });
+      expect(host.querySelector('.changelog-commit-rail')?.textContent).toContain('Next project commit');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it('refreshes for streamed session output without querying on every chunk', async () => {
+    vi.useFakeTimers();
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const projectChangelog = vi.fn().mockResolvedValue(report);
+    let emit!: (event: { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string }) => void;
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      projectChangelog,
+      onSessionEvent: (callback: typeof emit) => { emit = callback; return () => {}; },
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<ChangelogView projectId="synthetic" />); });
+      expect(projectChangelog).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        emit({ sessionId: 'run-1', cardId: 'card-1', type: 'output', data: 'synthetic chunk' });
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(projectChangelog).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        emit({ sessionId: 'run-1', cardId: 'card-1', type: 'output', data: 'next synthetic chunk' });
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      expect(projectChangelog).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(projectChangelog).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => { root.unmount(); });
+      vi.useRealTimers();
       if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
       host.remove();

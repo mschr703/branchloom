@@ -14,6 +14,7 @@ import { installSessionSearch, searchSessionTranscripts } from './session-search
 import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
+import { installSessionFinalization } from './session-finalization';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
@@ -28,6 +29,7 @@ import { installQueueAutoQa } from './queue-auto-qa';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
 import { installSessionEvidence } from './session-evidence';
+import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { installAgentHandoffs } from './agent-handoff';
@@ -99,7 +101,7 @@ interface ProjectRow { id: string; name: string; path: string; created_at: strin
 interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint }
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
 interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number }
-interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null }
+interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
 interface WorktreeRow { card_id: string; project_id: string; source_root: string; path: string; branch: string; created_at: string }
@@ -117,7 +119,7 @@ const columnTint = (value: unknown): ColumnTint => {
 };
 const card = (row: CardRow): Card => ({ id: row.id, projectId: row.project_id, columnId: row.column_id, title: row.title, description: row.description, priority: row.priority, labels: parseArray<string>(row.labels_json), wireframeRequired: asBool(row.wireframe_required), position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, archivedAt: row.archived_at, assigneeMemberId: row.assignee_member_id, plannedDueDate: row.planned_due_date, completedAt: row.completed_at, planningArea: row.planning_area, nextStep: row.next_step });
 const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled) });
-const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id });
+const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id, codexEphemeral: asBool(row.codex_ephemeral) });
 const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
 const note = (row: NoteRow): MemoryNote => ({ id: row.id, projectId: row.project_id, title: row.title, body: row.body, tags: parseArray<string>(row.tags_json), links: parseArray<string>(row.links_json), createdAt: row.created_at, updatedAt: row.updated_at });
@@ -145,8 +147,10 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, column_id TEXT NOT NULL REFERENCES columns(id), title TEXT NOT NULL, description TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT, priority TEXT NOT NULL DEFAULT 'none', labels_json TEXT NOT NULL DEFAULT '[]', wireframe_required INTEGER NOT NULL DEFAULT 0 CHECK (wireframe_required IN (0, 1)), planned_due_date TEXT, completed_at TEXT, planning_area TEXT, next_step TEXT);
       CREATE TABLE IF NOT EXISTS card_schedule_events (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('planned-date','completion')), before_value TEXT, after_value TEXT, recorded_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_card_schedule_events_card ON card_schedule_events(card_id, recorded_at DESC);
+      CREATE TABLE IF NOT EXISTS card_column_events (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, from_column_id TEXT NOT NULL, to_column_id TEXT NOT NULL, from_column_name TEXT NOT NULL, to_column_name TEXT NOT NULL, recorded_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_card_column_events_card ON card_column_events(card_id, recorded_at DESC);
       CREATE TABLE IF NOT EXISTS card_attachments (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, added_at TEXT NOT NULL, UNIQUE(card_id, path));
-      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, agent_id TEXT NOT NULL REFERENCES agents(id), state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', last_output_at TEXT);
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, agent_id TEXT NOT NULL REFERENCES agents(id), state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', last_output_at TEXT, codex_ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (codex_ephemeral IN (0, 1)));
       CREATE TABLE IF NOT EXISTS session_raw_logs (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, format TEXT NOT NULL CHECK (format = 'codex-jsonl'), raw_text TEXT NOT NULL DEFAULT '', truncated_characters INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS command_terminals (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, shell TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, output TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, card_ids_json TEXT NOT NULL, steps_json TEXT NOT NULL, state TEXT NOT NULL, current_step INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -189,6 +193,7 @@ export class StudioStore {
     if (!terminalColumns.some((item) => item.name === 'worktree_path')) this.db.exec('ALTER TABLE command_terminals ADD COLUMN worktree_path TEXT');
     if (!sessionColumns.some((item) => item.name === 'worktree_path')) this.db.exec('ALTER TABLE sessions ADD COLUMN worktree_path TEXT');
     if (!sessionColumns.some((item) => item.name === 'codex_thread_id')) this.db.exec('ALTER TABLE sessions ADD COLUMN codex_thread_id TEXT');
+    if (!sessionColumns.some((item) => item.name === 'codex_ephemeral')) this.db.exec('ALTER TABLE sessions ADD COLUMN codex_ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (codex_ephemeral IN (0, 1))');
     if (!sessionColumns.some((item) => item.name === 'interrupted_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN interrupted_at TEXT');
     if (!sessionColumns.some((item) => item.name === 'interruption_reviewed_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN interruption_reviewed_at TEXT');
     if (!sessionColumns.some((item) => item.name === 'last_output_at')) this.db.exec('ALTER TABLE sessions ADD COLUMN last_output_at TEXT');
@@ -271,8 +276,10 @@ export class StudioStore {
     installProjectMemoryIndex(this.db);
     installProjectChatHistory(this.db);
     installSessionRecovery(this.db);
+    installSessionFinalization(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
+    installCodexObservedEvents(this.db);
     installQueueAgentReview(this.db);
     installAgentHandoffs(this.db);
     installAgentCardMetadata(this.db);
@@ -853,9 +860,16 @@ export class StudioStore {
     assertNoTeamMemberRun(this.db, old.id);
     const destination = this.column(input.columnId);
     if (destination.projectId !== old.projectId) throw new Error('Cannot move a card to another project');
-    const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
-    this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?').run(value.columnId, value.position, value.updatedAt, input.id);
-    return value;
+    return this.db.transaction(() => {
+      const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
+      this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?').run(value.columnId, value.position, value.updatedAt, input.id);
+      if (old.columnId !== destination.id) {
+        const source = this.column(old.columnId);
+        this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(randomUUID(), old.id, source.id, destination.id, source.name, destination.name, value.updatedAt);
+      }
+      return value;
+    })();
   }
   bulkUpdateCards(input: BulkCardAction): Card[] {
     if (!input || !Array.isArray(input.cardIds) || input.cardIds.length < 1 || input.cardIds.length > 100 || input.cardIds.some((id) => typeof id !== 'string' || !id.trim()) || new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Wähle 1 bis 100 unterschiedliche Karten.');
@@ -885,8 +899,12 @@ export class StudioStore {
         for (const item of cards) if (item.priority !== priority) update.run(priority, stamp, item.id);
       } else {
         const update = this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?');
+        const record = this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
         let position = (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination!.id) as { next: number }).next;
-        for (const item of cards) if (item.columnId !== destination!.id) update.run(destination!.id, position++, stamp, item.id);
+        for (const item of cards) if (item.columnId !== destination!.id) {
+          update.run(destination!.id, position++, stamp, item.id);
+          record.run(randomUUID(), item.id, item.columnId, destination!.id, this.column(item.columnId).name, destination!.name, stamp);
+        }
       }
       return cards.map((item) => this.card(item.id));
     })();
@@ -1173,14 +1191,16 @@ export class StudioStore {
     this.project(projectId);
     return searchSessionTranscripts(this.db, projectId, query);
   }
-  createSession(input: { cardId: string; agentId: string; worktreePath?: string | null; codexThreadId?: string | null }): Session {
+  createSession(input: { cardId: string; agentId: string; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean }): Session {
     const source = this.card(input.cardId);
     if (source.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    this.agent(input.agentId);
+    const selectedAgent = this.agent(input.agentId);
+    if (input.codexEphemeral !== undefined && typeof input.codexEphemeral !== 'boolean') throw new Error('Ungültiger Codex-Laufmodus.');
+    if (input.codexEphemeral && (selectedAgent.kind !== 'codex' || input.codexThreadId)) throw new Error('Ein ephemerer Codex-Lauf braucht ein neues Codex-Gespräch.');
     if (input.codexThreadId && (this.agent(input.agentId).kind !== 'codex' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.codexThreadId))) throw new Error('Ungültige Codex-Gesprächs-ID.');
-    const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null };
+    const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null, codexEphemeral: input.codexEphemeral === true };
     this.db.transaction(() => {
-      this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId);
+      this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id, codex_ephemeral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId, Number(value.codexEphemeral));
       this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, workflow_id, workflow_name) VALUES (?, 'direct', NULL, NULL)").run(value.id);
     })();
     return value;
