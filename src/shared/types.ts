@@ -588,6 +588,11 @@ export interface StudioAPI {
   reviewProjectConflicts(projectId: string): Promise<ProjectConflictRadarResult>;
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;
   integrationResultFolder(projectId: string): Promise<import('./integration-results').IntegrationResultFolder>;
+  projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
+  projectStaticPreviewAvailability(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreviewAvailability>;
+  startProjectStaticPreview(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview>;
+  openProjectStaticPreview(projectId: string): Promise<void>;
+  stopProjectStaticPreview(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
   integrationPolicy(projectId: string): Promise<import('./integration-queue').IntegrationPolicy>;
   setIntegrationPolicy(input: { projectId: string; mode: 'manual' | 'automatic'; confirm: boolean }): Promise<import('./integration-queue').IntegrationPolicy>;
   manualRevisionFiles(cardId: string): Promise<string[]>;

@@ -1,0 +1,13 @@
+.project-static-preview { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px 30px; padding: 18px 0 20px; border-bottom: 1px solid var(--border); }
+.project-static-preview > div:first-child { min-width: 0; }
+.project-static-preview h3 { margin: 0 0 5px; font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.project-static-preview p { margin: 0; max-width: 72ch; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.project-static-preview-state { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 9px !important; }
+.project-static-preview-state strong { color: var(--text); font-weight: 600; }
+.project-static-preview-state span { font-variant-numeric: tabular-nums; }
+.project-static-preview .project-static-preview-error { margin-top: 8px; color: var(--danger); }
+.project-static-preview .project-static-preview-unavailable { margin-top: 8px; color: var(--muted); }
+.project-static-preview-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.project-static-preview-actions button { min-height: 40px; white-space: nowrap; }
+.project-static-preview-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (max-width: 700px) { .project-static-preview { display: block; } .project-static-preview-actions { margin-top: 13px; } }

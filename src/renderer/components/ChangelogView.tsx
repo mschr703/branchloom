@@ -3,6 +3,7 @@ import { ArrowUpRight, Clipboard, RefreshCw } from 'lucide-react';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
 import { changelogDigest, type ChangelogEventFilter, type DigestEntry } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
+import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
 import './changelog.css';
 
 function displayTime(value: string): string {
@@ -428,6 +429,7 @@ export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSes
       </div></details>
     </div>
     {error ? <p className="changelog-error" role="alert">{error}{currentResult ? ' Der letzte geprüfte Stand bleibt sichtbar.' : ''}</p> : null}
+    <ProjectStaticPreviewPanel key={projectId} projectId={projectId} head={currentResult?.projectId === projectId ? currentResult.head : null} />
     {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport result={currentResult} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">Projektverlauf wird gelesen…</p> : null}
   </section>;
 }

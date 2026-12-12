@@ -23,6 +23,9 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   mkdirSync(repo);
   git(repo, ['init', '-q']);
   const base = commit(repo, 'base\n');
+  writeFileSync(join(repo, 'index.html'), '<!doctype html><meta charset="utf-8"><style>body{font:18px system-ui;margin:64px;color:#24262b}main{max-width:640px;border-top:4px solid #404654;padding-top:24px}</style><main><h1>Synthetisches Projektergebnis</h1><p>Diese Seite stammt aus einem geprüften Git-Commit.</p></main>');
+  git(repo, ['add', '--', 'index.html']);
+  git(repo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic static entry']);
   const landed = commit(repo, 'landed\n');
   const project = store.createProject({ name: 'Changelog Smoke', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Changelog evidence card' });
@@ -74,6 +77,17 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     nav.click();
     const story = await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-card-stories') : null, 'card evidence story');
+    const previewPanel = await wait(() => document.querySelector('.project-static-preview'), 'project static preview');
+    const createPreview = [...previewPanel.querySelectorAll('button')].find((button) => button.textContent?.includes('Statische Vorschau erstellen'));
+    if (!createPreview || createPreview.disabled) throw new Error('Die statische HEAD-Vorschau ist nicht bedienbar.');
+    createPreview.click();
+    await wait(() => previewPanel.textContent?.includes('Live aus diesem Projekt-HEAD'), 'live static preview');
+    await wait(() => [...previewPanel.querySelectorAll('button')].some((button) => button.textContent?.includes('Vorschau öffnen') && !button.disabled), 'opened static preview');
+    const staticState = await window.studio.projectStaticPreviewStatus(${JSON.stringify(project.id)});
+    if (staticState?.state !== 'live' || staticState.head !== ${JSON.stringify(landed)} || staticState.fileCount !== 1)
+      throw new Error('Die statische Vorschau ist nicht an den synthetischen Projekt-HEAD gebunden.');
+    [...previewPanel.querySelectorAll('button')].find((button) => button.textContent?.includes('Anhalten'))?.click();
+    await wait(() => previewPanel.textContent?.includes('Vorschau angehalten'), 'stopped static preview');
     if (!story.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !story.textContent.includes('Synthetic changelog CLI: mit Exit 0 beendet')) throw new Error('Card story lost linked integration or run evidence.');
     const deliveries = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')

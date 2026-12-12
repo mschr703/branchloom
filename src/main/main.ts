@@ -59,6 +59,7 @@ import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, ver
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
+import { ProjectStaticPreviewManager } from './project-static-preview';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02StagedSmoke } from './smoke-g02-staged';
 import { runG02AutoSmoke } from './smoke-g02-auto';
@@ -162,6 +163,13 @@ let tailnetBoardIp: string | null = null;
 let runner: SessionRunner | null = null;
 let commandRunner: CommandTerminalRunner | null = null;
 let devEnvironmentRunner: DevEnvironmentRunner | null = null;
+let projectStaticPreviewManager: ProjectStaticPreviewManager | null = null;
+const projectStaticPreviewWindows = new Map<string, BrowserWindow>();
+function closeProjectStaticPreviewWindow(projectId: string): void {
+  const preview = projectStaticPreviewWindows.get(projectId);
+  projectStaticPreviewWindows.delete(projectId);
+  if (preview && !preview.isDestroyed()) preview.close();
+}
 let devAccountBrowser: DevAccountBrowser | null = null;
 let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
@@ -1154,6 +1162,56 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
+  bind('projectStaticPreviewStatus', async (projectId: string) => {
+    const state = await projectStaticPreviewManager!.status(projectId);
+    if (state?.state !== 'live') closeProjectStaticPreviewWindow(projectId);
+    return state;
+  });
+  bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
+  bind('startProjectStaticPreview', async (projectId: string) => {
+    closeProjectStaticPreviewWindow(projectId);
+    return projectStaticPreviewManager!.start(projectId);
+  });
+  bind('stopProjectStaticPreview', async (projectId: string) => {
+    closeProjectStaticPreviewWindow(projectId);
+    return projectStaticPreviewManager!.stop(projectId);
+  });
+  bind('openProjectStaticPreview', async (projectId: string) => {
+    const state = await projectStaticPreviewManager!.status(projectId);
+    const url = projectStaticPreviewManager!.url(projectId);
+    if (state?.state !== 'live' || !url) throw new Error('Diese Projektvorschau ist nicht mehr live.');
+    closeProjectStaticPreviewWindow(projectId);
+    const source = new URL(url);
+    const preview = new BrowserWindow({ parent: window ?? undefined, show: false, width: 1180, height: 780,
+      minWidth: 480, minHeight: 420, autoHideMenuBar: true, title: 'Statische Projektvorschau',
+      webPreferences: { partition: `branchloom-static-${state.id}`, sandbox: true,
+        contextIsolation: true, nodeIntegration: false, javascript: false, webSecurity: true } });
+    const ownUrl = (target: string): boolean => {
+      try { const parsed = new URL(target); return parsed.origin === source.origin && parsed.pathname.startsWith(source.pathname); }
+      catch { return false; }
+    };
+    preview.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    preview.webContents.session.setPermissionCheckHandler(() => false);
+    preview.webContents.session.on('will-download', (event) => event.preventDefault());
+    preview.webContents.session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] },
+      (details, callback) => callback({ cancel: !ownUrl(details.url) }));
+    preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    preview.webContents.on('will-navigate', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
+    preview.webContents.on('will-redirect', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
+    preview.once('ready-to-show', () => { if (!preview.isDestroyed()) preview.show(); });
+    preview.on('closed', () => { if (projectStaticPreviewWindows.get(projectId) === preview) projectStaticPreviewWindows.delete(projectId); });
+    projectStaticPreviewWindows.set(projectId, preview);
+    try {
+      await preview.loadURL(url);
+      const screenshotDir = smokeChangelog ? process.env.BRANCHLOOM_CHANGELOG_SCREENSHOT_DIR : undefined;
+      if (screenshotDir && isAbsolute(screenshotDir)) {
+        mkdirSync(screenshotDir, { recursive: true });
+        await new Promise<void>((done) => setTimeout(done, 200));
+        writeFileSync(join(screenshotDir, 'static-preview-window.png'), (await preview.capturePage()).toPNG());
+      }
+    }
+    catch { closeProjectStaticPreviewWindow(projectId); throw new Error('Die statische Projektvorschau konnte nicht geöffnet werden.'); }
+  });
   bind('integrationPolicy', (projectId: string) => integrationPolicy(db, projectId));
   bind('setIntegrationPolicy', (input: Parameters<StudioAPI['setIntegrationPolicy']>[0]) => setIntegrationPolicy(db, input));
   bind('manualRevisionFiles', (cardId: string) => manualRevisionFiles(db, cardId));
@@ -5852,6 +5910,7 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
   const directory = app.getPath('userData');
   mkdirSync(directory, { recursive: true });
   store = new StudioStore(join(directory, 'studio.sqlite'));
+  projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   configureReleaseUpdater();
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
@@ -5885,6 +5944,9 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
 else app.quit();
 
 app.on('before-quit', () => {
+  for (const projectId of [...projectStaticPreviewWindows.keys()]) closeProjectStaticPreviewWindow(projectId);
+  projectStaticPreviewManager?.dispose();
+  projectStaticPreviewManager = null;
   stopAllTeamDraftWatches();
   void teamLocalService?.close();
   teamLocalService = null;
