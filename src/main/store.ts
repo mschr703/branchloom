@@ -15,6 +15,7 @@ import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
 import { installSessionFinalization } from './session-finalization';
+import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
@@ -277,6 +278,7 @@ export class StudioStore {
     installProjectChatHistory(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
+    installDirectAutoReview(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
     installCodexObservedEvents(this.db);
@@ -345,6 +347,7 @@ export class StudioStore {
     installManualRevisions(this);
     installIntegrationEvidence(this);
     installQueueAutoQa(this.db);
+    reconcilePendingDirectAutoReviews(this);
   }
 
   close(): void { this.db.close(); }

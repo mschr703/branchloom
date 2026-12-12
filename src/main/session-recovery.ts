@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ConnectionSignal, SessionConnectionEvent, SessionRecoveryState } from '../shared/session-recovery';
 import type { StudioStore } from './store';
 import { directSessionReviewGate, sessionFinalization } from './session-finalization';
+import { directAutoReviewOutcome } from './direct-auto-review';
 
 export function installSessionRecovery(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS session_connection_events (
@@ -78,6 +79,7 @@ export class SessionRecoveryMonitor {
           : 'ended';
     return { sessionId, signal, checkedAt: new Date().toISOString(), sessionState: session.state, process,
       events: events.map((row): SessionConnectionEvent => ({ signal: row.signal, observedAt: row.observed_at })),
-      finalization, review: directSessionReviewGate(this.store, sessionId) };
+      finalization, review: directSessionReviewGate(this.store, sessionId),
+      autoReview: directAutoReviewOutcome(this.store, sessionId) };
   }
 }

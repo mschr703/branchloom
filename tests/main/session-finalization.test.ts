@@ -23,9 +23,9 @@ function fixture() {
   return { root, file, store, project, card, columns, agent };
 }
 
-function launch(f: ReturnType<typeof fixture>, sessionId: string) {
+function launch(f: ReturnType<typeof fixture>, sessionId: string, mode: 'interactive' | 'one-shot' = 'interactive') {
   recordSessionLaunch(f.store, { sessionId, agentName: f.agent.name, agentKind: f.agent.kind,
-    mode: 'interactive', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+    mode, configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
     sources: ['card-text'], promptDelivery: 'argv',
     git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } });
 }
@@ -98,6 +98,25 @@ describe('direct session finalization and manual Review routing', () => {
       f.store.updateColumn({ id: f.columns[3]!.id, autoStart: true, agentId: f.agent.id });
       expect(() => markDirectSessionForReview(f.store, request)).toThrow(/Automatisch startende/);
       expect(f.store.card(f.card.id).columnId).toBe(f.card.columnId);
+    } finally { f.store.close(); }
+  });
+
+  it('allows an output-only direct one-shot only after exit and Git settlement, with an explicit Review choice', () => {
+    const f = fixture();
+    try {
+      const session = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+      launch(f, session.id, 'one-shot');
+      expect(directSessionReviewGate(f.store, session.id).eligible).toBe(false);
+      recordProcessExited(f.store, session.id, 0);
+      f.store.finishSession(session.id, 'exited', 0);
+      expect(directSessionReviewGate(f.store, session.id).eligible).toBe(false);
+      recordGitCaptureSettled(f.store, session.id, true);
+      expect(directSessionReviewGate(f.store, session.id).eligible).toBe(true);
+      const request = { projectId: f.project.id, cardId: f.card.id, sessionId: session.id,
+        targetColumnId: f.columns[3]!.id, expectedColumnId: f.card.columnId, expectedCardUpdatedAt: f.card.updatedAt };
+      expect(() => markDirectSessionForReview(f.store, { ...request, targetColumnId: f.columns.at(-1)!.id })).toThrow(/Abschluss-Spalte/);
+      expect(markDirectSessionForReview(f.store, request).columnId).toBe(f.columns[3]!.id);
+      expect(f.store.card(f.card.id).completedAt).toBeNull();
     } finally { f.store.close(); }
   });
 
