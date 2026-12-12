@@ -1,7 +1,8 @@
 import { relative } from 'node:path';
 import { BaseSequencer } from 'vitest/node';
 
-// Whole-file durations in seconds from Fast CI 48988136344 (Windows, 12 Dec 2026).
+// Whole-file durations in seconds from Fast CI 48988136344 and 48990847692
+// (Windows, 12 Dec 2026). Only measured slow files have explicit weights.
 // These numbers influence placement only. Every selected specification still runs once.
 const slowFiles = new Map(Object.entries({
   'tests/main/divergent-integration.test.ts': 148,
@@ -24,6 +25,12 @@ const slowFiles = new Map(Object.entries({
   'tests/main/team-member-review-import.test.ts': 20,
   'tests/main/integration-results.test.ts': 18,
   'tests/main/team-member-worker.test.ts': 16,
+  'tests/main/usage-sessions.test.ts': 29,
+  'tests/main/whiteboard.test.ts': 29,
+  'tests/main/queue-auto-qa-execution.test.ts': 16,
+  'tests/main/team-member-content-scan.test.ts': 17,
+  'tests/main/card-planning.test.ts': 25,
+  'tests/main/git-worktree-merge.test.ts': 20,
 }));
 
 const lexical = (a, b) => a < b ? -1 : a > b ? 1 : 0;
