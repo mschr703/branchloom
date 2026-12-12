@@ -1165,7 +1165,7 @@ function installIpc(): void {
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
   bind('projectStaticPreviewStatus', async (projectId: string) => {
     const state = await projectStaticPreviewManager!.status(projectId);
-    if (state?.state !== 'live') closeProjectStaticPreviewWindow(projectId, state?.id);
+    if (state && state.state !== 'live') closeProjectStaticPreviewWindow(projectId, state.id);
     return state;
   });
   bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
