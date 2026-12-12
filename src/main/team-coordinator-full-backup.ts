@@ -74,7 +74,8 @@ function projectRecord(db: Database.Database, expectedPath: string): { id: strin
   const projects = db.prepare('SELECT id, path FROM projects').all() as Array<{ id: string; path: string }>;
   if (projects.length !== 1 || resolve(projects[0]!.path) !== expectedPath)
     throw new Error('Offline bundle supports only the single bootstrap project in its private directory.');
-  for (const table of ['card_attachments', 'card_worktrees', 'sessions', 'command_terminals']) {
+  for (const table of ['card_attachments', 'card_worktrees', 'sessions', 'command_terminals', 'team_member_result_transfers']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue;
     if ((db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count)
       throw new Error(`Offline bundle cannot include external ${table} data.`);
   }
@@ -170,7 +171,13 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
   const parent = privateDirectory(input.backupDirectory);
   if (within(parent, source) || within(source, parent))
     throw new Error('Hosted data and backup directories must not overlap.');
-  const rootNames = readdirSync(source).filter((name) => name !== LOCK).sort();
+  const transferDirectory = join(source, 'member-result-transfers');
+  if (existsNoFollow(transferDirectory)) {
+    const info = lstatSync(transferDirectory);
+    if (!info.isDirectory() || info.isSymbolicLink() || readdirSync(transferDirectory).length)
+      throw new Error('Offline bundle cannot include member-result quarantine files.');
+  }
+  const rootNames = readdirSync(source).filter((name) => name !== LOCK && name !== 'member-result-transfers').sort();
   if (rootNames.join('|') !== [DB, SECRET, PROJECT].sort().join('|'))
     throw new Error('Offline bundle requires stopped service and only known hosted data files.');
   const projectPath = join(source, PROJECT);

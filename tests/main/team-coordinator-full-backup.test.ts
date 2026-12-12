@@ -86,6 +86,17 @@ it('rejects overlapping backup and restore paths without changing the source bun
   expect((await verifyOfflineHostedBundle(bundle.directory)).sha256).toBe(bundle.sha256);
 });
 
+it('allows an empty coordinator quarantine directory and rejects external transfer files', async () => {
+  const f = fixture();
+  const quarantine = join(f.data, 'member-result-transfers');
+  mkdirSync(quarantine, { mode: 0o700 });
+  const bundle = await createOfflineHostedBundle({ dataDirectory: f.data, backupDirectory: f.backups });
+  expect((await verifyOfflineHostedBundle(bundle.directory)).fileCount).toBe(3);
+  writeFileSync(join(quarantine, 'external.bin'), 'synthetic transfer');
+  await expect(createOfflineHostedBundle({ dataDirectory: f.data, backupDirectory: f.backups }))
+    .rejects.toThrow(/quarantine files/);
+});
+
 it.skipIf(process.platform === 'win32')('restores a read-only project file with its mode', async () => {
   const f = fixture();
   const file = join(f.data, 'project', 'src', 'index.txt');
