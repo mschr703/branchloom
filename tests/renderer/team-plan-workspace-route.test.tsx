@@ -88,6 +88,55 @@ it('opens a teammate’s card outside the ordinary board slice and retains the f
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it('drops an old focused card when another visible card is chosen, even if its read returns late', async () => {
+  const normalCard = { id: 'card-a', columnId: 'todo', title: 'Visible task', priority: 'none',
+    runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null };
+  const targetCard = { ...normalCard, id: 'card-201', title: 'Far task' };
+  const ordinary = { projectName: 'Large project', projectId: 'project',
+    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }], cards: [normalCard],
+    observedAt: '2026-12-12T00:00:00.000Z', truncated: true };
+  const focused = { ...ordinary, cards: [normalCard, targetCard] };
+  let delayed: Promise<typeof focused> | null = null;
+  let release!: (board: typeof focused) => void;
+  const teamBoard = vi.fn(({ focusCardId }: { focusCardId?: string }) =>
+    focusCardId === targetCard.id ? delayed ?? Promise.resolve(focused) : Promise.resolve(ordinary));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team', role: 'member', memberId: 'member' }]),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'member', displayName: 'Me', role: 'viewer' },
+      projects: [{ id: 'project', name: 'Large project', canEditDraft: false, canManageTask: false,
+        canProposePlan: false, canAcceptPlan: false }] }),
+    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([{ id: 'teammate', displayName: 'Teammate',
+      role: 'editor', roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false,
+      canStartAgent: false }]),
+    teamProjectPresence: vi.fn().mockResolvedValue([{ memberId: 'teammate', displayName: 'Teammate',
+      view: 'board', cardId: targetCard.id, observedAt: '2026-12-12T00:00:00.000Z' }]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const selectNormal = () => { Array.from(host.querySelectorAll<HTMLButtonElement>('.team-workspace-card'))
+    .find((button) => button.textContent?.includes('Visible task'))!.click(); };
+  try {
+    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Geöffnete Karte laden"]')!.click(); });
+    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Far task');
+    await act(async () => selectNormal());
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: undefined });
+    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Visible task');
+    expect(host.textContent).not.toContain('Far task');
+
+    delayed = new Promise((resolve) => { release = resolve; });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Geöffnete Karte laden"]')!.click(); });
+    await act(async () => selectNormal());
+    await act(async () => release(focused));
+    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Visible task');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: undefined });
+    expect(host.textContent).not.toContain('Far task');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 it('does not render the previous project roster or presence while a new project is loading', async () => {
   const projectA = 'project-a'; const projectB = 'project-b';
   Object.defineProperty(window, 'studio', { configurable: true, value: {
