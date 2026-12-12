@@ -6,6 +6,7 @@ export interface ChangelogCardStory {
   lastAt: string;
   integration?: ChangelogIntegrationReceipt;
   run?: ChangelogAgentRun;
+  runs: ChangelogAgentRun[];
   qa?: ChangelogQaObservation;
   review?: ChangelogReviewActivity;
   cardEvent?: ChangelogCardEvent;
@@ -18,7 +19,7 @@ export function changelogCardStories(result: ProjectChangelog): ChangelogCardSto
   function get(cardId: string, title: string, at: string): ChangelogCardStory {
     let card = cards.get(cardId);
     if (!card) {
-      card = { cardId, title, lastAt: at, worktreeCommits: [] };
+      card = { cardId, title, lastAt: at, runs: [], worktreeCommits: [] };
       cards.set(cardId, card);
     }
     if (Date.parse(at) > Date.parse(card.lastAt)) { card.lastAt = at; card.title = title; }
@@ -31,6 +32,7 @@ export function changelogCardStories(result: ProjectChangelog): ChangelogCardSto
   for (const run of result.agentRuns) {
     const at = run.state === 'running' ? run.lastOutputAt ?? run.startedAt : run.endedAt ?? run.startedAt;
     const card = get(run.cardId, run.cardTitle, at);
+    card.runs.push(run);
     const previousAt = card.run?.state === 'running' ? card.run.lastOutputAt ?? card.run.startedAt : card.run?.endedAt ?? card.run?.startedAt;
     if (!card.run || Date.parse(at) > Date.parse(previousAt!)) card.run = run;
   }
@@ -53,6 +55,10 @@ export function changelogCardStories(result: ProjectChangelog): ChangelogCardSto
       const card = get(source.cardId, source.cardTitle || source.cardId, commit.committedAt);
       if (!card.worktreeCommits.some((item) => item.hash === commit.hash)) card.worktreeCommits.push(commit);
     }
+  }
+  for (const card of cards.values()) {
+    card.runs.sort((a, b) => Date.parse(b.endedAt ?? b.lastOutputAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.lastOutputAt ?? a.startedAt) || a.id.localeCompare(b.id));
+    card.worktreeCommits.sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt) || a.hash.localeCompare(b.hash));
   }
   return [...cards.values()].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt) || a.cardId.localeCompare(b.cardId));
 }
