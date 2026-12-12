@@ -87,7 +87,8 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mutationId = useRef<string | null>(null);
-  useEffect(() => { setNext(current); setError(''); mutationId.current = null; }, [current, member.colorRevision]);
+  useEffect(() => { setNext(current); setError(''); mutationId.current = null; },
+    [workspaceId, projectId, member.id, current, member.colorRevision]);
   async function save() {
     if (busy || next === current) return;
     setBusy(true); setError('');
@@ -165,7 +166,7 @@ export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
 }
 
 export function TeamMemberOverview({ hosted, projectMembers, rosterError, currentMemberId, fallbackMember, onRefresh, workspaceId, projectId, onRoleChanged,
-  presence = [], presenceState = 'loading' }: {
+  presence = [], presenceState = 'loading', canAssignColors = false }: {
   hosted: HostedTeamWorkspace | null;
   projectMembers?: TeamProjectMember[] | null;
   rosterError?: string;
@@ -177,6 +178,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   onRoleChanged?: () => void;
   presence?: TeamPresenceMember[];
   presenceState?: 'loading' | 'live' | 'unavailable';
+  canAssignColors?: boolean;
 }) {
   const [sort, setSort] = useState<MemberSort>('role');
   const members = hosted ? sortTeamMembers(hosted.members, sort, hosted.defaultMemberAccess) : [];
@@ -200,8 +202,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
       <div className="team-member-identity"><strong>{member.displayName}</strong>{member.id === currentMemberId ? <small>Du</small> : null}
         {memberEvidence(member, member, presence, presenceState, true)}</div>
       <span className="team-member-role">{roleNames[member.role] ?? member.role}
-        {workspaceId && projectId && onRoleChanged && member.id === currentMemberId && member.colorRevision !== undefined ?
-          <TeamMemberColorControl member={member} workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} /> : null}</span>
+        {workspaceId && projectId && onRoleChanged && (canAssignColors || member.id === currentMemberId) && member.colorRevision !== undefined ?
+          <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={member} workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} /> : null}</span>
       <span className="team-member-access">{projectMemberAccess(member)}</span>
     </li>)}</ul> : rosterError ? <p className="inline-error" role="alert">Mitgliederliste nicht erreichbar: {rosterError}</p>
       : fallbackMember ? <p className="team-workspace-muted">Mitglieder werden geladen…</p> : <p className="team-workspace-muted">Mitglieder werden geladen…</p>}
@@ -463,7 +465,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         {workspace ? <span>{workspace.member.displayName} · {roleNames[workspace.member.role] ?? workspace.member.role}</span> : null}</div>
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
-      {workspace ? <TeamMemberOverview hosted={hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ? hosted : null} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} projectId={remoteProjectId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} presence={presence} presenceState={presenceState} /> : null}
+      {workspace ? <TeamMemberOverview key={`members:${workspaceId}:${remoteProjectId}`} hosted={hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ? hosted : null} projectMembers={projectMembers} rosterError={rosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} projectId={remoteProjectId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} presence={presence} presenceState={presenceState} canAssignColors={workspace.member.role === 'owner'} /> : null}
       {workspace && remoteProjectId && ['owner', 'admin'].includes(workspace.member.role) &&
         workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true ?
         <TeamManagerDecisionOverview key={`decisions:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}

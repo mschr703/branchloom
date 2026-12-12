@@ -563,8 +563,9 @@ try {
     projectId: ${JSON.stringify(project.id)}, title: 'Synthetic linked plan', x: 620, y: 380,
     reference: { kind: 'card', cardId: ${JSON.stringify(card.id)} }, planState: 'accepted'
   })`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Member') &&
-    document.querySelector('.team-live-location')?.textContent.includes('Team')`), 'guest team-page location', 15_000);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
+    .find((item) => item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
+      item.querySelector('.team-member-evidence')?.textContent.includes('Online · Team')))`), 'guest team-page location', 15_000);
   await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
@@ -859,9 +860,10 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('Member') &&
     document.querySelector('.team-card-presence')?.textContent.includes('Owner')`), 'two-client live presence', 15_000);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-live-location')?.textContent.includes('Owner') &&
-    document.querySelector('.team-live-location')?.textContent.includes('Member') &&
-    document.querySelector('.team-live-location')?.textContent.includes('Board')`), 'two-client project view locations', 15_000);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-members-list')?.textContent.includes('Owner') &&
+    [...document.querySelectorAll('.team-members-list li')].find((item) =>
+      item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
+      item.querySelector('.team-member-evidence')?.textContent.includes('Online · Board')))`), 'two-client project view locations', 15_000);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('button[aria-label="Team · Aktuell hier: Owner"] .nav-presence'))`),
     'owner location in member navigation', 15_000);
 

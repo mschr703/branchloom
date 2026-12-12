@@ -84,6 +84,41 @@ describe('team member overview', () => {
       Object.defineProperty(window, 'studio', { configurable: true, value: previous }); }
   });
 
+  it('drops an unsaved color choice when the project changes with the same color revision', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const member = { id: 'editor', displayName: 'Editor', colorKey: 'green' as const, colorRevision: 0 };
+    try {
+      await act(async () => { root.render(<TeamMemberColorControl member={member} workspaceId="workspace"
+        projectId="project-one" onSaved={() => undefined} />); });
+      await act(async () => { const select = host.querySelector('select')!;
+        select.value = 'blue'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(host.querySelector('select')?.value).toBe('blue');
+      await act(async () => { root.render(<TeamMemberColorControl member={member} workspaceId="workspace"
+        projectId="project-two" onSaved={() => undefined} />); });
+      expect(host.querySelector('select')?.value).toBe('green');
+      expect(host.querySelector('button')?.disabled).toBe(true);
+    } finally { await act(async () => { root.unmount(); }); host.remove(); }
+  });
+
+  it('lets a hosted Owner assign project colors to members while members can change only their own', () => {
+    const projectMembers = [
+      { id: 'owner', displayName: 'Owner User', role: 'owner' as const, roleRevision: 0,
+        colorKey: 'stone' as const, colorRevision: 0, projectAccess: 'edit' as const,
+        canEditDraft: true, canManageTask: true, canStartAgent: true },
+      { id: 'member', displayName: 'Member User', role: 'developer' as const, roleRevision: 0,
+        colorKey: 'green' as const, colorRevision: 0, projectAccess: 'edit' as const,
+        canEditDraft: true, canManageTask: false, canStartAgent: false },
+    ];
+    const owner = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={projectMembers}
+      currentMemberId="owner" workspaceId="workspace" projectId="project" onRoleChanged={() => undefined}
+      canAssignColors />);
+    expect(owner.match(/<summary>Teamfarbe<\/summary>/g)).toHaveLength(2);
+    const member = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={projectMembers}
+      currentMemberId="member" workspaceId="workspace" projectId="project" onRoleChanged={() => undefined} />);
+    expect(member.match(/<summary>Teamfarbe<\/summary>/g)).toHaveLength(1);
+  });
+
   it('lists actual non-revoked members and their effective project access', () => {
     const html = renderToStaticMarkup(<TeamMemberOverview hosted={hosted} currentMemberId="owner" />);
     expect(html).toContain('Alex Morgan');
