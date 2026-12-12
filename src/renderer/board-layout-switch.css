@@ -10,12 +10,16 @@
 .board-layout-switch { margin-left: auto; }
 .board-filters .board-layout-switch {
   align-self: stretch;
+  flex: none;
   gap: 12px;
+  margin-left: 0;
+  margin-right: 10px;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
+.board-filters .board-layout-label { align-self: center; color: var(--muted); font-size: 11px; }
 .board-filters .board-layout-switch button {
   position: relative;
   padding-inline: 3px;
