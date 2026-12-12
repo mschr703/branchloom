@@ -766,7 +766,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         searchPosition: string; searchWidth: number; pauseWidth: number } | null;
       if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
         writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT.replace(/\.png$/, `-${width}.png`), (await window.capturePage()).toPNG());
-      if (!topbar || topbar.gap < 8 || (topbar.viewportWidth > 1200 && topbar.centerOffset > 2))
+      // The Windows runner may apply the compact search at a scaled viewport.
+      // Center the visible field; the 38px compact button only needs clear space.
+      if (!topbar || topbar.gap < 8 || (topbar.searchWidth > 50 && topbar.centerOffset > 2))
         throw new Error(`The project search overlaps Safe Stop at laptop width ${width}: ${JSON.stringify(topbar)}`);
     }
   } finally { window.setSize(topbarSize[0]!, topbarSize[1]!); if (!topbarWasVisible) window.hide(); }
