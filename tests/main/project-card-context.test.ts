@@ -25,4 +25,11 @@ it('keeps every card in a long planning overview while spending details on curre
     description: 'Description 28', planningArea: 'Area 28', nextStep: 'Next 28' });
   expect(catalog[29]).toMatchObject({ title: 'Task 29', detailsIncluded: false, archived: true });
   expect(planningCardCatalog(cards.slice(0, 2), columns).every((card) => card.detailsIncluded)).toBe(true);
+  const named = planningCardCatalog(cards, columns, 'Was ist im Projekt für Task 0 geplant?');
+  expect(named.filter((card) => card.detailsIncluded)).toHaveLength(MAX_DETAILED_PLANNING_CARDS);
+  expect(named[0]).toMatchObject({ detailsIncluded: true, description: 'Description 0' });
+  expect(named[9]).toMatchObject({ detailsIncluded: false });
+  expect(planningCardCatalog(cards, columns, `Plan für ${cards[0]!.id}?`)[0]!.detailsIncluded).toBe(true);
+  expect(planningCardCatalog(cards, columns, 'Plan für Task 10?')[1]!.detailsIncluded).toBe(false);
+  expect(planningCardCatalog(cards, columns, 'Plan für Task 29?')[29]!.detailsIncluded).toBe(true);
 });

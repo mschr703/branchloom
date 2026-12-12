@@ -118,7 +118,7 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
   const safePlanning = (value: string | null) => { if (!value) return null;
     const checked = redactSensitiveText(value);
     return checked.redacted ? '[Sensitive planning text hidden]' : checked.text; };
-  return planningCardCatalog(chosen, snapshot.columns).map((card) => ({
+  return planningCardCatalog(chosen, snapshot.columns, question).map((card) => ({
     id: card.id, title: sharedTeamTitle(card.title), column: sharedTeamTitle(card.column),
     planningArea: safePlanning(card.planningArea), nextStep: safePlanning(card.nextStep),
     detailsIncluded: card.detailsIncluded, plannedDueDate: card.plannedDueDate,
@@ -301,7 +301,7 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
       'Answer the team member’s explicit question using the selected same-topic human messages and the current project card catalog. Decide which cards are relevant to the question.',
       'You may suggest next questions or a plan, but never claim that a task, approval, calendar event, test, or code change was made.',
       'Do not inspect files, use web/network tools, or execute actions. Be concise and state uncertainty when context is thin.',
-      `Reply in German. Include the selected message ID among citedMessageIds and cite only supplied message IDs. Cite relevant card IDs in citedCardIds when making claims about cards. The card catalog contains saved planning metadata, not code or private chat. Longer inventories include planningArea and nextStep only for the ${MAX_DETAILED_PLANNING_CARDS} most recently changed active cards (then archived cards). A card with detailsIncluded=false has omitted planning fields, not an empty plan. State when detail is unavailable. Do not claim to have read full card descriptions.`,
+      `Reply in German. Include the selected message ID among citedMessageIds and cite only supplied message IDs. Cite relevant card IDs in citedCardIds when making claims about cards. The card catalog contains saved planning metadata, not code or private chat. Longer inventories include planningArea and nextStep for up to ${MAX_DETAILED_PLANNING_CARDS} cards: explicitly named cards first, then recently changed active cards, then archived cards. A card with detailsIncluded=false has omitted planning fields, not an empty plan. State when detail is unavailable. Do not claim to have read full card descriptions.`,
       'Return JSON matching the schema without a Markdown fence.',
       `Selected message ID: ${source.id}`,
       `Team question: ${JSON.stringify(input.question)}`,

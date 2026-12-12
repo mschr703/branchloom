@@ -13,13 +13,27 @@ export function asksForProjectPlan(question: string): boolean {
     || /\b(?:woran|what)\b.*(?:arbeiten|working on)/iu.test(question);
 }
 
-export function planningCardCatalog(cards: readonly Card[], columns: readonly Column[]) {
+export function planningCardCatalog(cards: readonly Card[], columns: readonly Column[], question = '') {
   if (cards.length > MAX_PLANNING_CONTEXT_CARDS) throw new Error(
     `Der Projektüberblick enthält mehr als ${MAX_PLANNING_CONTEXT_CARDS} Karten. Bitte eine Spalte oder Aufgabe eingrenzen.`);
   const names = new Map(columns.map((column) => [column.id, column.name]));
+  const loweredQuestion = question.toLocaleLowerCase();
+  const isWordCharacter = (character: string) => /[\p{L}\p{N}]/u.test(character);
+  const namedInQuestion = (card: Card) => {
+    if (loweredQuestion.includes(card.id.toLocaleLowerCase())) return true;
+    const title = card.title.trim().toLocaleLowerCase();
+    if (title.length < 4) return false;
+    for (let at = loweredQuestion.indexOf(title); at !== -1; at = loweredQuestion.indexOf(title, at + 1)) {
+      if (!isWordCharacter(loweredQuestion[at - 1] ?? '') &&
+        !isWordCharacter(loweredQuestion[at + title.length] ?? '')) return true;
+    }
+    return false;
+  };
+  const named = new Set(cards.filter(namedInQuestion).map((card) => card.id));
   // Keep the entire task inventory, while spending the detail budget on current work.
-  // The source IDs and order remain stable; omitted fields must never look like empty plans.
+  // Explicitly named cards get priority; source IDs and order remain stable.
   const detailed = new Set([...cards].sort((left, right) =>
+    Number(named.has(right.id)) - Number(named.has(left.id)) ||
     Number(left.archivedAt !== null) - Number(right.archivedAt !== null) ||
     right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
     .slice(0, MAX_DETAILED_PLANNING_CARDS).map((card) => card.id));

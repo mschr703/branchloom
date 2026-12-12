@@ -94,7 +94,7 @@ it('lets a planning question inspect the whole authorized card catalog and saves
       columnId, title: `Planning card ${index}`, description: `Host-only detail ${index}` }));
     const result = await requestTeamManagerReply(f.store, { credential: f.owner.credential,
       projectId: f.project.id, sourceMessageId: f.second.id,
-      question: 'Was ist bisher im Projekt geplant?', mutationId: randomUUID() }, async (call) => {
+      question: 'Was ist bisher im Projekt geplant, besonders bei Planning card 0?', mutationId: randomUUID() }, async (call) => {
       expect(call.stdin).toContain(cards[0]!.id);
       expect(call.stdin).toContain(cards.at(-1)!.id);
       expect(call.stdin).not.toContain('Host-only detail');
@@ -102,6 +102,8 @@ it('lets a planning question inspect the whole authorized card catalog and saves
         Array<{ id: string; detailsIncluded: boolean }>;
       expect(catalog.map((card) => card.id)).toEqual(cards.map((card) => card.id));
       expect(catalog.filter((card) => card.detailsIncluded)).toHaveLength(20);
+      expect(catalog[0]!.detailsIncluded).toBe(true);
+      expect(catalog[10]!.detailsIncluded).toBe(false);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedMessageIds: [f.second.id], citedCardIds: [cards[0]!.id] }));
     });

@@ -128,13 +128,15 @@ describe('project conversation', () => {
     const cards = Array.from({ length: 27 }, (_, index) => store.createCard({ projectId: project.id,
       columnId, title: `Planned item ${index}`, description: `Description ${index}` }));
     const result = await discussProject(store, { projectId: project.id,
-      turns: [{ role: 'user', text: 'Was ist bisher im Projekt geplant?' }] }, async (call) => {
+      turns: [{ role: 'user', text: 'Was ist bisher im Projekt geplant, besonders bei Planned item 0?' }] }, async (call) => {
       const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
       expect(supplied).toHaveLength(cards.length);
       expect(supplied.map((source) => source.id)).toContain(`task:${cards[0]!.id}`);
       const excerpts = supplied.map((source) => (source as { excerpt: string }).excerpt);
       expect(excerpts.filter((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
       expect(excerpts.filter((excerpt) => excerpt.includes('Description '))).toHaveLength(20);
+      expect(excerpts[0]).toContain('Description 0');
+      expect(excerpts[7]).toContain('Plantext im kompakten Überblick ausgelassen');
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
         suggestionBody: '', suggestionSteps: [] }));
