@@ -180,6 +180,10 @@ export interface StudioAPI {
   teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
   createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
+  pendingTeamCardCreate(input: { workspaceId: string; projectId: string }):
+    Promise<import('../main/team-card-create-outbox').PendingTeamCardCreate | null>;
+  acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string;
+    mutationId: string; cardId: string }): Promise<void>;
   teamCalendarEvents(input: { workspaceId: string; projectId: string }): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: { workspaceId: string; projectId: string } &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;

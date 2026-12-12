@@ -21,6 +21,7 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
 import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
+import { TeamCardCreateOutboxStore } from './team-card-create-outbox';
 import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
 import { TeamMemberResultSharing } from './team-member-result-sharing';
@@ -273,7 +274,9 @@ function installIpc(): void {
     new TeamWhiteboardOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-whiteboard-outbox')),
     new TeamProjectMessageOutboxStore(userDataDirectory,
-      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')));
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
+    new TeamCardCreateOutboxStore(userDataDirectory,
+      new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -409,6 +412,8 @@ function installIpc(): void {
     return board;
   });
   bind('createTeamCard', (input: Parameters<StudioAPI['createTeamCard']>[0]) => teamRemoteClient.createCard(input));
+  bind('pendingTeamCardCreate', (input: Parameters<StudioAPI['pendingTeamCardCreate']>[0]) => teamRemoteClient.pendingCardCreate(input));
+  bind('acknowledgeTeamCardCreate', (input: Parameters<StudioAPI['acknowledgeTeamCardCreate']>[0]) => teamRemoteClient.acknowledgeCardCreate(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) =>

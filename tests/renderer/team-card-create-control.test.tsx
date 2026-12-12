@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamCardCreateControl } from '../../src/renderer/components/TeamCardCreateControl';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
+import type { PendingTeamCardCreate } from '../../src/main/team-card-create-outbox';
 
 const board = { columns: [
   { id: 'todo', name: 'To Do', startsAgent: false },
@@ -16,38 +17,57 @@ afterEach(() => {
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
 });
 
-it('shows direct creation only to an approver and retries an uncertain reply with the same mutation ID', async () => {
-  const createTeamCard = vi.fn().mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
-    .mockResolvedValue({ cardId: 'created-card', repeated: true });
-  Object.defineProperty(window, 'studio', { configurable: true, value: { createTeamCard } });
+it('resumes an uncertain card after remount and a failed board reload without creating a second card', async () => {
+  let saved: PendingTeamCardCreate | null = null;
+  const pendingTeamCardCreate = vi.fn(async () => saved);
+  const createTeamCard = vi.fn(async (input: { workspaceId: string; projectId: string;
+    columnId: string; title: string; mutationId: string }) => {
+    const command = { ...input, memberId: 'owner', cardId: null };
+    if (saved && JSON.stringify({ ...saved, cardId: null }) !== JSON.stringify(command))
+      throw new Error('Second card would be unsafe.');
+    saved = command;
+    if (createTeamCard.mock.calls.length === 1) throw new Error('Coordinator is unavailable.');
+    saved = { ...command, cardId: 'created-card' };
+    return { cardId: 'created-card', repeated: true };
+  });
+  const acknowledgeTeamCardCreate = vi.fn(async () => { saved = null; });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate } });
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
   const onCreated = vi.fn().mockRejectedValueOnce(new Error('Board reload failed.'))
     .mockResolvedValue(undefined);
   const onOpenWhiteboard = vi.fn();
   const render = (canCreate: boolean, canPropose: boolean, currentBoard = board) =>
     <TeamCardCreateControl workspaceId="workspace" projectId="project" board={currentBoard}
       canCreate={canCreate} canPropose={canPropose} onCreated={onCreated} onOpenWhiteboard={onOpenWhiteboard} />;
+  let root = createRoot(host);
   try {
     await act(async () => { root.render(render(true, true)); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
     expect([...host.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['To Do']);
-    const title = host.querySelector<HTMLInputElement>('input')!;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, ' Shared task ');
-      title.dispatchEvent(new Event('input', { bubbles: true })); });
-    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+    const input = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ' Shared task ');
+      input.dispatchEvent(new Event('input', { bubbles: true })); });
     await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Coordinator is unavailable');
-    await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(host.querySelector('.team-card-create-pending')?.textContent).toContain('Anlage noch nicht bestätigt');
+    expect(host.querySelector('.team-card-create-trigger')).toBeNull();
+    const firstMutation = createTeamCard.mock.calls[0]![0].mutationId;
+    await act(async () => { root.unmount(); }); root = createRoot(host);
+    await act(async () => { root.render(render(true, true)); });
+    expect(pendingTeamCardCreate.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click(); });
+    expect(createTeamCard.mock.calls[1]![0].mutationId).toBe(firstMutation);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Board reload failed');
-    expect(host.querySelector('form')).not.toBeNull();
-    await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(createTeamCard).toHaveBeenCalledTimes(3);
-    expect(createTeamCard.mock.calls[0]![0]).toEqual(createTeamCard.mock.calls[1]![0]);
-    expect(createTeamCard.mock.calls[1]![0]).toEqual(createTeamCard.mock.calls[2]![0]);
-    expect(createTeamCard.mock.calls[0]![0]).toMatchObject({ columnId: 'todo', title: 'Shared task' });
-    expect(onCreated).toHaveBeenCalledWith('created-card');
+    expect(saved?.cardId).toBe('created-card');
+    await act(async () => { root.unmount(); }); root = createRoot(host);
+    await act(async () => { root.render(render(true, true)); });
+    expect(host.querySelector('.team-card-create-pending')?.textContent).toContain('Aufgabe angelegt');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click(); });
+    expect(createTeamCard).toHaveBeenCalledTimes(2);
+    expect(acknowledgeTeamCardCreate).toHaveBeenCalledWith({ workspaceId: 'workspace',
+      projectId: 'project', mutationId: firstMutation, cardId: 'created-card' });
+    expect(host.querySelector('.team-card-create-trigger')).not.toBeNull();
     await act(async () => { root.render(render(false, true)); });
     expect(host.querySelector('.team-card-create-trigger')).toBeNull();
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-proposal button')!.click(); });
@@ -56,6 +76,68 @@ it('shows direct creation only to an approver and retries an uncertain reply wit
     expect(host.querySelector('.team-card-create-proposal')).toBeNull();
     await act(async () => { root.render(render(true, false, { ...board, queueState: 'running' })); });
     expect(host.querySelector<HTMLButtonElement>('.team-card-create-trigger')?.disabled).toBe(true);
-    expect(host.querySelector('.team-card-create-hint')?.textContent).toContain('Projektlauf zuerst anhalten');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('blocks creation if the protected pending-command check fails', async () => {
+  const pendingTeamCardCreate = vi.fn().mockRejectedValueOnce(new Error('Protected storage unavailable.'))
+    .mockResolvedValueOnce(null);
+  const createTeamCard = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: { pendingTeamCardCreate, createTeamCard } });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+      board={board} canCreate canPropose={false} onCreated={async () => undefined} onOpenWhiteboard={() => undefined} />); });
+    expect(host.querySelector('.team-card-create-trigger')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Protected storage unavailable');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click(); });
+    expect(host.querySelector('.team-card-create-trigger')).not.toBeNull();
+    expect(createTeamCard).not.toHaveBeenCalled();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('returns to editable details after a definite server rejection cleared the command', async () => {
+  const pendingTeamCardCreate = vi.fn().mockResolvedValue(null);
+  const createTeamCard = vi.fn().mockRejectedValue(new Error('Coordinator request failed (HTTP 400).'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: { pendingTeamCardCreate, createTeamCard } });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+      board={board} canCreate canPropose={false} onCreated={async () => undefined} onOpenWhiteboard={() => undefined} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
+    const input = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Synthetic task');
+      input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(host.querySelector('form')).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Angaben prüfen');
+    expect(host.querySelector('.team-card-create-pending')).toBeNull();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('opens an already confirmed card during a running queue without another POST', async () => {
+  const pendingTeamCardCreate = vi.fn().mockResolvedValue({ workspaceId: 'workspace', projectId: 'project',
+    memberId: 'owner', columnId: 'todo', title: 'Confirmed task', mutationId: 'mutation', cardId: 'card' });
+  const createTeamCard = vi.fn();
+  const acknowledgeTeamCardCreate = vi.fn().mockResolvedValue(undefined);
+  const onCreated = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate } });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+      board={{ ...board, queueState: 'running' }} canCreate canPropose={false}
+      onCreated={onCreated} onOpenWhiteboard={() => undefined} />); });
+    const button = host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!;
+    expect(button.disabled).toBe(false);
+    await act(async () => { button.click(); });
+    expect(onCreated).toHaveBeenCalledWith('card');
+    expect(createTeamCard).not.toHaveBeenCalled();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

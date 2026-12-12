@@ -23,6 +23,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
+import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -730,7 +731,8 @@ export class TeamRemoteClient {
     private readonly outbox?: TeamDraftOutboxStore,
     private readonly checkTailnet: () => Promise<string> = activeTailnetIPv4,
     private readonly whiteboardOutbox?: TeamWhiteboardOutboxStore,
-    private readonly messageOutbox?: TeamProjectMessageOutboxStore) {}
+    private readonly messageOutbox?: TeamProjectMessageOutboxStore,
+    private readonly cardCreateOutbox?: TeamCardCreateOutboxStore) {}
 
   private async guardedRequest(target: string, init: RequestInit): Promise<Response> {
     // A disconnected tailnet must not fall back to a plain route before sending a bearer token.
@@ -1207,13 +1209,52 @@ export class TeamRemoteClient {
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
+      memberId: connection.memberId, mutationId: input.mutationId };
+    if (this.cardCreateOutbox) await this.cardCreateOutbox.enqueue({ ...scope,
+      columnId: input.columnId, title: input.title.trim(), cardId: null });
+    let response: unknown;
+    try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId }));
+        title: input.title.trim(), mutationId: input.mutationId }, MAX_RESPONSE, connection.memberId); }
+    catch (error) {
+      // HTTP 400 is a definitive validation rejection: the server transaction never created a card.
+      if (this.cardCreateOutbox && error instanceof Error &&
+        error.message === 'Coordinator request failed (HTTP 400).')
+        await this.cardCreateOutbox.reject(scope);
+      throw error;
+    }
+    const value = record(response);
     if (!value || typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
       typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team card creation result.');
+    if (this.cardCreateOutbox) await this.cardCreateOutbox.confirm(scope, value.cardId);
     return { cardId: value.cardId, repeated: value.repeated };
+  }
+
+  async pendingCardCreate(input: { workspaceId: string; projectId: string }): Promise<PendingTeamCardCreate | null> {
+    if (!UUID.test(input.projectId) || !this.cardCreateOutbox) throw new Error('Team card recovery is unavailable.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const pending = await this.cardCreateOutbox.get({ ...input, memberId: connection.memberId });
+    if (!pending) return null;
+    // A saved local command must not reveal a title after access or plan-acceptance was revoked.
+    const workspace = await this.workspace(input.workspaceId);
+    if (!['owner', 'admin'].includes(workspace.member.role) ||
+      !workspace.projects.some((project) => project.id === input.projectId && project.canAcceptPlan))
+      throw new Error('Team card creation is no longer permitted.');
+    return pending;
+  }
+
+  async acknowledgeCardCreate(input: { workspaceId: string; projectId: string;
+    mutationId: string; cardId: string }): Promise<void> {
+    if (![input.projectId, input.mutationId, input.cardId].every((id) => UUID.test(id)) || !this.cardCreateOutbox)
+      throw new Error('Invalid team card recovery.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    await this.cardCreateOutbox.acknowledge({ ...input, memberId: connection.memberId });
   }
 
   async calendarEvents(input: { workspaceId: string; projectId: string }): Promise<TeamCalendarSnapshot> {

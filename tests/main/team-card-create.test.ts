@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamCardCreateOutboxStore } from '../../src/main/team-card-create-outbox';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
@@ -73,6 +74,56 @@ it('creates one canonical card for two clients, replays a lost reply after resta
       .get(project.id) as { count: number }).count).toBe(2);
     const adminResult = await post(admin.credential, { columnId: column.id, title: 'Admin task', mutationId: randomUUID() });
     expect(adminResult.status).toBe(200);
+    const sealed = { isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (value: string) => Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`),
+      decryptStringAsync: async (value: Buffer) => ({
+        result: Buffer.from(value.toString().slice(7), 'base64').toString(), shouldReEncrypt: false }) };
+    const pendingStore = new TeamCardCreateOutboxStore(root, sealed);
+    let loseReply = true;
+    const unreliableRequest = (credential: string) => (async (target: string | URL | Request, init?: RequestInit) => {
+      const response = await fetch(String(target).replace('https://team.example.test', base), init);
+      if (loseReply && init?.method === 'POST' && String(target).endsWith(`/v1/projects/${project.id}/cards`)) {
+        loseReply = false;
+        throw new Error('Reply lost after commit');
+      }
+      return response;
+    }) as typeof fetch;
+    const journalClient = (credential: string, memberId: string) => new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl: 'https://team.example.test', credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
+    unreliableRequest(credential), undefined, undefined, undefined, undefined, pendingStore);
+    const pendingInput = { workspaceId: owner.workspaceId, projectId: project.id,
+      columnId: column.id, title: 'Lost reply task', mutationId: randomUUID() };
+    await expect(journalClient(owner.credential, owner.owner.id).createCard(pendingInput))
+      .rejects.toThrow('Coordinator is unavailable');
+    await server.close(); store.close();
+    store = new StudioStore(file); server = new TeamCoordinatorHttp(store); base = await server.start();
+    const restartedClient = journalClient(owner.credential, owner.owner.id);
+    const pending = await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id });
+    expect(pending).toMatchObject({ title: pendingInput.title, mutationId: pendingInput.mutationId, cardId: null });
+    await expect(restartedClient.createCard({ ...pendingInput, mutationId: randomUUID() }))
+      .rejects.toThrow('Resolve the pending team card');
+    const resumed = await restartedClient.createCard(pendingInput);
+    expect(resumed.repeated).toBe(true);
+    expect((await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId,
+      projectId: project.id }))?.cardId).toBe(resumed.cardId);
+    await restartedClient.acknowledgeCardCreate({ workspaceId: owner.workspaceId,
+      projectId: project.id, mutationId: pendingInput.mutationId, cardId: resumed.cardId });
+    expect(await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id })).toBeNull();
+    await expect(restartedClient.createCard({ ...pendingInput, columnId: foreignColumn.id,
+      mutationId: randomUUID() })).rejects.toThrow('HTTP 400');
+    expect(await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id })).toBeNull();
+    expect((store.db.prepare('SELECT COUNT(*) AS count FROM cards WHERE project_id = ?')
+      .get(project.id) as { count: number }).count).toBe(4);
+    loseReply = true;
+    const revokedInput = { ...pendingInput, title: 'Revoked member task', mutationId: randomUUID() };
+    await expect(journalClient(admin.credential, admin.member.id).createCard(revokedInput))
+      .rejects.toThrow('Coordinator is unavailable');
+    revokeTeamMember(store.db, owner.credential, admin.member.id);
+    await expect(journalClient(admin.credential, admin.member.id).pendingCardCreate({
+      workspaceId: owner.workspaceId, projectId: project.id })).rejects.toThrow('revoked');
+    await expect(journalClient(admin.credential, admin.member.id).createCard(revokedInput))
+      .rejects.toThrow('revoked');
     store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null,
       activeWorkflowId: null, pauseReason: null });
     expect((await post(owner.credential, { columnId: column.id, title: 'Blocked task', mutationId: randomUUID() })).status).toBe(423);
