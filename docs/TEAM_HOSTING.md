@@ -52,6 +52,20 @@ npm run team:coordinator:maintenance -- restore --file <verified-backup.sqlite> 
 
 The restore checks the source, copies and checks the new file, and refuses an existing target. Change the service's data-directory setting to the new instance only after a separate health and workspace check. Keep the old directory untouched until that check succeeds; never point the running service at a partially restored directory. This is a **database-only** recovery path. The bootstrap project path stored in SQLite still points to the original data directory after restore. The project directory, owner bootstrap credential, member-result quarantine bundles, files referenced by card attachments, and any future external file storage are not included. Health and database integrity can therefore pass while the restored workspace is incomplete. Do not switch a production service to this restore without a separate project/file recovery and path migration. Windows ACLs, offsite encryption and scheduled retention need separate acceptance.
 
+### Offline hosted bundle preview
+
+For the current **single bootstrap project** there is a separate, restricted offline bundle command. First stop the hosted coordinator with the service manager and confirm it is inactive. The hosted startup script and this command use the same Linux `flock` file; the backup refuses to run while the new hosted launcher holds the lock. The lock is released by the kernel on exit or crash. Older deployments that do not use this launcher must be stopped manually before the command. Do not remove the lock file as a way to bypass a live service.
+
+```text
+npm run team:coordinator:maintenance -- full-backup --data-dir <private-data-directory> --out-dir <private-backup-parent>
+npm run team:coordinator:maintenance -- full-verify --bundle-dir <created-bundle-directory>
+npm run team:coordinator:maintenance -- full-restore --bundle-dir <created-bundle-directory> --target-dir <private-parent/new-instance>
+```
+
+The bundle includes the SQLite snapshot, the private owner bootstrap credential and the `project` tree. It rejects symlinks, special files, unknown top-level data, multiple projects, known external attachment/worktree/session records, overlapping source/target paths, more than 10,000 project entries or more than 1 GiB of project files. Restore refuses an existing destination, verifies every file, and changes the single stored project path to the restored directory. The source remains untouched. The bundle contains live credentials and project contents: keep it private and encrypt it before copying it off the host. The `hashScope` field distinguishes the source manifest hash from the restored database hash after path relocation. SHA-256 values detect accidental changes; they are not signatures. Test an actual restored service before switching its systemd data directory. When running the lock-aware launcher through systemd, use `KillMode=mixed` so the wrapper forwards one graceful termination signal to its child; verify stop and restart on the host.
+
+This is not yet a general production backup. It does not cover future external storage, quarantine bundles, unknown path-bearing records, key rotation, offsite encryption, scheduled retention or a live multi-project workspace. A Linux service stop, `flock` contention, crash recovery and the restored app must be checked on the actual VPS before this preview can be used there.
+
 ## Service split
 
 1. Extract the coordinator from Electron into a separately runnable service with its own durable database, migrations, health checks, backup and restore, and structured operational logs. Keep its HTTP listener on loopback or a private interface; a configured reverse proxy terminates HTTPS. The current `TeamCoordinatorHttp` must **not** be exposed directly to the public internet.
