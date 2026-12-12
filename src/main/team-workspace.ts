@@ -953,10 +953,15 @@ export function authenticateTeamMember(db: Database.Database, credential: string
   const row = db.prepare('SELECT * FROM team_members WHERE credential_hash = ?')
     .get(hash(credential)) as (MemberRow & { hosted_account_id?: string | null }) | undefined;
   if (!row || row.revoked_at) throw new Error('Team credential is unavailable.');
-  if (row.hosted_account_id && !db.prepare('SELECT 1 FROM hosted_accounts WHERE id = ? AND disabled_at IS NULL').get(row.hosted_account_id)) {
+  if (!hostedAccountAvailable(db, row.hosted_account_id)) {
     throw new Error('Team credential is unavailable.');
   }
   return member(row);
+}
+
+/** Local members have no hosted account; bound members lose every project capability when disabled. */
+function hostedAccountAvailable(db: Database.Database, accountId: string | null | undefined): boolean {
+  return !accountId || Boolean(db.prepare('SELECT 1 FROM hosted_accounts WHERE id = ? AND disabled_at IS NULL').get(accountId));
 }
 
 function allowed(role: TeamRole, capability: TeamCapability): boolean {
@@ -994,9 +999,10 @@ function storeGrant(db: Database.Database, projectId: string, memberId: string, 
 /** Rechecks a requester's current rights without retaining their plaintext credential. */
 export function teamMemberHasProjectCapability(db: Database.Database, memberId: string, projectId: string,
   capability: TeamCapability): boolean {
-  const member = db.prepare('SELECT workspace_id, role, revoked_at FROM team_members WHERE id = ?')
-    .get(memberId) as { workspace_id: string; role: TeamRole; revoked_at: string | null } | undefined;
-  if (!member || member.revoked_at || !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?')
+  const member = db.prepare('SELECT * FROM team_members WHERE id = ?')
+    .get(memberId) as (MemberRow & { hosted_account_id?: string | null }) | undefined;
+  if (!member || member.revoked_at || !hostedAccountAvailable(db, member.hosted_account_id) ||
+    !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?')
     .get(projectId, member.workspace_id)) return false;
   const override = db.prepare('SELECT access FROM team_project_permissions WHERE project_id = ? AND member_id = ?')
     .get(projectId, memberId) as { access: 'none' | 'read' | 'edit' } | undefined;
@@ -1012,17 +1018,18 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
     .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const rows = db.prepare(`SELECT member.id, member.display_name, member.role, member.role_revision, permission.access
+  const rows = db.prepare(`SELECT member.*, permission.access
     FROM team_members member
     LEFT JOIN team_project_permissions permission ON permission.project_id = ? AND permission.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
     ORDER BY member.display_name COLLATE NOCASE, member.id`)
-    .all(projectId, actor.workspaceId) as Array<{ id: string; display_name: string; role: TeamRole; role_revision: number;
+    .all(projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number; hosted_account_id?: string | null;
       access: 'none' | 'read' | 'edit' | null }>;
   const grantRows = db.prepare(`SELECT member_id, capability FROM team_project_capability_grants WHERE project_id = ?`)
     .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>;
   const grants = new Set(grantRows.map((row) => `${row.member_id}:${row.capability}`));
   return rows.flatMap((row) => {
+    if (!hostedAccountAvailable(db, row.hosted_account_id)) return [];
     const access = row.role === 'owner' ? 'edit' : row.access ?? projectDefault?.access ?? 'edit';
     if (access === 'none') return [];
     const can = (capability: TeamCapability) => access === 'edit' &&
