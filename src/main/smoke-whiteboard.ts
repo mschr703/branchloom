@@ -282,13 +282,27 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!zoomOut) throw new Error('Whiteboard zoom control is missing.');
     const viewport = document.querySelector('.react-flow__viewport');
     if (!viewport) throw new Error('Whiteboard viewport is missing.');
-    // Each control click animates; let it settle before asking for the next zoom step.
-    for (let attempt = 0; attempt < 16 && new DOMMatrix(getComputedStyle(viewport).transform).a >= 0.85; attempt++) {
-      zoomOut.click();
+    const readZoom = () => new DOMMatrix(getComputedStyle(viewport).transform).a;
+    const settledZoom = async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
+      let previous = NaN; let stable = 0;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const zoom = readZoom();
+        stable = Number.isFinite(zoom) && Math.abs(zoom - previous) < 0.001 ? stable + 1 : 0;
+        if (stable >= 3) return zoom;
+        previous = zoom;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error('Whiteboard zoom animation did not settle.');
+    };
+    // Controls starts an asynchronous animation; finish each step before requesting another.
+    let zoom = await settledZoom();
+    for (let step = 0; step < 16 && zoom >= 0.85; step++) {
+      zoomOut.click();
+      const next = await settledZoom();
+      if (next >= zoom - 0.01) throw new Error('Whiteboard zoom-out control did not change the viewport: ' + next);
+      zoom = next;
     }
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
     if (!Number.isFinite(zoom) || zoom >= 0.9) throw new Error('Whiteboard did not zoom out before accepting the draft: ' + zoom);
     return zoom;
   })()`);
@@ -304,12 +318,21 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     throw new Error('Accepted node did not appear on the canvas.');
   })()`);
   await runRenderer(`(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 250));
     const viewport = document.querySelector('.react-flow__viewport');
-    const zoom = viewport ? new DOMMatrix(getComputedStyle(viewport).transform).a : NaN;
-    if (!Number.isFinite(zoom) || Math.abs(zoom - ${JSON.stringify(draftZoom)}) > 0.03)
-      throw new Error('Accepting a Whiteboard box changed the chosen zoom from ${draftZoom} to ' + zoom);
-    return true;
+    if (!viewport) throw new Error('Whiteboard viewport disappeared after accepting the draft.');
+    let previous = NaN; let stable = 0;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const zoom = new DOMMatrix(getComputedStyle(viewport).transform).a;
+      stable = Number.isFinite(zoom) && Math.abs(zoom - previous) < 0.001 ? stable + 1 : 0;
+      if (stable >= 3) {
+        if (Math.abs(zoom - ${JSON.stringify(draftZoom)}) > 0.03)
+          throw new Error('Accepting a Whiteboard box changed the chosen zoom from ${draftZoom} to ' + zoom);
+        return true;
+      }
+      previous = zoom;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('Whiteboard zoom did not settle after accepting the draft.');
   })()`);
   const accepted = whiteboardSnapshot(store, project.id);
   if (accepted.nodes.length !== before.nodes.length + 1) throw new Error('Accepted node was not persisted.');
