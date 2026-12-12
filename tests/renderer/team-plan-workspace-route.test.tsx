@@ -44,7 +44,7 @@ afterEach(() => {
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-it('opens a teammate’s card outside the ordinary board slice and retains the focus on refresh', async () => {
+it('opens a teammate’s last changed card outside the ordinary board slice and retains the focus on refresh', async () => {
   const targetId = 'card-201';
   const ordinary = { projectName: 'Large project', projectId: 'project',
     columns: [{ id: 'todo', name: 'To Do', startsAgent: false }], cards: [],
@@ -61,9 +61,9 @@ it('opens a teammate’s card outside the ordinary board slice and retains the f
         canProposePlan: false, canAcceptPlan: false }] }),
     teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([{ id: 'teammate', displayName: 'Teammate',
       role: 'editor', roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false,
-      canStartAgent: false }]),
-    teamProjectPresence: vi.fn().mockResolvedValue([{ memberId: 'teammate', displayName: 'Teammate',
-      view: 'board', cardId: targetId, observedAt: '2026-12-12T00:00:00.000Z' }]),
+      canStartAgent: false, lastCardChangeAt: '2026-12-12T00:00:00.000Z',
+      lastCardChangeCard: { id: targetId, title: 'The exact target' } }]),
+    teamProjectPresence: vi.fn().mockResolvedValue([]),
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
@@ -71,7 +71,8 @@ it('opens a teammate’s card outside the ordinary board slice and retains the f
   try {
     await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
     expect(host.querySelector('.team-workspace-detail')?.textContent).toContain('Wähle eine Karte');
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Geöffnete Karte laden"]')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(
+      '[aria-label="Zuletzt geänderte Karte The exact target öffnen"]')!.click(); });
     expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: targetId });
     expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('The exact target');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });

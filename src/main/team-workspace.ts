@@ -37,6 +37,7 @@ export interface TeamProjectMember {
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
+  lastCardChangeCard?: { id: string; title: string } | null;
 }
 
 export interface TeamAgentLaunch {
@@ -1148,26 +1149,32 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
     .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
   const rows = db.prepare(`SELECT member.*, permission.access,
-      colors.color_key, COALESCE(colors.revision, 0) AS color_revision,
-      (SELECT MAX(changed_at) FROM (
-        SELECT MAX(command.created_at) AS changed_at FROM team_card_commands command
-          WHERE command.project_id = ? AND command.actor_id = member.id
-            AND command.committed_revision > command.base_revision
-        UNION ALL
-        SELECT MAX(creation.created_at) AS changed_at FROM team_card_creations creation
-          WHERE creation.project_id = ? AND creation.actor_id = member.id
-        UNION ALL
-        SELECT MAX(draft.applied_at) AS changed_at FROM team_card_draft_mutations draft
-          WHERE draft.project_id = ? AND draft.actor_id = member.id AND draft.changed = 1
-      )) AS last_card_change_at
+      colors.color_key, COALESCE(colors.revision, 0) AS color_revision
     FROM team_members member
     LEFT JOIN team_project_permissions permission ON permission.project_id = ? AND permission.member_id = member.id
     LEFT JOIN team_project_member_colors colors ON colors.project_id = ? AND colors.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
-    ORDER BY member.display_name COLLATE NOCASE, member.id`)
-    .all(projectId, projectId, projectId, projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
-      color_key: string | null; color_revision: number; last_card_change_at: string | null;
+    ORDER BY member.display_name COLLATE NOCASE, member.id LIMIT 501`)
+    .all(projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
+      color_key: string | null; color_revision: number;
       hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null }>;
+  if (rows.length > 500) throw new Error('Project member roster is too large.');
+  type ChangeRow = { card_id: string; changed_at: string; title: string | null };
+  const commandChange = db.prepare(`SELECT command.card_id, command.created_at AS changed_at, card.title
+    FROM team_card_commands command
+    LEFT JOIN cards card ON card.id = command.card_id AND card.project_id = command.project_id AND card.archived_at IS NULL
+    WHERE command.project_id = ? AND command.actor_id = ? AND command.committed_revision > command.base_revision
+    ORDER BY command.created_at DESC, command.card_id DESC LIMIT 1`);
+  const creationChange = db.prepare(`SELECT creation.card_id, creation.created_at AS changed_at, card.title
+    FROM team_card_creations creation
+    LEFT JOIN cards card ON card.id = creation.card_id AND card.project_id = creation.project_id AND card.archived_at IS NULL
+    WHERE creation.project_id = ? AND creation.actor_id = ?
+    ORDER BY creation.created_at DESC, creation.card_id DESC LIMIT 1`);
+  const draftChange = db.prepare(`SELECT draft.card_id, draft.applied_at AS changed_at, card.title
+    FROM team_card_draft_mutations draft
+    LEFT JOIN cards card ON card.id = draft.card_id AND card.project_id = draft.project_id AND card.archived_at IS NULL
+    WHERE draft.project_id = ? AND draft.actor_id = ? AND draft.changed = 1
+    ORDER BY draft.applied_at DESC, draft.card_id DESC LIMIT 1`);
   const grantRows = db.prepare(`SELECT member_id, capability FROM team_project_capability_grants WHERE project_id = ?`)
     .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>;
   const grants = new Set(grantRows.map((row) => `${row.member_id}:${row.capability}`));
@@ -1181,11 +1188,16 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
     const canManageTask = can('manage_task');
     const canStartAgent = can('start_agent');
     const canWrite = CAPABILITIES.some((capability) => capability !== 'read' && can(capability));
+    const lastChange = [commandChange, creationChange, draftChange]
+      .map((statement) => statement.get(projectId, row.id) as ChangeRow | undefined)
+      .filter((change): change is ChangeRow => Boolean(change?.changed_at))
+      .sort((a, b) => b.changed_at.localeCompare(a.changed_at) || b.card_id.localeCompare(a.card_id))[0];
     return [{ id: row.id, displayName: row.display_name, role: row.role, roleRevision: row.role_revision,
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
       canEditDraft, canManageTask, canStartAgent,
       colorKey: memberColor(row.id, row.color_key), colorRevision: row.color_revision,
-      lastCardChangeAt: row.last_card_change_at }];
+      lastCardChangeAt: lastChange?.changed_at ?? null,
+      lastCardChangeCard: lastChange?.title ? { id: lastChange.card_id, title: sharedTeamTitle(lastChange.title) } : null }];
   });
 }
 

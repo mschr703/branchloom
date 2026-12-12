@@ -7,7 +7,7 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
-import { createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
+import { createTeamCard, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 import { TeamLocalService } from '../../src/main/team-local-service';
@@ -58,6 +58,13 @@ it('resumes a lost invitation reply with the same credential and recognizes late
       expect.objectContaining({ id: owner.owner.id, displayName: 'Owner', role: 'owner', projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }),
       expect.objectContaining({ id: joined.memberId, displayName: 'Colleague', role: 'editor', projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }),
     ]));
+    const created = createTeamCard(store, { credential: owner.credential, projectId: project.id,
+      columnId: store.snapshot(project.id).columns[0]!.id, title: 'Reviewed change', mutationId: randomUUID() });
+    expect((await resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id }))
+      .find((member) => member.id === owner.owner.id)).toMatchObject({
+        lastCardChangeCard: { id: created.cardId, title: 'Reviewed change' },
+        lastCardChangeAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      });
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM team_members').get() as { count: number }).count).toBe(2);
     expect(await resumed.pendingJoin()).toBeNull();
     revokeTeamMember(store.db, owner.credential, joined.memberId);

@@ -7,6 +7,7 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
+import { sharedTeamTitle } from './sensitive-content';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
@@ -130,6 +131,7 @@ export interface TeamProjectMember {
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
+  lastCardChangeCard?: { id: string; title: string } | null;
 }
 
 export type TeamDraftStreamEvent =
@@ -1557,6 +1559,14 @@ export class TeamRemoteClient {
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
           (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
         throw new Error('Coordinator returned an invalid project roster.');
+      const lastCard = member.lastCardChangeCard === undefined || member.lastCardChangeCard === null
+        ? member.lastCardChangeCard : record(member.lastCardChangeCard);
+      if (member.lastCardChangeCard !== undefined && member.lastCardChangeCard !== null && !lastCard)
+        throw new Error('Coordinator returned an invalid project roster.');
+      if (lastCard !== undefined && lastCard !== null &&
+        (!UUID.test(lastCard.id as string) || typeof lastCard.title !== 'string' ||
+          !lastCard.title.trim() || lastCard.title.length > 160 || !member.lastCardChangeAt))
+        throw new Error('Coordinator returned an invalid project roster.');
       ids.add(member.id);
       return { id: member.id, displayName: member.displayName, role: member.role as TeamRole,
         roleRevision: member.roleRevision as number,
@@ -1564,7 +1574,9 @@ export class TeamRemoteClient {
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
-        lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null };
+        lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,
+        lastCardChangeCard: lastCard === undefined ? undefined : lastCard === null ? null
+          : { id: lastCard.id as string, title: sharedTeamTitle(lastCard.title as string) } };
     });
   }
 

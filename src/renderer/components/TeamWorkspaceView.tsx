@@ -111,7 +111,8 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
   </details>;
 }
 
-function memberEvidence(member: { id: string; lastCardChangeAt?: string | null }, projectMember: TeamProjectMember | undefined,
+function memberEvidence(member: { id: string; lastCardChangeAt?: string | null;
+  lastCardChangeCard?: { id: string; title: string } | null }, projectMember: TeamProjectMember | undefined,
   presence: TeamPresenceMember[], presenceState: 'loading' | 'live' | 'unavailable', hasProjectAccess: boolean,
   cards: CollaborativeTeamBoard['cards'], onOpenCard?: (cardId: string) => void) {
   if (!hasProjectAccess) return <small>Kein Projektzugang</small>;
@@ -123,10 +124,16 @@ function memberEvidence(member: { id: string; lastCardChangeAt?: string | null }
       : location ? `Online · ${viewName(location.view, 'de')}`
         : 'Keine aktuelle Ansicht gemeldet';
   const changedAt = projectMember?.lastCardChangeAt ?? member.lastCardChangeAt;
+  const changedCard = projectMember?.lastCardChangeCard === undefined
+    ? member.lastCardChangeCard : projectMember.lastCardChangeCard;
   const editText = projectMember?.lastCardChangeAt === undefined && member.lastCardChangeAt === undefined
     ? <span>Kartenänderungen nicht verfügbar</span>
     : changedAt && Number.isFinite(Date.parse(changedAt))
-    ? <time dateTime={changedAt}>Letzte Kartenänderung: {new Date(changedAt).toLocaleString('de-DE')}</time>
+    ? <><time dateTime={changedAt}>Letzte Kartenänderung: {new Date(changedAt).toLocaleString('de-DE')}</time>
+      {changedCard ? <> · {onOpenCard ? <button type="button"
+        className="text-button team-member-card-link team-member-last-change-link"
+        onClick={() => onOpenCard(changedCard.id)} aria-label={`Zuletzt geänderte Karte ${changedCard.title} öffnen`}>
+        {changedCard.title}</button> : changedCard.title}</> : null}</>
     : <span>Keine belegte Kartenänderung</span>;
   return <span className="team-member-evidence"><small>{presenceText}{openedCard ? <> · {onOpenCard ?
     <button type="button" className="text-button team-member-card-link" onClick={() => onOpenCard(openedCard.id)}
