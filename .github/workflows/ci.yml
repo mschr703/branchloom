@@ -87,6 +87,8 @@ jobs:
   affected-tests:
     needs: scope
     if: needs.scope.outputs.code_changed == 'true'
+    env:
+      CI_WEIGHTED_SHARD: '1'
     strategy:
       fail-fast: false
       matrix:
