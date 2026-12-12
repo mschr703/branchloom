@@ -1123,8 +1123,9 @@ try {
   owner = await launch('owner');
   await navigateTeam(owner.page);
   if (restartMemberBeforeReconnect) {
-    await member.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
-      projectId: ${JSON.stringify(project.id)} })`);
+    await waitFor(() => member.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+      projectId: ${JSON.stringify(project.id)} }).then(() => true, () => false)`),
+    'member Board reconnect after owner restart', 30_000);
   } else {
     await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
   }
@@ -1140,6 +1141,37 @@ try {
     readFileSync(launchCountFile, 'utf8').trim().split(/\r?\n/).length !== 1) {
     throw new Error(`Offline member worker was duplicated or its result was lost: ${JSON.stringify(recoveredRun)}`);
   }
+  // Revoking an active editor must remove the previously loaded board and card,
+  // not merely reject the next write while keeping private project data visible.
+  await navigateTeam(member.page);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-open-shared-board"))'),
+    'member Board entry before revocation', 20_000);
+  await member.page.evaluate('document.querySelector(".team-open-shared-board").click()');
+  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
+  'member canonical card before revocation', 20_000);
+  await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
+    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
+  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-card-detail .team-card-draft textarea:not(:disabled)"))'),
+    'member editing the card before revocation', 20_000);
+  await owner.page.evaluate(`window.studio.revokeTeamMember({ projectId: ${JSON.stringify(project.id)},
+    memberId: ${JSON.stringify(joined.memberId)} })`);
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board-error')) &&
+    !document.querySelector('.remote-team-board .task-card') &&
+    !document.querySelector('.remote-team-card-detail')`),
+  'revoked member board and card cleared', 20_000);
+  const revokedRead = await member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
+  }).then(() => null, (reason) => String(reason?.message ?? reason))`);
+  if (!revokedRead || !/revoked|unauthori[sz]ed|not permitted/i.test(revokedRead))
+    throw new Error(`Revoked member could still read the team Board: ${revokedRead}`);
+  await stop(member, true);
+  member = await launch('member');
+  const afterRevokedRestart = await member.page.evaluate(`window.studio.teamBoard({
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
+  }).then(() => null, (reason) => String(reason?.message ?? reason))`);
+  if (!afterRevokedRestart || !/revoked|unauthori[sz]ed|not permitted/i.test(afterRevokedRestart))
+    throw new Error(`Member restart regained access after revocation: ${afterRevokedRestart}`);
   process.stdout.write('TEAM_TWO_PROCESS_SMOKE_OK\n');
   }
 } catch (error) {
