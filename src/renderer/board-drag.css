@@ -1,4 +1,8 @@
 /* Drag feedback belongs to the moving card and its actual destination. */
+:root[data-theme] .board-scroll, :root[data-theme] .board-scroll > .board-columns { cursor: grab; }
+:root[data-theme] .board-scroll .board-column, :root[data-theme] .board-scroll .new-column-form { cursor: default; }
+:root[data-theme] .board-scroll.is-panning, :root[data-theme] .board-scroll.is-panning > .board-columns { cursor: grabbing; user-select: none; }
+
 :root[data-theme] .board-card-wrap > .task-card:not(.archived) {
   touch-action: pan-y pinch-zoom;
 }
