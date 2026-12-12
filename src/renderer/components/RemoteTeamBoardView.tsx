@@ -406,7 +406,7 @@ export function RemoteTeamBoardView({ workspaceId, projectId, projectName, onTea
         projectId={projectId} card={selected} canPropose={rights.canProposePlan} canDecide={rights.canAcceptPlan && canApplyPlanning}
         offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
         focusRequestId={reviewFocus?.cardId === selected.id ? reviewFocus.requestId : null} />
-      <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
+      <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} projectMembers={members} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}
         requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}

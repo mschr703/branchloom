@@ -608,7 +608,7 @@ it('shows the saved human assignee on a collapsed card separately from the repor
     { id: uuid('000000000097'), displayName: 'Ada', role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
       canManageTask: false, canStartAgent: true },
     { id: uuid('000000000096'), displayName: 'Bert Novak', role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
-      canManageTask: false, canStartAgent: true },
+      canManageTask: false, canStartAgent: true, colorKey: 'green', colorRevision: 1 },
   ]);
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
@@ -616,6 +616,7 @@ it('shows the saved human assignee on a collapsed card separately from the repor
     expect(card.querySelector('.team-card-assignee-identity')?.getAttribute('aria-label')).toBe('Zuständig: Bert Novak');
     expect(card.getAttribute('aria-describedby')).toBe(`team-card-assignee-${cardId}`);
     expect(view.host.querySelector(`#team-card-assignee-${cardId}`)?.textContent).toContain('Bert Novak');
+    expect(card.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color')).toBe('green');
     expect(card.textContent).toContain('Ada · Laufend gemeldet');
     expect(card.textContent).toContain('Bert Novak');
     expect(view.teamProjectMembers).toHaveBeenCalledWith({ workspaceId, projectId });
@@ -630,6 +631,7 @@ it('keeps a collapsed assignment honest when the member list fails or access is 
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
     expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Zuständigkeit derzeit nicht auflösbar');
+    expect(card.querySelector('.team-card-assignee-monogram')).toBeNull();
     view.teamProjectMembers.mockResolvedValue([]);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Mitglied nicht mehr verfügbar');

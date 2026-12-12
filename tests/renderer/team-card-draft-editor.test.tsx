@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { TeamCardDraftEditor } from '../../src/renderer/components/TeamCardDraftEditor';
 import type { TeamDraftWindowEvent } from '../../src/shared/types';
+import type { TeamProjectMember } from '../../src/main/team-remote-client';
 
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
@@ -48,20 +49,25 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
 
 it('shows only authenticated current viewers while the live card stream is connected', async () => {
   const view = setup();
+  const colorRoster: TeamProjectMember[] = [{ id: 'member-a', displayName: 'Alex', role: 'editor', roleRevision: 0,
+    projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false, colorKey: 'blue', colorRevision: 1 }];
   try {
     await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
-      cardId="card" cardTitle="Plan the flow" canEdit />); });
+      cardId="card" cardTitle="Plan the flow" canEdit projectMembers={colorRoster} />); });
     expect(view.host.textContent).toContain('Live-Verbindung wird aufgebaut');
     await act(async () => { view.emit({ type: 'connected' }); view.emit({ event: { type: 'presence', members: [
       { memberId: 'member-a', displayName: 'Alex' }, { memberId: 'member-b', displayName: 'Sam' },
     ] } }); });
     expect(view.host.textContent).toContain('Geöffnet von: Alex, Sam');
+    expect(view.host.querySelector('[data-color="blue"]')?.textContent).toBe('Alex');
+    expect([...view.host.querySelectorAll('.team-card-presence-person')].find((item) => item.textContent?.includes('Sam'))?.hasAttribute('data-color')).toBe(false);
     expect(view.host.textContent).toContain('Live verbunden');
     await act(async () => { view.emit({ event: { type: 'presence', members: [
       { memberId: 'member-a', displayName: 'Alex', editing: true },
       { memberId: 'member-b', displayName: 'Sam' },
     ] } }); });
     expect(view.host.textContent).toContain('Bearbeitet gerade: Alex');
+    expect(view.host.querySelector('.team-card-presence-editing [data-color="blue"]')?.textContent).toBe('Alex');
     expect(view.host.textContent).toContain('Geöffnet von: Sam');
     expect(view.host.textContent).not.toContain('Geöffnet von: Alex');
     await act(async () => { view.emit({ event: { type: 'presence', members: [

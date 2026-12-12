@@ -16,7 +16,16 @@ const board: CollaborativeTeamBoard = {
   recentMemberRuns: [], queueState: 'off', projectPauseState: 'active', truncated: false,
 };
 const members: TeamProjectMember[] = [{ id: 'member-a', displayName: 'Alex Lee', role: 'developer', roleRevision: 1,
-  projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }];
+  projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true, colorKey: 'rose', colorRevision: 1 }];
+
+it('uses the project roster color only for a resolvable assignee in the table', async () => {
+  const view = await render('area');
+  try {
+    expect(view.host.querySelector('[data-card-id="card-a"] .team-planner-table-avatar')?.getAttribute('data-color')).toBe('rose');
+    expect(view.host.querySelector('[data-card-id="card-c"] .team-planner-table-avatar')).toBeNull();
+    expect(view.host.querySelector('[data-card-id="card-a"] .team-planner-table-owner')?.textContent).toContain('Alex Lee');
+  } finally { await view.cleanup(); }
+});
 
 const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 afterEach(() => {

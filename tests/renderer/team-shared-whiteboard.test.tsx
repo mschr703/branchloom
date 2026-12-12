@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
 import type { TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
-import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
 
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
@@ -69,7 +69,7 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards } as unknown as CollaborativeTeamBoard;
-  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member') => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" memberId={memberId} board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} />); }); };
+  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member', projectMembers?: TeamProjectMember[]) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" memberId={memberId} board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} />); }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
@@ -509,11 +509,13 @@ it('does not mistake an older rejected request for confirmation of a new uncerta
 it('keeps live remote selection visible and heartbeats a stationary selection', async () => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
   const view = setup();
-  try { vi.useFakeTimers(); await view.render();
+  try { vi.useFakeTimers(); await view.render(true, false, false, 'owner-member', [{ id: 'other', displayName: 'Alex', role: 'editor', roleRevision: 0,
+    projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false, colorKey: 'amber', colorRevision: 1 }]);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     await act(async () => view.emit({ type: 'connected' }));
     await act(async () => view.emit({ event: { type: 'selection', members: [{ memberId: 'other', clientId: 'other-window', displayName: 'Alex', nodeIds: ['draft'] }] } }));
     expect(view.host.textContent).toContain('Auch ausgewählt von Alex');
+    expect(view.host.querySelector('.team-wb-presence-person')?.getAttribute('data-color')).toBe('amber');
     const before = view.selection.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(view.selection.mock.calls.length).toBeGreaterThan(before);

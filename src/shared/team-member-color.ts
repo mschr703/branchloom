@@ -8,3 +8,10 @@ export function memberColor(id: string, saved: string | null | undefined): TeamM
   for (const char of id) value = (value * 31 + char.charCodeAt(0)) >>> 0;
   return TEAM_MEMBER_COLORS[value % TEAM_MEMBER_COLORS.length]!;
 }
+
+/** A live participant gets a color only after the authenticated project roster resolves their ID. */
+export function projectMemberColor(memberId: string,
+  members: readonly { id: string; colorKey?: TeamMemberColor }[] | null | undefined): TeamMemberColor | undefined {
+  const member = members?.find((item) => item.id === memberId);
+  return member ? memberColor(member.id, member.colorKey) : undefined;
+}

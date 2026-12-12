@@ -28,6 +28,7 @@ import { TeamManagerActivity } from './TeamManagerActivity';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
 import './team-workspace-view.css';
+import './team-member-color.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
@@ -541,6 +542,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       </div> : null}
       {workArea === 'whiteboard' && workspace && remoteProjectId ? <TeamSharedWhiteboard key={`${workspaceId}:${remoteProjectId}:${connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''}`}
         workspaceId={workspaceId} projectId={remoteProjectId} memberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId ?? ''} board={board}
+        projectMembers={projectMembers}
         canEdit={workspace.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
         canProposePlan={workspace.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
         canAcceptPlan={workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true}
@@ -593,6 +595,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
             onReload={reloadBoard} />
           <TeamCardDraftEditor key={`${workspaceId}:${remoteProjectId}:${selectedCard.id}`}
             workspaceId={workspaceId} projectId={remoteProjectId} cardId={selectedCard.id} cardTitle={selectedCard.title}
+            projectMembers={projectMembers}
             canEdit={workspace?.projects.find((item) => item.id === remoteProjectId)?.canEditDraft === true}
             onCardChanged={() => { void reloadBoard().catch(() => undefined); }} />
           {workspace?.projects.find((item) => item.id === remoteProjectId)?.canManageTask ? <TeamCardPriorityControl

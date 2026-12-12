@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
+import { projectMemberColor } from '../../shared/team-member-color';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
+import './team-member-color.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
@@ -82,9 +84,10 @@ function nodeDraftOperation(draft: NodeDraft): TeamWhiteboardOperation {
     ...fields, ...(Object.keys(fields).length ? { base } : {}) };
 }
 
-export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard }: {
+export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: {
   workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
+  projectMembers?: TeamProjectMember[] | null;
 }) {
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -133,6 +136,16 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const [notice, setNotice] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [selections, setSelections] = useState<TeamWhiteboardSelectionMember[]>([]);
+  const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
+  useEffect(() => {
+    if (projectMembers !== undefined || typeof window.studio.teamProjectMembers !== 'function') return;
+    let active = true;
+    setFallbackMembers(null);
+    void window.studio.teamProjectMembers({ workspaceId, projectId })
+      .then((roster) => { if (active) setFallbackMembers(roster); })
+      .catch(() => { if (active) setFallbackMembers(null); });
+    return () => { active = false; };
+  }, [workspaceId, projectId, projectMembers]);
   const clientId = useRef(crypto.randomUUID());
   const openedNode = useRef('');
   const generation = useRef(0);
@@ -298,6 +311,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const selectedTargetColumnId = promotionMode === 'link' ? existingCard?.columnId ?? '' : promotionColumnId;
   const selectedExistingCardId = promotionMode === 'link' ? promotionExistingCardId : null;
   const remoteForSelected = selections.filter((member) => member.nodeIds.includes(selectedId));
+  const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const writable = canEdit && !stale;
   const selectedEditable = writable && selected?.planState === 'draft';
   promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${selectedTargetColumnId}:${selectedExistingCardId ?? ''}`;
@@ -640,7 +654,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
           fitView minZoom={0.25} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
         {selections.length ? <div className="team-wb-presence" aria-label="Aktive Auswahl anderer Mitglieder">{selections.map((member) =>
-          <span key={`${member.memberId}:${member.clientId}`}>{member.displayName}: {member.nodeIds.length ? `${member.nodeIds.length} Box${member.nodeIds.length === 1 ? '' : 'en'} ausgewählt` : 'am Whiteboard'}</span>)}</div> : null}
+          <span key={`${member.memberId}:${member.clientId}`} className="team-wb-presence-person"
+            data-color={projectMemberColor(member.memberId, colorMembers)}>{member.displayName}: {member.nodeIds.length ? `${member.nodeIds.length} Box${member.nodeIds.length === 1 ? '' : 'en'} ausgewählt` : 'am Whiteboard'}</span>)}</div> : null}
       </div>
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
         {newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,

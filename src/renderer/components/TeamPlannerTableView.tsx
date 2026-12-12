@@ -4,7 +4,9 @@ import type { TeamCardPlanningDecision } from '../../main/team-card-planning-req
 import type { LanguagePreference } from '../language';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { BoardTableSort } from '../board-view-preference';
+import { projectMemberColor, type TeamMemberColor } from '../../shared/team-member-color';
 import './team-planner-table-view.css';
+import './team-member-color.css';
 
 type TeamCard = CollaborativeTeamBoard['cards'][number];
 export type TeamPlannerGrouping = 'area' | 'stage';
@@ -65,13 +67,14 @@ export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: Te
   return [...groups.values()].sort((a, b) => !a.key ? 1 : !b.key ? -1 : a.label.localeCompare(b.label));
 }
 
-function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, en: boolean): { name: string; initials: string | null } {
+function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, en: boolean): { name: string; initials: string | null; color?: TeamMemberColor } {
   if (!card.assigneeMemberId) return { name: en ? 'Unassigned' : 'Nicht zugewiesen', initials: null };
   if (!members) return { name: en ? 'Loading members' : 'Mitglieder werden geladen', initials: null };
   const member = members.find((item) => item.id === card.assigneeMemberId);
   if (!member) return { name: en ? 'Member unavailable' : 'Mitglied nicht verfügbar', initials: null };
   const name = member.displayName.trim();
-  return { name, initials: name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase()).join('') };
+  return { name, initials: name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase()).join(''),
+    color: projectMemberColor(member.id, members) };
 }
 
 function plannedDayLabel(value: string | null, language: LanguagePreference): string {
@@ -106,7 +109,7 @@ export function TeamPlannerTableView({ board, members, groupBy, sortBy = 'board'
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
                 <td className="team-planner-table-task"><button type="button" onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong></button></td>
-                <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
+                <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={en ? 'Next step' : 'Nächster Schritt'} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (en ? 'Not set' : 'Nicht festgelegt')}</td>
                 <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
                 <td data-label={en ? 'Priority' : 'Priorität'}><span className={`team-planner-table-priority is-${card.priority}`}>{priorityLabels[language][card.priority]}</span></td>

@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
+import type { TeamProjectMember } from '../../main/team-remote-client';
+import { projectMemberColor } from '../../shared/team-member-color';
 import './team-workspace-view.css';
+import './team-member-color.css';
 
 type PendingUpdate = { mutationId: string; update: string };
 type PresentMember = { memberId: string; displayName: string; editing?: true };
@@ -20,9 +23,10 @@ function changedText(previous: string, value: string): { start: number; end: num
 }
 
 /** Collaborative text is still a proposal; this editor never changes the accepted card. */
-export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged }: {
+export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged, projectMembers }: {
   workspaceId: string; projectId: string; cardId: string; cardTitle: string; canEdit: boolean;
   onCardChanged?: () => void;
+  projectMembers?: TeamProjectMember[] | null;
 }) {
   const documentRef = useRef<Y.Doc | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -37,12 +41,23 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState('Lade Entwurf…');
   const [members, setMembers] = useState<PresentMember[]>([]);
+  const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'live' | 'interrupted'>('connecting');
   const [error, setError] = useState('');
   const [conflictText, setConflictText] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   const documentScope = `${workspaceId}:${projectId}:${cardId}:${retryToken}`;
   const visibleScopeRef = useRef(documentScope);
+
+  useEffect(() => {
+    if (projectMembers !== undefined || typeof window.studio.teamProjectMembers !== 'function') return;
+    let active = true;
+    setFallbackMembers(null);
+    void window.studio.teamProjectMembers({ workspaceId, projectId })
+      .then((roster) => { if (active) setFallbackMembers(roster); })
+      .catch(() => { if (active) setFallbackMembers(null); });
+    return () => { active = false; };
+  }, [workspaceId, projectId, projectMembers]);
 
   const holdConflict = (value: string, rightsChanged = false) => {
     conflictRef.current = true;
@@ -355,6 +370,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
 
   const editors = members.filter((member) => member.editing);
   const viewers = members.filter((member) => !member.editing);
+  const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
 
   return <section className="team-card-draft" aria-label={`Gemeinsamer Entwurf für ${cardTitle}`}>
     <div className="team-card-draft-heading"><div><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></div>
@@ -362,8 +378,10 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     <div className="team-card-presence" aria-live="polite">
       <span className="team-card-presence-state" data-state={streamStatus}>
         {streamStatus === 'live' ? 'Live verbunden' : streamStatus === 'connecting' ? 'Live-Verbindung wird aufgebaut…' : 'Live-Verbindung unterbrochen'}</span>
-      {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing">Bearbeitet gerade: {editors.map((member) => member.displayName).join(', ')}</span> : null}
-      {streamStatus === 'live' && viewers.length ? <span>Geöffnet von: {viewers.map((member) => member.displayName).join(', ')}</span> : null}
+      {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing">Bearbeitet gerade: {editors.map((member, index) =>
+        <span key={member.memberId} className="team-card-presence-person" data-color={projectMemberColor(member.memberId, colorMembers)}>{index ? ', ' : ''}{member.displayName}</span>)}</span> : null}
+      {streamStatus === 'live' && viewers.length ? <span>Geöffnet von: {viewers.map((member, index) =>
+        <span key={member.memberId} className="team-card-presence-person" data-color={projectMemberColor(member.memberId, colorMembers)}>{index ? ', ' : ''}{member.displayName}</span>)}</span> : null}
       {streamStatus === 'interrupted' ? <span>Der regelmäßige Abgleich versucht weiter zu verbinden.</span> : null}
     </div>
     <textarea ref={textareaRef} value={text} onChange={(event) => {

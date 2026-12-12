@@ -1,0 +1,11 @@
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='stone']{--member-hue:#686b69}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='blue']{--member-hue:#426e94}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='green']{--member-hue:#487663}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='amber']{--member-hue:#916a39}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='violet']{--member-hue:#76638d}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar,.team-card-presence-person,.team-wb-presence-person)[data-color='rose']{--member-hue:#9a6473}
+:is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar)[data-color]{border-color:color-mix(in srgb,var(--member-hue) 40%,var(--border));background:color-mix(in srgb,var(--member-hue) 13%,var(--surface));color:color-mix(in srgb,var(--member-hue) 80%,var(--text))}
+:root[data-theme='dark'] :is(.team-member-avatar,.team-card-assignee-monogram,.team-planner-table-avatar)[data-color]{background:color-mix(in srgb,var(--member-hue) 26%,var(--surface));color:color-mix(in srgb,var(--member-hue) 40%,white)}
+.team-card-presence-person[data-color]::before{content:'';display:inline-block;width:6px;height:6px;margin:0 5px 1px 1px;border-radius:50%;background:var(--member-hue)}
+.team-wb-presence-person[data-color]{border-color:color-mix(in srgb,var(--member-hue) 48%,var(--border));background:color-mix(in srgb,var(--member-hue) 10%,var(--surface));color:var(--text)}
+.team-wb-presence-person[data-color]::before{content:'';display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--member-hue)}

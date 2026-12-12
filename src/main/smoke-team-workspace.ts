@@ -13,8 +13,46 @@ import type { TeamLocalService } from './team-local-service';
 import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from './team-member-worker';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
+import { memberColor } from '../shared/team-member-color';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
+
+async function captureTeamColorSurface(window: BrowserWindow, surface: 'card' | 'whiteboard', selector: string): Promise<void> {
+  const directory = process.env.BRANCHLOOM_TEAM_COLOR_CAPTURE_DIR;
+  if (!directory) return;
+  mkdirSync(directory, { recursive: true });
+  const originalSize = window.getSize();
+  const wasVisible = window.isVisible();
+  const originalTheme = await window.webContents.executeJavaScript(`(() => ({
+    theme: document.documentElement.dataset.theme, palette: document.documentElement.dataset.palette,
+  }))()`);
+  try {
+    window.showInactive();
+    for (const [label, width, height, appearance] of [
+      ['wide-light', 1440, 900, 'light'], ['wide-dark', 1440, 900, 'dark'],
+      ['narrow-light', 430, 760, 'light'], ['narrow-dark', 430, 760, 'dark'],
+    ] as const) {
+      window.setSize(width, height);
+      await window.webContents.executeJavaScript(`(() => {
+        document.documentElement.dataset.theme = ${JSON.stringify(appearance)};
+        document.documentElement.dataset.palette = ${JSON.stringify(appearance === 'dark' ? 'ink' : 'stone')};
+        document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'start' });
+      })()`);
+      await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      writeFileSync(join(directory, `${surface}-${label}.png`), (await window.capturePage()).toPNG());
+    }
+  } finally {
+    window.setSize(originalSize[0]!, originalSize[1]!);
+    await window.webContents.executeJavaScript(`(() => {
+      const original = ${JSON.stringify(originalTheme)};
+      if (original.theme) document.documentElement.dataset.theme = original.theme;
+      else delete document.documentElement.dataset.theme;
+      if (original.palette) document.documentElement.dataset.palette = original.palette;
+      else delete document.documentElement.dataset.palette;
+    })()`);
+    if (!wasVisible) window.hide();
+  }
+}
 
 /** Exercises the actual renderer, preload, IPC, encrypted owner storage, and loopback host. */
 export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store: StudioStore,
@@ -319,6 +357,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     .some((member) => member.id === joined.memberId && member.role === 'developer' && member.canEditDraft)) {
     throw new Error('Guest project roster did not reflect the new role.');
   }
+  const guestColor = memberColor(joined.memberId, null) === 'green' ? 'rose' : 'green';
+  await guest.changeMemberColor({ workspaceId: result.workspaceId, projectId: project.id,
+    memberId: joined.memberId, colorKey: guestColor, expectedRevision: 0, mutationId: randomUUID() });
   await window.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -406,6 +447,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       'visible human assignee');
     await wait(() => board.querySelector('.team-workspace-card .team-card-assignee-identity')?.textContent?.includes('Guest'),
       'human assignee on the shared card');
+    await wait(() => board.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color') === ${JSON.stringify(guestColor)},
+      'project color on the assigned card');
     const priority = await wait(() => document.querySelector('select[aria-label="Teamkarten-Priorität"]'), 'priority control');
     const prioritySetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     prioritySetter.call(priority, 'high'); priority.dispatchEvent(new Event('change', { bubbles: true }));
@@ -429,12 +472,15 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(() => document.querySelector('.team-card-presence')?.textContent?.includes('Live verbunden') &&
       document.querySelector('.team-card-presence')?.textContent?.includes('Owner') &&
       document.querySelector('.team-card-presence')?.textContent?.includes('Guest'), 'live team presence');
+    await wait(() => document.querySelector('.team-card-presence-person[data-color=${JSON.stringify(guestColor)}]')?.textContent?.includes('Guest'),
+      'project color on a live draft participant');
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
     setter.call(editor, 'Owner note. '); editor.dispatchEvent(new Event('input', { bubbles: true }));
     await wait(async () => (await window.studio.teamCardDraft({ workspaceId: ${JSON.stringify(result.workspaceId)},
       projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} })).revision === 1, 'saved owner edit');
     return true;
   })()`);
+  await captureTeamColorSurface(window, 'card', '.team-card-draft');
   // A concurrent host edit must keep the owner's unsaved input visible, then
   // the explicit reload and click must update the same card for both clients.
   await window.webContents.executeJavaScript(`(() => {
@@ -798,11 +844,12 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         clientId: guestClientId, nodeIds: [firstNodeId] });
       await window.webContents.executeJavaScript(`(async () => {
         for (let attempt = 0; attempt < 100; attempt += 1) {
-          if (document.querySelector('.team-wb-presence')?.textContent?.includes('Guest')) return true;
+          if (document.querySelector('.team-wb-presence-person[data-color=${JSON.stringify(guestColor)}]')?.textContent?.includes('Guest')) return true;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        throw new Error('Guest selection is not visible on owner canvas.');
+        throw new Error('Guest selection and project color are not visible on owner canvas.');
       })()`);
+      await captureTeamColorSurface(window, 'whiteboard', '.team-shared-whiteboard');
       if (whiteboardScreenshot) {
         const originalSize = window.getSize();
         try {
