@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChangelogAgentRun, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
+import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCodexEvent, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
 import { worktreeRepositoryKey } from './git-worktree';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
@@ -15,12 +15,19 @@ const MAX_QA_OBSERVATIONS = 20;
 const MAX_REVIEW_CARDS = 10;
 const MAX_INTEGRATIONS = 10;
 const MAX_AGENT_RUNS = 20;
+const MAX_CARD_EVENTS = 100;
+const MAX_CODEX_EVENTS = 120;
 
 type QaRow = { id: string; card_id: string; card_title: string; ended_at: string; status: ChangelogQaObservation['status']; git_evidence_json: string };
 type ReviewRow = { card_id: string; card_title: string; count: number; last_at: string };
 type AgentRunRow = { id: string; card_id: string; card_title: string; agent_name: string;
   origin: ChangelogAgentRun['origin'] | null; state: ChangelogAgentRun['state']; exit_code: number | null;
-  started_at: string; ended_at: string | null };
+  started_at: string; ended_at: string | null; last_output_at: string | null };
+type CardCompletionRow = { id: string; card_id: string; card_title: string; after_value: string | null; recorded_at: string };
+type CardMoveRow = { id: string; card_id: string; card_title: string; from_column_name: string; to_column_name: string; recorded_at: string };
+type CodexEventRow = { id: number; session_id: string; card_id: string; card_title: string; agent_name: string;
+  kind: ChangelogCodexEvent['kind']; result: ChangelogCodexEvent['result'] | null; exit_code: number | null;
+  file_count: number | null; observed_at: string };
 type IntegrationRow = {
   card_id: string; card_title: string; updated_at: string; integrated_head: string | null;
   target_branch: string; approval_mode: 'manual' | 'automatic' | null; review_mode: 'human' | 'queue-unattended' | null; repository_key: string;
@@ -43,7 +50,60 @@ function checkoutObservation(value: string): Pick<ChangelogQaObservation, 'check
   } catch { return { checkoutState: 'not-recorded', checkoutHead: null }; }
 }
 
-function localEvidence(store: StudioStore, projectId: string, since: string, until: string): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal' | 'agentRuns' | 'agentRunTotal'> {
+function cardEvents(store: StudioStore, projectId: string, since: string, until: string):
+  { events: ChangelogCardEvent[]; total: number } {
+  const completionFrom = `FROM card_schedule_events e JOIN cards c ON c.id = e.card_id
+    WHERE c.project_id = ? AND e.kind = 'completion' AND e.recorded_at >= ? AND e.recorded_at <= ?`;
+  const args = [projectId, since, until];
+  const completionTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${completionFrom}`).get(...args) as { count: number }).count;
+  const completions = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.after_value, e.recorded_at ${completionFrom}
+    ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT ${MAX_CARD_EVENTS}`).all(...args) as CardCompletionRow[];
+  const events: ChangelogCardEvent[] = completions.map((row) => ({
+    id: row.id, cardId: row.card_id, cardTitle: oneLine(row.card_title),
+    kind: row.after_value === null ? 'reopened' : 'completed', occurredAt: row.recorded_at,
+  }));
+  // The move table is installed by newer profiles. Read older profiles safely
+  // while a database migration is still pending; do not infer moves from updatedAt.
+  const hasMoves = Boolean(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'card_column_events'").get());
+  let moveTotal = 0;
+  if (hasMoves) {
+    const moveFrom = `FROM card_column_events e JOIN cards c ON c.id = e.card_id
+      WHERE c.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?`;
+    moveTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${moveFrom}`).get(...args) as { count: number }).count;
+    const moves = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.from_column_name, e.to_column_name, e.recorded_at ${moveFrom}
+      ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT ${MAX_CARD_EVENTS}`).all(...args) as CardMoveRow[];
+    events.push(...moves.map((row) => ({ id: row.id, cardId: row.card_id, cardTitle: oneLine(row.card_title),
+      kind: 'moved' as const, occurredAt: row.recorded_at,
+      fromColumnName: oneLine(row.from_column_name), toColumnName: oneLine(row.to_column_name) })));
+  }
+  events.sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || left.id.localeCompare(right.id));
+  return { events: events.slice(0, MAX_CARD_EVENTS), total: completionTotal + moveTotal };
+}
+
+function codexEvents(store: StudioStore, projectId: string, since: string, until: string):
+  { events: ChangelogCodexEvent[]; total: number } {
+  const from = `FROM codex_observed_events e
+    JOIN sessions s ON s.id = e.session_id AND s.project_id = ?
+    JOIN cards c ON c.id = s.card_id AND c.project_id = ?
+    JOIN agents a ON a.id = s.agent_id
+    LEFT JOIN session_run_evidence launch ON launch.session_id = s.id
+    WHERE e.observed_at >= ? AND e.observed_at <= ?`;
+  const args = [projectId, projectId, since, until];
+  const total = (store.db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...args) as { count: number }).count;
+  const rows = store.db.prepare(`SELECT e.id, e.session_id, c.id AS card_id, c.title AS card_title,
+    COALESCE(launch.agent_name, a.name) AS agent_name, e.kind, e.result, e.exit_code, e.file_count, e.observed_at ${from}
+    ORDER BY e.observed_at DESC, e.id DESC LIMIT ${MAX_CODEX_EVENTS}`).all(...args) as CodexEventRow[];
+  return { total, events: rows.map((row) => ({
+    id: String(row.id), sessionId: row.session_id, cardId: row.card_id,
+    cardTitle: oneLine(row.card_title), agentName: oneLine(row.agent_name),
+    kind: row.kind, observedAt: row.observed_at,
+    ...(row.result ? { result: row.result } : {}),
+    ...(row.exit_code !== null ? { exitCode: row.exit_code } : {}),
+    ...(row.file_count !== null ? { fileCount: row.file_count } : {}),
+  })) };
+}
+
+function localEvidence(store: StudioStore, projectId: string, since: string, until: string): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal' | 'cardEvents' | 'cardEventTotal' | 'agentRuns' | 'agentRunTotal' | 'codexEvents' | 'codexEventTotal'> {
   const qaFilter = `FROM card_qa_reports q JOIN cards c ON c.id = q.card_id
     WHERE c.project_id = ? AND q.project_id = ? AND q.ended_at >= ? AND q.ended_at <= ? AND q.status IN ('passed','failed','error')`;
   const qaArgs = [projectId, projectId, since, until];
@@ -67,13 +127,18 @@ function localEvidence(store: StudioStore, projectId: string, since: string, unt
   const runArgs = [projectId, projectId, until, since, until];
   const agentRunTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${runFilter}`).get(...runArgs) as { count: number }).count;
   const runRows = store.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, a.name AS agent_name,
-    u.origin, s.state, s.exit_code, s.started_at, s.ended_at ${runFilter}
+    u.origin, s.state, s.exit_code, s.started_at, s.ended_at, s.last_output_at ${runFilter}
     ORDER BY (s.state = 'running') DESC, COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ${MAX_AGENT_RUNS}`).all(...runArgs) as AgentRunRow[];
   const agentRuns = runRows.map((row): ChangelogAgentRun => ({ id: row.id, cardId: row.card_id,
     cardTitle: oneLine(row.card_title), agentName: oneLine(row.agent_name),
     origin: row.origin === 'workflow' || row.origin === 'queue' ? row.origin : 'direct',
-    state: row.state, exitCode: row.exit_code, startedAt: row.started_at, endedAt: row.ended_at }));
-  return { qaObservations, qaTotal, reviewActivity, reviewTotal, agentRuns, agentRunTotal };
+    state: row.state, exitCode: row.exit_code, startedAt: row.started_at, endedAt: row.ended_at,
+    ...(row.last_output_at ? { lastOutputAt: row.last_output_at } : {}) }));
+  const cards = cardEvents(store, projectId, since, until);
+  const codex = codexEvents(store, projectId, since, until);
+  return { qaObservations, qaTotal, reviewActivity, reviewTotal,
+    cardEvents: cards.events, cardEventTotal: cards.total,
+    agentRuns, agentRunTotal, codexEvents: codex.events, codexEventTotal: codex.total };
 }
 
 function integrationEvidence(store: StudioStore, projectId: string, since: string, until: string):

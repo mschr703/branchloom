@@ -50,6 +50,22 @@ describe('durable store and workflow gate', () => {
     store.close();
   });
 
+  it('records only actual card column changes with their names after a restart', () => {
+    const { store, dbPath, project, columns, card } = fixture();
+    store.moveCard({ id: card.id, columnId: columns[1]!.id });
+    store.moveCard({ id: card.id, columnId: columns[1]!.id });
+    store.bulkUpdateCards({ projectId: project.id, cardIds: [card.id], action: 'move', columnId: columns[2]!.id });
+    store.close();
+
+    const reopened = new StudioStore(dbPath);
+    const events = reopened.db.prepare('SELECT from_column_name AS fromName, to_column_name AS toName FROM card_column_events WHERE card_id = ? ORDER BY rowid').all(card.id) as Array<{ fromName: string; toName: string }>;
+    expect(events).toEqual([
+      { fromName: columns[0]!.name, toName: columns[1]!.name },
+      { fromName: columns[1]!.name, toName: columns[2]!.name },
+    ]);
+    reopened.close();
+  });
+
   it('does not mistake a marker echoed earlier for a completed step', () => {
     expect(hasCompletionMarker(`Prompt: ${DONE_MARKER}\nStill working`)).toBe(false);
     expect(hasCompletionMarker(`Finished\n${DONE_MARKER}\n`)).toBe(true);

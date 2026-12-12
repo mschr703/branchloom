@@ -310,6 +310,7 @@ const studio: StudioAPI = {
   detectAgents: () => invoke('detectAgents'),
   agentCapabilityEvidence: () => invoke('agentCapabilityEvidence'),
   sessionRecovery: (sessionId) => invoke('sessionRecovery', sessionId),
+  markDirectSessionForReview: (input) => invoke('markDirectSessionForReview', input),
   cardRunGate: (cardId) => invoke('cardRunGate', cardId),
   setProjectRunCapacity: (input) => invoke('setProjectRunCapacity', input),
   setCardRunDependencies: (input) => invoke('setCardRunDependencies', input),

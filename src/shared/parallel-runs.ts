@@ -24,4 +24,6 @@ export interface ReserveCardSessionInput {
   agentId: string;
   worktreePath?: string | null;
   codexThreadId?: string | null;
+  /** Codex exec --ephemeral: the run is retained by Branchloom, not resumable in Codex. */
+  codexEphemeral?: boolean;
 }

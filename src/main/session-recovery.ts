@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { ConnectionSignal, SessionConnectionEvent, SessionRecoveryState } from '../shared/session-recovery';
 import type { StudioStore } from './store';
+import { directSessionReviewGate, sessionFinalization } from './session-finalization';
 
 export function installSessionRecovery(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS session_connection_events (
@@ -67,10 +68,16 @@ export class SessionRecoveryMonitor {
 
   state(sessionId: string): SessionRecoveryState {
     const session = this.store.session(sessionId);
+    const finalization = sessionFinalization(this.store, sessionId);
     const signal = this.poll();
     const interruption = this.store.db.prepare('SELECT interrupted_at FROM sessions WHERE id = ?').get(sessionId) as { interrupted_at: string | null };
     const events = this.store.db.prepare('SELECT signal, observed_at FROM session_connection_events WHERE session_id = ? ORDER BY id DESC LIMIT 20').all(sessionId) as Array<{ signal: ConnectionSignal; observed_at: string }>;
-    const process = interruption.interrupted_at ? 'interrupted' : session.state !== 'running' ? 'ended' : this.attached(sessionId) ? 'attached' : 'unconfirmed';
-    return { sessionId, signal, checkedAt: new Date().toISOString(), sessionState: session.state, process, events: events.map((row): SessionConnectionEvent => ({ signal: row.signal, observedAt: row.observed_at })) };
+    const process = interruption.interrupted_at ? 'interrupted'
+      : finalization?.processExitedAt ? 'ended'
+        : session.state === 'running' || session.state === 'stopped' ? this.attached(sessionId) ? 'attached' : 'unconfirmed'
+          : 'ended';
+    return { sessionId, signal, checkedAt: new Date().toISOString(), sessionState: session.state, process,
+      events: events.map((row): SessionConnectionEvent => ({ signal: row.signal, observedAt: row.observed_at })),
+      finalization, review: directSessionReviewGate(this.store, sessionId) };
   }
 }

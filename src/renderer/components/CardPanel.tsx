@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bot, CircleStop, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, X } from 'lucide-react';
-import type { Card, CardPriority, ProjectSnapshot, WorktreeReview } from '../../shared/types';
+import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
@@ -40,7 +40,7 @@ import { startConflictRadarRefresh } from '../conflict-radar-schedule';
 import { parallelStartWarning } from '../parallel-run-gate';
 import { addCardLabel, labelSuggestions } from '../card-labels';
 import { observedSessionActivity } from '../activity-transcript';
-import { useSessionInputMode } from '../session-input-mode';
+import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
 import '../card-label-editor.css';
 import './card-panel.css';
 
@@ -48,6 +48,16 @@ const SessionTerminal = lazy(() => import('./SessionTerminal').then((module) => 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
 
 interface Props { card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaReport?: { id: string; token: number } | null }
+
+/** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
+export function inactiveInteractiveMinutes(session: Session | null, inputMode: SessionInputMode, nowMs: number): number | null {
+  if (!session || session.state !== 'running' || inputMode !== 'interactive') return null;
+  const lastOutput = session.lastOutputAt ? Date.parse(session.lastOutputAt) : NaN;
+  const since = Number.isFinite(lastOutput) ? lastOutput : Date.parse(session.startedAt);
+  if (!Number.isFinite(since)) return null;
+  const minutes = Math.floor((nowMs - since) / 60_000);
+  return minutes >= 15 ? minutes : null;
+}
 
 export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport }: Props) {
   const [title, setTitle] = useState(card.title);
@@ -58,10 +68,12 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   const [metadataError, setMetadataError] = useState('');
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
   const [useWorktree, setUseWorktree] = useState(false);
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState('');
@@ -92,7 +104,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   const sessionHeadingRef = useRef<HTMLDivElement | null>(null);
   const bugReplayRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   useEffect(() => {
     let current = true;
     void window.studio.previewCardDeletion(card.id).then((preview) => {
@@ -136,12 +148,20 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   }, [card.id, session?.id, session?.state]);
   const sessionAgent = session ? snapshot.agents.find((item) => item.id === session.agentId) : null;
   const sessionInputMode = useSessionInputMode(card.projectId, session, sessionAgent?.kind);
+  useEffect(() => {
+    if (session?.state !== 'running' || sessionInputMode !== 'interactive') return;
+    setClockNow(Date.now());
+    const timer = window.setInterval(() => setClockNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [session?.id, session?.state, sessionInputMode]);
+  const inactiveMinutes = inactiveInteractiveMinutes(session, sessionInputMode, clockNow);
   const enabledAgents = snapshot.agents.filter((item) => item.enabled);
   const cardColumn = snapshot.columns.find((column) => column.id === card.columnId);
   const columnAgent = enabledAgents.find((item) => item.id === cardColumn?.agentId);
   const overviewSession = sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
   const defaultAgentId = columnAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
+  const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
   const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning);
@@ -342,34 +362,38 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         <p className="section-copy">{card.archivedAt ? 'Diese Karte ist archiviert. Stelle sie wieder her, bevor ein Agent weiterarbeitet.' : columnAgent ? `Für „${cardColumn?.name}“ ist ${columnAgent.name} eingestellt. Dieser Start verwendet den Spaltenagenten, sofern du ihn hier nicht wechselst.` : cardColumn?.agentId ? 'Der Spaltenagent ist deaktiviert oder nicht mehr verfügbar. Wähle einen anderen Agenten für diesen Start.' : 'Für diese Spalte ist kein Agent eingestellt. Wähle einen Agenten nur, wenn du diese Karte bewusst starten möchtest.'}</p>
         {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? `Agent für diesen Start: ${snapshot.agents.find((item) => item.id === agentId)?.name ?? 'Agent wechseln'}` : `Agent wechseln · aktuell ${columnAgent.name}`}</summary><label className="field-label">Agent nur für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">Agent für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">Agent wählen</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
         <label className="field-label">Auftrag<textarea rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder="Was soll der Agent an dieser Karte tun?" /></label>
+        {chosenAgent?.kind === 'codex' ? <><label className="field-label">Codex-Laufmodus<select aria-label="Codex-Laufmodus" value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">Einzellauf · ohne gespeicherten Codex-Chat</option><option value="interactive">Interaktiv · als Codex-Chat gespeichert</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? 'Der Lauf endet nach einer Antwort. Branchloom speichert die Ausgabe und prüft danach den Git-Stand; währenddessen kannst du keine Nachricht senden.' : 'Du kannst während des Laufs schreiben und das Codex-Gespräch später fortsetzen. Es erscheint auch in deiner Codex-Chatliste.'}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> Isolierten Git-Worktree für diese Sitzung verwenden</span></label>
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{parallelWarning}</p> : null}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={Boolean(card.archivedAt) || !chosenAgentId || hasRunningSession || startBlocked} onClick={() => void mutate(() => window.studio.startSession({ cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree }))}><Play size={16} /> Agent starten</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? 'Aufnahme beenden' : 'Spracheingabe'}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Sprechen'}</button></div>
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={Boolean(card.archivedAt) || !chosenAgentId || hasRunningSession || startBlocked} onClick={() => void mutate(() => window.studio.startSession({ cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree, ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}) }))}><Play size={16} /> Agent starten</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? 'Aufnahme beenden' : 'Spracheingabe'}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Sprechen'}</button></div>
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voiceError ? <p className="inline-error" role="alert">{voiceError}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">Noch kein Agent eingerichtet. Unter „Agenten“ kannst du installierte CLIs erkennen und einen Startbefehl speichern.</p> : null}
         <div className="drawer-divider" />
-        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>Terminal</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.state === 'running' ? 'Läuft' : session?.state === 'failed' ? 'Fehlgeschlagen' : session?.state === 'exited' ? 'Beendet' : session?.state === 'stopped' ? 'Gestoppt' : 'Kein Lauf'}</span></div>
+        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>Terminal</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.state === 'running' ? 'Läuft' : session?.state === 'failed' ? 'Fehlgeschlagen' : session?.state === 'exited' ? 'Beendet' : session?.state === 'stopped' ? 'Stoppen angefordert' : 'Kein Lauf'}</span></div>
         <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
         {session && observedSessionActivity(session.output) ? <p className="card-observed-activity">Zuletzt ausgegeben: {observedSessionActivity(session.output)}</p> : null}
-        {sessions.length > 1 ? <label className="field-label">Sitzung auswählen<select aria-label="Sitzung auswählen" value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{snapshot.agents.find((agent) => agent.id === item.agentId)?.name ?? 'Agent unbekannt'} · {new Date(item.startedAt).toLocaleString('de-DE')} · {item.state === 'running' ? 'Läuft' : item.state === 'failed' ? 'Fehlgeschlagen' : item.state === 'stopped' ? 'Gestoppt' : 'Beendet'}</option>)}</select></label> : null}
+        {sessions.length > 1 ? <label className="field-label">Sitzung auswählen<select aria-label="Sitzung auswählen" value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{snapshot.agents.find((agent) => agent.id === item.agentId)?.name ?? 'Agent unbekannt'} · {new Date(item.startedAt).toLocaleString('de-DE')} · {item.state === 'running' ? 'Läuft' : item.state === 'failed' ? 'Fehlgeschlagen' : item.state === 'stopped' ? 'Stoppen angefordert' : 'Beendet'}</option>)}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> Haltepunkt nach Schritt {flow.haltpoint!.afterStepIndex + 1} {flow.haltpoint!.state === 'reached' ? 'erreicht. Der nächste Agentenlauf wartet auf Fortsetzung.' : 'angefordert. Dieser Schritt kann noch laufen.'}</p>)}
         {session ? <>
           <Suspense fallback={<div className="terminal-empty">Terminal wird geladen…</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? 'Interaktives Agententerminal' : 'Agentenausgabe ohne Eingabe'} /></Suspense>
-          <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} />
+          {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>Seit {inactiveMinutes} Min. keine neue lesbare Ausgabe</strong><p>Der Lauf gilt weiter als laufend. Stoppen fordert sein Ende an; prüfe danach den gespeicherten Verlauf und die Änderungen.</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button></div> : null}
+          <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
             ? <form onSubmit={(event) => void send(event)}><input aria-label="Nachricht an Agent" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Nachricht an Agent senden…" /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label="Senden"><Send size={17} /></button></form>
             : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? 'Dieser Codex-Durchlauf nimmt während der Ausführung keine weiteren Eingaben an. Für eine neue Anweisung starte nach Abschluss einen weiteren Lauf.' : 'Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt. Seine Ausgabe bleibt lesbar.'}</p>}
-            <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button></div> : null}
+            {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button> : null}</div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
-            {session.codexThreadId ? <p className="section-copy">Codex hat dieses Gespräch als <code>{session.codexThreadId}</code> gemeldet. Prüfe vorher den Kartenverlauf und mögliche Dateiänderungen. Der alte Auftrag wird nicht erneut gesendet.</p>
-              : <p className="section-copy">Für diesen Lauf wurde keine Codex-Gesprächs-ID zuverlässig erfasst. Wähle das passende Gespräch im Codex-Terminal selbst aus; der alte Auftrag wird nicht erneut gesendet.</p>}
-            <div className="agent-actions">
-              {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> Dieses Gespräch fortsetzen</button> : null}
-              <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? 'Anderes Gespräch auswählen' : 'Codex-Gespräch auswählen'}</button>
-            </div>
-            {snapshot.queue.state === 'running' ? <p className="inline-note">Projektwarteschlange zuerst pausieren.</p> : null}
+            {session.codexEphemeral ? <p className="section-copy">Dieser Einzellauf bleibt mit seiner Ausgabe in Branchloom. Codex hat dafür kein fortsetzbares Gespräch gespeichert. Für weitere Arbeit starte oben einen neuen Lauf auf dieser Karte.</p> : <>
+              {session.codexThreadId ? <p className="section-copy">Codex hat dieses Gespräch als <code>{session.codexThreadId}</code> gemeldet. Prüfe vorher den Kartenverlauf und mögliche Dateiänderungen. Der alte Auftrag wird nicht erneut gesendet.</p>
+                : <p className="section-copy">Für diesen Lauf wurde keine Codex-Gesprächs-ID zuverlässig erfasst. Wähle das passende Gespräch im Codex-Terminal selbst aus; der alte Auftrag wird nicht erneut gesendet.</p>}
+              <div className="agent-actions">
+                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> Dieses Gespräch fortsetzen</button> : null}
+                <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? 'Anderes Gespräch auswählen' : 'Codex-Gespräch auswählen'}</button>
+              </div>
+              {snapshot.queue.state === 'running' ? <p className="inline-note">Projektwarteschlange zuerst pausieren.</p> : null}
+            </>}
           </div> : null}
           {session.worktreePath ? <p className="run-meta">Git-Worktree: <code>{session.worktreePath}</code>. Änderungen bleiben dort nach dem Stoppen erhalten.</p> : null}<p className="run-meta">Gestartet {new Date(session.startedAt).toLocaleString('de-DE')} · {sessions.length} Lauf{sessions.length === 1 ? '' : 'e'}</p>
           <SessionEvidencePanel key={`run-evidence-${card.id}`} sessions={sessions} archived={Boolean(card.archivedAt)} onOpenQa={(reportId) => setCriterionQaFocus((old) => ({ id: reportId, token: (old?.token ?? 0) + 1 }))} />

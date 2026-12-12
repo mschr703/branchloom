@@ -7,6 +7,24 @@ export interface SessionConnectionEvent {
   observedAt: string;
 }
 
+/** Local process and Git observations. None of these proves that the task is complete. */
+export interface SessionFinalizationReceipt {
+  stopRequestedAt: string | null;
+  processExitedAt: string | null;
+  processExitCode: number | null;
+  gitCapture: 'pending' | 'captured' | 'failed';
+  gitCaptureFinishedAt: string | null;
+  reviewMarkedAt: string | null;
+  reviewColumnId: string | null;
+}
+
+export interface DirectSessionReviewGate {
+  eligible: boolean;
+  reason: string | null;
+  sourceColumnId: string | null;
+  cardUpdatedAt: string | null;
+}
+
 export interface SessionRecoveryState {
   sessionId: string;
   signal: ConnectionSignal;
@@ -14,4 +32,6 @@ export interface SessionRecoveryState {
   sessionState: SessionState;
   process: 'attached' | 'unconfirmed' | 'ended' | 'interrupted';
   events: SessionConnectionEvent[];
+  finalization?: SessionFinalizationReceipt | null;
+  review?: DirectSessionReviewGate;
 }

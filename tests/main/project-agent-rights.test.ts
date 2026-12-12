@@ -47,9 +47,9 @@ describe('explicit project Codex workflow access', () => {
 
   it('generates the full access flag only for an opted-in Codex one-shot run', () => {
     const codex: AgentPreset = { id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: ['--sandbox', 'workspace-write'], model: null, enabled: true };
-    expect(buildAgentArgs(codex, 'Synthetic task', 'one-shot')).toEqual(['exec', '--json', '--approve-for-me', 'Synthetic task']);
+    expect(buildAgentArgs(codex, 'Synthetic task', 'one-shot')).toEqual(['exec', '--json', '--ephemeral', '--approve-for-me', 'Synthetic task']);
     const full = buildAgentArgs(codex, 'Synthetic task', 'one-shot', undefined, undefined, 'full');
-    expect(full).toEqual(['exec', '--json', '--dangerously-bypass-approvals-and-sandbox', 'Synthetic task']);
+    expect(full).toEqual(['exec', '--json', '--ephemeral', '--dangerously-bypass-approvals-and-sandbox', 'Synthetic task']);
     expect(buildAgentArgs(codex, 'Synthetic task', 'interactive', undefined, undefined, 'full')).toEqual(['--sandbox', 'workspace-write', 'Synthetic task']);
     expect(() => buildAgentArgs({ ...codex, args: ['--dangerously-bypass-approvals-and-sandbox'] }, 'Task', 'one-shot', undefined, undefined, 'full')).toThrow('Sandbox-Bypass');
   });

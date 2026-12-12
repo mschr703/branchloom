@@ -1,4 +1,4 @@
-import type { ChangelogAgentRun, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogQaObservation, ChangelogReviewActivity, ProjectChangelog } from '../shared/changelog';
+import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogQaObservation, ChangelogReviewActivity, ProjectChangelog } from '../shared/changelog';
 
 export interface ChangelogCardStory {
   cardId: string;
@@ -8,6 +8,7 @@ export interface ChangelogCardStory {
   run?: ChangelogAgentRun;
   qa?: ChangelogQaObservation;
   review?: ChangelogReviewActivity;
+  cardEvent?: ChangelogCardEvent;
   worktreeCommits: ChangelogCommit[];
 }
 
@@ -28,9 +29,9 @@ export function changelogCardStories(result: ProjectChangelog): ChangelogCardSto
     if (!card.integration || Date.parse(receipt.integratedAt) > Date.parse(card.integration.integratedAt)) card.integration = receipt;
   }
   for (const run of result.agentRuns) {
-    const at = run.state === 'running' ? result.checkedAt : run.endedAt ?? run.startedAt;
+    const at = run.state === 'running' ? run.lastOutputAt ?? run.startedAt : run.endedAt ?? run.startedAt;
     const card = get(run.cardId, run.cardTitle, at);
-    const previousAt = card.run?.state === 'running' ? result.checkedAt : card.run?.endedAt ?? card.run?.startedAt;
+    const previousAt = card.run?.state === 'running' ? card.run.lastOutputAt ?? card.run.startedAt : card.run?.endedAt ?? card.run?.startedAt;
     if (!card.run || Date.parse(at) > Date.parse(previousAt!)) card.run = run;
   }
   for (const qa of result.qaObservations) {
@@ -40,6 +41,10 @@ export function changelogCardStories(result: ProjectChangelog): ChangelogCardSto
   for (const review of result.reviewActivity) {
     const card = get(review.cardId, review.cardTitle, review.lastAt);
     card.review = review;
+  }
+  for (const event of result.cardEvents ?? []) {
+    const card = get(event.cardId, event.cardTitle, event.occurredAt);
+    if (!card.cardEvent || Date.parse(event.occurredAt) > Date.parse(card.cardEvent.occurredAt)) card.cardEvent = event;
   }
   if (result.scope === 'saved-worktrees') for (const commit of result.commits) {
     if (commit.sources?.some((source) => source.kind === 'project-head')) continue;

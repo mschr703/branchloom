@@ -57,4 +57,14 @@ describe('card-focused changelog evidence', () => {
     expect(markup).toContain('Keine kartengebundenen Belege im Zeitraum');
     expect(markup).toContain('Git-HEAD-Commits ohne gespeicherte Kartenzuordnung');
   });
+
+  it('uses the last observed output time for an active session instead of making every refresh new work', () => {
+    const active: ProjectChangelog = { ...report, checkedAt: '2026-01-03T12:00:00Z',
+      agentRuns: [{ ...report.agentRuns[0]!, state: 'running', endedAt: null, exitCode: null,
+        startedAt: '2026-01-03T08:00:00Z', lastOutputAt: '2026-01-03T09:00:00Z' }],
+      qaObservations: [], reviewActivity: [], commits: [], integrationReceipts: [],
+      cardEvents: [{ id: 'moved-1', cardId: 'card-1', cardTitle: 'Login', kind: 'moved',
+        occurredAt: '2026-01-03T10:00:00Z', fromColumnName: 'Planning', toColumnName: 'Review' }] };
+    expect(changelogCardStories(active)[0]?.lastAt).toBe('2026-01-03T10:00:00Z');
+  });
 });

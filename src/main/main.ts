@@ -107,6 +107,7 @@ import { WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
+import { markDirectSessionForReview } from './session-finalization';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -983,6 +984,7 @@ function installIpc(): void {
   bind('detectAgents', () => detectAgents(db.agents()));
   bind('agentCapabilityEvidence', () => db.agentCapabilityEvidence());
   bind('sessionRecovery', (sessionId: string) => recoveryMonitor?.state(sessionId));
+  bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {

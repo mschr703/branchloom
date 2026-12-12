@@ -1,9 +1,69 @@
-.changelog-page { max-width: 1120px; }
-.changelog-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 20px 0 18px; }
+.changelog-page { max-width: 1280px; }
+.changelog-controls { display: grid; gap: 10px; margin: 18px 0 22px; }
+.changelog-controls-primary, .changelog-controls-extra > div { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.changelog-controls-primary > button { margin-left: auto; }
+.changelog-controls-extra { width: fit-content; max-width: 100%; }
+.changelog-controls-extra > summary { width: fit-content; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; padding: 6px 0; }
+.changelog-controls-extra > summary:hover { color: var(--text); }
+.changelog-controls-extra > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.changelog-controls-extra > div { padding: 14px 0 4px; }
+.changelog-refresh-state { align-self: center; color: var(--muted); font-size: 12px; }
 .changelog-controls label { display: grid; gap: 6px; min-width: 190px; font-size: 12px; color: var(--muted); }
 .changelog-controls select, .changelog-controls button { min-height: 42px; }
 .changelog-controls button { display: inline-flex; align-items: center; gap: 7px; }
 .changelog-source { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); padding-bottom: 13px; }
+.changelog-dashboard { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(310px, .85fr); gap: 34px; padding: 28px 0 30px; border-bottom: 1px solid var(--border); }
+.changelog-current { min-width: 0; display: flex; flex-direction: column; }
+.changelog-kicker { color: var(--muted); font-size: 12px; font-weight: 600; }
+.changelog-current h3 { margin: 10px 0 13px; font-size: clamp(26px, 3vw, 36px); letter-spacing: -.035em; line-height: 1.1; }
+.changelog-current h3 code { font: inherit; font-variant-numeric: tabular-nums; }
+.changelog-current > p { min-height: 64px; margin: 0; max-width: 62ch; line-height: 1.5; }
+.changelog-current > p strong { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.changelog-current > p span { display: block; color: var(--muted); font-size: 12px; margin-top: 5px; }
+.changelog-current-foot { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: auto; padding-top: 17px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); }
+.changelog-activity-chart { min-width: 0; }
+.changelog-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.changelog-chart-head h3 { margin: 0; font-size: 15px; letter-spacing: -.012em; }
+.changelog-chart-head small { color: var(--muted); font-size: 11px; }
+.changelog-bars { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 4px; height: 130px; margin: 12px 0 9px; }
+.changelog-bar { display: grid; grid-template-rows: 18px minmax(0, 1fr) 17px; align-items: end; gap: 4px; min-width: 0; padding: 4px 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); text-align: center; cursor: pointer; }
+.changelog-bar:hover, .changelog-bar[aria-pressed='true'] { background: var(--surface); border-color: var(--border); color: var(--text); }
+.changelog-bar:focus-visible, .changelog-clear-period:focus-visible, .changelog-commit-rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.changelog-bar-count { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.changelog-bar-track { display: flex; align-items: end; justify-content: center; width: 100%; height: 100%; border-bottom: 1px solid var(--border); }
+.changelog-bar-track > span { display: block; width: min(100%, 30px); min-height: 0; background: var(--accent); opacity: .7; border-radius: 2px 2px 0 0; }
+.changelog-bar[aria-pressed='true'] .changelog-bar-track > span { opacity: 1; }
+.changelog-bar-label { overflow: hidden; white-space: nowrap; text-overflow: clip; font-size: 10px; font-variant-numeric: tabular-nums; }
+.changelog-activity-chart > p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.changelog-live { padding: 17px 0; border-bottom: 1px solid var(--border); }
+.changelog-live-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.changelog-live-heading h3 { margin: 0; font-size: 14px; }
+.changelog-live-heading time { color: var(--muted); font-size: 11px; margin-left: auto; }
+.changelog-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.changelog-live ul { list-style: none; margin: 9px 0 0; padding: 0; }
+.changelog-live li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; }
+.changelog-live li + li { border-top: 1px solid var(--border); }
+.changelog-live li strong { font-weight: 600; }
+.changelog-live li small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.changelog-live-actions { display: flex; flex: none; flex-wrap: wrap; gap: 2px 12px; }
+.changelog-live > p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.changelog-flow-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, .75fr); gap: 32px; border-bottom: 1px solid var(--border); }
+.changelog-flow-grid .changelog-digest { border-bottom: 0; }
+.changelog-commit-rail { min-width: 0; padding: 24px 0 20px; }
+.changelog-commit-rail > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 13px; }
+.changelog-commit-rail > header h3 { margin: 0; font-size: clamp(20px, 2vw, 26px); letter-spacing: -.025em; }
+.changelog-commit-rail > header span { color: var(--muted); font-size: 11px; }
+.changelog-commit-rail ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.changelog-commit-rail li { border-bottom: 1px solid var(--border); }
+.changelog-commit-rail li button { display: grid; gap: 5px; width: 100%; padding: 11px 4px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.changelog-commit-rail li button:hover { background: var(--surface); }
+.changelog-commit-state { color: var(--muted); font-size: 11px; }
+.changelog-commit-rail li strong { font-size: 13px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.changelog-commit-bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; color: var(--muted); font-size: 11px; }
+.changelog-commit-bottom code { font: 11px ui-monospace, 'Cascadia Code', Consolas, monospace; font-variant-numeric: tabular-nums; }
+.changelog-feed-note { margin: 14px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.changelog-clear-period { border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.changelog-filter-note { margin: 0 0 7px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .changelog-source code, .changelog-commit-meta code, .changelog-editorial code { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--soft); }
 .changelog-card-stories { padding: 22px 0; border-bottom: 1px solid var(--border); }
 .changelog-card-stories header { margin-bottom: 12px; }
@@ -52,7 +112,7 @@
 .changelog-review-line { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 15px; padding-top: 10px; border-top: 1px solid var(--border); }
 .changelog-review-line > strong { color: var(--muted); font-size: 12px; font-weight: 600; }
 .changelog-digest { padding: 24px 0 12px; border-bottom: 1px solid var(--border); }
-.changelog-digest > header { margin-bottom: 22px; }
+.changelog-digest > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 22px; }
 .changelog-digest > header h3 { margin: 0 0 6px; font-size: clamp(20px, 2vw, 26px); letter-spacing: -.025em; }
 .changelog-digest > header p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .changelog-timeline, .changelog-day > ol { list-style: none; margin: 0; padding: 0; }
@@ -114,6 +174,12 @@
 .changelog-error { color: var(--danger); }
 .changelog-scope, .changelog-limit { color: var(--muted); font-size: 12px; line-height: 1.5; max-width: 75ch; }
 @media (max-width: 700px) {
+  .changelog-dashboard, .changelog-flow-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .changelog-dashboard { padding-top: 22px; }
+  .changelog-activity-chart { padding-top: 18px; }
+  .changelog-current > p { min-height: 0; margin-bottom: 14px; }
+  .changelog-commit-rail { border-top: 1px solid var(--border); padding-top: 20px; }
+  .changelog-controls-primary > button { margin-left: 0; }
   .changelog-story-heading { align-items: flex-start; flex-direction: column; }
   .changelog-deliveries, .changelog-checks, .changelog-runs { display: block; }
   .changelog-deliveries header, .changelog-checks header, .changelog-runs header { margin-bottom: 14px; }
@@ -130,4 +196,11 @@
   .changelog-editorial li, .changelog-evidence-group li { gap: 8px; }
   .changelog-evidence-line { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .changelog-evidence-line span { padding: 0; border: 0; }
+  .changelog-controls-primary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .changelog-controls-primary label { min-width: 0; width: auto; }
+  .changelog-controls-primary > button { grid-column: 1 / -1; }
+  .changelog-controls-extra > div { display: grid; }
+  .changelog-live li { display: block; }
+  .changelog-live li .changelog-event-source { margin-top: 3px; }
+  .changelog-bar-label { font-size: 9px; }
 }

@@ -2,6 +2,34 @@ import { describe, expect, it } from 'vitest';
 import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
 
 describe('Codex JSONL output', () => {
+  it('labels an ephemeral thread ID as a local run ID, not a resumable chat', () => {
+    const output = new CodexJsonlOutput(true);
+    const id = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    expect(output.feed(`{"type":"thread.started","thread_id":"${id}"}\n`)).toEqual({
+      display: `Codex-Lauf-ID (nicht zum Fortsetzen gespeichert): ${id}\r\n`, threadId: id,
+    });
+  });
+  it('drains only bounded structured event metadata without persisting command, path, output or error text', () => {
+    const output = new CodexJsonlOutput();
+    const lines = [
+      { type: 'turn.started', private: 'SECRET' },
+      { type: 'item.started', item: { type: 'command_execution', command: 'print SECRET' } },
+      { type: 'item.completed', item: { type: 'command_execution', command: 'print SECRET', aggregated_output: 'SECRET', exit_code: 0 } },
+      { type: 'item.completed', item: { type: 'file_change', status: 'failed', changes: [{ path: 'C:/PRIVATE/SECRET.ts' }] } },
+      { type: 'turn.completed', usage: { private: 'SECRET' } },
+      { type: 'turn.failed', error: { message: 'SECRET' } },
+    ];
+    output.feed(lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
+    const observed = output.drainEvents();
+    expect(observed).toEqual([
+      { kind: 'turn-started' }, { kind: 'command-started' },
+      { kind: 'command-finished', result: 'completed', exitCode: 0 },
+      { kind: 'file-change', result: 'failed', fileCount: 1 },
+      { kind: 'turn-completed' }, { kind: 'error', result: 'failed' },
+    ]);
+    expect(JSON.stringify(observed)).not.toContain('SECRET');
+    expect(output.drainEvents()).toEqual([]);
+  });
   it('links only a structured thread.started event across PTY chunks', () => {
     const output = new CodexJsonlOutput();
     const id = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';

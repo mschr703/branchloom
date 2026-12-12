@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
-import type { Session } from '../../shared/types';
+import type { Card, Column, Session } from '../../shared/types';
 import type { SessionRecoveryState } from '../../shared/session-recovery';
+import type { Mutate } from './shared';
 import './session-recovery.css';
 
 const time = (value: string) => new Date(value).toLocaleString('de-DE');
 
-export function SessionRecoveryPanel({ session }: { session: Session }) {
+export function SessionRecoveryPanel({ session, card, columns, mutate }: { session: Session; card?: Card; columns?: Column[]; mutate?: Mutate }) {
   const [state, setState] = useState<SessionRecoveryState | null>(null);
   const [error, setError] = useState(false);
+  const [targetColumnId, setTargetColumnId] = useState('');
+  const [marking, setMarking] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -15,7 +18,15 @@ export function SessionRecoveryPanel({ session }: { session: Session }) {
     const check = () => { void window.studio.sessionRecovery(session.id)
       .then((result) => { if (active) {
         setState((old) => old?.signal === result.signal && old.process === result.process && old.sessionState === result.sessionState
-          && old.events.length === result.events.length && old.events[0]?.observedAt === result.events[0]?.observedAt ? old : result);
+          && old.events.length === result.events.length && old.events[0]?.observedAt === result.events[0]?.observedAt
+          && old.finalization?.stopRequestedAt === result.finalization?.stopRequestedAt
+          && old.finalization?.processExitedAt === result.finalization?.processExitedAt
+          && old.finalization?.gitCapture === result.finalization?.gitCapture
+          && old.finalization?.gitCaptureFinishedAt === result.finalization?.gitCaptureFinishedAt
+          && old.finalization?.reviewMarkedAt === result.finalization?.reviewMarkedAt
+          && old.review?.eligible === result.review?.eligible
+          && old.review?.sourceColumnId === result.review?.sourceColumnId
+          && old.review?.cardUpdatedAt === result.review?.cardUpdatedAt ? old : result);
         setError(false);
       } })
       .catch(() => { if (active) { setState(null); setError(true); } }); };
@@ -26,23 +37,60 @@ export function SessionRecoveryPanel({ session }: { session: Session }) {
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('online', check); window.removeEventListener('offline', check); };
   }, [session.id]);
 
+  const targets = columns?.filter((column) => column.projectId === session.projectId
+    && column.id !== state?.review?.sourceColumnId && !column.autoStart) ?? [];
+  const cardMatchesReview = Boolean(card && state?.review?.sourceColumnId === card.columnId
+    && state.review.cardUpdatedAt === card.updatedAt);
+
+  async function markForReview() {
+    if (!card || !mutate || !state?.review?.eligible || !cardMatchesReview || !targetColumnId) return;
+    setMarking(true);
+    try {
+      const moved = await mutate(() => window.studio.markDirectSessionForReview({
+        projectId: session.projectId, cardId: card.id, sessionId: session.id, targetColumnId,
+        expectedColumnId: card.columnId, expectedCardUpdatedAt: card.updatedAt,
+      }));
+      if (moved) {
+        setTargetColumnId('');
+        setState(await window.studio.sessionRecovery(session.id));
+      }
+    } catch { setState(null); setError(true); }
+    finally { setMarking(false); }
+  }
+
   return <section className="session-recovery" aria-label="Verbindung und Wiederaufnahme" aria-live="polite">
     <strong>Verbindung und Wiederaufnahme</strong>
     {error ? <p role="alert">Netz- und Prozessstatus konnten gerade nicht gelesen werden. Der gespeicherte Terminalverlauf bleibt erhalten.</p> : null}
     {!state && !error ? <p>Netz- und Prozessstatus werden geprüft…</p> : null}
     {state ? <SessionRecoveryDetails state={state} /> : null}
+    {state?.finalization?.stopRequestedAt && !state.finalization.processExitedAt && state.process === 'attached' && mutate
+      ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>Stoppen erneut anfordern</button> : null}
+    {state?.review?.eligible && card && mutate ? <div className="session-recovery-review">
+      <strong>Zur Prüfung vormerken</strong>
+      <p>Wähle die Zielspalte bewusst. Das verschiebt die Karte; es bestätigt weder das Ergebnis noch startet es einen Agenten.</p>
+      {!cardMatchesReview ? <p>Die Karte hat sich seit dem Öffnen geändert. Lade ihren aktuellen Stand, bevor du sie verschiebst.</p> : null}
+      {state.finalization?.gitCapture === 'failed' ? <p>Die Git-Ergebnisaufnahme ist fehlgeschlagen. Prüfe Dateien und Verlauf selbst, bevor du die Karte verschiebst.</p> : null}
+      {targets.length ? <><label>Zielspalte für Review<select value={targetColumnId} disabled={!cardMatchesReview} onChange={(event) => setTargetColumnId(event.target.value)}><option value="">Spalte wählen</option>{targets.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
+        <button type="button" className="secondary-button small" disabled={!cardMatchesReview || !targetColumnId || marking} onClick={() => void markForReview()}>{marking ? 'Vormerken…' : 'Für Review vormerken'}</button></>
+        : <p>Keine geeignete Zielspalte vorhanden. Lege eine Spalte ohne automatischen Agentenstart an.</p>}
+    </div> : null}
   </section>;
 }
 
 export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState }) {
   return <>
       <p>{state.signal === 'offline' ? 'Gerät meldet offline.' : 'Gerät meldet online.'} Das Signal bestätigt keine Verbindung zum Modellanbieter.</p>
-      <p>{state.process === 'attached' ? 'Der lokale PTY ist noch an Branchloom gebunden; der bisherige Lauf bleibt derselbe.'
+      <p>{state.finalization?.stopRequestedAt && !state.finalization.processExitedAt
+        ? state.process === 'attached' ? 'Stoppen angefordert. Der lokale PTY ist noch gebunden; das tatsächliche Prozessende ist nicht bestätigt.'
+          : 'Stoppen angefordert. Das tatsächliche Prozessende ist nicht bestätigt; nach einem Neustart kann Branchloom den früheren PTY nicht mehr prüfen.'
+        : state.process === 'attached' ? 'Der lokale PTY ist noch an Branchloom gebunden; der bisherige Lauf bleibt derselbe.'
         : state.process === 'interrupted' ? 'Nach App-Neustart ist der frühere PTY nicht mehr an Branchloom gebunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
           : state.process === 'unconfirmed' ? 'Die Datenbank meldet einen Lauf, aber ein lokaler PTY ist nicht belegt. Starte nichts erneut, bevor du den Zustand geprüft hast.'
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
               : state.sessionState === 'stopped' ? 'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.'
                 : 'Dieser Lauf ist beendet. Sein gespeicherter Verlauf bleibt lesbar.'}</p>
+      {state.finalization?.processExitedAt ? <p>Prozessende erfasst: <time dateTime={state.finalization.processExitedAt}>{time(state.finalization.processExitedAt)}</time>. Git-Ergebnisaufnahme: {state.finalization.gitCapture === 'pending' ? 'läuft noch' : state.finalization.gitCapture === 'captured' ? 'gespeichert' : 'fehlgeschlagen'}.</p> : null}
+      {state.finalization?.reviewMarkedAt ? <p>Zur Prüfung vorgemerkt: <time dateTime={state.finalization.reviewMarkedAt}>{time(state.finalization.reviewMarkedAt)}</time>.</p> : null}
       {state.signal === 'offline' ? <p>Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.</p> : null}
       {state.events.length ? <details><summary>Netzbeobachtungen ({state.events.length})</summary><ol>{state.events.slice(0, 6).map((event, index) => <li key={`${event.observedAt}-${index}`}><time dateTime={event.observedAt}>{time(event.observedAt)}</time> · {event.signal === 'offline' ? 'offline' : 'online'}</li>)}</ol></details> : <p>Für diesen Lauf ist noch kein Netzwechsel gespeichert.</p>}
     </>;

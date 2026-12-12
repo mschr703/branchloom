@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ChangelogReport, ChangelogView, changelogMarkdown, changelogOverview } from '../../src/renderer/components/ChangelogView';
+import { ChangelogReport, ChangelogView, changelogActivityBuckets, changelogMarkdown, changelogOverview } from '../../src/renderer/components/ChangelogView';
 import { changelogDigest } from '../../src/renderer/changelog-digest';
 import type { ProjectChangelog } from '../../src/shared/changelog';
 
@@ -25,7 +25,13 @@ describe('changelog presentation', () => {
     expect(changelogDigest(report, 18, { kind: 'run' }).days[0]?.entries.map((entry) => entry.sessionId)).toEqual(['run-1']);
     const stillRunning: ProjectChangelog = { ...report, agentRuns: [{ ...report.agentRuns[0]!, state: 'running',
       startedAt: '2025-12-01T08:00:00Z', endedAt: null, exitCode: null }] };
-    expect(changelogDigest(stillRunning, 18, { kind: 'run' }).days[0]?.entries[0]?.at).toBe(report.checkedAt);
+    expect(changelogDigest(stillRunning, 18, { kind: 'run' }).days).toEqual([]);
+    expect(changelogDigest({ ...stillRunning, agentRuns: [{ ...stillRunning.agentRuns[0]!, startedAt: '2026-01-03T08:00:00Z' }] }, 18, { kind: 'run' }).days[0]?.entries[0]?.at).toBe('2026-01-03T08:00:00Z');
+    const observedRunning = { ...stillRunning, agentRuns: [{ ...stillRunning.agentRuns[0]!,
+      startedAt: '2026-01-03T08:00:00Z', lastOutputAt: '2026-01-03T11:44:00Z' }] };
+    const liveHtml = renderToStaticMarkup(createElement(ChangelogReport, { result: observedRunning, onOpenCard: () => {}, onOpenSession: () => {} }));
+    expect(liveHtml).toContain('Seit 16 Min. keine neue Ausgabe');
+    expect(liveHtml).toContain('Der Prozessstatus allein belegt keinen Kartenabschluss');
     expect(changelogMarkdown(report)).toContain('## Agentenläufe');
   });
   it('renders a labelled period control and refresh without fabricated commit data during loading', () => {
@@ -145,5 +151,24 @@ describe('changelog presentation', () => {
     expect(html).toContain('Commit unten ansehen');
     expect(html).not.toContain('changelog-event-qa');
     expect(html).not.toContain('changelog-event-head"><time dateTime="2026-01-03T09:00:00Z"');
+  });
+
+  it('shows stored card completion and structured Codex events as separate sources with navigable evidence', () => {
+    const report: ProjectChangelog = { ...result,
+      cardEvents: [{ id: 'card-done', cardId: 'card-1', cardTitle: 'Finish navigation', kind: 'completed', occurredAt: '2026-01-03T09:00:00Z' }], cardEventTotal: 1,
+      codexEvents: [{ id: 'codex-turn', sessionId: 'run-1', cardId: 'card-1', cardTitle: 'Finish navigation', agentName: 'Codex CLI', kind: 'turn-completed', observedAt: '2026-01-03T08:00:00Z' }], codexEventTotal: 1 };
+    const html = renderToStaticMarkup(createElement(ChangelogReport, { result: report, onOpenCard: () => {}, onOpenSession: () => {} }));
+    expect(html).toContain('Karte als abgeschlossen markiert');
+    expect(html).toContain('Codex-Turn beendet · Karte damit nicht abgeschlossen');
+    expect(html).toContain('changelog-event-card');
+    expect(html).toContain('changelog-event-codex');
+    expect(html).toContain('Codex-Ereignis');
+    expect(html).toContain('Karte öffnen');
+    expect(html).toContain('Sitzung öffnen');
+    expect(changelogDigest(report, 18, { kind: 'card' }).visible).toBe(1);
+    expect(changelogDigest(report, 18, { kind: 'codex' }).visible).toBe(1);
+    const buckets = changelogActivityBuckets(report, changelogDigest(report, 1000).days.flatMap((day) => day.entries));
+    expect(buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(3);
+    expect(changelogMarkdown(report)).toContain('gespeicherte Kartenwechsel oder Abschlussereignisse');
   });
 });
