@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, BrainCircuit, CircleAlert, CircleStop, Clock3, Columns3, Download, GitBranch, Search, X } from 'lucide-react';
 import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types';
 import { activityItems, formatDuration, sessionDuration, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
-import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName } from '../activity-transcript';
+import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName, usesTerminalScreen } from '../activity-transcript';
 import { UsagePanel } from './UsagePanel';
+import { SessionTerminal } from './SessionTerminal';
 import '../activity.css';
 
 interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void> }
@@ -11,6 +12,10 @@ interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: 
 function dateTime(value: string): string {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'nicht erfasst';
+}
+
+function sessionStateLabel(state: Session['state']): string {
+  return state === 'running' ? 'läuft' : state === 'exited' ? 'beendet' : state === 'failed' ? 'fehlgeschlagen' : 'gestoppt';
 }
 
 export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote }: Props) {
@@ -29,13 +34,14 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const [rawRequest, setRawRequest] = useState(0);
   const [rawRequestTarget, setRawRequestTarget] = useState<string | null>(null);
   const [savingNote, setSavingNote] = useState(false);
+  const [terminalSnapshot, setTerminalSnapshot] = useState<{ sessionId: string; text: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const transcriptDialog = useRef<HTMLElement | null>(null);
   const transcriptOpener = useRef<HTMLElement | null>(null);
   const activitySearch = useRef<HTMLInputElement | null>(null);
   const selectedInSnapshot = Boolean(selectedSessionId && snapshot.sessions.some((item) => item.id === selectedSessionId));
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { setSelectedSessionId(null); setExternalSession(null); transcriptOpener.current = null; }, [snapshot.project.id]);
+  useEffect(() => { setSelectedSessionId(null); setExternalSession(null); setTerminalSnapshot(null); transcriptOpener.current = null; }, [snapshot.project.id]);
   useEffect(() => { setTranscriptMode('readable'); setRawRequestTarget(null); setRawLog(null); setRawLoading(false); setRawError(''); }, [snapshot.project.id, selectedSessionId]);
   useEffect(() => {
     if (openSession) {
@@ -43,6 +49,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       // to the activity search rather than focusing the document body.
       transcriptOpener.current = null;
       setSection('activity');
+      setTerminalSnapshot(null);
       setSelectedSessionId(openSession.id);
     }
   }, [openSession?.id, openSession?.token]);
@@ -59,11 +66,13 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   }, [selectedSessionId, snapshot.project.id, selectedInSnapshot]);
   function openTranscript(sessionId: string, opener: HTMLElement) {
     transcriptOpener.current = opener;
+    setTerminalSnapshot(null);
     setSelectedSessionId(sessionId);
   }
   function closeTranscript() {
     const opener = transcriptOpener.current;
     transcriptOpener.current = null;
+    setTerminalSnapshot(null);
     setSelectedSessionId(null);
     setExternalSession(null);
     onSessionClosed?.();
@@ -99,7 +108,9 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const filtered = useMemo(() => rows.filter((item) => (status === 'all' || item.status === status) && `${item.title} ${item.subtitle} ${item.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [rows, status, query]);
   const shown = filtered.slice(0, 100);
   const selectedSession = snapshot.sessions.find((item) => item.id === selectedSessionId) ?? (externalSession?.id === selectedSessionId ? externalSession : null);
-  const rawEligible = Boolean(selectedSession && snapshot.agents.find((agent) => agent.id === selectedSession.agentId)?.kind === 'codex');
+  const terminalScreen = Boolean(selectedSession && usesTerminalScreen(selectedSession.output));
+  const terminalCopyReady = Boolean(selectedSession && terminalSnapshot?.sessionId === selectedSession.id && terminalSnapshot.text.trim());
+  const rawEligible = Boolean(selectedSession && !terminalScreen && snapshot.agents.find((agent) => agent.id === selectedSession.agentId)?.kind === 'codex');
   const selectedRawTarget = selectedSession ? `${snapshot.project.id}:${selectedSession.cardId}:${selectedSession.id}` : null;
   const visibleRawLog = rawLog?.projectId === snapshot.project.id && rawLog?.cardId === selectedSession?.cardId && rawLog?.sessionId === selectedSession?.id ? rawLog : null;
   useEffect(() => {
@@ -121,9 +132,10 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const untouchedCount = snapshot.cards.filter((card) => !cardIdsWithRuns.has(card.id)).length;
 
   function exportTranscript(session: Session) {
+    const exportSession = sessionForReadableCopy(session);
     const cardTitle = snapshot.cards.find((card) => card.id === session.cardId)?.title ?? 'Entfernte Karte';
     const agentName = snapshot.agents.find((agent) => agent.id === session.agentId)?.name ?? 'Entfernter Agent';
-    const blob = new Blob([serializeSessionTranscript(session, cardTitle, agentName)], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([serializeSessionTranscript(exportSession, cardTitle, agentName)], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -149,8 +161,14 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   async function saveAsNote(session: Session) {
     if (!onSaveSessionAsNote || savingNote || session.state === 'running') return;
     setSavingNote(true);
-    try { await onSaveSessionAsNote(session); }
+    try { await onSaveSessionAsNote(sessionForReadableCopy(session)); }
     finally { setSavingNote(false); }
+  }
+
+  function sessionForReadableCopy(session: Session): Session {
+    if (!usesTerminalScreen(session.output)) return session;
+    const text = terminalSnapshot?.sessionId === session.id ? terminalSnapshot.text : '';
+    return { ...session, output: `[Gespeicherter Terminalausschnitt; ältere Bildschirmstände können überschrieben sein.]\n\n${text}` };
   }
 
   return <div className="standard-page activity-page">
@@ -182,11 +200,11 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     </>}
     {selectedSessionId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeTranscript(); }}>
       <section ref={transcriptDialog} className="dialog wide activity-transcript-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-transcript-title" tabIndex={-1} onKeyDown={keepFocusInTranscript}>
-        <div className="dialog-heading"><div><small>GESPEICHERTER AGENTENLAUF</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? 'Entfernte Karte' : 'Agentenverlauf'}</h2></div><button className="icon-button" type="button" autoFocus aria-label="Verlauf schließen" onClick={closeTranscript}><X size={18} /></button></div>
-        {selectedSession ? <div className="activity-transcript-meta"><span>Beginn: {dateTime(selectedSession.startedAt)}</span><span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'läuft'}</span><span>Dauer: {formatDuration(sessionDuration(selectedSession, now))}</span><span>Status: {selectedSession.state}</span><span>Exit-Code: {selectedSession.exitCode ?? 'nicht erfasst'}</span></div> : null}
+        <div className="dialog-heading"><div><small>Agentenlauf</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? 'Entfernte Karte' : 'Agentenverlauf'}</h2></div><button className="icon-button" type="button" autoFocus aria-label="Verlauf schließen" onClick={closeTranscript}><X size={18} /></button></div>
+        {selectedSession ? <div className="activity-transcript-meta"><span>Beginn: {dateTime(selectedSession.startedAt)}</span><span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'läuft'}</span><span>Dauer: {formatDuration(sessionDuration(selectedSession, now))}</span><span>Status: {sessionStateLabel(selectedSession.state)}</span><span>Exit-Code: {selectedSession.exitCode ?? 'nicht erfasst'}</span></div> : null}
         {selectedSession ? <div className="activity-transcript-switch" role="group" aria-label="Ausgabeansicht"><button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>Lesbare Ausgabe</button>{rawEligible ? <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>Codex-Rohereignisse</button> : null}</div> : null}
-        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">Lokales, dekodiertes PTY-Protokoll. Kann Prompts und Werkzeugdaten enthalten; Export nur über die Schaltfläche unten. {visibleRawLog?.truncatedCharacters ? `${visibleRawLog.truncatedCharacters.toLocaleString('de-DE')} ältere Zeichen wurden wegen der Speichergrenze entfernt.` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? 'Rohprotokoll wird geladen…' : rawError || visibleRawLog?.text || 'Für diesen Lauf ist kein Codex-JSONL gespeichert.'}</pre></> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>}
-        <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" onClick={() => exportTranscript(selectedSession)}><Download size={15} /> Als Text speichern</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>Aktualisieren</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> Rohprotokoll exportieren</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running'} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>
+        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">Lokales Codex-JSONL-Protokoll. Kann Prompts und Werkzeugdaten enthalten; Export nur über die Schaltfläche unten. {visibleRawLog?.truncatedCharacters ? `${visibleRawLog.truncatedCharacters.toLocaleString('de-DE')} ältere Zeichen wurden wegen der Speichergrenze entfernt.` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? 'Rohprotokoll wird geladen…' : rawError || visibleRawLog?.text || 'Für diesen Lauf ist kein Codex-JSONL gespeichert.'}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>Interaktiver Terminalstand. Codex zeichnet den Bildschirm mehrfach neu; ältere Ansichten können überschrieben sein. Der Text-Export enthält den hier aufgezeichneten Ausschnitt.</p><SessionTerminal key={selectedSession.id} session={selectedSession} allowInput={false} autoFocus={false} fontSize={13} ariaLabel="Aufgezeichneter Agententerminalstand" onRenderedText={(text) => setTerminalSnapshot((old) => old?.sessionId === selectedSession.id && old.text === text ? old : { sessionId: selectedSession.id, text })} /></div> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>}
+        <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={terminalScreen && !terminalCopyReady} onClick={() => exportTranscript(selectedSession)}><Download size={15} /> {terminalScreen ? 'Ausschnitt als Text speichern' : 'Als Text speichern'}</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>Aktualisieren</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> Rohprotokoll exportieren</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running' || (terminalScreen && !terminalCopyReady)} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>
       </section>
     </div> : null}
   </div>;

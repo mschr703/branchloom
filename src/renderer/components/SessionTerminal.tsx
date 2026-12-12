@@ -9,18 +9,22 @@ interface Props {
   session: Pick<Session, 'id' | 'state' | 'output'>;
   ariaLabel?: string;
   allowInput?: boolean;
+  autoFocus?: boolean;
+  fontSize?: number;
+  onRenderedText?: (text: string) => void;
   onInput?: (id: string, data: string) => Promise<void>;
   onResize?: (id: string, cols: number, rows: number) => Promise<void>;
 }
 
 /** A real VT terminal is needed for interactive CLIs and Codex's resume picker. */
-export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerminal', allowInput = true, onInput, onResize }: Props) {
+export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerminal', allowInput = true, autoFocus = true, fontSize = 12, onRenderedText, onInput, onResize }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const writtenRef = useRef('');
   const runningRef = useRef(session.state === 'running' && allowInput);
   const inputRef = useRef(onInput ?? ((id: string, data: string) => window.studio.writeSessionInput({ sessionId: id, data })));
   const resizeRef = useRef(onResize ?? ((id: string, cols: number, rows: number) => window.studio.resizeSession({ sessionId: id, cols, rows })));
+  const renderedTextRef = useRef(onRenderedText);
   const [inputError, setInputError] = useState('');
 
   useEffect(() => {
@@ -29,6 +33,7 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
   }, [session.state, allowInput]);
   inputRef.current = onInput ?? ((id, data) => window.studio.writeSessionInput({ sessionId: id, data }));
   resizeRef.current = onResize ?? ((id, cols, rows) => window.studio.resizeSession({ sessionId: id, cols, rows }));
+  renderedTextRef.current = onRenderedText;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -40,7 +45,7 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
       scrollback: 5000,
       screenReaderMode: true,
       disableStdin: !allowInput,
-      fontSize: 12,
+      fontSize,
       fontFamily: 'Cascadia Code, Consolas, monospace',
       // A stable neutral console stays legible in both Branchloom themes.
       theme: { background: '#1b1d1a', foreground: '#f0efe7', cursor: '#d2a574', selectionBackground: '#67543d' },
@@ -51,7 +56,7 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(container);
-    terminal.focus();
+    if (autoFocus) terminal.focus();
     terminalRef.current = terminal;
     writtenRef.current = '';
     const fitAndResize = () => {
@@ -81,8 +86,16 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
     const terminal = terminalRef.current;
     if (!terminal) return;
     const previous = writtenRef.current;
-    if (session.output.startsWith(previous)) terminal.write(session.output.slice(previous.length));
-    else { terminal.reset(); terminal.write(session.output); }
+    const written = session.output.startsWith(previous) ? session.output.slice(previous.length) : session.output;
+    if (!session.output.startsWith(previous)) terminal.reset();
+    terminal.write(written, () => {
+      if (terminalRef.current !== terminal || !renderedTextRef.current) return;
+      const buffer = terminal.buffer.active;
+      const start = Math.max(0, buffer.length - 1_000);
+      const lines: string[] = [];
+      for (let index = start; index < buffer.length; index += 1) lines.push(buffer.getLine(index)?.translateToString(true) ?? '');
+      renderedTextRef.current(`${start ? '[Ältere Terminalzeilen ausgelassen.]\n' : ''}${lines.join('\n').trim()}`);
+    });
     writtenRef.current = session.output;
   }, [session.id, session.output]);
 

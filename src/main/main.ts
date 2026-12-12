@@ -1914,6 +1914,48 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     throw new Error(`Narrow session dock overflow: ${JSON.stringify(narrowDock)}`);
   }
   writeFileSync(join(outputDirectory, 'sessions-narrow.png'), (await smokeWindow.capturePage()).toPNG());
+  const terminalSession = smokeStore.createSession({ cardId: created[0]!.id, agentId: agent.id });
+  smokeStore.appendOutput(terminalSession.id, '\x1b[?1049h\x1b[2J\x1b[HBranchloom Agent\r\n\x1b[2;1HAlter Schritt\x1b[2;1H\x1b[2KGeprüfter Schritt\r\n\x1b[4;1HZum Speichern bereit.');
+  smokeStore.finishSession(terminalSession.id, 'exited', 0);
+  await new Promise<void>((resolve, reject) => {
+    smokeWindow.webContents.once('did-finish-load', () => resolve());
+    smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
+    smokeWindow.webContents.reload();
+  });
+  smokeWindow.setSize(1440, 900);
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual activity timed out: ' + label);
+    };
+    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
+    setter.call(select, ${JSON.stringify(project.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const activity = await wait(() => document.querySelector('.side-nav .nav-item[aria-label="Aktivität"]'), 'activity navigation');
+    activity.click();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const open = await wait(() => [...document.querySelectorAll('.activity-item button')].find((item) => item.textContent?.includes('Verlauf ansehen')), 'saved session action');
+    open.click();
+    await wait(() => document.querySelector('.activity-terminal-output .session-terminal .xterm-screen'), 'rendered terminal replay');
+    const exportButton = await wait(() => [...document.querySelectorAll('.activity-transcript-dialog button')].find((item) => item.textContent?.includes('Ausschnitt als Text speichern') && !item.disabled), 'terminal text export');
+    if (!exportButton || document.querySelector('.activity-transcript-output') || document.querySelector('.activity-transcript-switch')?.textContent?.includes('Codex-Rohereignisse'))
+      throw new Error('Interactive terminal was presented as a raw text log.');
+    return true;
+  })()`);
+  const transcriptStillOpen = await smokeWindow.webContents.executeJavaScript(`(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const dialog = document.querySelector('.activity-transcript-dialog');
+    const terminal = dialog?.querySelector('.activity-terminal-output .session-terminal .xterm-screen');
+    const bounds = dialog?.getBoundingClientRect();
+    return Boolean(terminal && bounds && bounds.width > 100 && bounds.height > 100 && getComputedStyle(dialog).visibility === 'visible');
+  })()`);
+  if (!transcriptStillOpen) throw new Error('Saved terminal dialog closed before screenshot.');
+  writeFileSync(join(outputDirectory, 'activity-terminal.png'), (await smokeWindow.capturePage()).toPNG());
 }
 
 async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise<void> {
@@ -2000,7 +2042,7 @@ function createWindow(): void {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      backgroundThrottling: !(smokeWhiteboard || smokeTeamWorkspace || smokeTeamExternal),
+      backgroundThrottling: !(smokeWhiteboard || smokeTeamWorkspace || smokeTeamExternal || boardActualSmoke),
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
