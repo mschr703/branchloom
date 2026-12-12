@@ -950,9 +950,12 @@ export function createTeamWorkspace(db: Database.Database, input: { workspaceNam
 
 export function authenticateTeamMember(db: Database.Database, credential: string): TeamMember {
   if (!validSecret(credential)) throw new Error('Team credential is unavailable.');
-  const row = db.prepare('SELECT id, workspace_id, display_name, role, revoked_at FROM team_members WHERE credential_hash = ?')
-    .get(hash(credential)) as MemberRow | undefined;
+  const row = db.prepare('SELECT * FROM team_members WHERE credential_hash = ?')
+    .get(hash(credential)) as (MemberRow & { hosted_account_id?: string | null }) | undefined;
   if (!row || row.revoked_at) throw new Error('Team credential is unavailable.');
+  if (row.hosted_account_id && !db.prepare('SELECT 1 FROM hosted_accounts WHERE id = ? AND disabled_at IS NULL').get(row.hosted_account_id)) {
+    throw new Error('Team credential is unavailable.');
+  }
   return member(row);
 }
 

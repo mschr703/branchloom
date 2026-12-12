@@ -31,7 +31,26 @@ The source checkout can start the existing coordinator in a separate Node proces
 npm run team:coordinator:local -- --data-dir <absolute-private-directory>
 ```
 
-It prints an ephemeral `127.0.0.1` address. On Linux, startup restricts the data directory to `0700`, existing SQLite files to `0600`, and holds a `077` process umask until shutdown so new WAL/SHM files stay private. Windows file access depends on its ACLs and is not covered by that POSIX mode check. `GET /v1/health` checks that the SQLite team schema was installed; it does not certify database integrity or external availability. The process closes the listener and database on SIGINT/SIGTERM. It has no desktop agent launcher; Manager CLI requests fail rather than running a model on the server. This is a local migration and restart test bed, not a deployable hosted workspace. The service still loads the desktop `StudioStore` and its full schema, and has no separate account provisioning, backup/restore, operational logs, entitlement checks, TLS proxy acceptance, or physical two-device validation. Do not expose this listener or place it behind a public proxy yet.
+It prints an ephemeral `127.0.0.1` address. On Linux, startup restricts the data directory to `0700`, existing SQLite files to `0600`, and holds a `077` process umask until shutdown so new WAL/SHM files stay private. Windows file access depends on its ACLs and is not covered by that POSIX mode check. `GET /v1/health` checks that the SQLite team schema was installed; it does not certify database integrity or external availability. The process closes the listener and database on SIGINT/SIGTERM. It has no desktop agent launcher; Manager CLI requests fail rather than running a model on the server. This is a local migration and restart test bed, not a deployable hosted workspace. The service still loads the desktop `StudioStore` and its full schema, and has no separate account provisioning, full workspace backup/restore, operational logs, entitlement checks, TLS proxy acceptance, or physical two-device validation. Do not expose this listener or place it behind a public proxy yet.
+
+### SQLite recovery preview
+
+For this source preview, the maintenance command backs up the coordinator's `team.sqlite` with SQLite's online backup API. It includes committed WAL data without copying a live `-wal` file. Run it as the same operating-system user that owns the coordinator data, with **absolute paths outside any Git checkout**. The data and backup directories must be private (`0700` on Linux), and the database and backup file must be private (`0600` on Linux):
+
+```text
+npm run team:coordinator:maintenance -- backup --data-dir <private-data-directory> --out-dir <private-backup-directory>
+npm run team:coordinator:maintenance -- verify --file <created-backup.sqlite>
+```
+
+The command prints only the backup path, byte count and SHA-256 digest; no database rows or credentials. Copy the file to separately protected storage and compare the digest after transfer. `verify` checks SQLite integrity, foreign keys and required team tables; it is not a tamper-proof signature.
+
+For recovery, **stop the coordinator first**, create a separate private parent directory for the restored instance, and restore into a child directory that does not exist yet:
+
+```text
+npm run team:coordinator:maintenance -- restore --file <verified-backup.sqlite> --target-dir <private-parent/new-instance>
+```
+
+The restore checks the source, copies and checks the new file, and refuses an existing target. Change the service's data-directory setting to the new instance only after a separate health and workspace check. Keep the old directory untouched until that check succeeds; never point the running service at a partially restored directory. This is a **database-only** recovery path. The bootstrap project path stored in SQLite still points to the original data directory after restore. The project directory, owner bootstrap credential, member-result quarantine bundles, files referenced by card attachments, and any future external file storage are not included. Health and database integrity can therefore pass while the restored workspace is incomplete. Do not switch a production service to this restore without a separate project/file recovery and path migration. Windows ACLs, offsite encryption and scheduled retention need separate acceptance.
 
 ## Service split
 
