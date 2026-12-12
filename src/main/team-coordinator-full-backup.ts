@@ -5,6 +5,7 @@ import { chmodSync, closeSync, constants, copyFileSync, createReadStream, exists
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Stats } from 'node:fs';
 import { verifyCoordinatorDatabaseBackup } from './team-coordinator-backup';
+import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 
 const MAX_FILES = 10_000;
 const MAX_BYTES = 1024 * 1024 * 1024;
@@ -82,17 +83,6 @@ function projectRecord(db: Database.Database, expectedPath: string): { id: strin
   return projects[0]!;
 }
 
-function checkOwnerSecret(db: Database.Database, path: string): void {
-  const info = regular(path);
-  if (info.size !== 44) throw new Error('Owner bootstrap credential has an unexpected length.');
-  const credential = readFileSync(path, 'utf8').trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(credential)) throw new Error('Owner bootstrap credential is malformed.');
-  const hash = createHash('sha256').update(credential).digest('hex');
-  if (!db.prepare(`SELECT 1 FROM team_members member JOIN hosted_accounts account ON account.id = member.hosted_account_id
-    WHERE member.role = 'owner' AND member.revoked_at IS NULL AND account.disabled_at IS NULL AND member.credential_hash = ?`).get(hash))
-    throw new Error('Owner bootstrap credential does not match an active hosted owner.');
-}
-
 function listProjectFiles(directory: string, prefix = PROJECT): Array<{ source: string; path: string; kind: 'file' | 'directory'; mode: number; bytes: number }> {
   const found: ReturnType<typeof listProjectFiles> = [];
   for (const name of readdirSync(directory).sort()) {
@@ -159,7 +149,7 @@ export async function verifyOfflineHostedBundle(directory: string): Promise<Host
   try {
     await verifyCoordinatorDatabaseBackup(join(root, DB));
     projectRecord(database, resolve(manifest.sourceProjectPath));
-    checkOwnerSecret(database, join(root, SECRET));
+    assertHostedOwnerSecret(database, join(root, SECRET));
   } finally { database.close(); }
   return { directory: root, fileCount: [...expected.values()].filter((entry) => entry.kind === 'file').length,
     bytes, sha256: await digest(join(root, 'manifest.json')), hashScope: 'manifest' };
@@ -187,7 +177,7 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
   regular(dbPath);
   const database = new Database(dbPath, { readonly: true, fileMustExist: true });
   let project: { id: string; path: string };
-  try { project = projectRecord(database, projectPath); checkOwnerSecret(database, join(source, SECRET)); }
+  try { project = projectRecord(database, projectPath); assertHostedOwnerSecret(database, join(source, SECRET)); }
   finally { database.close(); }
   const files = listProjectFiles(projectPath);
   if (files.reduce((sum, item) => sum + item.bytes, 0) > MAX_BYTES) throw new Error('Hosted project exceeds bundle size limit.');
@@ -267,7 +257,7 @@ export async function restoreOfflineHostedBundle(input: { bundleDirectory: strin
       const changed = db.prepare('UPDATE projects SET path = ? WHERE id = ? AND path = ?')
         .run(join(target, PROJECT), previous.id, previous.path);
       if (changed.changes !== 1) throw new Error('Hosted project path could not be relocated.');
-      checkOwnerSecret(db, join(staging, SECRET));
+      assertHostedOwnerSecret(db, join(staging, SECRET));
     } finally { db.close(); }
     await verifyCoordinatorDatabaseBackup(join(staging, DB));
     if (existsNoFollow(target)) throw new Error('Hosted restore target appeared while copying.');

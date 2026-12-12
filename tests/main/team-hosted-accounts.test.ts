@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -133,6 +133,33 @@ it('refuses hosted listener startup until an account-bound owner exists', async 
   const f = fixture();
   f.store.close();
   await expect(startHostedLoopbackTeamCoordinator(f.data, await unusedPort())).rejects.toThrow(/offline owner bootstrap/);
+});
+
+it('refuses hosted startup when the Owner bootstrap credential is missing or changed', async () => {
+  const f = fixture();
+  const owner = bootstrapHostedWorkspace(f.store, { dataDirectory: f.data,
+    workspaceName: 'Synthetic team', projectName: 'Synthetic project', ownerName: 'Owner' });
+  f.store.close();
+  const original = readFileSync(owner.credentialFile, 'utf8');
+  unlinkSync(owner.credentialFile);
+  await expect(startHostedLoopbackTeamCoordinator(f.data, await unusedPort())).rejects.toThrow(/credential is missing/);
+  writeFileSync(owner.credentialFile, `${secret()}\n`);
+  if (process.platform !== 'win32') chmodSync(owner.credentialFile, 0o600);
+  await expect(startHostedLoopbackTeamCoordinator(f.data, await unusedPort()))
+    .rejects.toThrow(/does not match an active hosted owner/);
+  writeFileSync(owner.credentialFile, original);
+  const hosted = await startHostedLoopbackTeamCoordinator(f.data, await unusedPort());
+  await hosted.close();
+});
+
+it.skipIf(process.platform === 'win32')('refuses hosted startup when the Owner credential is group-readable', async () => {
+  const f = fixture();
+  const owner = bootstrapHostedWorkspace(f.store, { dataDirectory: f.data,
+    workspaceName: 'Synthetic team', projectName: 'Synthetic project', ownerName: 'Owner' });
+  f.store.close();
+  chmodSync(owner.credentialFile, 0o640);
+  await expect(startHostedLoopbackTeamCoordinator(f.data, await unusedPort()))
+    .rejects.toThrow(/unsafe ownership or mode/);
 });
 
 it('removes disabled hosted accounts from project rights and the visible member roster', () => {
