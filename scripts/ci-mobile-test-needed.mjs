@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { BaseSequencer, createVitest } from 'vitest/node';
+import { CiWeightedSequencer } from './ci-weighted-sequencer.mjs';
 
 const baseSha = process.env.BASE_SHA?.trim() ?? '';
 const shardIndex = Number(process.env.CI_SHARD_INDEX);
@@ -31,7 +32,8 @@ if (baseSha) {
   });
   try {
     const relevant = await vitest.getRelevantTestSpecifications();
-    const shard = await new BaseSequencer(vitest).shard(relevant);
+    const Sequencer = process.env.CI_WEIGHTED_SHARD === '1' ? CiWeightedSequencer : BaseSequencer;
+    const shard = await new Sequencer(vitest).shard(relevant);
     affectedFiles = relevant.length;
     shardFiles = shard.length;
     selected = shard.some((specification) => {

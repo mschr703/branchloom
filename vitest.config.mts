@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { CiWeightedSequencer } from './scripts/ci-weighted-sequencer.mjs';
 
 export default defineConfig({
   test: {
@@ -8,5 +9,6 @@ export default defineConfig({
     // busy Windows laptops. Keep worker pressure bounded for native modules.
     maxWorkers: 1,
     testTimeout: 120_000,
+    ...(process.env.CI_WEIGHTED_SHARD === '1' ? { sequence: { sequencer: CiWeightedSequencer } } : {}),
   },
 });
