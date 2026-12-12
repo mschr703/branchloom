@@ -23,6 +23,16 @@ The client already accepts a saved HTTPS coordinator origin, but there is no dep
 
 The first offer should stay simple: local use, an optional hosted team workspace, and separately metered hosted workers. No price, seat count, billing provider, trial or feature gate has been chosen. This list proposes business options; none is implemented. The current PolyForm Noncommercial terms and any future business-use offer need an explicit product decision before promising free commercial self-hosting.
 
+## Local service bootstrap (source preview)
+
+The source checkout can start the existing coordinator in a separate Node process with a fresh SQLite file:
+
+```text
+npm run team:coordinator:local -- --data-dir <absolute-private-directory>
+```
+
+It prints an ephemeral `127.0.0.1` address. On Linux, startup restricts the data directory to `0700`, existing SQLite files to `0600`, and holds a `077` process umask until shutdown so new WAL/SHM files stay private. Windows file access depends on its ACLs and is not covered by that POSIX mode check. `GET /v1/health` checks that the SQLite team schema was installed; it does not certify database integrity or external availability. The process closes the listener and database on SIGINT/SIGTERM. It has no desktop agent launcher; Manager CLI requests fail rather than running a model on the server. This is a local migration and restart test bed, not a deployable hosted workspace. The service still loads the desktop `StudioStore` and its full schema, and has no separate account provisioning, backup/restore, operational logs, entitlement checks, TLS proxy acceptance, or physical two-device validation. Do not expose this listener or place it behind a public proxy yet.
+
 ## Service split
 
 1. Extract the coordinator from Electron into a separately runnable service with its own durable database, migrations, health checks, backup and restore, and structured operational logs. Keep its HTTP listener on loopback or a private interface; a configured reverse proxy terminates HTTPS. The current `TeamCoordinatorHttp` must **not** be exposed directly to the public internet.

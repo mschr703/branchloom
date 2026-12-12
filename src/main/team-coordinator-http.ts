@@ -234,6 +234,10 @@ export class TeamCoordinatorHttp {
       if (request.method === 'GET' && path === '/v1/instance') {
         return reply(response, 200, { instance: this.instance });
       }
+      if (request.method === 'GET' && path === '/v1/health') {
+        const ready = this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_workspaces'").get();
+        return reply(response, ready ? 200 : 503, { status: ready ? 'ok' : 'unavailable' });
+      }
       if (request.method === 'POST' && path === '/v1/invitations/accept') {
         const value = await body(request);
         const member = claimTeamMemberInvite(this.store.db, { inviteSecret: value.secret as string,
