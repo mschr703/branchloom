@@ -7,7 +7,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
-  setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  createTeamCard, setTeamCardPlanning, setTeamCardPriority, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
@@ -617,6 +617,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { members: this.whiteboardSelections(projectId) });
       }
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
+      const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
+      if (request.method === 'POST' && createCard) {
+        const value = await body(request);
+        const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
+          columnId: value.columnId as string, title: value.title as string,
+          mutationId: value.mutationId as string });
+        return reply(response, 200, result);
+      }
       if (request.method === 'GET' && board) {
         const view = this.store.db.transaction(() => {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
@@ -952,6 +960,10 @@ export class TeamCoordinatorHttp {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Pause the project queue before creating a team card.') {
+        reply(response, 423, { error: message });
+      } else if (message === 'Team card creation ID was already used for another action.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {

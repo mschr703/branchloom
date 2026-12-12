@@ -1199,6 +1199,20 @@ export class TeamRemoteClient {
     return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
   }
 
+  async createCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
+    mutationId: string }): Promise<{ cardId: string; repeated: boolean }> {
+    if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
+      typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
+      /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
+    const value = record(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
+        title: input.title.trim(), mutationId: input.mutationId }));
+    if (!value || typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
+      typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid team card creation result.');
+    return { cardId: value.cardId, repeated: value.repeated };
+  }
+
   async calendarEvents(input: { workspaceId: string; projectId: string }): Promise<TeamCalendarSnapshot> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team calendar project.');
     const value = record(await this.authenticated(input.workspaceId,
@@ -1899,6 +1913,8 @@ export class TeamRemoteClient {
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
+    if (response.status === 423 && path.endsWith('/cards'))
+      throw new Error('Projektlauf zuerst anhalten, bevor du eine Aufgabe anlegst.');
     if (response.status === 423) {
       const detail = record(await limitedJson(response, 2_048));
       if (detail?.error === PROJECT_PAUSE_MESSAGE) throw new Error(PROJECT_PAUSE_MESSAGE);

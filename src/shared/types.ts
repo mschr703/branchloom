@@ -175,6 +175,8 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
   teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
+    mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
   teamCalendarEvents(input: { workspaceId: string; projectId: string }): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: { workspaceId: string; projectId: string } &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;

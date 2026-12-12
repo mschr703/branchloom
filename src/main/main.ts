@@ -407,6 +407,7 @@ function installIpc(): void {
     void replayPendingMemberReports();
     return board;
   });
+  bind('createTeamCard', (input: Parameters<StudioAPI['createTeamCard']>[0]) => teamRemoteClient.createCard(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) =>

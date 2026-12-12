@@ -154,6 +154,14 @@ export function installTeamWorkspaces(db: Database.Database): void {
     base_revision INTEGER NOT NULL, committed_revision INTEGER NOT NULL,
     created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, mutation_id)
   );
+  CREATE TABLE IF NOT EXISTS team_card_creations (
+    workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    mutation_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES team_members(id),
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    column_id TEXT NOT NULL, title TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, mutation_id)
+  );
   CREATE TABLE IF NOT EXISTS team_card_planning_requests (
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -728,6 +736,43 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
       VALUES (?, ?, ?, ?)`).run(row.id, actor.id, input.reason.trim(), now);
     recordMemberRunEvent(store.db, row, 'owner_resolved', now, actor.id);
     return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+  }).immediate();
+}
+
+/** Direct acceptance creates one canonical task. The durable receipt survives a lost HTTP reply. */
+export function createTeamCard(store: StudioStore, input: { credential: string; projectId: string;
+  columnId: string; title: string; mutationId: string }): { cardId: string; repeated: boolean } {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!input || ![input.projectId, input.columnId, input.mutationId].every((value) =>
+    typeof value === 'string' && uuid.test(value)) || typeof input.title !== 'string' ||
+    !input.title.trim() || input.title.length > 160 || /[\x00-\x1f\x7f]/.test(input.title))
+    throw new Error('Invalid team card creation.');
+  return store.db.transaction(() => {
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'accept_plan');
+    if (actor.role !== 'owner' && actor.role !== 'admin')
+      throw new Error('Direct card creation is not permitted for this role.');
+    const title = input.title.trim();
+    const previous = store.db.prepare(`SELECT actor_id, project_id, column_id, title, card_id
+      FROM team_card_creations WHERE workspace_id = ? AND mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string;
+        column_id: string; title: string; card_id: string } | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId ||
+        previous.column_id !== input.columnId || previous.title !== title)
+        throw new Error('Team card creation ID was already used for another action.');
+      return { cardId: previous.card_id, repeated: true };
+    }
+    const column = store.column(input.columnId);
+    if (column.projectId !== input.projectId) throw new Error('Invalid team card creation column.');
+    if (column.autoStart) throw new Error('Choose a column without automatic agent start.');
+    if (store.projectQueue(input.projectId).state === 'running')
+      throw new Error('Pause the project queue before creating a team card.');
+    const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title });
+    store.db.prepare(`INSERT INTO team_card_creations
+      (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
+        input.projectId, input.columnId, title, card.id, new Date().toISOString());
+    return { cardId: card.id, repeated: false };
   }).immediate();
 }
 

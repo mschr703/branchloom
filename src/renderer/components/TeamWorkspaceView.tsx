@@ -17,6 +17,7 @@ import { TeamPresenceReporter } from './TeamPresenceReporter';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamCardPlanLinks } from './TeamCardPlanLinks';
+import { TeamCardCreateControl } from './TeamCardCreateControl';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
@@ -367,6 +368,8 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [workspaceId, remoteProjectId]);
 
   const selectedCard = board?.cards.find((card) => card.id === cardId);
+  const canCreateCard = Boolean(workspace?.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan &&
+    (workspace?.member.role === 'owner' || workspace?.member.role === 'admin'));
   const activeCalendarFocus = managerCalendarFocus?.workspaceId === workspaceId &&
     managerCalendarFocus.projectId === remoteProjectId ? managerCalendarFocus :
     focusCalendar?.workspaceId === workspaceId && focusCalendar.projectId === remoteProjectId ? focusCalendar : null;
@@ -473,6 +476,12 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       </section> : null}
       {board ? <div className="team-workspace-board-layout"><div className="team-workspace-board" aria-label={`Gemeinsame Arbeit ${board.projectName}`}>
         <div className="team-workspace-board-heading"><div><h3>Gemeinsame Arbeit</h3><p>Dieselben Karten wie im Projekt-Board. Hier öffnest du einen gemeinsamen Entwurf.</p></div><span>{board.cards.length}{board.truncated ? '+' : ''} Karten · Stand {new Date(board.observedAt).toLocaleTimeString('de-DE')}</span></div>
+        <TeamCardCreateControl key={`${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId} projectId={remoteProjectId}
+          board={board} canCreate={canCreateCard}
+          canPropose={workspace?.projects.find((item) => item.id === remoteProjectId)?.canProposePlan === true}
+          onOpenWhiteboard={() => setWorkArea('whiteboard')}
+          onCreated={async (createdCardId) => { await reloadBoard(); setCardId(createdCardId);
+            setActionNotice('Aufgabe im gemeinsamen Board angelegt.'); }} />
         <div className="team-workspace-columns">{board.columns.filter((column) => board.cards.some((card) => card.columnId === column.id)).map((column) => <section key={column.id} aria-label={`Spalte ${column.name}`}>
           <h4>{column.name} <small>{board.cards.filter((card) => card.columnId === column.id).length}</small></h4>
           {board.cards.filter((card) => card.columnId === column.id).map((card) => <TeamWorkspaceCardRow key={card.id}
