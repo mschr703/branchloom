@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +27,8 @@ jobs:
           }
       - name: Install iPhone client dependencies for mobile tests
         run: npm ci --prefix mobile
-      - name: Run complete test suite (shard ${{ matrix.shard }}/3)
-        run: npm test -- --shard=${{ matrix.shard }}/3
+      - name: Run complete test suite (shard ${{ matrix.shard }}/5)
+        run: npm test -- --shard=${{ matrix.shard }}/5
 
   full-verify:
     runs-on: windows-latest
