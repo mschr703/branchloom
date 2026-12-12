@@ -106,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
+            npm ci --no-audit
             $result = $LASTEXITCODE
             if ($result -eq 0) { exit 0 }
             if ($attempt -eq 3) { exit $result }
