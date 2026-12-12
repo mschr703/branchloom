@@ -36,6 +36,7 @@ import '../board-layout-switch.css';
 interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void }
 
 interface TouchCardDrag { pointerId: number; cardId: string; sourceColumnId: string; startX: number; startY: number; x: number; y: number; active: boolean }
+interface BoardPanDrag { pointerId: number; startX: number; startScrollLeft: number; active: boolean }
 
 export function isMoveShortcut(event: Pick<React.KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean {
   return event.key.toLocaleLowerCase() === 'm' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -95,6 +96,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const touchScrollFrame = useRef<number | null>(null);
   const suppressCardClick = useRef<{ cardId: string; until: number } | null>(null);
   const boardScroll = useRef<HTMLDivElement>(null);
+  const boardPan = useRef<BoardPanDrag | null>(null);
   const landingFrom = useRef<{ cardId: string; columnId: string; left: number; top: number } | null>(null);
   const [workflowEvidence, setWorkflowEvidence] = useState<Record<string, WorkflowRunEvidence>>({});
   const [workflowEvidenceError, setWorkflowEvidenceError] = useState(false);
@@ -527,6 +529,36 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     } finally { setBulkBusy(false); }
   }
 
+  function beginBoardPan(event: React.PointerEvent<HTMLDivElement>) {
+    const scroll = event.currentTarget;
+    if (event.pointerType !== 'mouse' || event.button !== 0 || boardPan.current || scroll.scrollWidth <= scroll.clientWidth) return;
+    if (event.target !== scroll && event.target !== scroll.firstElementChild) return;
+    const bounds = scroll.getBoundingClientRect();
+    const horizontalScrollbarHeight = scroll.offsetHeight - scroll.clientHeight;
+    const verticalScrollbarWidth = scroll.offsetWidth - scroll.clientWidth;
+    if ((horizontalScrollbarHeight > 0 && event.clientY >= bounds.bottom - horizontalScrollbarHeight)
+      || (verticalScrollbarWidth > 0 && event.clientX >= bounds.right - verticalScrollbarWidth)) return;
+    boardPan.current = { pointerId: event.pointerId, startX: event.clientX, startScrollLeft: scroll.scrollLeft, active: false };
+    scroll.setPointerCapture(event.pointerId);
+  }
+
+  function moveBoardPan(event: React.PointerEvent<HTMLDivElement>) {
+    const pan = boardPan.current;
+    if (!pan || pan.pointerId !== event.pointerId) return;
+    if (!pan.active && Math.abs(event.clientX - pan.startX) < 4) return;
+    pan.active = true;
+    event.currentTarget.classList.add('is-panning');
+    event.currentTarget.scrollLeft = pan.startScrollLeft + pan.startX - event.clientX;
+    event.preventDefault();
+  }
+
+  function endBoardPan(event: React.PointerEvent<HTMLDivElement>) {
+    if (boardPan.current?.pointerId !== event.pointerId) return;
+    boardPan.current = null;
+    event.currentTarget.classList.remove('is-panning');
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
   return <div className="board-page">
     <div className="board-project-masthead">
       <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{activeCardCount} {activeCardCount === 1 ? 'Aufgabe' : 'Aufgaben'} · {columns.length} {columns.length === 1 ? 'Spalte' : 'Spalten'}</span></div>
@@ -584,7 +616,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     {confirmBulkPriority ? <BulkPriorityConfirmation selectedCount={confirmBulkPriority.cardIds.length} changeCount={confirmBulkPriority.changeCount} priorityLabel={CARD_PRIORITIES.find((item) => item.value === confirmBulkPriority.priority)?.label ?? confirmBulkPriority.priority} busy={bulkBusy} onConfirm={() => void applyBulkPriority()} onCancel={() => setConfirmBulkPriority(null)} /> : null}
     {bulkNotice ? <p className="board-bulk-result" role="status">{bulkNotice}</p> : null}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
-    {boardLayout === 'kanban' ? <div className="board-scroll" ref={boardScroll}><div className="board-columns">
+    {boardLayout === 'kanban' ? <div className="board-scroll" ref={boardScroll} onPointerDown={beginBoardPan} onPointerMove={moveBoardPan} onPointerUp={endBoardPan} onPointerCancel={endBoardPan} onLostPointerCapture={endBoardPan}><div className="board-columns">
       {visibleColumns.map((column, index) => <BoardColumn key={column.id} column={column} columns={columns} cards={visibleCards.filter((card) => card.columnId === column.id).sort(compareCardOrder)} snapshot={snapshot} projectMembers={projectMembers} workflowEvidence={workflowEvidence} emptyMessage={boardEmptyMessage(index, hasActiveCards, filtersActive)} onSelect={openBoardCard} onOpenSession={(id) => openBoardCard(id, true)} onAnnounce={setAnnouncement} onMove={moveCard} onReorder={reorderCard} onReorderColumn={reorderColumn} onDrop={onDrop} onCardDragStart={beginCardDrag} onCardDragEnd={finishCardDrag} onCardPointerDown={beginTouchCardDrag} onCardPointerMove={moveTouchCardDrag} onCardPointerUp={endTouchCardDrag} onCardPointerCancel={cancelTouchCardDrag} cardClickAllowed={cardClickAllowed} draggingCardId={draggingCardId} isDropTarget={dropTargetColumnId === column.id} onCreate={() => { setCreatingIn(column.id); setTitle(''); }} canCreate={visibility !== 'archived'} mutate={mutate} bulkMode={bulkMode} bulkIds={bulkIds} onToggleBulk={toggleBulk}>
         {creatingIn === column.id && visibility !== 'archived' ? <form className="new-card-form" onSubmit={(event) => void addCard(event, column.id)}><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Aufgabe benennen…" aria-label="Neue Karte" /><div className="inline-actions"><button className="primary-button small" type="submit">Hinzufügen</button><button className="icon-button" type="button" onClick={() => setCreatingIn(null)} aria-label="Abbrechen"><X size={15} /></button></div></form> : null}
       </BoardColumn>)}

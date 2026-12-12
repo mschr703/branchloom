@@ -26,9 +26,9 @@ function dragEvent(type: string, dataTransfer: object, point?: { x: number; y: n
   return event;
 }
 
-function pointerEvent(type: string, x: number, y: number): Event {
+function pointerEvent(type: string, x: number, y: number, pointerType = 'touch'): Event {
   const event = new Event(type, { bubbles: true, cancelable: true });
-  for (const [key, value] of Object.entries({ pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }))
+  for (const [key, value] of Object.entries({ pointerId: 7, pointerType, button: 0, isPrimary: true, clientX: x, clientY: y }))
     Object.defineProperty(event, key, { value });
   return event;
 }
@@ -40,6 +40,47 @@ afterEach(() => {
 });
 
 describe('board card drag feedback', () => {
+  it('pans horizontally from empty board space without taking over a card drag', async () => {
+    Object.defineProperty(window, 'studio', { configurable: true, value: {} });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      const scroll = host.querySelector<HTMLElement>('.board-scroll')!;
+      const columns = host.querySelector<HTMLElement>('.board-columns')!;
+      const card = host.querySelector<HTMLElement>('#board-card-card')!;
+      Object.defineProperties(scroll, { scrollWidth: { configurable: true, value: 1200 }, clientWidth: { configurable: true, value: 500 } });
+      const capture = vi.fn();
+      const release = vi.fn();
+      scroll.setPointerCapture = capture;
+      scroll.hasPointerCapture = () => true;
+      scroll.releasePointerCapture = release;
+
+      await act(async () => {
+        card.dispatchEvent(pointerEvent('pointerdown', 320, 500, 'mouse'));
+        scroll.dispatchEvent(pointerEvent('pointermove', 120, 500, 'mouse'));
+      });
+      expect(scroll.scrollLeft).toBe(0);
+      expect(capture).not.toHaveBeenCalled();
+
+      await act(async () => {
+        columns.dispatchEvent(pointerEvent('pointerdown', 320, 500, 'mouse'));
+        scroll.dispatchEvent(pointerEvent('pointermove', 220, 500, 'mouse'));
+      });
+      expect(capture).toHaveBeenCalledWith(7);
+      expect(scroll.scrollLeft).toBe(100);
+      expect(scroll.classList.contains('is-panning')).toBe(true);
+      await act(async () => { scroll.dispatchEvent(pointerEvent('pointercancel', 220, 500, 'mouse')); });
+      expect(scroll.classList.contains('is-panning')).toBe(false);
+      expect(release).toHaveBeenCalledWith(7);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it('lifts a visual copy, marks the destination, and moves the real card only on drop', async () => {
     const moveCard = vi.fn().mockResolvedValue({ ...snapshot.cards[0], columnId: 'review' });
     const animate = vi.fn();

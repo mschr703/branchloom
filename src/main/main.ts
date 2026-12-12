@@ -1717,6 +1717,33 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     }
     await new Promise((resolve) => setTimeout(resolve, 120));
     writeFileSync(join(outputDirectory, variant.file), (await smokeWindow.capturePage()).toPNG());
+    if (variant.layout === 'kanban') {
+      const panResult = await smokeWindow.webContents.executeJavaScript(`(() => {
+        const scroll = document.querySelector('.board-scroll');
+        if (!(scroll instanceof HTMLElement) || scroll.scrollWidth - scroll.clientWidth < 150) throw new Error('Kanban has no horizontal scroll range.');
+        const bounds = scroll.getBoundingClientRect();
+        const x = bounds.left + Math.min(500, bounds.width / 2);
+        const y = bounds.bottom - 60;
+        const blank = document.elementFromPoint(x, y);
+        if (blank !== scroll && blank !== scroll.firstElementChild) throw new Error('No empty Kanban surface below the columns.');
+        const capture = scroll.setPointerCapture;
+        const hasCapture = scroll.hasPointerCapture;
+        scroll.setPointerCapture = () => {};
+        scroll.hasPointerCapture = () => false;
+        scroll.scrollLeft = 0;
+        try {
+          const pointer = (type, clientX) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 71, pointerType: 'mouse', button: 0, clientX, clientY: y });
+          blank.dispatchEvent(pointer('pointerdown', x));
+          scroll.dispatchEvent(pointer('pointermove', x - 180));
+          scroll.dispatchEvent(pointer('pointerup', x - 180));
+          return { scrollLeft: scroll.scrollLeft, panning: scroll.classList.contains('is-panning'), dragPreview: Boolean(document.querySelector('.board-drag-preview')) };
+        } finally {
+          scroll.setPointerCapture = capture;
+          scroll.hasPointerCapture = hasCapture;
+        }
+      })()`);
+      if (panResult.scrollLeft < 150 || panResult.panning || panResult.dragPreview) throw new Error(`Kanban background pan failed: ${JSON.stringify(panResult)}`);
+    }
   }
   smokeWindow.setSize(1440, 900);
   await smokeWindow.webContents.executeJavaScript(`(async () => {
