@@ -149,24 +149,30 @@ function sharedPlanningText(value: string | null): string | null {
 }
 
 /** Only this explicit projection may leave the host; no paths, logs, descriptions, agents or credentials. */
-export function teamBoardSnapshot(store: StudioStore, projectId: string): TeamBoardSnapshot {
+export function teamBoardSnapshot(store: StudioStore, projectId: string, focusCardId?: string): TeamBoardSnapshot {
   const project = store.project(projectId);
   const columns = store.db.prepare('SELECT id, name, auto_start AS autoStart FROM columns WHERE project_id = ? ORDER BY position, id')
     .all(projectId) as Array<{ id: string; name: string; autoStart: number }>;
-  const cards = store.db.prepare(`SELECT id, column_id, title, priority, planning_area, next_step FROM cards
+  const first = store.db.prepare(`SELECT id, column_id, title, priority, planning_area, next_step FROM cards
     WHERE project_id = ? AND archived_at IS NULL ORDER BY column_id, position, id LIMIT ?`)
     .all(projectId, MAX_CARDS + 1) as Array<{ id: string; column_id: string; title: string; priority: CardPriority;
       planning_area: string | null; next_step: string | null }>;
+  const cards = first.slice(0, MAX_CARDS);
+  if (focusCardId && !cards.some((card) => card.id === focusCardId)) {
+    const focused = store.db.prepare(`SELECT id, column_id, title, priority, planning_area, next_step FROM cards
+      WHERE project_id = ? AND id = ? AND archived_at IS NULL`).get(projectId, focusCardId) as typeof cards[number] | undefined;
+    if (focused) cards.splice(MAX_CARDS - 1, 1, focused);
+  }
   const running = store.db.prepare("SELECT card_id, started_at FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC LIMIT 30")
     .all(projectId) as Array<{ card_id: string; started_at: string }>;
   const runningByCard = new Map(running.map((row) => [row.card_id, row.started_at]));
   return { projectName: sharedTeamTitle(project.name), observedAt: new Date().toISOString(),
     columns: columns.map((item) => ({ id: item.id, name: sharedTeamTitle(item.name), startsAgent: item.autoStart === 1 })),
-    cards: cards.slice(0, MAX_CARDS).map((item) => ({ id: item.id, columnId: item.column_id,
+    cards: cards.map((item) => ({ id: item.id, columnId: item.column_id,
       title: sharedTeamTitle(item.title), priority: item.priority,
       planningArea: sharedPlanningText(item.planning_area), nextStep: sharedPlanningText(item.next_step),
       runningSince: runningByCard.get(item.id) ?? null })),
     queueState: store.projectQueue(projectId).state,
     projectPauseState: projectRunPause(store, projectId).state,
-    truncated: cards.length > MAX_CARDS };
+    truncated: first.length > MAX_CARDS };
 }

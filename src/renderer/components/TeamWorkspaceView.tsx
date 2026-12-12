@@ -117,6 +117,7 @@ function memberEvidence(member: { id: string; lastCardChangeAt?: string | null }
   if (!hasProjectAccess) return <small>Kein Projektzugang</small>;
   const location = presenceState === 'live' ? presence.find((item) => item.memberId === member.id) : null;
   const openedCard = location?.cardId ? cards.find((card) => card.id === location.cardId) : undefined;
+  const unloadedCardId = location?.cardId && !openedCard ? location.cardId : null;
   const presenceText = presenceState === 'unavailable' ? 'Live-Status nicht erreichbar'
     : presenceState === 'loading' ? 'Live-Status wird geladen…'
       : location ? `Online · ${viewName(location.view, 'de')}`
@@ -129,7 +130,9 @@ function memberEvidence(member: { id: string; lastCardChangeAt?: string | null }
     : <span>Keine belegte Kartenänderung</span>;
   return <span className="team-member-evidence"><small>{presenceText}{openedCard ? <> · {onOpenCard ?
     <button type="button" className="text-button team-member-card-link" onClick={() => onOpenCard(openedCard.id)}
-      aria-label={`${openedCard.title} öffnen`}>{openedCard.title}</button> : openedCard.title}</> : location?.cardId ? ' · Karte geöffnet' : null}</small>
+      aria-label={`${openedCard.title} öffnen`}>{openedCard.title}</button> : openedCard.title}</> : unloadedCardId ? <> · {onOpenCard ?
+        <button type="button" className="text-button team-member-card-link" onClick={() => onOpenCard(unloadedCardId)}
+          aria-label="Geöffnete Karte laden">Karte laden</button> : 'Karte geöffnet'}</> : null}</small>
     <small>{editText}</small></span>;
 }
 
@@ -248,6 +251,9 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const [loadedBoard, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [boardScope, setBoardScope] = useState<string | null>(null);
   const boardReadGeneration = useRef(0);
+  const focusedCardId = useRef<string | null>(null);
+  const pendingFocusedCardId = useRef<string | null>(null);
+  const [focusNotice, setFocusNotice] = useState('');
   const [cardId, setCardId] = useState('');
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
@@ -266,6 +272,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   const workspace = workspaceScope === workspaceId ? loadedWorkspace : null;
 
   useEffect(() => { setPlanningReviewFocus(null); setManagerCalendarFocus(null); }, [workspaceId, remoteProjectId]);
+  useEffect(() => { focusedCardId.current = null; pendingFocusedCardId.current = null; setFocusNotice(''); }, [workspaceId, remoteProjectId]);
   useEffect(() => { if (managerRunFocus && workArea === 'discussion')
     discussionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }, [managerRunFocus]);
   useEffect(() => { if (managerCalendarFocus && workArea === 'calendar' &&
@@ -338,6 +345,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       setError(message);
       if (!isTransportOutage(message)) {
         boardReadGeneration.current++;
+        focusedCardId.current = null; pendingFocusedCardId.current = null; setFocusNotice('');
         setWorkspace(null); setWorkspaceScope(null); setBoard(null); setProjectMembers(null); setCardId('');
       }
     }); };
@@ -347,12 +355,28 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
   }, [workspaceId, refreshToken]);
 
   const projectAuthorized = Boolean(workspace?.projects.some((item) => item.id === remoteProjectId));
+  const acceptBoard = (next: CollaborativeTeamBoard) => {
+    setBoard(next); setBoardScope(`${workspaceId}/${remoteProjectId}`); setError('');
+    const target = pendingFocusedCardId.current;
+    if (target) pendingFocusedCardId.current = null;
+    const focused = target ?? focusedCardId.current;
+    if (focused && !next.cards.some((card) => card.id === focused)) {
+      focusedCardId.current = null;
+      setCardId((current) => current === focused ? '' : current);
+      setFocusNotice('Die geöffnete Karte ist nicht mehr verfügbar.');
+      return;
+    }
+    if (!target) return;
+    setFocusNotice(''); setCardId(target); setWorkArea('cards');
+    requestAnimationFrame(() => document.querySelector('.team-workspace-detail')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  };
   const reloadBoard = async (onLoaded?: (next: CollaborativeTeamBoard) => void) => {
     const generation = ++boardReadGeneration.current;
     try {
-      const next = await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId });
+      const next = await window.studio.teamBoard({ workspaceId, projectId: remoteProjectId,
+        focusCardId: focusedCardId.current ?? undefined });
       if (generation === boardReadGeneration.current) {
-        setBoard(next); setBoardScope(`${workspaceId}/${remoteProjectId}`); setError(''); onLoaded?.(next);
+        acceptBoard(next); onLoaded?.(next);
       }
     } catch (reason) {
       if (generation === boardReadGeneration.current) {
@@ -360,6 +384,7 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         setError(message);
         if (!isTransportOutage(message)) {
           boardReadGeneration.current++;
+          focusedCardId.current = null; pendingFocusedCardId.current = null; setFocusNotice('');
           setBoard(null); setProjectMembers(null); setCardId('');
         }
       }
@@ -375,14 +400,16 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
       if (loading) return;
       loading = true;
       const generation = ++boardReadGeneration.current;
-      void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId }).then((next) => {
+      void window.studio.teamBoard({ workspaceId, projectId: remoteProjectId,
+        focusCardId: focusedCardId.current ?? undefined }).then((next) => {
         if (!active || generation !== boardReadGeneration.current) return;
-        setBoard(next); setBoardScope(`${workspaceId}/${remoteProjectId}`); setError('');
+        acceptBoard(next);
       }).catch((reason: unknown) => {
         if (!active || generation !== boardReadGeneration.current) return;
         const message = messageOf(reason);
         if (!isTransportOutage(message)) {
           boardReadGeneration.current++;
+          focusedCardId.current = null; pendingFocusedCardId.current = null; setFocusNotice('');
           setError(message);
           setBoard(null); setProjectMembers(null); setCardId('');
         } else setError(message);
@@ -492,9 +519,18 @@ export function TeamWorkspaceView({ projectId, onOpenBoard, onSelectedProject, f
         {workspace ? <span>{workspace.member.displayName} · {roleNames[workspace.member.role] ?? workspace.member.role}</span> : null}</div>
       {board && onOpenBoard && connections.find((item) => item.workspaceId === workspaceId)?.role !== 'owner' ?
         <button type="button" className="secondary-button team-open-shared-board" onClick={() => onOpenBoard({ workspaceId, projectId: remoteProjectId, projectName: board.projectName })}>Gemeinsames Board öffnen</button> : null}
+      {focusNotice ? <p className="inline-note" role="status">{focusNotice}</p> : null}
       {workspace ? <TeamMemberOverview key={`members:${workspaceId}:${remoteProjectId}`} hosted={hosted?.workspaceId === workspaceId && hosted.projectId === remoteProjectId ? hosted : null} projectMembers={visibleProjectMembers} rosterError={visibleRosterError} currentMemberId={connections.find((item) => item.workspaceId === workspaceId)?.memberId} fallbackMember={workspace.member} workspaceId={workspaceId} projectId={remoteProjectId} onRoleChanged={() => setRefreshToken((value) => value + 1)} onRefresh={() => setRefreshToken((value) => value + 1)} presence={visiblePresence} presenceState={visiblePresenceState} canAssignColors={workspace.member.role === 'owner'} cards={board?.cards ?? []}
-        onOpenCard={(targetCardId) => { setCardId(targetCardId); setWorkArea('cards');
-          requestAnimationFrame(() => document.querySelector('.team-workspace-detail')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })); }} /> : null}
+        onOpenCard={(targetCardId) => {
+          if (board?.cards.some((card) => card.id === targetCardId)) {
+            setCardId(targetCardId); setWorkArea('cards');
+            requestAnimationFrame(() => document.querySelector('.team-workspace-detail')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+            return;
+          }
+          focusedCardId.current = targetCardId; pendingFocusedCardId.current = targetCardId;
+          setFocusNotice('Geöffnete Karte wird geladen…');
+          void reloadBoard().catch(() => { setFocusNotice('Karte konnte nicht geladen werden. Verbindung und Projektzugang prüfen.'); });
+        }} /> : null}
       {workspace && remoteProjectId && ['owner', 'admin'].includes(workspace.member.role) &&
         workspace.projects.find((item) => item.id === remoteProjectId)?.canAcceptPlan === true ?
         <TeamManagerDecisionOverview key={`decisions:${workspaceId}:${remoteProjectId}`} workspaceId={workspaceId}

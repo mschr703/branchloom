@@ -1199,9 +1199,11 @@ export class TeamRemoteClient {
     return value.members as TeamWhiteboardSelectionMember[];
   }
 
-  async board(input: { workspaceId: string; projectId: string }): Promise<CollaborativeTeamBoard> {
-    if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
-    return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board`));
+  async board(input: { workspaceId: string; projectId: string; focusCardId?: string }): Promise<CollaborativeTeamBoard> {
+    if (!UUID.test(input.projectId) || (input.focusCardId !== undefined && !UUID.test(input.focusCardId)))
+      throw new Error('Invalid team project.');
+    const focus = input.focusCardId ? `?focusCardId=${encodeURIComponent(input.focusCardId)}` : '';
+    return checkedBoard(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/board${focus}`));
   }
 
   async createCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;

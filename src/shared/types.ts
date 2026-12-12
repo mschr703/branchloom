@@ -177,7 +177,7 @@ export interface StudioAPI {
   changeTeamMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     revision: number; repeated: boolean }>;
-  teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
   createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
   pendingTeamCardCreate(input: { workspaceId: string; projectId: string }):

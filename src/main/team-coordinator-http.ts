@@ -635,11 +635,16 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, result);
       }
       if (request.method === 'GET' && board) {
+        const focusValues = requestUrl.searchParams.getAll('focusCardId');
+        if (focusValues.length > 1 || (focusValues.length === 1 && !UUID.test(focusValues[0]!)))
+          return reply(response, 400, { error: 'Invalid focused card ID' });
         const view = this.store.db.transaction(() => {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
-          const snapshot = teamBoardSnapshot(this.store, board[1]!);
-          const rows = this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at FROM cards WHERE project_id = ? AND archived_at IS NULL
-            ORDER BY column_id, position, id LIMIT ?`).all(board[1]!, snapshot.cards.length) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }>;
+          const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
+          const visibleCardIds = snapshot.cards.map((card) => card.id);
+          const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
+            FROM cards WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
+            .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }> : [];
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
           const plannedDueDates = new Map(rows.map((row) => [row.id, row.planned_due_date]));
@@ -656,7 +661,6 @@ export class TeamCoordinatorHttp {
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
               state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt }]));
-          const visibleCardIds = snapshot.cards.map((card) => card.id);
           const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
               run.card_id AS cardId, run.actor_id AS actorId, member.display_name AS actorName,
               run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode

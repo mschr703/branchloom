@@ -84,8 +84,10 @@ describe('team member overview', () => {
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
       await act(async () => { root.render(<TeamMemberOverview hosted={null} projectMembers={[member]}
         presence={presence} presenceState="live" cards={[]} onOpenCard={onOpenCard} />); });
-      expect(host.textContent).toContain('Karte geöffnet');
+      expect(host.textContent).toContain('Karte laden');
       expect(host.textContent).not.toContain('Review navigation');
+      await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-card-link')!.click(); });
+      expect(onOpenCard).toHaveBeenLastCalledWith('card-1');
     } finally { await act(async () => { root.unmount(); }); host.remove(); }
   });
 
