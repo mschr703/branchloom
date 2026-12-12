@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { createElement } from 'react';
+import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
 import { changelogCardStories } from '../../src/renderer/changelog-card-stories';
 import { ChangelogReport, changelogMarkdown } from '../../src/renderer/components/ChangelogView';
 import type { ProjectChangelog } from '../../src/shared/changelog';
@@ -66,5 +69,52 @@ describe('card-focused changelog evidence', () => {
       cardEvents: [{ id: 'moved-1', cardId: 'card-1', cardTitle: 'Login', kind: 'moved',
         occurredAt: '2026-01-03T10:00:00Z', fromColumnName: 'Planning', toColumnName: 'Review' }] };
     expect(changelogCardStories(active)[0]?.lastAt).toBe('2026-01-03T10:00:00Z');
+  });
+
+  it('groups multiple real runs and verified worktree commits under their card without assigning HEAD commits to it', () => {
+    const multi: ProjectChangelog = { ...report, agentRuns: [...report.agentRuns,
+      { id: 'run-2', cardId: 'card-1', cardTitle: 'Login', agentName: 'Claude', origin: 'workflow',
+        state: 'failed', exitCode: 1, startedAt: '2026-01-03T07:00:00Z', endedAt: '2026-01-03T07:30:00Z' },
+      { id: 'run-other', cardId: 'card-2', cardTitle: 'Search', agentName: 'Codex', origin: 'direct',
+        state: 'exited', exitCode: 0, startedAt: '2026-01-03T06:00:00Z', endedAt: '2026-01-03T06:30:00Z' },
+    ], agentRunTotal: 3 };
+    const story = changelogCardStories(multi).find((item) => item.cardId === 'card-1');
+    expect(story?.runs.map((run) => run.id)).toEqual(['run-1', 'run-2']);
+    expect(story?.worktreeCommits.map((commit) => commit.hash)).toEqual(['b'.repeat(40)]);
+    const markup = renderToStaticMarkup(createElement(ChangelogReport, { result: multi, onOpenSession: () => undefined }));
+    const cardSection = markup.match(/<section class="changelog-card-stories"[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(cardSection).toContain('2 geladene Agentenläufe · 1 Karten-Worktree-Commit ansehen');
+    expect(cardSection).toContain('Claude</strong> · fehlgeschlagen (Exit 1)');
+    expect(cardSection).toContain('Card branch change');
+    expect(cardSection).toContain('Nur im geprüften Karten-Worktree');
+    expect(cardSection).not.toContain('Unlinked HEAD commit');
+  });
+
+  it('opens the exact saved session and commit from a card disclosure', async () => {
+    const multi: ProjectChangelog = { ...report, agentRuns: [...report.agentRuns,
+      { id: 'run-2', cardId: 'card-1', cardTitle: 'Login', agentName: 'Claude', origin: 'workflow',
+        state: 'exited', exitCode: 0, startedAt: '2026-01-03T07:00:00Z', endedAt: '2026-01-03T07:30:00Z' }], agentRunTotal: 2 };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const openSession = vi.fn();
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      await act(async () => { root.render(createElement(ChangelogReport, { result: multi, onOpenSession: openSession })); });
+      const card = host.querySelector('.changelog-card-stories > ol > li')!;
+      const disclosure = card.querySelector<HTMLDetailsElement>('.changelog-story-details')!;
+      expect(disclosure.open).toBe(false);
+      await act(async () => { disclosure.querySelector('summary')!.click(); });
+      expect(disclosure.open).toBe(true);
+      const sessionLink = [...disclosure.querySelectorAll<HTMLButtonElement>('.changelog-story-detail-group button')]
+        .find((button) => button.textContent?.includes('Sitzung öffnen'))!;
+      await act(async () => { sessionLink.click(); });
+      expect(openSession).toHaveBeenCalledWith('run-1');
+      const commitLink = [...disclosure.querySelectorAll<HTMLButtonElement>('.changelog-story-detail-group button')]
+        .find((button) => button.textContent?.includes('Git-Details öffnen'))!;
+      await act(async () => { commitLink.click(); });
+      expect(host.querySelector<HTMLDetailsElement>('.changelog-detail')?.open).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    } finally { await act(async () => { root.unmount(); }); host.remove(); }
   });
 });

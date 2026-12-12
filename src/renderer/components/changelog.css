@@ -70,7 +70,7 @@
 .changelog-card-stories h3 { margin: 0 0 5px; font-size: 16px; letter-spacing: -.015em; }
 .changelog-card-stories header p { margin: 0; max-width: 76ch; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .changelog-card-stories ol { list-style: none; margin: 0; padding: 0; }
-.changelog-card-stories li { padding: 10px 0 12px; border-top: 1px solid var(--border); }
+.changelog-card-stories > ol > li { padding: 10px 0 12px; border-top: 1px solid var(--border); }
 .changelog-story-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 18px; }
 .changelog-story-heading time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .changelog-story-evidence { display: flex; flex-wrap: wrap; gap: 4px 17px; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--muted); }
@@ -79,6 +79,19 @@
 .changelog-story-evidence button { border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .changelog-story-evidence button:focus-visible, .changelog-evidence-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .changelog-story-evidence button:disabled { display: none; }
+.changelog-story-details { margin-top: 7px; }
+.changelog-story-details > summary { width: fit-content; min-height: 32px; padding: 5px 0; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.changelog-story-details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.changelog-story-detail-group { max-width: 760px; padding: 7px 0 4px; }
+.changelog-story-detail-group h4 { margin: 0 0 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.changelog-story-detail-group ol { border-top: 1px solid var(--border); }
+.changelog-story-detail-group li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 18px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.changelog-story-detail-group li > span { min-width: 0; }
+.changelog-story-detail-group li strong { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.changelog-story-detail-group li small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.changelog-story-detail-group li code { font: inherit; }
+.changelog-story-detail-group .changelog-event-source { flex: none; margin: 0; }
+.changelog-story-detail-group > p { margin: 7px 0 0; color: var(--muted); font-size: 11px; }
 .changelog-evidence-details { border-bottom: 1px solid var(--border); }
 .changelog-evidence-details > summary { width: fit-content; min-height: 36px; padding: 12px 0; color: var(--soft); font-size: 12px; font-weight: 600; cursor: pointer; }
 .changelog-evidence-details .changelog-runs { border-bottom: 0; }
@@ -181,6 +194,7 @@
   .changelog-commit-rail { border-top: 1px solid var(--border); padding-top: 20px; }
   .changelog-controls-primary > button { margin-left: 0; }
   .changelog-story-heading { align-items: flex-start; flex-direction: column; }
+  .changelog-story-detail-group li { align-items: flex-start; flex-direction: column; gap: 0; }
   .changelog-deliveries, .changelog-checks, .changelog-runs { display: block; }
   .changelog-deliveries header, .changelog-checks header, .changelog-runs header { margin-bottom: 14px; }
   .changelog-day { display: block; }
