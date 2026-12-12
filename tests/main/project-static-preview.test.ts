@@ -117,6 +117,55 @@ it('aborts a timed-out preparation without leaving a listener or a receipt', asy
   } finally { manager.dispose(); f.store.close(); }
 });
 
+it('does not report a closed listener as live when stop finishes during a HEAD read', async () => {
+  const f = fixture();
+  let blockNext = false;
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredRead = new Promise<void>((done) => { entered = done; });
+  const heldRead = new Promise<void>((done) => { release = done; });
+  const manager = new ProjectStaticPreviewManager(f.store, 45_000, async (path) => {
+    if (blockNext) { blockNext = false; entered(); await heldRead; }
+    return git(path, ['rev-parse', 'HEAD']);
+  });
+  try {
+    await manager.start(f.project.id);
+    blockNext = true;
+    const pendingStatus = manager.status(f.project.id);
+    await enteredRead;
+    expect(await manager.stop(f.project.id)).toMatchObject({ state: 'stopped' });
+    release();
+    expect(await pendingStatus).toMatchObject({ state: 'stopped' });
+    expect(manager.url(f.project.id)).toBeNull();
+  } finally { release(); manager.dispose(); f.store.close(); }
+});
+
+it('does not let an old HEAD read mark a newer preview stale or stop it', async () => {
+  const f = fixture();
+  let blockNext = false;
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredRead = new Promise<void>((done) => { entered = done; });
+  const heldRead = new Promise<void>((done) => { release = done; });
+  const manager = new ProjectStaticPreviewManager(f.store, 45_000, async (path) => {
+    if (blockNext) { blockNext = false; entered(); await heldRead; }
+    return git(path, ['rev-parse', 'HEAD']);
+  });
+  try {
+    const older = await manager.start(f.project.id);
+    commit(f.repo, 'new.css', 'body { color: green }');
+    blockNext = true;
+    const pendingStatus = manager.status(f.project.id);
+    await enteredRead;
+    const newer = await manager.start(f.project.id);
+    expect(newer.id).not.toBe(older.id);
+    release();
+    expect(await pendingStatus).toMatchObject({ id: newer.id, state: 'live', head: newer.head });
+    expect(manager.url(f.project.id)).not.toBeNull();
+    expect((await fetch(manager.url(f.project.id)!)).status).toBe(200);
+  } finally { release(); manager.dispose(); f.store.close(); }
+});
+
 it('rejects concurrent starts, stops an in-flight start, and serves many assets without blocking the event loop', async () => {
   const f = fixture();
   const manager = new ProjectStaticPreviewManager(f.store);

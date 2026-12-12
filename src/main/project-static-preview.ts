@@ -117,7 +117,8 @@ export class ProjectStaticPreviewManager {
   private readonly pendingStarts = new Map<string, Promise<ProjectStaticPreview>>();
   private readonly startControllers = new Map<string, AbortController>();
 
-  constructor(private readonly store: StudioStore, private readonly startDeadlineMs = 45_000) {
+  constructor(private readonly store: StudioStore, private readonly startDeadlineMs = 45_000,
+    private readonly readCurrentHead: (projectPath: string, signal?: AbortSignal) => Promise<string> = repositoryHead) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS project_static_previews (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       head TEXT NOT NULL, created_at TEXT NOT NULL, stopped_at TEXT,
@@ -130,7 +131,7 @@ export class ProjectStaticPreviewManager {
   async availability(projectId: string): Promise<ProjectStaticPreviewAvailability> {
     let head: string;
     const projectPath = this.store.project(projectId).path;
-    try { head = await repositoryHead(projectPath); }
+    try { head = await this.readCurrentHead(projectPath); }
     catch { return { head: null, available: false, reason: 'Kein prüfbarer Git-Projektstand vorhanden.' }; }
     try {
       const listing = (await git(projectPath, ['ls-tree', '-l', head, '--', 'index.html'])).toString('utf8').trim();
@@ -159,9 +160,9 @@ export class ProjectStaticPreviewManager {
   private async startInternal(projectId: string, signal: AbortSignal): Promise<ProjectStaticPreview> {
     const projectPath = this.store.project(projectId).path;
     await this.stopActive(projectId, 'stopped');
-    const head = await repositoryHead(projectPath, signal);
+    const head = await this.readCurrentHead(projectPath, signal);
     const snapshot = await staticSnapshot(projectPath, head, signal);
-    if (await repositoryHead(projectPath, signal) !== head) throw new Error('Projekt-HEAD änderte sich während der Vorschauvorbereitung.');
+    if (await this.readCurrentHead(projectPath, signal) !== head) throw new Error('Projekt-HEAD änderte sich während der Vorschauvorbereitung.');
     const id = randomUUID();
     const token = randomBytes(24).toString('hex');
     const files = snapshot.files;
@@ -173,7 +174,7 @@ export class ProjectStaticPreviewManager {
       if (request.headers.host !== `127.0.0.1:${port}` || !file || !['GET', 'HEAD'].includes(request.method ?? '')) {
         response.writeHead(404, { 'Cache-Control': 'no-store' }).end(); return;
       }
-      headCheck ??= repositoryHead(projectPath).then((current) => current === head).catch(() => false)
+      headCheck ??= this.readCurrentHead(projectPath).then((current) => current === head).catch(() => false)
         .finally(() => { headCheck = null; });
       void headCheck.then((current) => {
         if (!current || this.active.get(projectId)?.id !== id) {
@@ -194,7 +195,7 @@ export class ProjectStaticPreviewManager {
       if (!address || typeof address === 'string') throw new Error('Vorschau-Port nicht verfügbar.');
       port = address.port;
       const active: ActivePreview = { id, projectId, head, projectPath, token, port, server, files };
-      if (await repositoryHead(projectPath, signal) !== head) throw new Error('Projekt-HEAD änderte sich vor dem Vorschau-Start.');
+      if (await this.readCurrentHead(projectPath, signal) !== head) throw new Error('Projekt-HEAD änderte sich vor dem Vorschau-Start.');
       assertNotAborted(signal);
       const manifest = [...files.values()].map(({ path, bytes, sha256 }) => ({ path, bytes: bytes.length, sha256 }))
         .sort((a, b) => a.path.localeCompare(b.path, 'en'));
@@ -215,10 +216,12 @@ export class ProjectStaticPreviewManager {
     const active = this.active.get(projectId);
     if (active?.id === row.id) {
       let head: string | null = null;
-      try { head = await repositoryHead(active.projectPath); } catch { /* Stale. */ }
+      try { head = await this.readCurrentHead(active.projectPath); } catch { /* Stale. */ }
+      // Another start or stop may have replaced this listener while Git was read.
+      if (this.active.get(projectId)?.id !== active.id) return this.status(projectId);
       if (head !== active.head) { await this.stop(projectId, 'head-changed'); return this.status(projectId); }
     }
-    return view(row, active?.id === row.id);
+    return view(row, this.active.get(projectId)?.id === row.id);
   }
 
   async stop(projectId: string, reason: 'stopped' | 'head-changed' = 'stopped'): Promise<ProjectStaticPreview | null> {
