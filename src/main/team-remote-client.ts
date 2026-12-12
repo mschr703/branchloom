@@ -1934,6 +1934,8 @@ export class TeamRemoteClient {
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
     if (response.status === 423 && path.endsWith('/cards'))
       throw new Error('Projektlauf zuerst anhalten, bevor du eine Aufgabe anlegst.');
+    if (response.status === 423 && /\/cards\/[0-9a-f-]{36}\/title$/.test(path))
+      throw new Error('Projektlauf anhalten und den Kartenlauf beenden, bevor du den Titel änderst.');
     if (response.status === 423) {
       const detail = record(await limitedJson(response, 2_048));
       if (detail?.error === PROJECT_PAUSE_MESSAGE) throw new Error(PROJECT_PAUSE_MESSAGE);

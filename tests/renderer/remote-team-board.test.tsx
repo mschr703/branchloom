@@ -856,6 +856,18 @@ it('uses the authorized, revisioned coordinator command for a priority change', 
   } finally { await view.cleanup(); }
 });
 
+it('shows direct title editing to an admin but not an editor with extra technical rights', async () => {
+  for (const role of ['editor', 'admin']) {
+    const view = setup(true, false, false, role, { canProposePlan: true, canAcceptPlan: true });
+    try {
+      await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+        projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+      await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+      expect(Boolean(view.host.querySelector('.team-card-title-control'))).toBe(role === 'admin');
+    } finally { await view.cleanup(); }
+  }
+});
+
 it('assigns and clears a human member through revisioned coordinator commands', async () => {
   const view = setup(true);
   try {

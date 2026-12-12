@@ -109,5 +109,12 @@ it('returns a current title to two board readers and exposes revision conflicts 
       .toMatchObject({ id: f.card.id, title: 'Remote title', revision: 2 });
     expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0])
       .toMatchObject({ id: f.card.id, title: 'Remote title', revision: 2 });
+    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: null,
+      activeWorkflowId: null, pauseReason: null });
+    expect((await write(f.owner.credential, 2, 'Blocked title')).status).toBe(423);
+    await expect(remote.setCardTitle({ workspaceId: f.owner.workspaceId, projectId: f.project.id,
+      cardId: f.card.id, title: 'Blocked title', expectedRevision: 2, mutationId: randomUUID() }))
+      .rejects.toThrow('Titel änderst');
+    expect(f.store.card(f.card.id).title).toBe('Remote title');
   } finally { await coordinator.close(); f.store.close(); }
 });

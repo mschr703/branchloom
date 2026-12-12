@@ -14,6 +14,8 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const pending = useRef<{ title: string; expectedRevision: number; mutationId: string } | null>(null);
+  const latestCard = useRef(card);
+  latestCard.current = card;
 
   useEffect(() => {
     setEdit((current) => {
@@ -56,13 +58,17 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
   }
 
   async function refresh() {
-    setEdit({ cardId: card.id, title: card.title, baseTitle: card.title, baseRevision: card.revision });
-    pending.current = null;
-    setUncertain(false);
+    if (busy) return;
+    setBusy(true);
     try {
       await onReload();
+      const current = latestCard.current;
+      setEdit({ cardId: current.id, title: current.title, baseTitle: current.title, baseRevision: current.revision });
+      pending.current = null;
+      setUncertain(false);
       setError('');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch { setError('Aktueller Stand nicht erreichbar. Deine Eingabe bleibt erhalten; du kannst dieselbe Änderung erneut prüfen.'); }
+    finally { setBusy(false); }
   }
 
   return <form className="team-card-title-control" aria-label="Verbindlichen Kartentitel bearbeiten"
@@ -78,7 +84,8 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, onReload, o
         <button type="submit" className="secondary-button small" disabled={busy || !changed || !valid || (stale && !uncertain)}>
           {uncertain ? 'Dieselbe Änderung prüfen' : 'Titel übernehmen'}</button></div>
       {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">Die Karte hat sich geändert. Deine Eingabe bleibt hier stehen. Prüfe den aktuellen Stand vor dem Übernehmen.</p> : null}
-      {(stale || error) ? <button type="button" className="text-button" onClick={() => void refresh()}>Aktuellen Stand laden</button> : null}
+      {(stale || error) ? <button type="button" className="text-button" disabled={busy}
+        onClick={() => void refresh()}>Aktuellen Stand laden</button> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </>}
   </form>;

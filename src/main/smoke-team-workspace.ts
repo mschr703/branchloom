@@ -253,6 +253,11 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     || !firstRoster.some((member) => member.displayName === 'Owner' && member.role === 'owner')) {
     throw new Error('Joined guest cannot inspect the authenticated project roster.');
   }
+  await guest.setCardTitle({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id,
+    title: 'Unapproved member title', expectedRevision: 0, mutationId: randomUUID() }).then(
+    () => { throw new Error('An editor changed the canonical card title without admin approval.'); },
+    (reason: unknown) => { if (!String(reason).includes('not permitted')) throw reason; });
+  if (store.card(card.id).title !== card.title) throw new Error('An editor changed the canonical card title.');
   await window.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 160; attempt += 1) {
@@ -430,6 +435,90 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} })).revision === 1, 'saved owner edit');
     return true;
   })()`);
+  // A concurrent host edit must keep the owner's unsaved input visible, then
+  // the explicit reload and click must update the same card for both clients.
+  await window.webContents.executeJavaScript(`(() => {
+    const input = document.querySelector('.team-card-title-control input');
+    if (!(input instanceof HTMLInputElement)) throw new Error('Owner title editor is unavailable.');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('Title input setter is unavailable.');
+    setter.call(input, 'Owner pending title'); input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (input.value !== 'Owner pending title') throw new Error('Owner title input was not accepted.');
+    return true;
+  })()`);
+  store.updateCard({ id: card.id, title: 'Host intervened title' });
+  window.showInactive();
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 160; attempt += 1) {
+        const value = await predicate(); if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Team title smoke timed out: ' + label);
+    };
+    const input = document.querySelector('.team-card-title-control input');
+    const submit = document.querySelector('.team-card-title-control button[type="submit"]');
+    if (!(input instanceof HTMLInputElement) || !(submit instanceof HTMLButtonElement))
+      throw new Error('Owner title form is incomplete.');
+    await wait(() => document.querySelector('.team-card-title-stale') && submit.disabled,
+      'visible title revision conflict');
+    if (input.value !== 'Owner pending title') throw new Error('A concurrent edit discarded the owner title input.');
+    document.querySelector('.team-card-title-control > .text-button')?.click();
+    await wait(() => input.value === 'Host intervened title' && !document.querySelector('.team-card-title-stale'),
+      'explicit current title reload');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter.call(input, 'Approved shared title'); input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(() => !submit.disabled, 'enabled owner title action');
+    submit.click();
+    await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})
+      ?.title === 'Approved shared title', 'saved owner title');
+    await wait(() => [...document.querySelectorAll('.team-workspace-card')]
+      .some((row) => row.textContent?.includes('Approved shared title') && row.classList.contains('selected')),
+    'same selected card with new title');
+    if (!document.querySelector('.team-card-draft-heading')?.textContent?.includes('Approved shared title'))
+      throw new Error('The live draft did not receive the current canonical title.');
+    return true;
+  })()`);
+  const sharedTitle = (await guest.board({ workspaceId: result.workspaceId, projectId: project.id }))
+    .cards.find((item) => item.id === card.id);
+  if (sharedTitle?.title !== 'Approved shared title' || store.card(card.id).id !== card.id)
+    throw new Error('The second client did not read the approved title on the same card ID.');
+  const titleLightScreenshot = process.env.BRANCHLOOM_TEAM_TITLE_LIGHT_SCREENSHOT;
+  const titleDarkScreenshot = process.env.BRANCHLOOM_TEAM_TITLE_DARK_SCREENSHOT;
+  if (titleLightScreenshot || titleDarkScreenshot) {
+    const originalSize = window.getSize();
+    try {
+      window.setSize(1440, 900);
+      await window.webContents.executeJavaScript(`(async () => {
+        document.querySelector('.team-card-title-control')?.scrollIntoView({ block: 'center' });
+        const toggle = document.querySelector('.theme-toggle');
+        if (!(toggle instanceof HTMLButtonElement)) throw new Error('Theme toggle is unavailable.');
+        if (document.documentElement.dataset.theme === 'dark') toggle.click();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      })()`);
+      if (titleLightScreenshot) writeFileSync(titleLightScreenshot, (await window.capturePage()).toPNG());
+      if (titleDarkScreenshot) {
+        await window.webContents.executeJavaScript(`(async () => {
+          document.querySelector('.theme-toggle')?.click();
+          for (let attempt = 0; attempt < 40 && document.documentElement.dataset.theme !== 'dark'; attempt += 1)
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          if (document.documentElement.dataset.theme !== 'dark') throw new Error('Dark title theme did not activate.');
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await new Promise((resolve) => setTimeout(resolve, 180));
+          const titleButton = document.querySelector('.team-card-title-row .secondary-button');
+          const createButton = document.querySelector('.team-card-create-trigger');
+          if (!(titleButton instanceof HTMLButtonElement) || !(createButton instanceof HTMLButtonElement) ||
+            !titleButton.disabled || getComputedStyle(titleButton).opacity !== '1' ||
+            (createButton.disabled && getComputedStyle(createButton).opacity !== '1') ||
+            getComputedStyle(titleButton).backgroundColor === 'rgb(255, 255, 255)')
+            throw new Error('Disabled team card controls are not legible in dark mode.');
+        })()`);
+        writeFileSync(titleDarkScreenshot, (await window.capturePage()).toPNG());
+        await window.webContents.executeJavaScript(`(() => document.querySelector('.theme-toggle')?.click())()`);
+      }
+    } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
+  } else window.hide();
   const guestDocument = new Y.Doc();
   guestDocument.getText('body').insert(0, 'Guest note. ');
   const guestUpdate = Buffer.from(Y.encodeStateAsUpdate(guestDocument)).toString('base64');

@@ -47,7 +47,8 @@ it('retries an uncertain title change with the same mutation ID', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const update = vi.fn().mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
     .mockResolvedValueOnce({ cardId: 'card', title: 'My title', revision: 3, repeated: true });
-  const reload = vi.fn().mockResolvedValue(undefined);
+  const reload = vi.fn().mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
+    .mockResolvedValueOnce(undefined);
   Object.defineProperty(window, 'studio', { configurable: true, value: { setTeamCardTitle: update } });
   try {
     await act(async () => { root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project"
@@ -60,11 +61,15 @@ it('retries an uncertain title change with the same mutation ID', async () => {
     const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => { submit.click(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('kann bereits gespeichert sein');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    expect(input.value).toBe('My title');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Eingabe bleibt erhalten');
+    expect(submit.textContent).toBe('Dieselbe Änderung prüfen');
     await act(async () => { submit.click(); });
     expect(update).toHaveBeenCalledTimes(2);
     expect(update.mock.calls[0]?.[0]).toEqual(update.mock.calls[1]?.[0]);
     expect(update.mock.calls[0]?.[0]).toMatchObject({ title: 'My title', expectedRevision: 2 });
-    expect(reload).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => { root.unmount(); });
     if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
