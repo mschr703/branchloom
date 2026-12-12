@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { bootstrapHostedWorkspace, requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
 import { startHostedLoopbackTeamCoordinator } from '../../src/main/team-coordinator-service';
 import { StudioStore } from '../../src/main/store';
-import { claimTeamMemberInvite, createTeamMemberInvite } from '../../src/main/team-workspace';
+import { claimTeamMemberInvite, createTeamMemberInvite, listTeamProjectMembers,
+  teamMemberHasProjectCapability } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
@@ -132,4 +133,24 @@ it('refuses hosted listener startup until an account-bound owner exists', async 
   const f = fixture();
   f.store.close();
   await expect(startHostedLoopbackTeamCoordinator(f.data, await unusedPort())).rejects.toThrow(/offline owner bootstrap/);
+});
+
+it('removes disabled hosted accounts from project rights and the visible member roster', () => {
+  const f = fixture();
+  try {
+    const owner = bootstrapHostedWorkspace(f.store, { dataDirectory: f.data,
+      workspaceName: 'Synthetic team', projectName: 'Synthetic project', ownerName: 'Owner' });
+    const ownerCredential = readFileSync(owner.credentialFile, 'utf8').trim();
+    const invite = createTeamMemberInvite(f.store.db, ownerCredential, owner.workspaceId, 'editor');
+    const editor = claimHostedTeamInvite(f.store.db, { inviteSecret: invite.secret,
+      displayName: 'Editor', credential: secret(), requestId: randomUUID() });
+    expect(teamMemberHasProjectCapability(f.store.db, editor.member.id, owner.projectId, 'read')).toBe(true);
+    expect(listTeamProjectMembers(f.store.db, ownerCredential, owner.projectId).some((member) => member.id === editor.member.id)).toBe(true);
+
+    f.store.db.prepare('UPDATE hosted_accounts SET disabled_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), editor.accountId);
+    expect(teamMemberHasProjectCapability(f.store.db, editor.member.id, owner.projectId, 'read')).toBe(false);
+    expect(teamMemberHasProjectCapability(f.store.db, editor.member.id, owner.projectId, 'edit')).toBe(false);
+    expect(listTeamProjectMembers(f.store.db, ownerCredential, owner.projectId).some((member) => member.id === editor.member.id)).toBe(false);
+  } finally { f.store.close(); }
 });
