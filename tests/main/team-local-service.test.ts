@@ -133,3 +133,19 @@ it('does not restart a local host or mutate local workspace data for a remote HT
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('does not mistake a hosted owner over a private loopback tunnel for a local workspace', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-tunnel-boundary-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const connections = new TeamConnectionStore(root, secure);
+  const host = new TeamLocalService(store, connections);
+  try {
+    await connections.save({ workspaceId: '11111111-1111-4111-8111-111111111111',
+      memberId: '22222222-2222-4222-8222-222222222222', displayName: 'Remote owner', role: 'owner',
+      coordinatorUrl: 'http://127.0.0.1:38483', credential: 'a'.repeat(43) });
+    expect(await host.resumeSavedHost()).toBeNull();
+    expect(await host.ownedWorkspaces()).toEqual([]);
+  } finally {
+    await host.close(); store.close(); rmSync(root, { recursive: true, force: true });
+  }
+});
