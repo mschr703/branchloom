@@ -402,6 +402,7 @@ function installIpc(): void {
   bind('teamProjectPresence', (input: Parameters<StudioAPI['teamProjectPresence']>[0]) => teamRemoteClient.projectPresence(input));
   bind('setTeamProjectPresence', (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => teamRemoteClient.setProjectPresence(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
+  bind('changeTeamMemberColor', (input: Parameters<StudioAPI['changeTeamMemberColor']>[0]) => teamRemoteClient.changeMemberColor(input));
   bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {
     const board = await teamRemoteClient.board(input);
     void replayPendingMemberReports();

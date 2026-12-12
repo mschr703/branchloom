@@ -174,6 +174,9 @@ export interface StudioAPI {
   changeTeamMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
+  changeTeamMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
+    expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
+    revision: number; repeated: boolean }>;
   teamBoard(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
   createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { TeamMemberOverview, TeamMemberRoleControl, TeamWorkspaceCardRow, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
+import { TeamMemberOverview, TeamMemberColorControl, TeamMemberRoleControl, TeamWorkspaceCardRow, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
 import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 
@@ -40,6 +40,50 @@ it('keeps a team card assignee distinct from the observed agent runner and handl
 });
 
 describe('team member overview', () => {
+  it('connects authenticated live presence and persisted card changes to the right member without calling an unseen member offline', () => {
+    const members = [
+      { id: 'owner', displayName: 'Owner', role: 'owner' as const, roleRevision: 0, projectAccess: 'edit' as const,
+        canEditDraft: true, canManageTask: true, canStartAgent: true, colorKey: 'green' as const,
+        lastCardChangeAt: '2026-12-12T12:15:00.000Z' },
+      { id: 'editor', displayName: 'Editor', role: 'editor' as const, roleRevision: 0, projectAccess: 'edit' as const,
+        canEditDraft: true, canManageTask: true, canStartAgent: false, lastCardChangeAt: null },
+    ];
+    const presence = [{ memberId: 'owner', displayName: 'Owner', view: 'team' as const,
+      observedAt: '2026-12-12T12:15:01.000Z' }];
+    const live = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={members}
+      presence={presence} presenceState="live" />);
+    expect(live).toContain('Online · Team');
+    expect(live).toContain('Letzte Kartenänderung:');
+    expect(live).toContain('Keine aktuelle Ansicht gemeldet');
+    expect(live).toContain('Keine belegte Kartenänderung');
+    expect(live).toContain('data-color="green"');
+    expect(live).not.toContain('offline');
+    const unavailable = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={members}
+      presence={presence} presenceState="unavailable" />);
+    expect(unavailable).toContain('Live-Status nicht erreichbar');
+    expect(unavailable).not.toContain('Online · Team');
+  });
+
+  it('saves a self-selected color for only the current project', async () => {
+    const previous = window.studio;
+    const changeTeamMemberColor = vi.fn().mockResolvedValue({ memberId: 'editor', colorKey: 'blue', revision: 1, repeated: false });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { changeTeamMemberColor } });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host); const onSaved = vi.fn();
+    try {
+      await act(async () => { root.render(<TeamMemberColorControl member={{ id: 'editor', displayName: 'Editor', colorKey: 'green', colorRevision: 0 }}
+        workspaceId="workspace" projectId="project-one" onSaved={onSaved} />); });
+      const select = host.querySelector<HTMLSelectElement>('select')!;
+      const action = host.querySelector<HTMLButtonElement>('button')!;
+      await act(async () => { select.value = 'blue'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { action.click(); });
+      expect(changeTeamMemberColor).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'workspace',
+        projectId: 'project-one', memberId: 'editor', colorKey: 'blue', expectedRevision: 0 }));
+      expect(onSaved).toHaveBeenCalledOnce();
+    } finally { await act(async () => { root.unmount(); }); host.remove();
+      Object.defineProperty(window, 'studio', { configurable: true, value: previous }); }
+  });
+
   it('lists actual non-revoked members and their effective project access', () => {
     const html = renderToStaticMarkup(<TeamMemberOverview hosted={hosted} currentMemberId="owner" />);
     expect(html).toContain('Alex Morgan');

@@ -4,9 +4,9 @@ import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } 
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { TeamMember, TeamRole, TeamMemberRunEvent, TeamCardRunEventPage,
+import type { TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
-import { TEAM_RUN_SYSTEM_MESSAGE_BODY } from './team-workspace';
+import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
@@ -126,6 +126,9 @@ export interface TeamProjectMember {
   canEditDraft: boolean;
   canManageTask: boolean;
   canStartAgent: boolean;
+  colorKey?: TeamMemberColor;
+  colorRevision?: number;
+  lastCardChangeAt?: string | null;
 }
 
 export type TeamDraftStreamEvent =
@@ -1506,12 +1509,36 @@ export class TeamRemoteClient {
         (member.projectAccess !== 'read' && member.projectAccess !== 'edit') ||
         typeof member.canEditDraft !== 'boolean' || typeof member.canManageTask !== 'boolean' ||
         typeof member.canStartAgent !== 'boolean') throw new Error('Coordinator returned an invalid project roster.');
+      if ((member.colorKey !== undefined && !TEAM_MEMBER_COLORS.includes(member.colorKey as TeamMemberColor)) ||
+        (member.colorRevision !== undefined && (!Number.isSafeInteger(member.colorRevision) || Number(member.colorRevision) < 0)) ||
+        (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
+          (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
+        throw new Error('Coordinator returned an invalid project roster.');
       ids.add(member.id);
       return { id: member.id, displayName: member.displayName, role: member.role as TeamRole,
         roleRevision: member.roleRevision as number,
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
-        canManageTask: member.canManageTask, canStartAgent: member.canStartAgent };
+        canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
+        colorKey: memberColor(member.id, member.colorKey as string | undefined),
+        colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
+        lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null };
     });
+  }
+
+  async changeMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: TeamMemberColor;
+    expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: TeamMemberColor;
+    revision: number; repeated: boolean }> {
+    if (!UUID.test(input.projectId) || !UUID.test(input.memberId) || !UUID.test(input.mutationId) || !TEAM_MEMBER_COLORS.includes(input.colorKey) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+      throw new Error('Invalid team member color command.');
+    const value = record(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/members/${input.memberId}/color`, {
+      colorKey: input.colorKey, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+    }));
+    if (!value || value.memberId !== input.memberId || value.colorKey !== input.colorKey ||
+      !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean')
+      throw new Error('Coordinator returned an invalid member color result.');
+    return { memberId: input.memberId, colorKey: input.colorKey, revision: value.revision as number,
+      repeated: value.repeated };
   }
 
   async changeMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<TeamRole, 'owner'>;

@@ -2,6 +2,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
+import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../shared/team-member-color';
+export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
+export type { TeamMemberColor } from '../shared/team-member-color';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
@@ -31,6 +34,9 @@ export interface TeamProjectMember {
   canEditDraft: boolean;
   canManageTask: boolean;
   canStartAgent: boolean;
+  colorKey?: TeamMemberColor;
+  colorRevision?: number;
+  lastCardChangeAt?: string | null;
 }
 
 export interface TeamAgentLaunch {
@@ -259,6 +265,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     mutation_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     update_hash TEXT NOT NULL, revision INTEGER NOT NULL,
+    actor_id TEXT REFERENCES team_members(id), applied_at TEXT, changed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, mutation_id)
   );
   CREATE TABLE IF NOT EXISTS team_member_role_commands (
@@ -272,6 +279,22 @@ export function installTeamWorkspaces(db: Database.Database): void {
     created_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, mutation_id)
   );
+  CREATE TABLE IF NOT EXISTS team_member_color_commands (
+    workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+    mutation_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES team_members(id),
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES team_members(id), color_key TEXT NOT NULL,
+    base_revision INTEGER NOT NULL, committed_revision INTEGER NOT NULL,
+    created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, mutation_id)
+  );
+  CREATE TABLE IF NOT EXISTS team_project_member_colors (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    color_key TEXT NOT NULL, revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, member_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_card_commands_member_change
+    ON team_card_commands(project_id, actor_id, created_at DESC);
   CREATE TABLE IF NOT EXISTS team_calendar_events (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
@@ -312,6 +335,15 @@ export function installTeamWorkspaces(db: Database.Database): void {
   if (!memberColumns.some((column) => column.name === 'role_revision')) {
     db.exec('ALTER TABLE team_members ADD COLUMN role_revision INTEGER NOT NULL DEFAULT 0');
   }
+  const draftMutationColumns = db.pragma('table_info(team_card_draft_mutations)') as Array<{ name: string }>;
+  if (!draftMutationColumns.some((column) => column.name === 'actor_id'))
+    db.exec('ALTER TABLE team_card_draft_mutations ADD COLUMN actor_id TEXT');
+  if (!draftMutationColumns.some((column) => column.name === 'applied_at'))
+    db.exec('ALTER TABLE team_card_draft_mutations ADD COLUMN applied_at TEXT');
+  if (!draftMutationColumns.some((column) => column.name === 'changed'))
+    db.exec('ALTER TABLE team_card_draft_mutations ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_team_draft_mutations_member_change
+    ON team_card_draft_mutations(project_id, actor_id, applied_at DESC) WHERE changed = 1`);
   const runColumns = db.pragma('table_info(team_member_runs)') as Array<{ name: string }>;
   if (!runColumns.some((column) => column.name === 'stop_requested_at'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_requested_at TEXT');
@@ -935,6 +967,8 @@ export function assignTeamCard(store: StudioStore, input: {
     if (input.assigneeMemberId !== null &&
       !teamMemberHasProjectCapability(store.db, input.assigneeMemberId, input.projectId, 'read'))
       throw new Error('Assignee is unavailable or cannot access this project.');
+    if (card.assigneeMemberId === input.assigneeMemberId)
+      throw new Error('Team card already has this assignee.');
     const stamp = new Date().toISOString();
     store.db.prepare('UPDATE cards SET assignee_member_id = ?, content_revision = content_revision + 1, updated_at = ? WHERE id = ?')
       .run(input.assigneeMemberId, stamp, card.id);
@@ -1111,13 +1145,24 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
     .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const rows = db.prepare(`SELECT member.*, permission.access
+  const rows = db.prepare(`SELECT member.*, permission.access,
+      colors.color_key, COALESCE(colors.revision, 0) AS color_revision,
+      (SELECT MAX(changed_at) FROM (
+        SELECT MAX(command.created_at) AS changed_at FROM team_card_commands command
+          WHERE command.project_id = ? AND command.actor_id = member.id
+            AND command.committed_revision > command.base_revision
+        UNION ALL
+        SELECT MAX(draft.applied_at) AS changed_at FROM team_card_draft_mutations draft
+          WHERE draft.project_id = ? AND draft.actor_id = member.id AND draft.changed = 1
+      )) AS last_card_change_at
     FROM team_members member
     LEFT JOIN team_project_permissions permission ON permission.project_id = ? AND permission.member_id = member.id
+    LEFT JOIN team_project_member_colors colors ON colors.project_id = ? AND colors.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
     ORDER BY member.display_name COLLATE NOCASE, member.id`)
-    .all(projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number; hosted_account_id?: string | null;
-      access: 'none' | 'read' | 'edit' | null }>;
+    .all(projectId, projectId, projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
+      color_key: string | null; color_revision: number; last_card_change_at: string | null;
+      hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null }>;
   const grantRows = db.prepare(`SELECT member_id, capability FROM team_project_capability_grants WHERE project_id = ?`)
     .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>;
   const grants = new Set(grantRows.map((row) => `${row.member_id}:${row.capability}`));
@@ -1133,8 +1178,59 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
     const canWrite = CAPABILITIES.some((capability) => capability !== 'read' && can(capability));
     return [{ id: row.id, displayName: row.display_name, role: row.role, roleRevision: row.role_revision,
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
-      canEditDraft, canManageTask, canStartAgent }];
+      canEditDraft, canManageTask, canStartAgent,
+      colorKey: memberColor(row.id, row.color_key), colorRevision: row.color_revision,
+      lastCardChangeAt: row.last_card_change_at }];
   });
+}
+
+/** A member may choose their own identifying color; only the owner may set another member's color. */
+export function changeTeamMemberColor(db: Database.Database, input: {
+  credential: string; projectId: string; memberId: string; colorKey: TeamMemberColor;
+  expectedRevision: number; mutationId: string;
+}): { memberId: string; colorKey: TeamMemberColor; revision: number; repeated: boolean } {
+  if (!input || typeof input.projectId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.projectId) ||
+    typeof input.memberId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.memberId) ||
+    !TEAM_MEMBER_COLORS.includes(input.colorKey) ||
+    !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+    typeof input.mutationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.mutationId))
+    throw new Error('Invalid team member color change.');
+  return db.transaction(() => {
+    const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'read');
+    if (actor.id !== input.memberId && actor.role !== 'owner')
+      throw new Error('Team member is not permitted to change this color.');
+    const previous = db.prepare(`SELECT actor_id, project_id, member_id, color_key, base_revision, committed_revision
+      FROM team_member_color_commands WHERE workspace_id = ? AND mutation_id = ?`)
+      .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; member_id: string; color_key: TeamMemberColor;
+        base_revision: number; committed_revision: number } | undefined;
+    if (previous) {
+      if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.member_id !== input.memberId ||
+        previous.color_key !== input.colorKey || previous.base_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another action.');
+      return { memberId: input.memberId, colorKey: input.colorKey, revision: previous.committed_revision, repeated: true };
+    }
+    if (!listTeamProjectMembers(db, input.credential, input.projectId).some((item) => item.id === input.memberId))
+      throw new Error('Team member is unavailable for a color change.');
+    const target = db.prepare(`SELECT color_key, revision FROM team_project_member_colors
+      WHERE project_id = ? AND member_id = ?`).get(input.projectId, input.memberId) as
+      { color_key: string; revision: number } | undefined;
+    const currentRevision = target?.revision ?? 0;
+    if (currentRevision !== input.expectedRevision)
+      throw new Error('Team member color changed. Reload before applying this team action.');
+    if (memberColor(input.memberId, target?.color_key) === input.colorKey)
+      throw new Error('Team member already has this color.');
+    const revision = currentRevision + 1;
+    db.prepare(`INSERT INTO team_project_member_colors (project_id, member_id, color_key, revision)
+      VALUES (?, ?, ?, ?) ON CONFLICT(project_id, member_id) DO UPDATE SET
+      color_key = excluded.color_key, revision = excluded.revision`)
+      .run(input.projectId, input.memberId, input.colorKey, revision);
+    db.prepare(`INSERT INTO team_member_color_commands
+      (workspace_id, mutation_id, actor_id, project_id, member_id, color_key, base_revision, committed_revision, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, input.memberId, input.colorKey,
+        currentRevision, revision, new Date().toISOString());
+    return { memberId: input.memberId, colorKey: input.colorKey, revision, repeated: false };
+  }).immediate();
 }
 
 /** A role change is a separate owner action; old explicit grants cannot survive a demotion. */

@@ -8,6 +8,7 @@ import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } fr
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
+  changeTeamMemberColor, type TeamMemberColor,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
@@ -311,6 +312,14 @@ export class TeamCoordinatorHttp {
         reply(response, 200, changed);
         if (!changed.repeated) this.refreshPresence();
         return;
+      }
+      const memberColor = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/color$/.exec(path);
+      if (request.method === 'POST' && memberColor) {
+        const value = await body(request);
+        return reply(response, 200, changeTeamMemberColor(this.store.db, {
+          credential: actorCredential, projectId: memberColor[1]!, memberId: memberColor[2]!, colorKey: value.colorKey as TeamMemberColor,
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
+        }));
       }
       if (request.method === 'GET' && path === '/v1/workspace') {
         const actor = authenticateTeamMember(this.store.db, actorCredential);
@@ -937,6 +946,8 @@ export class TeamCoordinatorHttp {
         reply(response, 400, { error: message });
       } else if (message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
+      } else if (message === 'Team member color changed. Reload before applying this team action.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Team manager settings changed. Reload before saving.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager access or settings changed. Request a fresh brief.') {
@@ -985,6 +996,7 @@ export class TeamCoordinatorHttp {
       } else if (message === PROJECT_PAUSE_MESSAGE) {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
       } else if (message === 'Assignee is unavailable or cannot access this project.' ||
+        message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {
         reply(response, 409, { error: message });
       } else if (message.includes('reserved this card') ||
@@ -1003,7 +1015,7 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
         message.startsWith('Invalid team card') || message.startsWith('Invalid planning') ||
         message.startsWith('Invalid team draft') ||
-        message.startsWith('Invalid team role') || message.startsWith('Invalid team Whiteboard') ||
+        message.startsWith('Invalid team role') || message.startsWith('Invalid team member color') || message.startsWith('Invalid team Whiteboard') ||
         message.startsWith('Invalid Whiteboard promotion') ||
         message.startsWith('Invalid team plan') || message.startsWith('Invalid team project message') ||
         message.startsWith('Invalid team manager settings') ||

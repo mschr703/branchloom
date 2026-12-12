@@ -89,8 +89,10 @@ export function applyTeamCardDraftUpdate(db: Database.Database, input: {
       revision = excluded.revision, updated_at = excluded.updated_at`)
       .run(input.cardId, input.projectId, state, revision, updatedAt);
     db.prepare(`INSERT INTO team_card_draft_mutations
-      (workspace_id, mutation_id, project_id, card_id, update_hash, revision) VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(actor.workspaceId, input.mutationId, input.projectId, input.cardId, hash, revision);
+      (workspace_id, mutation_id, project_id, card_id, update_hash, revision, actor_id, applied_at, changed)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(actor.workspaceId, input.mutationId, input.projectId, input.cardId, hash, revision,
+        actor.id, changed ? updatedAt : null, changed ? 1 : 0);
     return { ...snapshot(input.projectId, input.cardId, row(db, input.cardId)), repeated: false, changed };
   }).immediate();
 }

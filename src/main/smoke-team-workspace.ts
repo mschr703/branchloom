@@ -520,6 +520,48 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     } finally { window.hide(); window.setSize(originalSize[0]!, originalSize[1]!); }
   } else window.hide();
   const guestDocument = new Y.Doc();
+  const memberCaptures = process.env.BRANCHLOOM_TEAM_MEMBER_CAPTURE_DIR;
+  if (memberCaptures) {
+    mkdirSync(memberCaptures, { recursive: true });
+    const originalSize = window.getSize();
+    window.showInactive();
+    await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (document.querySelector('.team-members-list')?.textContent?.includes('Letzte Kartenänderung:')) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error('Persisted card edit did not appear in the visible member roster.');
+    })()`);
+    const theme = await window.webContents.executeJavaScript(`(() => ({
+      theme: document.documentElement.dataset.theme, palette: document.documentElement.dataset.palette,
+    }))()`);
+    try {
+      for (const [label, width, height, appearance] of [
+        ['wide-light', 1440, 900, 'light'], ['wide-dark', 1440, 900, 'dark'],
+        ['narrow-light', 430, 760, 'light'], ['narrow-dark', 430, 760, 'dark'],
+      ] as const) {
+        window.setSize(width, height);
+        await window.webContents.executeJavaScript(`(() => {
+          document.documentElement.dataset.theme = ${JSON.stringify(appearance)};
+          document.documentElement.dataset.palette = ${JSON.stringify(appearance === 'dark' ? 'ink' : 'stone')};
+          document.querySelector('.team-members-overview')?.scrollIntoView({ block: 'start' });
+        })()`);
+        window.showInactive();
+        await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        writeFileSync(join(memberCaptures, `${label}.png`), (await window.capturePage()).toPNG());
+        window.hide();
+      }
+    } finally {
+      window.setSize(originalSize[0]!, originalSize[1]!);
+      await window.webContents.executeJavaScript(`(() => {
+        const theme = ${JSON.stringify(theme)};
+        if (theme.theme) document.documentElement.dataset.theme = theme.theme;
+        else delete document.documentElement.dataset.theme;
+        if (theme.palette) document.documentElement.dataset.palette = theme.palette;
+        else delete document.documentElement.dataset.palette;
+      })()`);
+    }
+  }
   guestDocument.getText('body').insert(0, 'Guest note. ');
   const guestUpdate = Buffer.from(Y.encodeStateAsUpdate(guestDocument)).toString('base64');
   const guestResult = await guest.updateCardDraft({ workspaceId: result.workspaceId, projectId: project.id,

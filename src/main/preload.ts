@@ -42,6 +42,7 @@ const studio: StudioAPI = {
   teamProjectPresence: (input) => invoke('teamProjectPresence', input),
   setTeamProjectPresence: (input) => invoke('setTeamProjectPresence', input),
   changeTeamMemberRole: (input) => invoke('changeTeamMemberRole', input),
+  changeTeamMemberColor: (input) => invoke('changeTeamMemberColor', input),
   teamBoard: (input) => invoke('teamBoard', input),
   createTeamCard: (input) => invoke('createTeamCard', input),
   teamCalendarEvents: (input) => invoke('teamCalendarEvents', input),

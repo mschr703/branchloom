@@ -7,11 +7,13 @@ import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   resolveTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
-  assignTeamCard, listTeamProjectMembers,
+  assignTeamCard, listTeamProjectMembers, memberColor, type TeamMemberColor,
   type TeamCapability, type TeamMember, type TeamMemberRunSummary, type TeamProjectMember, type TeamRole } from './team-workspace';
 
 export interface HostedTeamMember extends TeamMember {
   roleRevision: number;
+  colorKey?: TeamMemberColor;
+  colorRevision?: number;
   projectAccess: 'none' | 'read' | 'edit' | null;
   extraCapabilities: TeamCapability[];
 }
@@ -179,9 +181,13 @@ export class TeamLocalService {
     if (connection.coordinatorUrl !== coordinatorUrl) await this.connections.save({ ...connection, coordinatorUrl });
     const projectDefault = this.store.db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
       .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-    const baseMembers = this.store.db.prepare(`SELECT id, workspace_id AS workspaceId, display_name AS displayName,
-      role, role_revision AS roleRevision, revoked_at AS revokedAt FROM team_members WHERE workspace_id = ? ORDER BY created_at, id`)
-      .all(row.id) as Array<TeamMember & { roleRevision: number }>;
+    const baseMembers = this.store.db.prepare(`SELECT member.id, member.workspace_id AS workspaceId, member.display_name AS displayName,
+      member.role, member.role_revision AS roleRevision, color.color_key AS savedColorKey,
+      COALESCE(color.revision, 0) AS colorRevision, member.revoked_at AS revokedAt
+      FROM team_members member LEFT JOIN team_project_member_colors color
+        ON color.member_id = member.id AND color.project_id = ?
+      WHERE member.workspace_id = ? ORDER BY member.created_at, member.id`)
+      .all(projectId, row.id) as Array<TeamMember & { roleRevision: number; savedColorKey: string | null; colorRevision: number }>;
     const access = new Map((this.store.db.prepare('SELECT member_id, access FROM team_project_permissions WHERE project_id = ?')
       .all(projectId) as Array<{ member_id: string; access: 'none' | 'read' | 'edit' }>).map((item) => [item.member_id, item.access]));
     const grants = new Map<string, TeamCapability[]>();
@@ -189,7 +195,8 @@ export class TeamLocalService {
       .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>) {
       grants.set(item.member_id, [...(grants.get(item.member_id) ?? []), item.capability]);
     }
-    const members: HostedTeamMember[] = baseMembers.map((member) => ({ ...member,
+    const members: HostedTeamMember[] = baseMembers.map(({ savedColorKey, ...member }) => ({ ...member,
+      colorKey: memberColor(member.id, savedColorKey),
       projectAccess: access.get(member.id) ?? null, extraCapabilities: grants.get(member.id) ?? [] }));
     return { workspaceId: row.id, name: row.name, projectId, coordinatorUrl,
       defaultMemberAccess: projectDefault?.access ?? 'edit', members };
