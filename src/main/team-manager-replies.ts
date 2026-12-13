@@ -8,7 +8,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import type { TeamProjectMessage } from '../shared/team-project-discussion';
-import { readTeamManagerSettings } from './team-manager-settings';
+import { readTeamManagerSettings, validManagerExpectation } from './team-manager-settings';
 import { authenticateTeamMember, requireTeamProjectCapability } from './team-workspace';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
@@ -209,15 +209,17 @@ function reserveMemberAttempt(store: StudioStore, input: { workspaceId: string; 
   }).immediate();
 }
 
+type ReplyRequest = { credential: string; projectId: string; sourceMessageId: string; question: string;
+  mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string };
 type PendingReply = { projectId: string; sourceMessageId: string; question: string;
   actorId: string; promise: Promise<TeamManagerReplyResult> };
 const inFlight = new WeakMap<StudioStore, Map<string, PendingReply>>();
 
 /** An owner, or a planning member under the owner's grant, invokes the selected Codex profile for one human message. */
-export async function requestTeamManagerReply(store: StudioStore, input: { credential: string; projectId: string;
-  sourceMessageId: string; question: string; mutationId: string }, execute: PlannerExecutor = executePlanner):
+export async function requestTeamManagerReply(store: StudioStore, input: ReplyRequest, execute: PlannerExecutor | null = executePlanner):
   Promise<TeamManagerReplyResult> {
   if (!UUID.test(input.projectId) || !UUID.test(input.sourceMessageId) || !UUID.test(input.mutationId) ||
+    !validManagerExpectation(input) ||
     typeof input.question !== 'string' || !input.question.trim() || input.question.length > 600 ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.question))
     throw new Error('Invalid team manager reply request.');
@@ -246,8 +248,7 @@ export async function requestTeamManagerReply(store: StudioStore, input: { crede
   return request;
 }
 
-async function generateReply(store: StudioStore, input: { credential: string; projectId: string;
-  sourceMessageId: string; question: string; mutationId: string }, execute: PlannerExecutor):
+async function generateReply(store: StudioStore, input: ReplyRequest, execute: PlannerExecutor | null):
   Promise<TeamManagerReplyResult> {
   const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
   const settings = readTeamManagerSettings(store, input.credential);
@@ -267,6 +268,12 @@ async function generateReply(store: StudioStore, input: { credential: string; pr
       throw new Error('Manager reply mutation already used for another request.');
     return { reply: fromRow(previous), repeated: true };
   }
+  // An authorized retry can recover a saved answer even after the owner changed managers.
+  // For a new execution, reject a stale choice before reserving quota or sending any context.
+  if (input.expectedManagerRevision !== undefined &&
+    (input.expectedManagerRevision !== settings.revision || input.expectedManagerId !== settings.agentId))
+    throw new Error('Team manager selection changed before start.');
+  if (!execute) throw new Error('Team agent worker is unavailable.');
   if (actor.role !== 'owner') assertMemberReplyAllowance(store, actor.workspaceId, actor.id);
   if (!settings.agentId) throw new Error('Choose a team manager agent first.');
   const agent = store.agent(settings.agentId);

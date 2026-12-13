@@ -212,7 +212,8 @@ export interface StudioAPI {
   teamManagerReplySource(input: { workspaceId: string; projectId: string; replyId: string;
     messageId: string; topicCardId: string | null }): Promise<import('../main/team-manager-replies').TeamManagerReplySource>;
   requestTeamManagerReply(input: { workspaceId: string; projectId: string; sourceMessageId: string;
-    question: string; mutationId: string }): Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
+    question: string; mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string }):
+    Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;

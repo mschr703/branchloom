@@ -155,7 +155,7 @@ export class TeamCoordinatorHttp {
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
     private readonly now: () => number = Date.now,
     private readonly liveState = new TeamCoordinatorLiveState(),
-    private readonly managerExecutor: PlannerExecutor = executePlanner,
+    private readonly managerExecutor: PlannerExecutor | null = executePlanner,
     private readonly hostedAccountsRequired = false) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
@@ -256,17 +256,19 @@ export class TeamCoordinatorHttp {
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
       if (path === '/v1/workspace/manager' && request.method === 'GET') {
-        return reply(response, 200, readTeamManagerSettings(this.store, actorCredential));
+        return reply(response, 200, { ...readTeamManagerSettings(this.store, actorCredential),
+          repliesSupported: this.managerExecutor !== null });
       }
       if (path === '/v1/workspace/manager' && request.method === 'POST') {
         const value = await body(request);
-        return reply(response, 200, saveTeamManagerSettings(this.store, {
+        const settings = saveTeamManagerSettings(this.store, {
           credential: actorCredential, expectedRevision: value.expectedRevision as number,
           agentId: value.agentId as string | null, model: value.model as string | null,
           effort: value.effort as import('../shared/types').ColumnEffort | null,
           initiative: value.initiative as import('./team-manager-settings').TeamManagerInitiative,
           memberQuestionsEnabled: value.memberQuestionsEnabled as boolean | undefined,
-        }));
+        });
+        return reply(response, 200, { ...settings, repliesSupported: this.managerExecutor !== null });
       }
       const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);
       if (memberResult && UUID.test(memberResult[1]!) && UUID.test(memberResult[2]!) &&
@@ -471,6 +473,8 @@ export class TeamCoordinatorHttp {
           credential: actorCredential, projectId: managerReplies[1]!,
           sourceMessageId: value.sourceMessageId as string, question: value.question as string,
           mutationId: value.mutationId as string,
+          expectedManagerRevision: value.expectedManagerRevision as number | undefined,
+          expectedManagerId: value.expectedManagerId as string | undefined,
         }, this.managerExecutor));
       }
       if (managerReplySource && request.method === 'GET') {
@@ -719,6 +723,7 @@ export class TeamCoordinatorHttp {
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (authenticateTeamMember(this.store.db, actorCredential).role !== 'owner')
           return reply(response, 403, { error: 'Team action is not permitted' });
+        if (!this.managerExecutor) throw new Error('Team agent worker is unavailable.');
         if (this.managerBriefBusy.has(projectId))
           return reply(response, 429, { error: 'Manager is already preparing a brief.' });
         this.managerBriefBusy.add(projectId);
@@ -983,6 +988,7 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Only the team owner can request a manager reply.') {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Manager reply mutation already used for another request.' ||
+        message === 'Team manager selection changed before start.' ||
         message === 'Team manager access or settings changed. Request a fresh reply.' ||
         message === 'Team manager agent changed. Request a fresh reply.' ||
         message === 'Team context changed. Request a fresh reply.' ||
@@ -998,6 +1004,7 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Choose a human team message for the manager.') {
         reply(response, 400, { error: message });
       } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
+        message === 'Manager replies currently require an enabled Codex CLI agent.' ||
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });

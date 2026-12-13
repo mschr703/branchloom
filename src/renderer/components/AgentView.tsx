@@ -5,6 +5,7 @@ import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { AGENT_KIND_NAMES, AgentIdentity, AgentProviderMark, AgentRoleMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { ApiContractPanel } from './ApiContractPanel';
+import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
 interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void }
@@ -128,6 +129,8 @@ export function AgentView({ snapshot, mutate, onOpenBrowserSettings }: Props) {
 
   return <div className="standard-page">
     <div className="view-header"><div><h2>Agenten verbinden</h2><p>Installierte CLIs erkennen, Startargumente festlegen und auf Karten einsetzen.</p></div><button className="primary-button" type="button" onClick={() => setDraft({ ...emptyDraft })}><Plus size={17} /> Agent anlegen</button></div>
+    {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId} workspaceId={snapshot.team.workspaceId}
+      isOwner profiles={snapshot.agents} />}
     <div className="agent-grid">
       <section className="panel">
         <div className="panel-heading"><div><Radar size={18} /><h3>Erkannte CLIs</h3></div><button className="icon-button" type="button" title="Erkennung erneut starten" aria-label="Erkennung erneut starten" disabled={detecting} onClick={() => void detect()}><RefreshCw size={16} className={detecting ? 'spin' : ''} /></button></div>
@@ -168,7 +171,7 @@ export function AgentView({ snapshot, mutate, onOpenBrowserSettings }: Props) {
       <div className="panel-heading"><div><Radar size={18} /><h3>Fähigkeitsbelege</h3></div></div>
       <p className="panel-subtitle">Aus echten lokalen Kartensitzungen. Ein PTY-Start oder gesendete Eingabe beweist keine Anmeldung, Modellantwort oder erfolgreiche Gesprächsfortsetzung. Alte Läufe ohne Aufzeichnung bleiben offen.</p>
       {evidenceError ? <p className="inline-error" role="alert">{evidenceError}</p> : null}
-      {snapshot.agents.length ? <><label className="agent-capability-select">Agentenprofil<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select></label>
+      {snapshot.agents.length ? <><label className="agent-capability-select">Fähigkeitsbelege anzeigen für<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select></label>
         {snapshot.agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">Erst ein Agentenprofil anlegen.</p>}
     </section>
     <div className="info-strip"><CircleHelp size={18} /><p>CLI-Agenten können Dateien im Projektordner ändern und eigene Netzwerkzugriffe durchführen. Verwende nur Programme und Modelle, denen du vertraust.</p></div>

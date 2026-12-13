@@ -66,7 +66,10 @@ afterEach(() => { vi.unstubAllGlobals(); });
 it('keeps the existing profile editor and saves or clears a role without changing CLI settings', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const saveAgent = vi.fn(async (agent: AgentPreset) => agent);
+  const teamManagerSettings = vi.fn().mockResolvedValue({ workspaceId: 'ws', agentId: null, agentName: null,
+    model: null, effort: null, initiative: 'attentive', memberQuestionsEnabled: false, revision: 0, updatedAt: null });
   vi.stubGlobal('studio', {
+    teamManagerSettings,
     saveAgent, agentCardMetadataEnabled: async () => false, agentCardMetadataAvailable: async () => true,
     agentCardMetadataAudit: async () => [], agentCapabilityEvidence: async () => [], detectAgents: async () => [],
     apiContractOverview: async () => ({ versions: [] }),
@@ -82,6 +85,13 @@ it('keeps the existing profile editor and saves or clears a role without changin
   const root = createRoot(mount);
   try {
     await act(async () => { root.render(<AgentView snapshot={snapshot} mutate={(action) => action()} />); });
+    expect(mount.querySelector('.team-manager-settings')).toBeNull();
+    expect(teamManagerSettings).not.toHaveBeenCalled();
+    await act(async () => { root.render(<AgentView snapshot={{ ...snapshot, team: { workspaceId: 'ws', revisions: {} } }}
+      mutate={(action) => action()} />); });
+    expect(teamManagerSettings).toHaveBeenCalledWith('ws');
+    expect(mount.querySelector('.team-manager-settings summary')?.textContent).toContain('Team-Manager');
+    expect(mount.querySelector('.agent-capability-select')?.textContent).toContain('Fähigkeitsbelege anzeigen für');
     expect(mount.querySelector('.agent-capability-select option')?.textContent).toBe(agentOptionLabel(profile));
     for (const value of ['research', '']) {
       await act(async () => { mount.querySelector<HTMLElement>('.preset-item .agent-identity__name')!.click(); });

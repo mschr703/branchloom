@@ -443,7 +443,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           onRoleChanged={refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
           canAssignColors={owner} cards={board?.cards ?? []} onOpenCard={openCard} />}
         {workArea === 'manager' && <>
-          <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} />
+          <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />
           <TeamManagerActivity {...scoped} isOwner={owner} visibleCards={board?.cards.map((card) => card.id) ?? []}
             onOpenCard={openCard} onOpenRun={(cardId, runId) => {
               setManagerRunFocus((current) => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));
@@ -452,7 +452,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         </>}
         {memberId && <div hidden={workArea !== 'discussion'}>
           <TeamProjectDiscussion {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
-            canPropose={selectedProject.canProposePlan} canAskManager={owner}
+            canPropose={selectedProject.canProposePlan} canAskManager={owner} localOwner={Boolean(localOwner)}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?
               { cardId: focusDiscussion.topicCardId, runId: focusDiscussion.runId, token: focusDiscussion.token } : null)}

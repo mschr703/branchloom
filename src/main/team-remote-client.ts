@@ -10,7 +10,7 @@ import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from '.
 import { sharedTeamTitle } from './sensitive-content';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
-import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
+import { validManagerExpectation, type TeamManagerSettings, type TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
@@ -611,6 +611,8 @@ export function checkedTeamManagerSettings(value: unknown, workspaceId: string):
     (item.agentId === null && (item.agentName !== null || item.model !== null || item.effort !== null)) ||
     (item.agentKind !== undefined && (item.agentId === null || typeof item.agentKind !== 'string' ||
       !['codex', 'claude', 'gemini', 'antigravity', 'custom'].includes(item.agentKind))) ||
+    (item.agentEnabled !== undefined && (item.agentId === null || typeof item.agentEnabled !== 'boolean')) ||
+    (item.repliesSupported !== undefined && typeof item.repliesSupported !== 'boolean') ||
     (item.agentName !== null && (typeof item.agentName !== 'string' ||
       !item.agentName.trim() || item.agentName.length > 80)) ||
     (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
@@ -1430,14 +1432,15 @@ export class TeamRemoteClient {
       `?topic=${encodeURIComponent(topic)}`), input);
   }
 
-  async requestTeamManagerReply(input: { workspaceId: string; projectId: string;
-    sourceMessageId: string; question: string; mutationId: string }): Promise<TeamManagerReplyResult> {
+  async requestTeamManagerReply(input: Parameters<StudioAPI['requestTeamManagerReply']>[0]): Promise<TeamManagerReplyResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.sourceMessageId) || !UUID.test(input.mutationId) ||
+      !validManagerExpectation(input) ||
       typeof input.question !== 'string' || !input.question.trim() || input.question.length > 600)
       throw new Error('Invalid team manager reply request.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/discussion/manager-replies`, {
         sourceMessageId: input.sourceMessageId, question: input.question, mutationId: input.mutationId,
+        expectedManagerRevision: input.expectedManagerRevision, expectedManagerId: input.expectedManagerId,
       }, MAX_RESPONSE, undefined, 100_000));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid manager reply receipt.');
@@ -2080,6 +2083,11 @@ export class TeamRemoteClient {
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
     if ([404, 405, 501].includes(response.status) && /^\/v1\/projects\/[^/]+\/invitations$/.test(path))
       throw new Error('Dieser Teamserver unterstützt keine Projekteinladungen. Bitte den Teamserver aktualisieren.');
+    if (response.status === 409 && path.endsWith('/discussion/manager-replies')) {
+      const detail = record(await limitedJson(response, 2_048));
+      if (detail?.error === 'Team manager selection changed before start.')
+        throw new Error('Die Manager-Auswahl hat sich geändert. Prüfe den aktuellen Team-Manager und frage erneut.');
+    }
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))

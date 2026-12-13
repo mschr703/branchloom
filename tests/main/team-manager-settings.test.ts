@@ -29,11 +29,16 @@ it('keeps one owner-selected manager profile per team across restart without gra
     const saved = saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 0, agentId: agent.id, model: 'sample-model', effort: 'high',
       initiative: 'quiet', memberQuestionsEnabled: true });
-    expect(saved).toMatchObject({ agentId: agent.id, agentName: agent.name, agentKind: agent.kind,
+    expect(saved).toMatchObject({ agentId: agent.id, agentName: agent.name, agentKind: agent.kind, agentEnabled: true,
       model: 'sample-model', effort: 'high', initiative: 'quiet',
       memberQuestionsEnabled: true, revision: 1 });
     expect(readTeamManagerSettings(store, member.credential)).toEqual(saved);
     expect(checkedTeamManagerSettings({ ...saved, agentKind: undefined }, owner.workspaceId).agentName).toBe(agent.name);
+    expect(checkedTeamManagerSettings({ ...saved, agentEnabled: undefined }, owner.workspaceId).agentEnabled).toBeUndefined();
+    for (const invalid of [{ ...saved, agentEnabled: 'yes' }, { ...initial, agentEnabled: true },
+      { ...saved, repliesSupported: 1 }]) {
+      expect(() => checkedTeamManagerSettings(invalid, owner.workspaceId)).toThrow(/invalid team manager settings/i);
+    }
     expect(() => checkedTeamManagerSettings({ ...saved, agentKind: 'unsupported' }, owner.workspaceId))
       .toThrow(/invalid team manager settings/i);
     const legacySave = saveTeamManagerSettings(store, { credential: owner.credential,
@@ -117,7 +122,7 @@ it('serves the same checked setting to members but only accepts owner updates ov
       headers: { Authorization: `Bearer ${member.credential}` } });
     expect(read.status).toBe(200);
     expect(checkedTeamManagerSettings(await read.json(), owner.workspaceId))
-      .toMatchObject({ agentId: null, initiative: 'attentive', revision: 0 });
+      .toMatchObject({ agentId: null, initiative: 'attentive', revision: 0, repliesSupported: true });
     const payload = { expectedRevision: 0, agentId: store.agents()[0]!.id,
       model: null, effort: null, initiative: 'balanced', memberQuestionsEnabled: true };
     const post = (credential: string) => fetch(`${base}/v1/workspace/manager`, {
@@ -127,8 +132,14 @@ it('serves the same checked setting to members but only accepts owner updates ov
     const saved = await post(owner.credential);
     expect(saved.status).toBe(200);
     expect(checkedTeamManagerSettings(await saved.json(), owner.workspaceId))
-      .toMatchObject({ agentId: payload.agentId, initiative: 'balanced',
+      .toMatchObject({ agentId: payload.agentId, initiative: 'balanced', agentEnabled: true, repliesSupported: true,
         memberQuestionsEnabled: true, revision: 1 });
+    store.saveAgent({ ...store.agent(payload.agentId), enabled: false });
+    const disabled = await fetch(`${base}/v1/workspace/manager`, { headers: { Authorization: `Bearer ${member.credential}` } });
+    expect(checkedTeamManagerSettings(await disabled.json(), owner.workspaceId)).toMatchObject({
+      agentId: payload.agentId, agentEnabled: false, repliesSupported: true, revision: 1,
+    });
+    store.saveAgent({ ...store.agent(payload.agentId), enabled: true });
     expect((await post(owner.credential)).status).toBe(409);
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });

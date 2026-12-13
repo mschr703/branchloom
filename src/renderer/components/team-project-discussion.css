@@ -139,7 +139,7 @@
 .team-discussion-topic select { max-width: min(100%, 420px); min-height: 32px; border-color: transparent; background: transparent; font-size: 13px; font-weight: 600; cursor: pointer; }
 .team-discussion-topic select:hover { border-color: var(--border); background: var(--surface-2); }
 .team-discussion-mute { flex: none; font-size: 12px; text-decoration: none; }
-.team-discussion-messages { flex: 1; min-height: 0; max-height: none; border: 0; padding: 10px 0 18px; }
+.team-discussion-messages { flex: 1; min-height: 0; max-height: none; border: 0; padding: 10px 0 18px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .team-discussion-messages li { grid-template-columns: 36px minmax(0, 1fr); gap: 11px; padding: 9px 18px; border: 0; }
 .team-discussion-messages li:not(.team-discussion-day):hover { background: var(--surface-2); }
 .team-discussion-messages .is-compact { padding-top: 3px; }
@@ -188,4 +188,15 @@
 }
 @media (max-width: 650px) {
   .team-discussion-messages li { gap: 9px; }
+  .team-workspace-content .team-project-discussion:not(:has(.team-manager-ask, .team-chat-planning-draft)) {
+    height: clamp(440px, calc(100dvh - 314px), 740px);
+  }
+  .team-discussion-main { overflow-y: auto; scrollbar-width: thin; }
+  .team-discussion-heading { padding-block: 9px; }
+  .team-discussion-heading p { display: none; }
+  .team-discussion-topic { padding-block: 4px; }
+  .team-discussion-empty { padding-block: 12px; }
+  .team-discussion-messages .team-discussion-day { padding-block: 6px; }
+  .team-discussion-compose { padding-block: 6px 9px; }
+  .team-discussion-compose textarea, .team-discussion-compose textarea:focus { min-height: 54px; }
 }

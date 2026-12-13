@@ -1,5 +1,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Hash, RefreshCw, Send } from 'lucide-react';
+import { Hash, RefreshCw, Send, Settings2 } from 'lucide-react';
+import type { TeamManagerSettings } from '../../main/team-manager-settings';
+import { AgentIdentity } from './AgentIdentity';
+import { TeamManagerDialog } from './TeamManagerSettingsPanel';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
@@ -19,8 +22,8 @@ function initials(name: string): string {
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 
 /** A human conversation in one authenticated team project. AI Project Chat is separate. */
-export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, active, topicCards = [], focusTopic }: {
-  workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; active: boolean;
+export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic }: {
+  workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; localOwner?: boolean; active: boolean;
   topicCards?: Array<{ id: string; title: string }>;
   focusTopic?: { cardId: string | null; token: number; runId?: string | null } | null;
 }) {
@@ -42,12 +45,15 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
-  const [memberManagerQuestions, setMemberManagerQuestions] = useState(false);
+  const [manager, setManager] = useState<TeamManagerSettings | null>(null);
+  const [managerUnavailable, setManagerUnavailable] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [managerReload, setManagerReload] = useState(0);
   const generation = useRef(0);
   const fetchSequence = useRef(0);
   const pendingRef = useRef<PendingSend | null>(null);
   const managerAttempt = useRef<{ sourceMessageId: string; topicCardId: string | null;
-    question: string; mutationId: string } | null>(null);
+    question: string; mutationId: string; expectedManagerId: string; expectedManagerRevision: number } | null>(null);
   const drafts = useRef(new Map<string, string>());
   const bodyRef = useRef(body);
   bodyRef.current = body;
@@ -64,38 +70,62 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     setTopicCardId(focusTopic.cardId);
   }, [focusTopic?.token, focusTopic?.cardId, pending]);
 
-  useEffect(() => {
-    if (canAskManager || !active) { setMemberManagerQuestions(false); return; }
+  useLayoutEffect(() => {
+    setManager(null); setManagerUnavailable(false); setSettingsOpen(false);
+    if (!active) return;
     let alive = true;
     let sequence = 0;
-    const loadPermission = async () => {
+    const loadManager = async () => {
       const current = ++sequence;
       try {
         const settings = await window.studio.teamManagerSettings(workspaceId);
         if (!alive || current !== sequence) return;
-        const allowed = settings.memberQuestionsEnabled === true && Boolean(settings.agentId);
-        setMemberManagerQuestions(allowed);
-        if (!allowed) setManagerSelected(null);
+        if (settings.workspaceId !== workspaceId) throw new Error('Unbekanntes Team');
+        setManager(settings); setManagerUnavailable(false);
       } catch {
         if (!alive || current !== sequence) return;
-        setMemberManagerQuestions(false); setManagerSelected(null);
+        setManager(null); setManagerUnavailable(true);
       }
     };
-    void loadPermission();
-    const timer = setInterval(() => { if (!document.hidden) void loadPermission(); }, 10_000);
+    void loadManager();
+    const timer = setInterval(() => { if (!document.hidden) void loadManager(); }, 10_000);
     const onChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ workspaceId?: string }>).detail;
-      if (detail?.workspaceId === workspaceId) void loadPermission();
+      if ((event as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId === workspaceId) {
+        setManager(null);
+        void loadManager();
+      }
     };
-    const onVisible = () => { if (!document.hidden) void loadPermission(); };
+    const onVisible = () => { if (!document.hidden) void loadManager(); };
     window.addEventListener('branchloom:team-manager-settings-changed', onChanged);
     document.addEventListener('visibilitychange', onVisible);
     return () => { alive = false; clearInterval(timer);
       window.removeEventListener('branchloom:team-manager-settings-changed', onChanged);
       document.removeEventListener('visibilitychange', onVisible); };
-  }, [workspaceId, canAskManager, active]);
+  }, [workspaceId, memberId, active, canAskManager, managerReload]);
 
-  const mayAskManager = canAskManager || (canPropose && memberManagerQuestions);
+  const managerHostDisabled = manager?.repliesSupported === false || (!localOwner && manager?.repliesSupported !== true);
+  const canConfigure = canAskManager && localOwner && !managerHostDisabled;
+  const managerDisabled = manager?.agentEnabled === false || (manager?.agentKind && manager.agentKind !== 'codex');
+  const mayAskManager = Boolean(manager?.agentId && manager.agentName && !managerDisabled && !managerHostDisabled &&
+    !readError && (canAskManager || (canPropose && manager.memberQuestionsEnabled)));
+
+  useEffect(() => {
+    if (!mayAskManager) setManagerSelected(null);
+  }, [mayAskManager]);
+
+  const managerControl = active && !readError && <div className="team-discussion-manager">
+    <span>Team-Manager</span>
+    {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
+    {managerUnavailable ? <span>Auswahl nicht erreichbar</span> : !manager ? <span>Wird geladen…</span>
+      : managerHostDisabled ? <span>Antworten auf diesem Server nicht verfügbar</span>
+      : managerDisabled ? <span>Profil nicht verfügbar</span>
+      : !manager.agentId && !canConfigure ? <span>Noch nicht eingerichtet</span>
+      : manager.agentId && !mayAskManager ? <span>Fragen nicht freigegeben</span> : null}
+    {canConfigure && manager && <button className="team-manager-configure" type="button" aria-haspopup="dialog"
+      aria-label="Team-Manager festlegen" disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>
+      <Settings2 size={14} aria-hidden="true" />{manager.agentId ? 'Ändern' : 'Auswählen'}</button>}
+    {managerUnavailable && <button type="button" onClick={() => setManagerReload((n) => n + 1)}>Erneut laden</button>}
+  </div>;
 
   const load = useCallback(async () => {
     const scope = generation.current;
@@ -240,18 +270,21 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     finally { setMuteBusy(false); }
   };
   const requestManagerFor = async (selected: TeamProjectMessage, question: string) => {
-    if (!mayAskManager || managerBusy || loading || readError) return;
+    if (!mayAskManager || !manager?.agentId || managerBusy || loading || readError) return;
     if (!question || question.length > 600) return;
-    const attempt = managerAttempt.current ?? {
-      sourceMessageId: selected.id, topicCardId, question, mutationId: crypto.randomUUID(),
-    };
-    if (attempt.sourceMessageId !== selected.id || attempt.topicCardId !== topicCardId ||
-      attempt.question !== question) return;
+    const previous = managerAttempt.current;
+    const attempt = previous && previous.sourceMessageId === selected.id && previous.topicCardId === topicCardId &&
+      previous.question === question && previous.expectedManagerId === manager.agentId &&
+      previous.expectedManagerRevision === manager.revision ? previous : {
+        sourceMessageId: selected.id, topicCardId, question, mutationId: crypto.randomUUID(),
+        expectedManagerId: manager.agentId, expectedManagerRevision: manager.revision,
+      };
     managerAttempt.current = attempt;
     const scope = generation.current;
     setManagerBusy(true); setManagerError(''); setNotice('');
     try {
       const result = await window.studio.requestTeamManagerReply({ workspaceId, projectId,
+        expectedManagerId: attempt.expectedManagerId, expectedManagerRevision: attempt.expectedManagerRevision,
         sourceMessageId: attempt.sourceMessageId, question: attempt.question,
         mutationId: attempt.mutationId });
       if (scope !== generation.current) return;
@@ -262,7 +295,11 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     } catch (reason) {
       if (scope === generation.current) {
         const detail = errorText(reason);
-        if (detail.includes('member manager request already started')) {
+        if (detail.includes('Manager-Auswahl hat sich geändert')) {
+          managerAttempt.current = null;
+          setNotice('Die Manager-Auswahl hat sich geändert. Prüfe den neuen Namen, bevor du erneut fragst.');
+          setManagerReload((n) => n + 1);
+        } else if (detail.includes('member manager request already started')) {
           managerAttempt.current = null;
           setManagerError('Dieser Mitglieder-Versuch wurde bereits gestartet und wird nicht erneut an das Modell gesendet. Prüfe den Verlauf. Mit „Antwort anfordern“ kannst du bewusst einen neuen Versuch starten; er zählt erneut zum 24-Stunden-Limit.');
         } else setManagerError(`${detail} Prüfe den Verlauf. Mit derselben Anfrage kannst du eine gespeicherte Antwort abgleichen; ein gestarteter Mitglieder-Versuch wird nicht erneut ausgeführt.`);
@@ -363,13 +400,13 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     {planningSource && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} source={planningSource} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label="Manager zu einer Teamnachricht fragen">
-      <div><strong>Manager fragen</strong><span>Quelle: {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+      <div><strong>{manager?.agentName} fragen</strong><span>Quelle: {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
       <p>{managerSelected.body}</p>
       <label htmlFor="team-manager-question">Deine Frage an den ausgewählten Team-Manager</label>
       <textarea id="team-manager-question" value={managerQuestion} maxLength={600} rows={2}
         disabled={managerBusy || Boolean(readError)} onChange={(event) => { managerAttempt.current = null;
           setManagerQuestion(event.currentTarget.value); setManagerError(''); }} />
-      <div className="team-manager-ask-actions"><span>Die ausgewählte und bis zu sieben ältere Nachrichten dieses Themas sowie passende gemeinsame Karten gehen an den Modellanbieter deiner Codex CLI. Bei einer Frage zum Gesamtplan wird die Kartenübersicht verwendet. Deine Frage und die AI-Antwort werden für alle Projektmitglieder sichtbar gespeichert.</span>
+      <div className="team-manager-ask-actions"><span>Die ausgewählte und bis zu sieben ältere Nachrichten dieses Themas sowie passende gemeinsame Karten gehen an den Modellanbieter der Codex CLI des Hosts. Bei einer Frage zum Gesamtplan wird die Kartenübersicht verwendet. Deine Frage und die AI-Antwort werden für alle Projektmitglieder sichtbar gespeichert.</span>
         <button type="button" onClick={() => { setManagerSelected(null); setManagerError(''); }} disabled={managerBusy}>Abbrechen</button>
         <button type="button" onClick={() => void askManager()}
           disabled={managerBusy || !managerQuestion.trim() || Boolean(readError)}>
@@ -378,13 +415,13 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
     </div> : null}
     {messages.length >= 100 ? <p className="team-discussion-limit">Die neuesten 100 Nachrichten sind sichtbar.</p> : null}
     {canPost ? <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
-      <label htmlFor="team-discussion-body">Nachricht schreiben</label>
+      <div className="team-compose-heading"><label htmlFor="team-discussion-body">Nachricht schreiben</label>{managerControl}</div>
       <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
         placeholder={mayAskManager ? 'Nachricht oder Frage an den Manager …' : 'Nachricht an das Team …'} disabled={busy || loading || Boolean(readError) || Boolean(pending)}
         onChange={(event) => { setBody(event.currentTarget.value); setError(''); setNotice(''); }}
         onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void send(); } }} />
-      <div className="team-discussion-compose-actions"><span>{body.length} / {MAX_BODY} · Strg/⌘ + Enter
-        {mayAskManager ? ' · Manager-Fragen sind für das Team sichtbar; passende Karten gehen an deine Codex CLI' : ''}</span>
+      <div className="team-discussion-compose-actions"><span>{body.length} / {MAX_BODY} · Strg/⌘ + Enter zum Senden
+        {mayAskManager && <span className="team-manager-privacy">Manager-Fragen sind im Team sichtbar. Passende Karten gehen an die Codex CLI des Hosts.</span>}</span>
         {mayAskManager ? <button type="button" className="team-discussion-ask-button"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
           onClick={() => void send(undefined, true)}>Manager fragen</button> : null}
@@ -407,7 +444,9 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
             : <button type="button" disabled={busy} onClick={() => setDiscardConfirm(true)}>Lokal verwerfen…</button>}</div></div> : null}
       {error ? <p className="team-discussion-error" role="alert">{error}</p> : null}
       {notice ? <p className="team-discussion-notice" role="status">{notice}</p> : null}
-    </form> : <p className="team-discussion-readonly">Du kannst dieses Gespräch lesen. Zum Schreiben brauchst du Entwurfsrechte im Projekt.</p>}
+    </form> : <>{managerControl}<p className="team-discussion-readonly">Du kannst dieses Gespräch lesen. Zum Schreiben brauchst du Entwurfsrechte im Projekt.</p></>}
+    {settingsOpen && canConfigure && active && !readError && <TeamManagerDialog key={workspaceId} workspaceId={workspaceId}
+      onClose={() => setSettingsOpen(false)} />}
       </div>
     </div>
   </section>;

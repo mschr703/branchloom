@@ -214,6 +214,40 @@ try {
   await waitFor(() => owner.page.evaluate(`window.studio.teamManagerSettings(${JSON.stringify(hosted.workspaceId)})
     .then((settings) => settings.revision === 1 && settings.agentId === ${JSON.stringify(managerAgent.id)} &&
       settings.initiative === 'balanced')`), 'owner saved Manager profile through UI');
+  await selectTeamArea(owner.page, 'discussion');
+  const savedManagerVisible = `[...document.querySelectorAll('.team-discussion-manager .agent-identity')]
+    .some((item) => item.checkVisibility() && item.querySelector('.agent-identity__name')?.textContent === ${JSON.stringify(managerAgent.name)})`;
+  await waitFor(() => owner.page.evaluate(`${savedManagerVisible} &&
+    document.querySelector('.team-manager-configure:not(:disabled)')?.checkVisibility() &&
+    document.querySelector('#team-discussion-body:not(:disabled)')?.checkVisibility()`), 'owner sees the saved Manager in the chat composer');
+  const ownerDraft = 'An unsent question while checking the team manager.';
+  await owner.page.evaluate(`(() => {
+    const field = document.querySelector('#team-discussion-body');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(ownerDraft)});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-discussion-compose button[type="submit"]:not(:disabled)')?.checkVisibility()`),
+    'unsent owner draft ready');
+  await owner.page.evaluate(`document.querySelector('.team-manager-configure').click()`);
+  await waitFor(() => owner.page.evaluate(`(() => {
+    const agent = document.querySelector('dialog.team-manager-dialog[open] .team-manager-fields label:first-child select');
+    return agent?.checkVisibility() && agent.value === ${JSON.stringify(managerAgent.id)};
+  })()`), 'composer Manager settings show the saved profile');
+  await owner.page.evaluate(`document.querySelector('dialog.team-manager-dialog[open] button[aria-label="Schließen"]').click()`);
+  await waitFor(() => owner.page.evaluate(`!document.querySelector('dialog.team-manager-dialog[open]') &&
+    document.querySelector('#team-discussion-body:not(:disabled)')?.value === ${JSON.stringify(ownerDraft)} &&
+    ${savedManagerVisible}`), 'dismissed Manager settings preserve the unsent draft and selected profile');
+  const unchanged = await owner.page.evaluate(`(async () => {
+    const scope = { workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} };
+    const [messages, pending, replies, settings] = await Promise.all([
+      window.studio.listTeamProjectMessages({ ...scope, topicCardId: null }),
+      window.studio.pendingTeamProjectMessages(scope),
+      window.studio.listTeamManagerReplies({ ...scope, topicCardId: null }),
+      window.studio.teamManagerSettings(scope.workspaceId),
+    ]);
+    return !messages.length && !pending.length && !replies.length && settings.revision === 1;
+  })()`);
+  if (!unchanged) throw new Error('Reviewing the chat Manager sent a message, queued a draft or changed the saved settings.');
   await openOwnerDraft(owner.page, card);
 
   member = await launch('member');
@@ -475,6 +509,9 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
       [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
   'member Manager action on saved team message');
+  await waitFor(() => member.page.evaluate(savedManagerVisible), 'member sees the same Manager in the chat composer');
+  if (await member.page.evaluate(`[...document.querySelectorAll('.team-manager-configure')].some((item) => item.checkVisibility())`))
+    throw new Error('A member with permission to ask the Manager can also configure it.');
   await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}))
     .querySelector('.team-manager-ask-link').click()`);

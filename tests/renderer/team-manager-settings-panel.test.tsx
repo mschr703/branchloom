@@ -13,6 +13,23 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
+it('does not present profiles from this computer as manager choices for a remote team', async () => {
+  const agents = vi.fn().mockResolvedValue([]);
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    agents, teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'remote', agentId: null,
+      initiative: 'attentive', revision: 0, repliesSupported: false }),
+  } });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="remote" isOwner localOwner={false} />); });
+    expect(agents).not.toHaveBeenCalled();
+    expect(host.querySelector('.team-manager-fields')).toBeNull();
+    expect(host.textContent).toContain('Auf diesem Teamserver ist kein Agent für Antworten eingerichtet');
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
 it('marks a saved non-Codex manager as unavailable and only allows an executable replacement', async () => {
   const saved = { workspaceId: 'workspace', agentId: 'claude', agentName: 'Claude', model: null,
     effort: null, initiative: 'balanced', revision: 1, updatedAt: null };

@@ -4,11 +4,22 @@ import type { StudioStore } from './store';
 import { authenticateTeamMember } from './team-workspace';
 
 export type TeamManagerInitiative = 'attentive' | 'balanced' | 'quiet';
+
+/** Legacy requests omit both fields. A displayed selection is a precondition, never an override. */
+export function validManagerExpectation(input: { expectedManagerRevision?: number; expectedManagerId?: string }): boolean {
+  const { expectedManagerRevision: revision, expectedManagerId: id } = input;
+  if (revision === undefined && id === undefined) return true;
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 &&
+    typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+}
+
 export interface TeamManagerSettings {
   workspaceId: string;
   agentId: string | null;
   agentName: string | null;
   agentKind?: AgentPreset['kind'];
+  agentEnabled?: boolean;
+  repliesSupported?: boolean;
   model: string | null;
   effort: ColumnEffort | null;
   initiative: TeamManagerInitiative;
@@ -41,7 +52,7 @@ function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
     .get(workspaceId) as Row | undefined;
   const agent = row?.agent_id ? store.agents().find((item) => item.id === row.agent_id) : null;
   return { workspaceId, agentId: row?.agent_id ?? null, agentName: agent?.name ?? null,
-    ...(agent ? { agentKind: agent.kind } : {}),
+    ...(agent ? { agentKind: agent.kind, agentEnabled: agent.enabled } : {}),
     model: row?.agent_id ? row.model : null, effort: row?.agent_id ? row.effort : null,
     initiative: row?.initiative ?? 'attentive', memberQuestionsEnabled: row?.member_questions_enabled === 1,
     revision: row?.revision ?? 0,

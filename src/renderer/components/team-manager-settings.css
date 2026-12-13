@@ -1,0 +1,137 @@
+.team-manager-settings {
+  padding: 6px 0;
+  border-block-end: 1px solid var(--border);
+  margin: 0 0 18px;
+}
+.team-manager-settings > summary, .team-manager-edit, .team-manager-dialog > header,
+.team-compose-heading, .team-discussion-manager, .team-discussion-manager button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.team-manager-settings > summary {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-height: 38px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.team-manager-settings > summary small {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 430;
+}
+.team-manager-edit { margin-left: auto; font-size: 13px; font-weight: 500; }
+.team-manager-settings[open] .team-manager-edit svg { transform: rotate(180deg); }
+.team-manager-settings > summary:hover .team-manager-edit { text-decoration: underline; text-underline-offset: 3px; }
+.team-manager-dialog {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 54px #0002;
+  width: min(510px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  box-sizing: border-box;
+  padding: 20px 22px 22px;
+}
+.team-manager-dialog::backdrop { background: rgb(18 18 18 / 38%); }
+.team-manager-dialog > header, .team-compose-heading { justify-content: space-between; }
+.team-manager-dialog h2 { font-size: 18px; font-weight: 600; margin: 0; line-height: 1.35; }
+.team-manager-settings-body {
+  container: manager-settings / inline-size;
+  max-width: 680px;
+  padding: 10px 0;
+  font-size: 13px;
+}
+.team-manager-dialog .team-manager-settings-body { padding-bottom: 0; }
+.team-manager-settings-body p, .team-manager-settings-body small {
+  display: block;
+  line-height: 1.48;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+.team-manager-settings-body .inline-error { color: var(--danger); margin: 12px 0 0; }
+.team-manager-settings-body button + p { margin: 12px 0 0; }
+.team-manager-settings-body button.primary-button { font-size: 13px; font-weight: 550; min-height: 38px; }
+.team-manager-dialog .team-manager-settings-body button.primary-button { width: 100%; justify-content: center; }
+.team-manager-fields {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 13px 10px;
+}
+.team-manager-fields label { display: grid; min-width: 0; gap: 5px; font-size: 12px; font-weight: 540; }
+.team-manager-fields label:first-child { grid-column: 1/-1; }
+.team-manager-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 430;
+  text-overflow: ellipsis;
+}
+.team-manager-member-questions {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  line-height: 1.4;
+}
+.team-manager-member-questions input { margin: 3px 0 0; accent-color: var(--accent); }
+.team-manager-member-questions strong { font-weight: 550; }
+.team-manager-member-questions small { margin: 3px 0 12px; font-size: 12px; }
+.team-compose-heading { flex-wrap: wrap; margin-bottom: 7px; }
+.team-compose-heading > label { font-size: 12px; font-weight: 600; }
+.team-discussion-manager {
+  min-width: 0;
+  gap: 5px 9px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.team-discussion-main > .team-discussion-manager { padding: 10px 18px 0; }
+.team-discussion-manager .agent-identity { max-width: min(32ch, 100%); color: var(--text); font-weight: 540; }
+.team-discussion-manager button {
+  background: transparent;
+  border: 0;
+  padding: 3px 5px;
+  border-radius: 4px;
+  gap: 5px;
+  min-height: 28px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.team-discussion-manager button:enabled:hover { background: var(--surface-2); }
+.team-manager-privacy { display: block; }
+.team-discussion-main { container: discussion / inline-size; }
+.team-discussion-main .team-discussion-compose-actions > span { grid-column: 1; }
+.team-discussion-main .team-discussion-compose-actions { column-gap: 8px; }
+.team-manager-settings > summary:focus-visible, .team-manager-settings-body :is(input,select):focus-visible,
+.team-discussion-manager button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@container manager-settings (max-width: 410px) {
+  .team-manager-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .team-manager-fields label:nth-child(2) { grid-column: 1/-1; }
+}
+@container discussion (max-width: 590px) {
+  .team-discussion-main .team-discussion-compose-actions > span { grid-column: 1/-1; }
+  .team-compose-heading > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 430px) {
+  .team-manager-dialog { padding: 14px; }
+}

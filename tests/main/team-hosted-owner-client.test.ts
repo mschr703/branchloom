@@ -52,6 +52,10 @@ it('enrolls a hosted owner and manages an invited member through the remote clie
     expect(owner).toMatchObject({ workspaceId: bootstrap.workspaceId, role: 'owner', displayName: 'Ada' });
     expect(JSON.stringify(owner)).not.toContain(credential);
     expect((await client.workspace(owner.workspaceId)).projects[0]?.id).toBe(bootstrap.projectId);
+    const manager = await client.teamManagerSettings(owner.workspaceId);
+    expect(manager.repliesSupported).toBe(false);
+    expect(await client.saveTeamManagerSettings({ workspaceId: owner.workspaceId, expectedRevision: manager.revision,
+      agentId: null, model: null, effort: null, initiative: 'quiet' })).toMatchObject({ repliesSupported: false });
     const invitation = await client.inviteHostedMember({ workspaceId: owner.workspaceId, projectId: bootstrap.projectId, role: 'editor' });
     expect(invitation.coordinatorUrl).toBe(coordinatorUrl);
     expect(invitation.inviteSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);

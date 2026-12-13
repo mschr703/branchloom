@@ -83,6 +83,10 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
   } finally { await view.unmount(); }
 });
 
+const fixedManager = { workspaceId, agentId: 'agent-id', agentName: 'Mira', agentKind: 'codex',
+  agentEnabled: true, memberQuestionsEnabled: false, repliesSupported: true,
+  model: null, effort: null, initiative: 'attentive', revision: 3, updatedAt: null };
+
 function mount(api: Record<string, unknown>, canPost = true,
   topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -91,7 +95,7 @@ function mount(api: Record<string, unknown>, canPost = true,
     listTeamTopicMutes: vi.fn().mockResolvedValue([]),
     listTeamManagerReplies: vi.fn().mockResolvedValue([]),
     setTeamTopicMute: vi.fn(async (input: { topicCardId: string | null; muted: boolean }) => input),
-    teamManagerSettings: vi.fn().mockResolvedValue({ initiative: 'attentive' }),
+    teamManagerSettings: vi.fn().mockResolvedValue(fixedManager),
     teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [] }),
     teamCardRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false, observedAt: new Date().toISOString() }),
     ...api,
@@ -303,9 +307,91 @@ it('keeps a chat proposal editable when the card changes and requires an explici
   } finally { await view.unmount(); }
 });
 
+it('saves one team manager from the empty composer and keeps the unsent human draft', async () => {
+  let selected = false;
+  const agents = vi.fn().mockResolvedValue([{ id: fixedManager.agentId, name: 'Mira', kind: 'codex',
+    model: null, enabled: true, role: 'design' }]);
+  const teamManagerSettings = vi.fn(async () => selected ? fixedManager : {
+    ...fixedManager, agentId: null, agentName: null, revision: 2,
+  });
+  const saveTeamManagerSettings = vi.fn(async () => { selected = true; return fixedManager; });
+  const postTeamProjectMessage = vi.fn(), requestTeamManagerReply = vi.fn();
+  const view = mount({ teamManagerSettings, saveTeamManagerSettings, agents,
+    listTeamProjectMessages: vi.fn().mockResolvedValue([]), postTeamProjectMessage, requestTeamManagerReply }, true, [], true);
+  const prototype = HTMLDialogElement.prototype;
+  const stubDialog = !prototype.showModal;
+  if (stubDialog) {
+    prototype.showModal = function () { this.open = true; };
+    prototype.close = function () { this.open = false; };
+  }
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-discussion-ask-button')).toBeNull();
+    const body = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(body, 'Für das Team');
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+      view.host.querySelector<HTMLButtonElement>('.team-manager-configure')!.click();
+    });
+    const picker = view.host.querySelector<HTMLSelectElement>('dialog[open] .team-manager-fields select')!;
+    expect(picker.value).toBe('');
+    expect(picker.options[1]?.text).toContain('Mira · Codex · Design');
+    await act(async () => {
+      picker.value = fixedManager.agentId;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(saveTeamManagerSettings).not.toHaveBeenCalled();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('dialog .primary-button')!.click(); });
+    expect(saveTeamManagerSettings).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId, agentId: fixedManager.agentId, expectedRevision: 2, memberQuestionsEnabled: false,
+    }));
+    expect(view.host.querySelector('dialog')).toBeNull();
+    expect(view.host.querySelector('.team-discussion-manager .agent-identity')?.getAttribute('title')).toBe('Mira · Codex · Management');
+    expect(view.host.querySelector('.team-discussion-ask-button')).not.toBeNull();
+    expect(body.value).toBe('Für das Team');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    expect(requestTeamManagerReply).not.toHaveBeenCalled();
+    await act(async () => { view.root.render(view.view(false)); });
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-discussion-manager')?.textContent).toContain('Mira');
+  } finally {
+    await view.unmount();
+    if (stubDialog) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
+  }
+});
+
+it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupported: undefined },
+  { agentKind: 'claude' }])('keeps human messages available for members when manager calls are unavailable (%o)', async (state) => {
+  const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true, ...state }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-discussion-manager')?.textContent).toContain('Mira');
+    expect(view.host.querySelector('.team-manager-configure, .team-discussion-ask-button')).toBeNull();
+    expect(view.host.textContent).not.toContain('Manager zu dieser Nachricht fragen');
+    expect(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.disabled).toBe(false);
+  } finally { await view.unmount(); }
+});
+
+it('refreshes a changed manager without automatically resending a question', async () => {
+  const teamManagerSettings = vi.fn().mockResolvedValueOnce(fixedManager)
+    .mockResolvedValue({ ...fixedManager, agentName: 'Lina', agentId: 'other', revision: 4 });
+  const requestTeamManagerReply = vi.fn().mockRejectedValue(new Error('Die Manager-Auswahl hat sich geändert.'));
+  const view = mount({ teamManagerSettings, requestTeamManagerReply,
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-link')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-actions button:last-child')!.click(); });
+    expect(requestTeamManagerReply).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector('.team-discussion-manager')?.textContent).toContain('Lina');
+    expect(view.host.textContent).toContain('Manager-Auswahl hat sich geändert');
+  } finally { await view.unmount(); }
+});
+
 it('shows member manager questions only while the owner grant remains available', async () => {
   let allowed = true;
-  const teamManagerSettings = vi.fn(async () => ({ agentId: 'codex',
+  const teamManagerSettings = vi.fn(async () => ({ ...fixedManager,
     memberQuestionsEnabled: allowed }));
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
     teamManagerSettings }, true, [], false, true);
@@ -397,6 +483,7 @@ it('posts a direct team question once and requests a sourced manager answer from
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-ask-button')!.click(); });
     expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
     expect(requestTeamManagerReply).toHaveBeenCalledWith(expect.objectContaining({
+      expectedManagerId: fixedManager.agentId, expectedManagerRevision: 3,
       sourceMessageId: 'direct-question', question: 'Was ist bisher geplant?' }));
     expect(view.host.textContent).toContain('The project plan has one card.');
     expect(view.host.textContent).toContain('Plan the launch');
@@ -486,7 +573,7 @@ it('requires a separate click and mutation ID for a new member attempt after an 
     .mockRejectedValueOnce(new Error('This member manager request already started.'))
     .mockRejectedValueOnce(new Error('CLI failed again'));
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
-    teamManagerSettings: vi.fn().mockResolvedValue({ agentId: 'codex', memberQuestionsEnabled: true }),
+    teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true }),
     requestTeamManagerReply }, false, [], false, true);
   try {
     await act(async () => { view.root.render(view.view()); });
@@ -525,7 +612,7 @@ it('lets a non-owner read a saved manager reply without showing a paid request a
 
 it.each([false, true])('shows member manager questions only with planning rights (%s)', async (canPropose) => {
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
-    teamManagerSettings: vi.fn().mockResolvedValue({ agentId: 'codex', memberQuestionsEnabled: true }) },
+    teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true }) },
   false, [], false, canPropose);
   try {
     await act(async () => { view.root.render(view.view()); });

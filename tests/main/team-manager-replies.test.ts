@@ -86,6 +86,52 @@ it('persists a cited read-only reply, allows another reader, and idempotently re
   } finally { f.dispose(); }
 });
 
+it('guards the manager seen by a member before execution and replays saved answers after a change', async () => {
+  const f = fixture();
+  const execute = vi.fn(async (invocation: { outputPath: string }) => {
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'First clarify the navigation scope.',
+      citedMessageIds: [f.first.id] }));
+  });
+  const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, execute);
+  try {
+    const base = await coordinator.start();
+    const credentials = new TeamConnectionStore(f.root, secure);
+    await credentials.save({ workspaceId: f.owner.workspaceId, memberId: f.member.member.id,
+      displayName: f.member.member.displayName, role: 'developer', credential: f.member.credential, coordinatorUrl: base });
+    const client = new TeamRemoteClient(credentials, new TeamJoinAttemptStore(f.root, secure));
+    const settings = { credential: f.owner.credential, agentId: f.agent.id, model: null,
+      effort: null, initiative: 'attentive' as const, memberQuestionsEnabled: true };
+    saveTeamManagerSettings(f.store, { ...settings, expectedRevision: 1 });
+    const input = { workspaceId: f.owner.workspaceId, projectId: f.project.id, sourceMessageId: f.first.id,
+      mutationId: randomUUID(), question: 'What next?', expectedManagerId: f.agent.id, expectedManagerRevision: 2 };
+    for (const invalid of [{ expectedManagerRevision: undefined }, { expectedManagerId: undefined },
+      { expectedManagerRevision: -1 }, { expectedManagerId: 'invalid' }, { expectedManagerRevision: 1.5 }]) {
+      await expect(client.requestTeamManagerReply({ ...input, ...invalid })).rejects.toThrow('Invalid team manager reply');
+      const response = await fetch(`${base}/v1/projects/${f.project.id}/discussion/manager-replies`, {
+        method: 'POST', headers: { Authorization: `Bearer ${f.member.credential}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...input, ...invalid }),
+      });
+      expect(response.status).toBe(400);
+    }
+    await expect(client.requestTeamManagerReply({ ...input, expectedManagerId: randomUUID() }))
+      .rejects.toThrow('Manager-Auswahl hat sich geändert');
+    await expect(client.requestTeamManagerReply({ ...input, expectedManagerRevision: 1 }))
+      .rejects.toThrow('Manager-Auswahl hat sich geändert');
+    expect(execute).not.toHaveBeenCalled();
+    expect(f.store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_reply_attempts').get()).toEqual({ count: 0 });
+    const saved = await client.requestTeamManagerReply(input);
+    expect(saved.reply.agentId).toBe(f.agent.id);
+    const replacement = f.store.saveAgent({ name: 'Other manager', kind: 'codex', command: process.execPath,
+      args: [], enabled: true, model: null });
+    saveTeamManagerSettings(f.store, { ...settings, agentId: replacement.id, expectedRevision: 2 });
+    expect(await client.requestTeamManagerReply(input)).toMatchObject({ repeated: true, reply: saved.reply });
+    await expect(client.requestTeamManagerReply({ ...input, mutationId: randomUUID() }))
+      .rejects.toThrow('Manager-Auswahl hat sich geändert');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(f.store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_reply_attempts').get()).toEqual({ count: 1 });
+  } finally { await coordinator.close(); f.dispose(); }
+});
+
 it('lets a planning question inspect the whole authorized card catalog and saves cited card snapshots', async () => {
   const f = fixture();
   try {
