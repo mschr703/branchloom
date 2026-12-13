@@ -96,6 +96,27 @@ it('reads one board index and opens and polls only the selected agreement, prior
   expect(teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: api.id });
 });
 
+it('clears both question indicators as soon as the answer appears and drops the index when access is revoked', async () => {
+  vi.useFakeTimers();
+  const { host, render, list, teamBoard, teamCoordination } = setup();
+  await render();
+  expect(list().filter((row) => row.textContent?.includes('offene Frage'))).toHaveLength(2);
+  const next = details({ ...scope, cardId: api.id });
+  next.group!.messages.push({ id: 'a', cardId: api.id, runId: 'response', kind: 'answer', replyTo: 'q',
+    text: 'Das Feld heißt timestamp.', createdAt: stamp });
+  teamCoordination.mockResolvedValue(next);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(teamBoard).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('Das Feld heißt timestamp.');
+  expect(host.textContent).not.toContain('offene Frage');
+  expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(api.title);
+  teamCoordination.mockRejectedValue(new Error('Team access was revoked or is unavailable.'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(list()).toHaveLength(0);
+  expect(host.textContent).not.toContain(agreement);
+  expect(host.textContent).not.toContain(api.title);
+});
+
 it('keeps an active editor bound to its card while the refreshed board is truncated', async () => {
   vi.useFakeTimers();
   const { host, click, render, input, button, teamBoard } = setup();

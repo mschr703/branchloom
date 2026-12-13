@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, MessagesSquare } from 'lucide-react';
 import {
   TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, type TeamCoordinationGroup, type TeamCoordinationMessage,
@@ -23,6 +23,8 @@ interface Props extends TeamCoordinationTarget {
   offline?: boolean;
   initiallyOpen?: boolean;
   onSaved?: () => void;
+  onQuestions?: (groupId: string, count: number) => void;
+  onAccessDenied?: () => void;
   onEditing?: (editing: boolean) => void;
 }
 
@@ -131,7 +133,8 @@ export function TeamCoordinationPanel(props: Props) {
   return <CardCoordination key={`${props.workspaceId}:${props.projectId}:${props.cardId}`} {...props} />;
 }
 
-function CardCoordination({ workspaceId, projectId, cardId, cards, offline = false, initiallyOpen = false, onSaved, onEditing }: Props) {
+function CardCoordination({ workspaceId, projectId, cardId, cards, offline = false, initiallyOpen = false,
+  onSaved, onEditing, onQuestions, onAccessDenied }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
   const [state, setState] = useState<ReadState>('loading');
@@ -168,6 +171,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
         // A missing endpoint or denied access cannot justify displaying a previous group's data.
         unavailable = true;
         setSnapshot(null); setDraft(null); setFailure(''); setState('unavailable');
+        if (/Team access was revoked|Team action is not permitted/.test(message(reason))) onAccessDenied?.();
       } finally { pending = false; }
     }
     void read(true);
@@ -175,7 +179,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
     const timer = window.setInterval(visible, 5_000);
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [workspaceId, projectId, cardId, offline, retry]);
+  }, [workspaceId, projectId, cardId, offline, retry, onAccessDenied]);
 
   const board = new Map(cards.filter((card) => !card.archivedAt && (!card.projectId || card.projectId === projectId))
     .map((card) => [card.id, card]));
@@ -195,6 +199,9 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
     draft.agreement.length <= TEAM_AGREEMENT_LIMIT && draft.cardIds.length >= 2 && draft.cardIds.length <= TEAM_CARD_LIMIT &&
     draft.cardIds.includes(cardId) && !draft.cardIds.some((id) => hasRun(board.get(id)))));
   const questions = group ? unanswered(group.messages) : 0;
+  useLayoutEffect(() => {
+    if (group && ready) onQuestions?.(group.id, questions);
+  }, [group, questions, ready, onQuestions]);
   const summary = offline || state === 'offline' ? 'Offline' : state === 'loading' ? 'Wird geladen…'
     : state === 'unavailable' ? 'Nicht verfügbar' : draft ? 'Entwurf' : group?.stale ? 'Absprache prüfen'
     : group ? `${group.cards.length} Karten${questions ? ` · ${questions} ${questions === 1 ? 'offene Frage' : 'offene Fragen'}` : ''}`

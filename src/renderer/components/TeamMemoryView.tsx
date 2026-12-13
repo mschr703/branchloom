@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
@@ -26,6 +26,16 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const [offline, setOffline] = useState(false);
   const [failed, setFailed] = useState(false);
   const reload = () => setRefresh((value) => value + 1);
+  // The selected conversation refreshes more often than the index. Apply its count to all linked rows together.
+  const syncQuestions = useCallback((groupId: string, openQuestions: number) => {
+    setBoard((current) => {
+      if (!current?.cards.some((card) => card.coordination?.id === groupId &&
+        card.coordination.openQuestions !== openQuestions)) return current;
+      return { ...current, cards: current.cards.map((card) => card.coordination?.id === groupId
+        ? { ...card, coordination: { id: groupId, openQuestions } } : card) };
+    });
+  }, []);
+  const clearDenied = useCallback(() => { setBoard(null); setFailed(true); }, []);
   useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')),
     [registerLeaveGuard, editing]);
 
@@ -112,7 +122,8 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
               onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
-            offline={offline} initiallyOpen onEditing={setEditing} onSaved={reload} />
+            offline={offline} initiallyOpen onEditing={setEditing} onSaved={reload}
+            onQuestions={syncQuestions} onAccessDenied={clearDenied} />
         </div>
       </div>}
   </section>;
