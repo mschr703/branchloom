@@ -30,6 +30,8 @@ it('shows another member only on their reported view and clears stale navigation
     teamProjectPresence: presence,
     setTeamProjectPresence: async () => [],
     teamConnections: async () => [],
+    teamInvitations: async () => [],
+    teamTailnetStatus: async () => ({ enabled: false, coordinatorUrl: null, reconnecting: false }),
     pendingTeamJoin: async () => null,
     ownedTeamWorkspaces: async () => [],
     reviewInboxItems: async () => ({ items: [], hasMore: false }),
