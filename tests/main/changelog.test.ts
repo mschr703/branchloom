@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { limitChangelogCommits, parseChangelogLog, projectChangelog } from '../../src/main/changelog';
+import { changelogGitDetails } from '../../src/main/changelog-git';
 import { ensureCardWorktree, worktreeRepositoryKey } from '../../src/main/git-worktree';
+import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -12,7 +14,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 function git(cwd: string, args: string[], date?: string): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+    env: { ...process.env, GIT_ALLOW_PROTOCOL: 'file', GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
   if (result.status !== 0) throw new Error(String(result.stderr || result.error));
   return result.stdout.trim();
 }
@@ -76,6 +78,11 @@ describe('project changelog', () => {
       const otherCard = store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Private other work' });
       const agent = store.saveAgent({ name: 'Synthetic CLI', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
       const current = store.createSession({ cardId: card.id, agentId: agent.id });
+      recordSessionLaunch(store, { sessionId: current.id, agentName: agent.name, agentKind: agent.kind,
+        mode: 'interactive', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+        sources: ['card-text'], promptDelivery: 'argv',
+        git: { scope: 'project', head: null, dirty: null, checkedAt: '2026-01-03T09:30:00.000Z' } });
+      store.saveAgent({ ...agent, name: 'Renamed CLI' });
       store.db.prepare("UPDATE sessions SET state = 'exited', started_at = ?, ended_at = ?, exit_code = 0 WHERE id = ?")
         .run('2026-01-03T09:30:00.000Z', '2026-01-03T10:30:00.000Z', current.id);
       const older = store.createSession({ cardId: card.id, agentId: agent.id });
@@ -90,9 +97,9 @@ describe('project changelog', () => {
       const result = await projectChangelog(store, project.id, 'day', new Date('2026-01-03T12:00:00Z'));
       expect(result.agentRunTotal).toBe(2);
       expect(result.agentRuns).toEqual([
-        { id: stillRunning.id, cardId: card.id, cardTitle: 'Visible work', agentName: 'Synthetic CLI',
+        { id: stillRunning.id, cardId: card.id, cardTitle: 'Visible work', agentId: agent.id, agentName: 'Renamed CLI',
           origin: 'direct', state: 'running', exitCode: null, startedAt: '2025-12-01T08:00:00.000Z', endedAt: null },
-        { id: current.id, cardId: card.id, cardTitle: 'Visible work', agentName: 'Synthetic CLI',
+        { id: current.id, cardId: card.id, cardTitle: 'Visible work', agentId: agent.id, agentName: 'Synthetic CLI',
           origin: 'direct', state: 'exited', exitCode: 0, startedAt: '2026-01-03T09:30:00.000Z', endedAt: '2026-01-03T10:30:00.000Z' },
       ]);
       expect(result.integrationReceipts).toEqual([]);
@@ -113,11 +120,98 @@ describe('project changelog', () => {
       expect(day).toMatchObject({ state: 'ready', period: 'day', scope: 'head', head: recentHash, since: '2026-01-02T12:00:00.000Z', until: now.toISOString(), moreAvailable: false, checkedWorktrees: 0, issues: [] });
       expect(day.commits.map((item) => [item.hash, item.subject])).toEqual([[recentHash, 'Add visible card flow']]);
       expect(day.commits[0]?.authorName).toBe('Studio Test');
+      expect(day.commits[0]?.files).toEqual([{ path: 'tracked.txt', additions: 1, deletions: 1 }]);
+      expect(day.pushReceipts).toEqual([]);
       const week = await projectChangelog(store, project.id, 'week', now);
       expect(week.commits).toHaveLength(2);
+      expect(week.commits[1]?.files).toEqual([{ path: 'tracked.txt', additions: 1, deletions: 0 }]);
       expect(week.commits.some((item) => item.hash === otherHash)).toBe(false);
       expect(week.commits.some((item) => item.subject.includes('untracked'))).toBe(false);
     } finally { store.close(); }
+  });
+
+  it('dates pushes by remote-tracking reflog, ignores fetches and excludes other periods even with no visible commits', async () => {
+    const { repository, store, project } = fixture();
+    try {
+      const hash = commit(repository, 1, 'Old commit', '2025-12-01T10:00:00Z');
+      const remote = join(repository, '..', 'remote.git');
+      git(repository, ['init', '-q', '--bare', remote]);
+      git(repository, ['remote', 'add', 'origin', remote]);
+      git(repository, ['push', '-q', 'origin', 'HEAD:refs/heads/old'], '2026-01-01T10:00:00Z');
+      git(remote, ['update-ref', 'refs/heads/from-fetch', hash]);
+      git(repository, ['fetch', '-q', 'origin'], '2026-01-03T10:00:00Z');
+      const now = new Date('2026-01-03T12:00:00Z');
+      expect((await projectChangelog(store, project.id, 'day', now)).pushReceipts).toEqual([]);
+      git(repository, ['push', '-q', 'origin', 'HEAD:refs/heads/feature/example'], '2026-01-03T11:00:00Z');
+      git(repository, ['push', '-q', 'origin', 'HEAD:refs/heads/future'], '2026-01-03T13:00:00Z');
+      const result = await projectChangelog(store, project.id, 'day', now);
+      expect(result.commits).toEqual([]);
+      expect(result.pushReceipts).toEqual([{ hash, targetRef: 'origin/feature/example', pushedAt: '2026-01-03T11:00:00.000Z' }]);
+      expect(result.morePushesAvailable).toBe(false);
+    } finally { store.close(); }
+  });
+
+  it('bounds displayed paths and retains binary, empty and first-parent merge statistics', async () => {
+    const { repository, store, project } = fixture();
+    try {
+      commit(repository, 1, 'Base', '2026-01-03T08:00:00Z');
+      const branch = git(repository, ['branch', '--show-current']);
+      git(repository, ['checkout', '-qb', 'files']);
+      writeFileSync(join(repository, 'a binary.bin'), Buffer.from([0, 1, 2]));
+      for (let i = 0; i < 20; i++) writeFileSync(join(repository, `b-${i}.txt`), 'one\ntwo\n');
+      git(repository, ['add', '--all']);
+      const feature = commit(repository, 2, 'Files', '2026-01-03T09:00:00Z');
+      git(repository, ['checkout', '-q', branch]);
+      const identity = ['-c', 'user.name=Studio Test', '-c', 'user.email=test@example.invalid'];
+      git(repository, [...identity, 'merge', '--no-ff', '-qm', 'Merge files', 'files'], '2026-01-03T10:00:00Z');
+      git(repository, [...identity, 'commit', '--allow-empty', '-qm', 'Empty'], '2026-01-03T11:00:00Z');
+      const { commits } = await projectChangelog(store, project.id, 'day', new Date('2026-01-03T12:00:00Z'));
+      expect(commits[0]).toMatchObject({ subject: 'Empty', fileCount: 0, files: [] });
+      expect(commits[1]).toMatchObject({ subject: 'Merge files', fileCount: 22 });
+      expect(commits[1]?.files).toHaveLength(20);
+      expect(commits[1]?.files?.[0]).toEqual({ path: 'a binary.bin', additions: null, deletions: null });
+      expect(commits[1]?.files?.[1]).toMatchObject({ additions: 2, deletions: 0 });
+      expect(commits.find((item) => item.hash === feature)?.files).toEqual(commits[1]?.files);
+    } finally { store.close(); }
+  });
+
+  it('keeps the commit without invented file counts when a blob is unavailable locally', async () => {
+    const { repository, store, project } = fixture();
+    try {
+      const hash = commit(repository, 1, 'Visible', '2026-01-03T09:00:00Z');
+      const blob = git(repository, ['rev-parse', 'HEAD:tracked.txt']);
+      renameSync(join(repository, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), join(repository, 'missing-blob'));
+      const result = await projectChangelog(store, project.id, 'day', new Date('2026-01-03T12:00:00Z'));
+      expect(result.commits[0]?.hash).toBe(hash);
+      expect(result.commits[0]?.files).toBeUndefined();
+      expect(result.commits[0]?.fileCount).toBeUndefined();
+      expect(result.pushReceipts).toEqual([]);
+    } finally { store.close(); }
+  });
+
+  it('reuses one bounded file batch across refreshes but reads fresh push receipts and tolerates a failed reflog', async () => {
+    const commits = ['a', 'b'].map((letter) => ({ hash: letter.repeat(40), subject: letter, committedAt: '2026-01-03T09:00:00Z' }));
+    let fileReads = 0;
+    let pushReads = 0;
+    const read = () => changelogGitDetails('synthetic', commits, '2026-01-03T00:00:00Z', '2026-01-03T12:00:00Z',
+      async (_path, args) => {
+        if (args.includes('--numstat')) {
+          fileReads++;
+          return { failed: false, stdout: commits.map(({ hash }) => `${hash}\0\n1\t2\t${'x'.repeat(300)}\0`).join('') };
+        }
+        if (++pushReads === 1) throw new Error('Unavailable');
+        const stdout = Array.from({ length: 101 }, (_, i) =>
+          `${commits[0]!.hash}\trefs/remotes/origin/feature-${i}@{1767438000}\0`).join('');
+        return { failed: false, stdout };
+      });
+    const first = await read();
+    expect(first.pushReceipts).toBeUndefined();
+    expect(first.commits[1]?.files?.[0]?.path).toHaveLength(240);
+    const next = await read();
+    expect(next.pushReceipts).toHaveLength(100);
+    expect(next.morePushesAvailable).toBe(true);
+    expect(fileReads).toBe(1);
+    expect(pushReads).toBe(2);
   });
 
   it('includes only verified saved card worktrees on request, deduplicates history and attributes each source', async () => {
@@ -141,6 +235,7 @@ describe('project changelog', () => {
       const expanded = await projectChangelog(store, project.id, 'week', now, 'saved-worktrees');
       expect(expanded).toMatchObject({ scope: 'saved-worktrees', checkedWorktrees: 2, issues: [], moreAvailable: false });
       expect(expanded.commits.map((item) => item.hash)).toEqual([secondHash, firstHash, shared]);
+      expect(expanded.commits[0]?.files).toEqual([{ path: 'tracked.txt', additions: 1, deletions: 1 }]);
       expect(expanded.commits.some((item) => item.hash === unrelatedHash)).toBe(false);
       expect(expanded.commits.find((item) => item.hash === firstHash)?.sources).toEqual([{ kind: 'card-worktree', cardId: first.id, cardTitle: first.title, branch: firstWorktree.branch }]);
       expect(expanded.commits.find((item) => item.hash === shared)?.sources).toEqual([

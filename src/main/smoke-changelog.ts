@@ -6,26 +6,129 @@ import { projectChangelog } from './changelog';
 import { worktreeRepositoryKey } from './git-worktree';
 import type { StudioStore } from './store';
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+function git(cwd: string, args: string[], at?: string): string {
+  // Keep the synthetic author, repository and local-only remote independent of the caller's Git settings.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', ...args], {
+    encoding: 'utf8', windowsHide: true,
+    env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+      GIT_ALLOW_PROTOCOL: 'file', ...(at && { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }) },
+  }).trim();
 }
 
 function commit(cwd: string, contents: string): string {
   writeFileSync(join(cwd, 'flow.txt'), contents);
   git(cwd, ['add', '--', 'flow.txt']);
-  git(cwd, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic changelog flow']);
+  git(cwd, ['commit', '-qm', 'Synthetic changelog flow']);
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 
+/** Separate, screenshot-only history. No CLI profile is launched and both repositories live under the smoke root. */
+function createScreenshotProject(store: StudioStore, root: string): string {
+  const repo = join(root, 'reiseplaner');
+  const origin = join(root, 'reiseplaner.git');
+  const now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  mkdirSync(repo);
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['init', '-q', '--bare', '-b', 'main', origin]);
+  git(repo, ['remote', 'add', 'origin', origin]);
+  for (const [minutes, subject, file, content, push] of [
+    [126, 'Reiseziele nach Entfernung sortieren', 'ziele.ts', 'export const byDistance = (a: number, b: number) => a - b;', true],
+    [94, 'Abfahrtszeit neben dem Gleis anzeigen', 'abfahrt.html', '<time>08:45</time> · Gleis 4', false],
+    [57, 'Umstiege im Reiseplan hervorheben', 'reiseplan.css', '.transfer { font-weight: 600; }', true],
+    [21, 'Gespeicherte Routen filtern', 'routen.ts', 'export const saved = (route: { saved: boolean }) => route.saved;', false],
+  ] as const) {
+    writeFileSync(join(repo, file), content + '\n');
+    git(repo, ['add', '--', file]);
+    git(repo, ['-c', 'user.name=Lea Sommer', 'commit', '-qm', subject], ago(minutes));
+    if (push) git(repo, ['push', '-qu', 'origin', 'main'], ago(minutes - 13));
+  }
+  const project = store.createProject({ name: 'Reiseplaner', path: repo });
+  const review = store.snapshot(project.id).columns[3]!;
+  const dates = store.db.prepare('UPDATE sessions SET started_at = ?, ended_at = ?, state = ?, exit_code = ? WHERE project_id = ? AND id = ?');
+  const cardDates = store.db.prepare('UPDATE cards SET created_at = ?, updated_at = ? WHERE project_id = ? AND id = ?');
+  for (const [name, tasks] of [
+    ['Mira', [['Ziele sortieren', 161, 130], ['Umstiege markieren', 113, 62], ['Kartenansicht prüfen', 42, 0]]],
+    ['Felix', [['Gleis und Abfahrt anzeigen', 147, 100], ['Routen filtern', 84, 25]]],
+    ['Juno', [['Fahrplan importieren', 132, 82], ['Nachtzüge ergänzen', 65, 14]]],
+  ] as const) {
+    const agent = store.saveAgent({ name, kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
+    for (const [title, start, end] of tasks) {
+      const card = store.createCard({ projectId: project.id, columnId: review.id, title });
+      const run = store.createSession({ cardId: card.id, agentId: agent.id });
+      if (end) store.finishSession(run.id, 'exited', 0);
+      if (title === 'Nachtzüge ergänzen') {
+        store.setCardCompleted({ id: card.id, completed: true });
+        store.db.prepare("UPDATE card_schedule_events SET recorded_at = ? WHERE card_id = ? AND kind = 'completion'")
+          .run(ago(end - 2), card.id);
+      }
+      dates.run(ago(start), end ? ago(end) : null, end ? 'exited' : 'running', end ? 0 : null, project.id, run.id);
+      cardDates.run(ago(start + 5), ago(end), project.id, card.id);
+    }
+  }
+  return project.id;
+}
+
+const rendererHelpers = `
+  const wait = async (condition, label) => {
+    for (let i = 0; i < 160; i++) {
+      const value = await condition();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Changelog UI timeout: ' + label);
+  };
+  const visible = (selector) => [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length);
+  const inspector = () => visible('dialog.cl-inspector[open]');
+  const closeInspector = async () => {
+    inspector().querySelector('button[aria-label="Schließen"]').click();
+    await wait(() => !inspector(), 'close details');
+  };
+  const navigate = async () => {
+    const nav = await wait(() => [...document.querySelectorAll('.sidebar button')].find((button) =>
+      ['Changelog', 'Projektverlauf'].includes(button.textContent?.trim())), 'changelog navigation');
+    nav.click();
+    await wait(() => document.querySelector('.changelog-dashboard') && visible('.changelog-lanes button[data-run]') &&
+      document.querySelector('.changelog-timeline'), 'changelog timeline');
+  };
+  const selectProject = async (id) => {
+    const select = await wait(() => document.querySelector('#project-select option[value="' + id + '"]')?.parentElement, 'project selector');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, id);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => document.querySelector('.sidebar .project-switcher-name')?.textContent === select.selectedOptions[0]?.textContent,
+      'selected project');
+    await navigate();
+  };
+  const expand = async (selector) => {
+    const summary = await wait(() => visible(selector + ' > summary'), selector);
+    if (!summary.parentElement.open) summary.click();
+    await wait(() => summary.parentElement.open, 'open ' + selector);
+  };
+  const resultFolder = async () => {
+    await expand('details.changelog-archive');
+    await expand('.changelog-project-results .integration-results');
+    const folder = await wait(() => {
+      const body = visible('.changelog-project-results .integration-results-body');
+      return body?.textContent.includes('Synthetischer Review noch offen') && body;
+    }, 'project result folder');
+    if (!folder.textContent.includes('Changelog evidence card') || !folder.textContent.includes('Navigation draft card')
+      || !folder.textContent.includes('Commit im aktuellen Ziel nachweisbar')) throw new Error('Project result folder did not join the landed and blocked cards.');
+    return folder;
+  };
+`;
+
 /** An isolated renderer/IPC/Git acceptance for persisted changelog receipts. */
 export async function runChangelogVisibleSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
+  const screenshotDir = process.env.BRANCHLOOM_CHANGELOG_SCREENSHOT_DIR;
+  if (screenshotDir && !isAbsolute(screenshotDir)) throw new Error('Changelog screenshot directory must be absolute.');
   const repo = join(root, 'changelog-repo');
   mkdirSync(repo);
   git(repo, ['init', '-q']);
   const base = commit(repo, 'base\n');
   writeFileSync(join(repo, 'index.html'), '<!doctype html><meta charset="utf-8"><style>body{font:18px system-ui;margin:64px;color:#24262b}main{max-width:640px;border-top:4px solid #404654;padding-top:24px}</style><main><h1>Synthetisches Projektergebnis</h1><p>Diese Seite stammt aus einem geprüften Git-Commit.</p></main>');
   git(repo, ['add', '--', 'index.html']);
-  git(repo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic static entry']);
+  git(repo, ['commit', '-qm', 'Synthetic static entry']);
   const landed = commit(repo, 'landed\n');
   const project = store.createProject({ name: 'Changelog Smoke', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Changelog evidence card' });
@@ -79,26 +182,38 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
 
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   await window.webContents.executeJavaScript(`(async () => {
-    const wait = async (condition, label) => {
-      for (let i = 0; i < 160; i++) {
-        const value = await condition();
-        if (value) return value;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      throw new Error('Changelog UI timeout: ' + label + ' / ' + document.body.textContent?.slice(-600));
+    ${rendererHelpers}
+    await selectProject(${JSON.stringify(project.id)});
+    const openDialog = async (selector, label) => {
+      const button = await wait(() => visible(selector), label);
+      button.focus();
+      if (document.activeElement !== button || button.disabled) throw new Error(label + ' is not keyboard accessible.');
+      button.click();
+      return wait(inspector, label + ' dialog');
     };
-    const select = await wait(() => document.querySelector('#project-select'), 'project selector');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, ${JSON.stringify(project.id)});
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(() => document.querySelector('.sidebar')?.textContent?.includes('Changelog Smoke'), 'selected project');
-    const nav = await wait(() => [...document.querySelectorAll('.sidebar button')].find((button) => button.textContent?.trim() === 'Changelog'), 'changelog navigation');
-    nav.click();
+    const gitDetails = await openDialog('.changelog-lanes button[data-point], .changelog-lanes button[data-cluster]', 'Git timeline marker');
+    if (!gitDetails.textContent.includes('Synthetic changelog flow') && !gitDetails.textContent.includes('Synthetic static entry'))
+      throw new Error('Git marker did not reveal a stored commit.');
+    await closeInspector();
+    const commit = await openDialog('button[data-commit="${landed}"]', 'landed commit');
+    if (!commit.textContent.includes('${landed}') || !commit.textContent.includes('flow.txt'))
+      throw new Error('Git details lack the selected revision or changed file.');
+    await closeInspector();
+    const run = await openDialog('.changelog-lanes button[data-run="${draftSession.id}"]', 'draft run');
+    const action = (label) => [...run.querySelectorAll('button:enabled')].find((button) => button.textContent.includes(label));
+    if (!run.textContent.includes('#${draftCard.id.slice(0, 6)}') || !run.textContent.includes('Synthetic changelog CLI')
+      || !action('Karte öffnen') || !action('Sitzung öffnen')) throw new Error('Run details lost agent, card or source links.');
+    action('Sitzung öffnen').click();
+    await wait(() => visible('.activity-transcript-output')?.textContent.includes('SYNTHETIC_DRAFT_RUN'), 'draft session from timeline');
+    document.querySelector('button[aria-label="Verlauf schließen"]').click();
+    await navigate();
+    await expand('details.changelog-preview');
+    await expand('details.changelog-archive');
     const story = await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-card-stories') : null, 'card evidence story');
-    const previewPanel = await wait(() => document.querySelector('.project-static-preview'), 'project static preview');
-    const createPreview = [...previewPanel.querySelectorAll('button')].find((button) => button.textContent?.includes('Statische Vorschau erstellen'));
-    if (!createPreview || createPreview.disabled) throw new Error('Die statische HEAD-Vorschau ist nicht bedienbar.');
+    const previewPanel = await wait(() => visible('.project-static-preview'), 'project static preview');
+    const createPreview = await wait(() => [...previewPanel.querySelectorAll('button:enabled')].find((button) =>
+      button.textContent?.includes('Statische Vorschau erstellen')), 'enabled static preview');
     createPreview.click();
     await wait(() => previewPanel.textContent?.includes('Live aus diesem Projekt-HEAD'), 'live static preview');
     await wait(() => [...previewPanel.querySelectorAll('button')].some((button) => button.textContent?.includes('Vorschau öffnen') && !button.disabled), 'opened static preview');
@@ -110,7 +225,8 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     const landedStory = Array.from(story.querySelectorAll(':scope > ol > li')).find((row) => row.textContent?.includes('Changelog evidence card'));
     if (!landedStory?.textContent?.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !landedStory.textContent.includes('Synthetic changelog CLI: mit Exit 0 beendet')) throw new Error('Card story lost linked integration or run evidence.');
-    const deliveries = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
+    if (document.querySelector('details.changelog-evidence-details')) await expand('details.changelog-evidence-details');
+    const deliveries = await wait(() => visible('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-deliveries') : null, 'saved receipt');
     if (!deliveries.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !deliveries.textContent.includes('Diff: für diesen Stand geprüft')
@@ -119,91 +235,121 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     if (!runLink) throw new Error('Saved run was not linked from the card story.');
     runLink.click();
     await wait(() => document.querySelector('.activity-transcript-output')?.textContent?.includes('SYNTHETIC_CHANGELOG_RUN'), 'linked saved session');
-    nav.click();
+    document.querySelector('button[aria-label="Verlauf schließen"]').click();
+    await navigate();
+    await expand('details.changelog-archive');
     await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-card-stories') : null, 'reopened Changelog');
     const outcome = await wait(() => document.querySelector('.changelog-current')?.textContent?.includes('Navigation draft card')
       ? document.querySelector('.changelog-current') : null, 'two-card project outcome');
     if (!outcome.textContent.includes('Changelog evidence card') || !outcome.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !outcome.textContent.includes('Synthetischer Review noch offen')) throw new Error('Project outcome mixed delivered and pending card evidence.');
-    document.querySelector('.changelog-project-results .integration-results summary')?.click();
-    const folder = await wait(() => document.querySelector('.changelog-project-results .integration-results-body')?.textContent?.includes('Synthetischer Review noch offen')
-      ? document.querySelector('.changelog-project-results .integration-results-body') : null, 'project result folder');
-    if (!folder.textContent.includes('Changelog evidence card') || !folder.textContent.includes('Navigation draft card')
-      || !folder.textContent.includes('Commit im aktuellen Ziel nachweisbar')) throw new Error('Project result folder did not join the landed and blocked cards.');
+    await resultFolder();
+    document.querySelector('.changelog-project-results .integration-results > summary').click();
+    await wait(() => !document.querySelector('.changelog-project-results .integration-results-body'), 'close result folder');
+    const folder = await resultFolder();
     const pendingRow = Array.from(folder.querySelectorAll('li')).find((row) => row.textContent?.includes('Navigation draft card'));
     pendingRow?.querySelector('button')?.click();
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Navigation draft card'), 'linked pending card');
+    document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click();
     return true;
   })()`);
 
-  const screenshotDir = process.env.BRANCHLOOM_CHANGELOG_SCREENSHOT_DIR;
   if (screenshotDir) {
-    if (!isAbsolute(screenshotDir)) throw new Error('Changelog screenshot directory must be absolute.');
     mkdirSync(screenshotDir, { recursive: true });
-    await window.webContents.executeJavaScript(`(async () => {
-      [...document.querySelectorAll('.sidebar button')].find((button) => button.textContent?.trim() === 'Changelog')?.click();
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if (document.querySelector('.changelog-dashboard') && document.querySelector('.changelog-timeline')) return true;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      throw new Error('Changelog dashboard did not reopen for screenshot.');
-    })()`);
     const originalBounds = window.getBounds();
-    await window.webContents.executeJavaScript(`(() => {
-      const style = document.createElement('style');
-      style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
-      document.head.append(style);
-    })()`);
     const captureStyles: Array<{ file: string; theme: string; buttonBackground: string; buttonColor: string; buttonDisabled: boolean }> = [];
-    for (const [theme, width, height, file] of [
-      ['light', 1440, 900, 'changelog-light-desktop.png'],
-      ['dark', 1440, 900, 'changelog-dark-desktop.png'],
-      ['light', 430, 760, 'changelog-light-narrow.png'],
-      ['dark', 430, 760, 'changelog-dark-narrow.png'],
-    ] as const) {
-      window.setSize(width, height);
-      const observed = await window.webContents.executeJavaScript(`(async () => {
-        document.documentElement.dataset.theme = ${JSON.stringify(theme)};
-        document.querySelector(${JSON.stringify(width === 430 ? '.mobile-workspace' : '.changelog-page')})?.scrollIntoView({ block: 'start' });
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const button = document.querySelector('.changelog-controls-primary > button');
-        const style = button && getComputedStyle(button);
-        return { theme: document.documentElement.dataset.theme, buttonBackground: style?.backgroundColor ?? '',
-          buttonColor: style?.color ?? '', buttonDisabled: button?.disabled ?? false };
-      })()`);
-      captureStyles.push({ file, ...observed });
-      if (observed.theme !== theme || observed.buttonBackground !== (theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(40, 40, 43)')) {
-        throw new Error(`Changelog screenshot captured with stale theme styles: ${file} ${JSON.stringify(observed)}`);
-      }
-      // capturePage can otherwise return the frame just before a theme or
-      // window-size repaint, even though the DOM state has already changed.
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      writeFileSync(join(screenshotDir, file), (await window.capturePage()).toPNG());
-      if (width === 430) {
-        await window.webContents.executeJavaScript(`(async () => {
-          document.querySelector('.changelog-activity-chart')?.scrollIntoView({ block: 'start' });
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        })()`);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        writeFileSync(join(screenshotDir, file.replace('.png', '-feed.png')), (await window.capturePage()).toPNG());
-      }
-      await window.webContents.executeJavaScript(`(async () => {
-        const details = document.querySelector('.changelog-project-results .integration-results');
-        if (!details?.open) details?.querySelector('summary')?.click();
-        for (let attempt = 0; attempt < 100; attempt++) {
-          if (details?.querySelector('.integration-results-body')?.textContent?.includes('Navigation draft card')) break;
-          await new Promise((resolve) => setTimeout(resolve, 50));
+    const capture = async (file: string) => {
+      // capturePage can return the frame before the requested resize or theme change.
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const image = await window.capturePage();
+      if (image.isEmpty()) throw new Error(`Empty screenshot: ${file}`);
+      writeFileSync(join(screenshotDir, file), image.toPNG());
+    };
+    try {
+      // Capture the verified result folder before switching to the richer timeline fixture.
+      for (const surface of ['results', 'timeline']) {
+        const folder = surface === 'results';
+        if (folder) {
+          await window.webContents.executeJavaScript(`(async () => {
+            ${rendererHelpers}
+            await navigate();
+            await resultFolder();
+          })()`);
+        } else {
+          const screenshotId = createScreenshotProject(store, root);
+          await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+          await window.webContents.executeJavaScript(`(async () => {
+            ${rendererHelpers}
+            await selectProject(${JSON.stringify(screenshotId)});
+            await wait(() => ['Mira', 'Felix', 'Juno'].every((name) => visible('.changelog-lanes')?.textContent.includes(name))
+              && visible('button[data-commit]') && visible('.cl-lane .cl-run.active')
+              && visible('.cl-events .cl-complete'), 'named screenshot lanes, active run, card completion and commits');
+          })()`);
         }
-        details?.scrollIntoView({ block: 'start' });
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      })()`);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      writeFileSync(join(screenshotDir, file.replace('.png', '-results.png')), (await window.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.querySelector('.changelog-project-results .integration-results[open] > summary')?.click()`);
-    }
-    writeFileSync(join(screenshotDir, 'capture-styles.json'), JSON.stringify(captureStyles, null, 2));
-    window.setBounds(originalBounds);
+        await window.webContents.executeJavaScript(`(() => {
+          const style = document.createElement('style');
+          style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+          document.head.append(style);
+        })()`);
+        for (const [theme, width, height, file] of [
+          ['light', 1440, 900, 'changelog-light-desktop.png'],
+          ['dark', 1440, 900, 'changelog-dark-desktop.png'],
+          ['light', 430, 760, 'changelog-light-narrow.png'],
+          ['dark', 430, 760, 'changelog-dark-narrow.png'],
+        ] as const) {
+          window.setContentSize(width, height);
+          const observed = await window.webContents.executeJavaScript(`(async () => {
+            ${rendererHelpers}
+            document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+            await wait(() => Math.abs(innerWidth - ${width}) <= 1 && Math.abs(innerHeight - ${height}) <= 1, 'screenshot viewport');
+            await document.fonts.ready;
+            const target = ${folder ? "(await resultFolder()).closest('details')" : width === 430 ? "visible('.mobile-workspace')" : "visible('.changelog-page')"};
+            target.scrollIntoView({ block: 'start' });
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await wait(() => {
+              const axis = document.querySelector('.cl-clock');
+              const last = axis?.querySelector('time.last');
+              return last && Math.abs(last.getBoundingClientRect().right - axis.getBoundingClientRect().right) < 2;
+            }, 'timeline spans current viewport');
+            if (document.querySelector('.changelog-page').scrollWidth > document.querySelector('.changelog-page').clientWidth + 1)
+              throw new Error('Changelog overflow after window resize');
+            const button = await wait(() => visible('.changelog-controls-primary > button:enabled'), 'refresh button');
+            const style = getComputedStyle(button);
+            return { theme: document.documentElement.dataset.theme, buttonBackground: style.backgroundColor,
+              buttonColor: style.color, buttonDisabled: button.disabled };
+          })()`);
+          if (observed.theme !== theme || observed.buttonBackground !== (theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(40, 40, 43)')) {
+            throw new Error(`Changelog screenshot captured with stale theme styles: ${file} ${JSON.stringify(observed)}`);
+          }
+          if (folder) {
+            await capture(file.replace('.png', '-results.png'));
+            continue;
+          }
+          captureStyles.push({ file, ...observed });
+          await capture(file);
+          if (width === 430) {
+            await window.webContents.executeJavaScript(`document.querySelector('.changelog-timeline').scrollIntoView({ block: 'start' })`);
+            await capture(file.replace('.png', '-feed.png'));
+          }
+          if ((width === 1440 && theme === 'light') || (width === 430 && theme === 'dark')) {
+            for (const kind of ['run', 'commit']) {
+              await window.webContents.executeJavaScript(`(async () => {
+                ${rendererHelpers}
+                visible('button[data-${kind}]').click();
+                await wait(inspector, '${kind} details');
+              })()`);
+              await capture(file.replace('.png', `-${kind}.png`));
+              await window.webContents.executeJavaScript(`(async () => {
+                ${rendererHelpers}
+                await closeInspector();
+              })()`);
+            }
+          }
+        }
+      }
+      writeFileSync(join(screenshotDir, 'capture-styles.json'), JSON.stringify(captureStyles, null, 2));
+    } finally { window.setBounds(originalBounds); }
   }
 
   git(repo, ['reset', '--hard', base]);

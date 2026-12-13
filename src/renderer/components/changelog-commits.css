@@ -1,0 +1,98 @@
+.changelog-commits {
+  container: changelog-commits / inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.changelog-commits-header,
+.changelog-commits-scope,
+.changelog-commits-push,
+.changelog-commits-row,
+.changelog-commits-more { display: flex; align-items: center; }
+.changelog-commits-header { gap: 12px; min-height: 32px; margin-bottom: 8px; }
+.changelog-commits-header h3 { margin: 0; font-size: 18px; font-weight: 560; letter-spacing: -.025em; }
+.changelog-commits-scope,
+.changelog-commits-push { gap: 4px; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.changelog-commits-search { position: relative; margin-left: auto; width: 176px; min-width: 0; }
+.changelog-commits-search svg {
+  position: absolute;
+  left: 9px;
+  top: calc(50% - 7.5px);
+  color: var(--muted);
+  pointer-events: none;
+}
+.changelog-commits-search input { width: 100%; min-height: 32px; padding: 4px 8px 4px 30px; border-radius: 6px; font-size: 13px; }
+.changelog-commits-search input:hover:not(:focus) { border-color: var(--muted); }
+.changelog-commits ol { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--border); }
+.changelog-commits li { border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.changelog-commits-row,
+.changelog-commits-more {
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  text-align: left;
+  font-size: 12.5px;
+}
+.changelog-commits-row { min-height: 56px; gap: 12px; }
+.changelog-commits button:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.changelog-commits button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.changelog-commits button:active { background: var(--surface-3); }
+.changelog-commits-row time { flex: 0 0 36px; line-height: 1.4; }
+.changelog-commits-row time span { display: block; font-size: 12px; }
+.changelog-commits-rail { flex: 0 0 10px; align-self: stretch; position: relative; display: grid; place-items: center; }
+.changelog-commits-rail::before {
+  content: '';
+  position: absolute;
+  inset-block: -1px;
+  width: 1px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.changelog-commits li:first-child .changelog-commits-rail::before { top: 50%; }
+.changelog-commits li:last-child .changelog-commits-rail::before { bottom: 50%; }
+.changelog-commits-rail::after {
+  content: '';
+  position: relative;
+  width: 6px;
+  height: 6px;
+  background: var(--bg);
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.changelog-commits-row:is(:hover, :focus-visible) .changelog-commits-rail::after { background: var(--focus); border-color: var(--focus); }
+.changelog-commits-message { flex: 1; min-width: 0; padding-block: 8px; }
+.changelog-commits-message strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 520;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.changelog-commits-message small { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 12.5px; line-height: 1.45; }
+.changelog-commits-message small:not(:empty) { margin-top: 2px; }
+.changelog-commits-message small > span { overflow-wrap: anywhere; }
+.changelog-commits-message small > span + span::before { content: '·'; margin-right: 8px; color: var(--muted); }
+.changelog-commits-changes { font-weight: 500; white-space: nowrap; }
+.changelog-commits-changes span:first-child { color: var(--positive); }
+.changelog-commits-changes span:last-child { color: var(--danger); }
+.changelog-commits-row code { font: 12px ui-monospace, 'Cascadia Code', Consolas, monospace; }
+.changelog-commits-more { justify-content: center; min-height: 44px; gap: 6px; color: var(--accent); font-size: 13px; }
+.changelog-commits p { margin: 12px 0; font-size: 13px; color: var(--muted); }
+
+@container changelog-commits (max-width: 540px) {
+  .changelog-commits-row { gap: 8px; }
+  .changelog-commits-push span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container changelog-commits (max-width: 420px) {
+  .changelog-commits-scope,
+  .changelog-commits-row code { display: none; }
+  .changelog-commits-message strong { white-space: normal; overflow-wrap: anywhere; }
+  .changelog-commits-search { width: 156px; }
+  .changelog-commits-search input { min-height: 44px; }
+}

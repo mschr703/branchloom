@@ -1,8 +1,9 @@
-import type { ChangelogCommit, ProjectChangelog } from '../shared/changelog';
+import type { ChangelogCommit, ChangelogPushReceipt, ProjectChangelog } from '../shared/changelog';
 
 export type DigestEntry = {
   id: string;
-  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run' | 'card' | 'codex';
+  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run' | 'card' | 'codex' | 'push';
+  push?: ChangelogPushReceipt;
   at: string;
   title: string;
   detail: string;
@@ -18,7 +19,7 @@ export type DigestEntry = {
 
 export type DigestDay = { day: string; entries: DigestEntry[] };
 export type ChangelogDigest = { days: DigestDay[]; hidden: number; visible: number };
-export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run' | 'card' | 'codex';
+export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run' | 'card' | 'codex' | 'push';
 
 function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']): boolean {
   return scope === 'head' || commit.sources?.some((source) => source.kind === 'project-head') === true;
@@ -37,6 +38,10 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
       source: cards.length && !head ? cards.slice(0, 2).join(', ') + (cards.length > 2 ? ` und ${cards.length - 2} weitere` : '') : commit.hash.slice(0, 8),
       authorName: commit.authorName, commitHash: commit.hash };
   });
+  result.pushReceipts?.forEach((push, index) => entries.push({
+    id: 'push:' + index + ':' + push.hash, kind: 'push', at: push.pushedAt,
+    title: 'Push auf ' + push.targetRef, detail: 'Zielstand ' + push.hash.slice(0, 7), source: 'Lokales Git-Reflog', push,
+  }));
   for (const qa of result.qaObservations) entries.push({
     id: `qa:${qa.id}`, kind: 'qa', at: qa.endedAt, title: qa.cardTitle,
     detail: qa.status === 'passed' ? 'Lokale Browser-QA bestanden' : qa.status === 'failed' ? 'Lokale Browser-QA mit Fehlern' : 'Lokale Browser-QA mit Prüffehler',

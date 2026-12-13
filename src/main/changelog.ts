@@ -3,6 +3,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCodexEvent, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
 import { worktreeRepositoryKey } from './git-worktree';
+import { changelogGitDetails } from './changelog-git';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
 
@@ -20,7 +21,7 @@ const MAX_CODEX_EVENTS = 120;
 
 type QaRow = { id: string; card_id: string; card_title: string; ended_at: string; status: ChangelogQaObservation['status']; git_evidence_json: string };
 type ReviewRow = { card_id: string; card_title: string; count: number; last_at: string };
-type AgentRunRow = { id: string; card_id: string; card_title: string; agent_name: string;
+type AgentRunRow = { id: string; card_id: string; card_title: string; agent_id: string; agent_name: string;
   origin: ChangelogAgentRun['origin'] | null; state: ChangelogAgentRun['state']; exit_code: number | null;
   started_at: string; ended_at: string | null; last_output_at: string | null };
 type CardCompletionRow = { id: string; card_id: string; card_title: string; after_value: string | null; recorded_at: string };
@@ -120,17 +121,18 @@ function localEvidence(store: StudioStore, projectId: string, since: string, unt
     GROUP BY r.card_id ORDER BY last_at DESC, r.card_id LIMIT ${MAX_REVIEW_CARDS}`).all(...reviewArgs) as ReviewRow[];
   const reviewActivity = reviewRows.map((row) => ({ cardId: row.card_id, cardTitle: oneLine(row.card_title), count: row.count, lastAt: row.last_at }));
   const runFilter = `FROM sessions s JOIN cards c ON c.id = s.card_id JOIN agents a ON a.id = s.agent_id
+    LEFT JOIN session_run_evidence launch ON launch.session_id = s.id
     LEFT JOIN session_usage_origins u ON u.session_id = s.id
     WHERE s.project_id = ? AND c.project_id = ? AND s.started_at <= ?
       AND (s.state = 'running' OR COALESCE(s.ended_at, s.started_at) >= ?)
       AND COALESCE(s.ended_at, s.started_at) <= ?`;
   const runArgs = [projectId, projectId, until, since, until];
   const agentRunTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${runFilter}`).get(...runArgs) as { count: number }).count;
-  const runRows = store.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, a.name AS agent_name,
+  const runRows = store.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, s.agent_id, COALESCE(launch.agent_name, a.name) AS agent_name,
     u.origin, s.state, s.exit_code, s.started_at, s.ended_at, s.last_output_at ${runFilter}
     ORDER BY (s.state = 'running') DESC, COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ${MAX_AGENT_RUNS}`).all(...runArgs) as AgentRunRow[];
   const agentRuns = runRows.map((row): ChangelogAgentRun => ({ id: row.id, cardId: row.card_id,
-    cardTitle: oneLine(row.card_title), agentName: oneLine(row.agent_name),
+    cardTitle: oneLine(row.card_title), agentId: row.agent_id, agentName: oneLine(row.agent_name),
     origin: row.origin === 'workflow' || row.origin === 'queue' ? row.origin : 'direct',
     state: row.state, exitCode: row.exit_code, startedAt: row.started_at, endedAt: row.ended_at,
     ...(row.last_output_at ? { lastOutputAt: row.last_output_at } : {}) }));
@@ -176,7 +178,7 @@ function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<{ s
   return new Promise((resolve, reject) => {
     execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args], {
       cwd, encoding: 'utf8', timeout, maxBuffer: MAX_OUTPUT, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     }, (error, stdout) => {
       if (error?.killed || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') { reject(new Error('Git-Changelog überschritt das Zeit- oder Größenlimit.')); return; }
       if (error && error.code === 'ENOENT') { reject(new Error('Git ist nicht installiert oder nicht erreichbar.')); return; }
@@ -283,13 +285,17 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   const all = parseChangelogLog(result.stdout);
   const headHistory = limitChangelogCommits(all);
   const withHeadSource = headHistory.commits.map((commit) => ({ ...commit, sources: [{ kind: 'project-head' as const }] }));
-  if (scope === 'head') return { ...base, state: 'ready', head: hash, commits: withHeadSource, moreAvailable: headHistory.moreAvailable };
-
   const issues: ChangelogIssue[] = [];
+  let checkedWorktrees = 0;
+  const ready = async (commits: ChangelogCommit[], moreAvailable: boolean): Promise<ProjectChangelog> => ({
+    ...base, state: 'ready', head: hash, moreAvailable, issues, checkedWorktrees,
+    ...await changelogGitDetails(project.path, commits, since, checkedAt, git),
+  });
+  if (scope === 'head') return ready(withHeadSource, headHistory.moreAvailable);
+
   const byHash = new Map<string, ChangelogCommit>(withHeadSource.map((commit) => [commit.hash, commit]));
   const saved = store.cardWorktreesForProject(projectId);
   if (saved.length > MAX_WORKTREES) issues.push({ cardId: null, cardTitle: null, reason: `Nur ${MAX_WORKTREES} von ${saved.length} gespeicherten Karten-Worktrees wurden geprüft.` });
-  let checkedWorktrees = 0;
   let moreAvailable = headHistory.moreAvailable;
   const deadline = Date.now() + WORKTREE_BUDGET_MS;
   let projectRoot: string | null = null;
@@ -299,7 +305,7 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
     commonDir = await checkedGit(projectRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline);
   } catch {
     issues.push({ cardId: null, cardTitle: null, reason: 'Git-Ursprung des Projektordners konnte nicht geprüft werden.' });
-    return { ...base, state: 'ready', head: hash, commits: withHeadSource, moreAvailable: headHistory.moreAvailable, issues, checkedWorktrees };
+    return ready(withHeadSource, headHistory.moreAvailable);
   }
   for (const record of saved.slice(0, MAX_WORKTREES)) {
     let cardTitle: string | null = null;
@@ -329,5 +335,5 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   }
   const combined = [...byHash.values()].sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt) || a.hash.localeCompare(b.hash));
   const visible = limitChangelogCommits(combined);
-  return { ...base, state: 'ready', head: hash, commits: visible.commits, moreAvailable: moreAvailable || visible.moreAvailable, issues, checkedWorktrees };
+  return ready(visible.commits, moreAvailable || visible.moreAvailable);
 }

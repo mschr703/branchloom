@@ -17,6 +17,13 @@ const snapshot: ProjectSnapshot = {
 };
 
 describe('project search', () => {
+  it('resolves the card reference shown on an agent run even for duplicate titles', () => {
+    const cards = ['abc012-111', 'abc013-222'].map((id) => ({ ...snapshot.cards[0]!, id }));
+    const found = projectSearchResults({ ...snapshot, cards }, '#ABC013');
+    expect(found.map((item) => item.id)).toEqual(['abc013-222']);
+    expect(found[0]?.context).toContain('#abc013');
+  });
+
   it('searches current snapshot across titles, full descriptions, tags, and workflow cards', () => {
     expect(projectSearchResults(snapshot, 'emails').map((item) => item.id)).toEqual(['c', 'w']);
     expect(projectSearchResults(snapshot, 'frist').map((item) => item.id)).toEqual(['c']);

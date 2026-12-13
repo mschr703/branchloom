@@ -174,7 +174,8 @@ describe('changelog presentation', () => {
     const html = renderToStaticMarkup(createElement(ChangelogReport, { result: report, gitAuthor: 'Alex Git', eventFilter: 'code' }));
     expect(html).toContain('Git-Autor: Alex Git');
     expect(html).toContain('keine belegte Personenzuordnung');
-    expect(html).toContain('Commit unten ansehen');
+    expect(html).toContain('Commit ansehen');
+    expect(html).toContain('data-commit="' + authored.hash + '"');
     expect(html).not.toContain('changelog-event-qa');
     expect(html).not.toContain('changelog-event-head"><time dateTime="2026-01-03T09:00:00Z"');
   });

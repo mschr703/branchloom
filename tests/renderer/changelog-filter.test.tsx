@@ -85,10 +85,9 @@ describe('changelog filters', () => {
       expect(onOpenCard).toHaveBeenCalledWith('card-1');
       await act(async () => { host.querySelector<HTMLButtonElement>('.changelog-clear-period')?.click(); });
       expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Browser check');
-      const controls = [...host.querySelectorAll<HTMLSelectElement>('.changelog-controls select')];
-      const events = controls[2]!;
-      const agents = controls[3]!;
-      const authors = controls[4]!;
+      const events = host.querySelector<HTMLSelectElement>('select[aria-label="Ereignisse"]')!;
+      const agents = host.querySelector<HTMLSelectElement>('select[aria-label="Agenten filtern"]')!;
+      const authors = host.querySelector<HTMLSelectElement>('select[aria-label="Git-Autor"]')!;
       await act(async () => { events.value = 'run'; events.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(host.querySelector('.changelog-timeline')?.textContent).toContain('Agent card');
       expect(host.querySelector('.changelog-timeline')?.textContent).not.toContain('Browser check');
@@ -126,7 +125,7 @@ describe('changelog filters', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<ChangelogView projectId="synthetic" />); });
-      expect(host.querySelector('.changelog-commit-rail')?.textContent).toContain('Alex commit');
+      expect(host.querySelector('.changelog-commits')?.textContent).toContain('Alex commit');
       await act(async () => { root.render(<ChangelogView projectId="another-project" />); });
       expect(host.querySelector('.changelog-dashboard')).toBeNull();
       expect(host.textContent).not.toContain('Alex commit');
@@ -134,7 +133,7 @@ describe('changelog filters', () => {
       await act(async () => { resolveNext({ ...report, projectId: 'another-project', commits: [
         { hash: 'c'.repeat(40), committedAt: '2026-01-03T10:00:00Z', subject: 'Next project commit' },
       ] }); });
-      expect(host.querySelector('.changelog-commit-rail')?.textContent).toContain('Next project commit');
+      expect(host.querySelector('.changelog-commits')?.textContent).toContain('Next project commit');
     } finally {
       await act(async () => { root.unmount(); });
       if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');

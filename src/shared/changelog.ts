@@ -8,6 +8,20 @@ export interface ChangelogSource {
   branch?: string;
 }
 
+export interface ChangelogFileChange {
+  path: string;
+  /** Git does not give line counts for binary changes. */
+  additions: number | null;
+  deletions: number | null;
+}
+
+/** Locally recorded remote-tracking ref update, not the current remote state. */
+export interface ChangelogPushReceipt {
+  hash: string;
+  pushedAt: string;
+  targetRef: string;
+}
+
 export interface ChangelogCommit {
   hash: string;
   committedAt: string;
@@ -15,6 +29,9 @@ export interface ChangelogCommit {
   /** Git commit author name. This is not a verified Branchloom team identity. */
   authorName?: string;
   sources?: ChangelogSource[];
+  /** First-parent numstat sample. Absent when Git could not provide details. */
+  files?: ChangelogFileChange[];
+  fileCount?: number;
 }
 
 export interface ChangelogIssue { cardId: string | null; cardTitle: string | null; reason: string }
@@ -54,6 +71,7 @@ export interface ChangelogAgentRun {
   id: string;
   cardId: string;
   cardTitle: string;
+  agentId?: string;
   agentName: string;
   origin: 'direct' | 'workflow' | 'queue';
   state: 'running' | 'exited' | 'failed' | 'stopped';
@@ -102,6 +120,9 @@ export interface ProjectChangelog {
   state: 'ready' | 'no-repository' | 'no-commits';
   head: string | null;
   commits: ChangelogCommit[];
+  /** Repository-wide, selected by reflog time independently of visible commits. */
+  pushReceipts?: ChangelogPushReceipt[];
+  morePushesAvailable?: boolean;
   moreAvailable: boolean;
   issues: ChangelogIssue[];
   checkedWorktrees: number;
