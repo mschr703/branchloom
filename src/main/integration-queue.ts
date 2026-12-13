@@ -10,6 +10,7 @@ import type { StudioStore } from './store';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
+import { coordinationForCard, teamCoordinationBlocker } from './team-coordination';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -31,12 +32,18 @@ const stamp = () => new Date().toISOString();
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function cardFingerprint(store: StudioStore, cardId: string): string {
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
-  return fingerprint([revision.content_revision, store.card(cardId)]);
+  // A later run must not revive review and test evidence from an older agreement.
+  const group = coordinationForCard(store, cardId);
+  return fingerprint([revision.content_revision, store.card(cardId), ...(group ? [group.id, group.revision] : [])]);
+}
+
+function latestIntegrationRun(store: StudioStore, cardId: string) {
+  return store.db.prepare('SELECT id, state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
 }
 
 function latestSuccessfulRun(store: StudioStore, cardId: string, worktreePath: string): boolean {
-  const last = store.db.prepare('SELECT state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
-    .get(cardId) as { state: string; exit_code: number | null; worktree_path: string | null } | undefined;
+  const last = latestIntegrationRun(store, cardId);
   return Boolean(last?.state === 'exited' && last.exit_code === 0 && last.worktree_path === worktreePath);
 }
 
@@ -394,6 +401,8 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   if (!queueAgentReviewMatches(store, { projectId: row.project_id, cardId: row.card_id,
     workflowId: claimed.workflowId, activationId: activation.id, sourceHead: row.source_head,
     targetHead: row.target_head })) return false;
+  const reviewer = store.workflowProgress(claimed.workflowId, claimed.stepCount - 1).find((step) => step.cardId === row.card_id);
+  if (teamCoordinationBlocker(store, row.card_id, reviewer?.sessionId ?? null)) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }
@@ -478,6 +487,8 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
 function requireAutomaticEvidence(store: StudioStore, row: Row): void {
   if (integrationPolicy(store, row.project_id).mode !== 'automatic')
     throw new Error('Automatic integration was disabled before the Git write.');
+  const coordination = teamCoordinationBlocker(store, row.card_id, latestIntegrationRun(store, row.card_id)?.id ?? null);
+  if (coordination) throw new Error(coordination);
   const manualRevision = store.db.prepare('SELECT id FROM manual_file_revisions WHERE card_id = ? AND applied_at IS NULL LIMIT 1')
     .get(row.card_id);
   if (manualRevision) throw new Error('An unresolved manual file revision belongs to this card. Review it before automatic integration.');

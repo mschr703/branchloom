@@ -31,6 +31,8 @@ import { assertSafeModelContext } from './sensitive-content';
 import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
+import { NO_TEAM_AGENT_ACCESS, teamAgentContext, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
+import { coordinationForCard, postLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
 const DONE_MARKER = '[JARVIS_STEP_DONE]';
 export { DONE_MARKER };
@@ -256,6 +258,7 @@ export class SessionRunner {
     private readonly metadataBridge?: AgentCardMetadataBridge | null,
     private readonly browserBridge?: AgentBrowserBridge | null,
     private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
+    private readonly teamBridge?: TeamAgentBridge | null,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -328,11 +331,19 @@ export class SessionRunner {
     const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
     const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
     const taskRevision = input.readOnly ? null : currentTaskRevisionContext(this.store, card.id);
+    if (input.readOnly !== undefined && typeof input.readOnly !== 'boolean') throw new Error('Invalid review mode.');
+    const shared = coordinationForCard(this.store, card.id);
+    if (shared && !input.readOnly && (!this.teamBridge?.available || !taskPrompt || (agent.kind === 'custom' &&
+      (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
+      throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
+    }
+    const sharedContext = shared ? teamAgentContext(shared, card.id, input.readOnly, agent.kind === 'codex') : '';
     const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId) ?? '';
     const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
-      + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '') + metadataInstructions + browserInstructions : '';
+      + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
+      + (sharedContext ? `\n\n${sharedContext}` : '') + metadataInstructions + browserInstructions : '';
     if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
     assertSafeModelContext([
@@ -363,6 +374,7 @@ export class SessionRunner {
     }
     let finalFile: { directory: string; path: string } | null = null;
     try {
+      recordTeamCoordinationLaunch(this.store, card.id, row.id, shared);
       if (input.mode === 'one-shot' && agent.kind === 'codex') {
         const directory = mkdtempSync(join(tmpdir(), 'jarvis-studio-final-'));
         finalFile = { directory, path: join(directory, 'last-message.txt') };
@@ -375,16 +387,33 @@ export class SessionRunner {
     let args: string[];
     let metadataEnv: Record<string, string> = {};
     let browserEnv: Record<string, string> = {};
+    let teamEnv = NO_TEAM_AGENT_ACCESS;
     try {
+      if (shared && this.teamBridge && !input.readOnly) {
+        const link = this.store.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
+          .get(card.projectId) as { workspaceId: string } | undefined;
+        if (!link) throw new Error('Das Teamprojekt ist nicht mehr verfügbar.');
+        const scope = { workspaceId: link.workspaceId, projectId: card.projectId, cardId: card.id,
+          runId: row.id, groupId: shared.id, revision: shared.revision };
+        teamEnv = this.teamBridge.authorize({ runId: row.id, cardId: card.id, group: shared,
+          read: async () => {
+            const current = this.store.session(row.id);
+            return current.state === 'running' && current.cardId === card.id && current.projectId === card.projectId
+              ? coordinationForCard(this.store, card.id) : null;
+          },
+          post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
+      }
       metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id) ?? {};
       browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
+        ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, input.readOnly === true)];
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
+      this.teamBridge?.revoke(row.id);
       this.readAndClearFinalMessage(row.id);
       this.store.finishSession(row.id, 'failed', null);
       throw error;
@@ -393,7 +422,7 @@ export class SessionRunner {
     try {
       const options = {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
@@ -403,6 +432,7 @@ export class SessionRunner {
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
+      this.teamBridge?.revoke(row.id);
       this.readAndClearFinalMessage(row.id);
       const failed = this.store.finishSession(row.id, 'failed', null);
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: String(error), state: failed.state });
@@ -419,6 +449,7 @@ export class SessionRunner {
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
     if (memory) sources.push('card-memory');
+    if (sharedContext) sources.push('team-coordination');
     const promptDelivery: PromptDelivery = !prompt ? 'none' : agent.kind === 'codex' || agent.kind === 'antigravity' || (mode === 'one-shot' && ['claude', 'gemini'].includes(agent.kind))
       || (mode === 'one-shot' && agent.kind === 'custom' && agent.args.some((arg) => arg.includes('{prompt}')))
       ? 'argv' : mode === 'interactive' ? 'pty-delayed' : 'unknown';
@@ -462,6 +493,7 @@ export class SessionRunner {
     if (previous.state === 'running') throw new Error('Laufende Sitzung kann nicht erneut geöffnet werden.');
     if (previous.codexEphemeral) throw new Error('Dieser Codex-Einzellauf wurde ohne gespeichertes Codex-Gespräch gestartet. Starte für die Karte einen neuen Lauf.');
     const card = this.store.card(previous.cardId);
+    if (coordinationForCard(this.store, card.id)) throw new Error('Für die aktuelle Team-Absprache bitte einen neuen Kartenlauf starten.');
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     const project = this.store.project(card.projectId);
     const agent = this.store.agent(previous.agentId);
@@ -495,7 +527,7 @@ export class SessionRunner {
       // chooses it. Neither path selects --last or sends an old prompt.
       child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'resume', ...(exactId ? [exactId] : ['--include-non-interactive'])], {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
       });
@@ -592,6 +624,7 @@ export class SessionRunner {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
       const finalMessage = this.readAndClearFinalMessage(row.id);
+      this.teamBridge?.revoke(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
@@ -680,6 +713,7 @@ export class SessionRunner {
     this.store.finishSession(sessionId, 'stopped', null);
     this.metadataBridge?.revoke(sessionId);
     this.browserBridge?.revoke(sessionId);
+    this.teamBridge?.revoke(sessionId);
     const pending = this.pendingFirstTurn.get(sessionId);
     if (pending) clearTimeout(pending);
     this.pendingFirstTurn.delete(sessionId);
@@ -700,6 +734,7 @@ export class SessionRunner {
       this.processes.delete(sessionId);
       this.metadataBridge?.revoke(sessionId);
       this.browserBridge?.revoke(sessionId);
+      this.teamBridge?.revoke(sessionId);
       this.stopAwaitingExit.delete(sessionId);
       // Closing the app is not an explicit user stop of this card. The child
       // may already have made a change, so require review after the next start.

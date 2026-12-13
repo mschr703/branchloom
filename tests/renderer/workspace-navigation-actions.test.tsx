@@ -18,13 +18,13 @@ it('navigates the selected shared project directly, with presence only at report
     const nav = host.querySelector('nav[aria-label="Gemeinsames Projekt"]')!;
     const buttons = [...nav.querySelectorAll('button')];
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
-      'Board', 'Whiteboard', 'Kalender', 'Team · Aktuell hier: Ada Tor', 'Entscheidungen',
+      'Board', 'Whiteboard', 'Kalender', 'Team · Aktuell hier: Ada Tor', 'Entscheidungen', 'Memory',
     ]);
     expect(nav.querySelector('[aria-current="page"]')?.getAttribute('aria-label')).toBe('Kalender');
     expect(nav.querySelectorAll('.nav-presence')).toHaveLength(1);
     expect(nav.querySelector('.nav-count, .sidebar-status')).toBeNull();
     await act(async () => { buttons.forEach((button) => button.click()); });
-    expect(onView.mock.calls.map(([id]) => id)).toEqual(['board', 'whiteboard', 'calendar', 'team', 'decisions']);
+    expect(onView.mock.calls.map(([id]) => id)).toEqual(['board', 'whiteboard', 'calendar', 'team', 'decisions', 'memory']);
     await act(async () => root.render(<SharedProjectNavigation activeView="team" language="en" onView={onView} />));
     expect(host.querySelector('nav[aria-label="Shared project"] button[aria-current="page"]')?.getAttribute('aria-label')).toBe('Team');
     expect(host.querySelector('.nav-presence')).toBeNull();

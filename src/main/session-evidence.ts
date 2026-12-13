@@ -126,7 +126,8 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
   store.session(input.sessionId);
-  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 6
+  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 7
+    || new Set(input.sources).size !== input.sources.length
     || input.sources.includes('card-memory') !== (input.memory !== undefined)) throw new Error('Ungültiger Laufbeleg.');
   if (input.memory !== undefined) assertRunMemory(input.memory);
   store.db.transaction(() => {

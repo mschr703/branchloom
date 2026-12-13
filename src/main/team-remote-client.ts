@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { SavedTeamConnection } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
 import { activeTailnetIPv4 } from './team-review-tailnet';
@@ -8,6 +9,9 @@ import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamM
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
+import { checkedCoordinationText } from './team-coordination';
+import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_MESSAGE_LIMIT, type TeamCoordinationMessage, type TeamRunCoordinationTarget,
+  type TeamCoordinationTarget, type TeamCoordinationSave, type TeamCoordinationPost, type TeamCoordinationSnapshot } from '../shared/team-coordination';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import { validManagerExpectation, type TeamManagerSettings, type TeamManagerInitiative } from './team-manager-settings';
@@ -112,6 +116,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
+    coordination?: { id: string; openQuestions: number };
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
@@ -140,6 +145,83 @@ export type TeamDraftStreamEvent =
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+const invalidCoordination = 'Ungültige Team-Absprache.';
+const MAX_COORDINATION_RESPONSE = 64 * 1024;
+const coordinationId = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
+const coordinationTime = (date: unknown): date is string => typeof date === 'string' && date.length <= 40 &&
+  Number.isFinite(Date.parse(date)) && new Date(date).toISOString() === date;
+function coordinationText(text: unknown, limit: number): string {
+  try { return checkedCoordinationText(text, limit); }
+  catch (error) {
+    if (error instanceof Error && error.message === 'Team coordination contains sensitive content.')
+      throw new Error('Entferne vertrauliche Angaben vor dem Teilen.');
+    throw new Error(invalidCoordination);
+  }
+}
+const coordinationKind = (kind: unknown): kind is TeamCoordinationMessage['kind'] =>
+  kind === 'question' || kind === 'answer' || kind === 'note';
+
+function coordinationPath(input: TeamCoordinationTarget): string {
+  if (!input || ![input.workspaceId, input.projectId, input.cardId].every(coordinationId)) throw new Error(invalidCoordination);
+  return '/v1/projects/' + input.projectId + '/cards/' + input.cardId + '/coordination';
+}
+
+function coordinationRunBody(input: TeamRunCoordinationTarget) {
+  if (![input.groupId, input.runId, input.deviceId].every(coordinationId) ||
+    !Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error(invalidCoordination);
+  return { groupId: input.groupId, revision: input.revision, runId: input.runId, deviceId: input.deviceId };
+}
+
+/** Project an untrusted reply into the public card view. Never forward arbitrary coordinator fields to IPC or a worker. */
+function checkedCoordination(value: unknown, target: TeamCoordinationTarget): TeamCoordinationSnapshot {
+  const result = record(value);
+  if (!result || result.workspaceId !== target.workspaceId || result.projectId !== target.projectId ||
+    result.cardId !== target.cardId || typeof result.canManage !== 'boolean' ||
+    (result.locked !== undefined && typeof result.locked !== 'boolean')) throw new Error(invalidCoordination);
+  const scope = { workspaceId: target.workspaceId, projectId: target.projectId, cardId: target.cardId,
+    canManage: result.canManage, ...(result.locked === undefined ? {} : { locked: result.locked }) };
+  if (result.group === null) return { ...scope, group: null };
+  const group = record(result.group);
+  if (!group || !coordinationId(group.id) || !Number.isSafeInteger(group.revision) || Number(group.revision) < 1 ||
+    !coordinationTime(group.updatedAt) ||
+    typeof group.stale !== 'boolean' || !Array.isArray(group.cards) || group.cards.length < 2 ||
+    group.cards.length > TEAM_CARD_LIMIT || !Array.isArray(group.messages) || group.messages.length > 20)
+    throw new Error(invalidCoordination);
+  const cardIds = new Set<string>();
+  const cards = group.cards.map((entry: unknown) => {
+    const card = record(entry);
+    if (!card || !coordinationId(card.id) || cardIds.has(card.id) ||
+      typeof card.active !== 'boolean' || typeof card.changed !== 'boolean') throw new Error(invalidCoordination);
+    cardIds.add(card.id);
+    return { id: card.id, title: sharedTeamTitle(coordinationText(card.title, 160)), active: card.active, changed: card.changed };
+  });
+  if (!cardIds.has(target.cardId) || (!group.stale && cards.some((card) => card.changed || !card.active)))
+    throw new Error(invalidCoordination);
+  const messageIds = new Set<string>();
+  const pending = new Map<string, string>();
+  const messages = group.messages.map((entry: unknown): TeamCoordinationMessage => {
+    const message = record(entry);
+    if (!message || !coordinationId(message.id) || messageIds.has(message.id) || !coordinationId(message.runId) ||
+      !coordinationId(message.cardId) || !cardIds.has(message.cardId) || !coordinationKind(message.kind) ||
+      !coordinationTime(message.createdAt)) throw new Error(invalidCoordination);
+    const replyTo = message.replyTo;
+    if (message.kind === 'answer') {
+      if (!coordinationId(replyTo)) throw new Error(invalidCoordination);
+      const peer = pending.get(replyTo);
+      if (!peer || peer === message.cardId) throw new Error(invalidCoordination);
+      pending.delete(replyTo);
+    } else {
+      if (replyTo !== null) throw new Error(invalidCoordination);
+      if (message.kind === 'question') pending.set(message.id, message.cardId);
+    }
+    messageIds.add(message.id);
+    return { id: message.id, cardId: message.cardId, runId: message.runId, text: coordinationText(message.text, TEAM_MESSAGE_LIMIT),
+      createdAt: message.createdAt, kind: message.kind, replyTo };
+  });
+  return { ...scope, group: { id: group.id, revision: Number(group.revision), agreement: coordinationText(group.agreement, TEAM_AGREEMENT_LIMIT),
+    updatedAt: group.updatedAt, stale: group.stale, cards, messages } };
 }
 
 function checkedCalendarEvent(value: unknown, projectId: string): TeamCalendarEvent {
@@ -433,6 +515,10 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
         (typeof card.assigneeMemberId !== 'string' || !UUID.test(card.assigneeMemberId)))) {
       throw new Error('Coordinator returned an invalid team board.');
     }
+    const link = record(card.coordination);
+    if (card.coordination !== undefined && (!link || !coordinationId(link.id) ||
+      typeof link.openQuestions !== 'number' || !Number.isSafeInteger(link.openQuestions)
+      || link.openQuestions < 0 || link.openQuestions > 10)) throw new Error('Coordinator returned an invalid team board.');
     const run = card.memberRun === undefined || card.memberRun === null ? null : record(card.memberRun);
     if (card.memberRun !== undefined && card.memberRun !== null && (!run ||
       typeof run.runId !== 'string' || !UUID.test(run.runId) ||
@@ -444,6 +530,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       throw new Error('Coordinator returned an invalid team board.');
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
+      ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions) } } : {}),
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
       planningArea: card.planningArea as string | null ?? null, nextStep: card.nextStep as string | null ?? null,
       plannedDueDate: card.plannedDueDate as string | null ?? null,
@@ -1469,14 +1556,19 @@ export class TeamRemoteClient {
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string;
-    expectedRevision: number; mutationId: string }): Promise<{ run: TeamMemberRun; repeated: boolean }> {
+    expectedRevision: number; mutationId: string; coordinationVersion?: number }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef }> {
     if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
-      { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId }));
+      { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+        coordinationVersion: input.coordinationVersion }));
     if (!value || typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid member run reservation.');
-    return { run: checkedMemberRun(value.run, input.projectId, true), repeated: value.repeated };
+    const binding = record(value.coordination);
+    if (value.coordination !== undefined && (!binding || typeof binding.id !== 'string' || !UUID.test(binding.id)
+      || !Number.isSafeInteger(binding.revision) || Number(binding.revision) < 1)) throw new Error('Ungültige Team-Absprache.');
+    return { run: checkedMemberRun(value.run, input.projectId, true), repeated: value.repeated,
+      ...(binding ? { coordination: { id: String(binding.id), revision: Number(binding.revision) } } : {}) };
   }
 
   async memberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }):
@@ -1572,11 +1664,11 @@ export class TeamRemoteClient {
     return receipt;
   }
 
-  async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }):
+  async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef }):
     Promise<{ run: TeamMemberRun; claimed: boolean }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
     const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId }));
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId, coordination: input.coordination }));
     if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
     return { run: checkedMemberRun(value.run, input.projectId, true), claimed: value.claimed };
   }
@@ -1597,6 +1689,52 @@ export class TeamRemoteClient {
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, { deviceId: input.deviceId }));
     return checkedMemberRun(value?.run, input.projectId, true);
+  }
+
+  async teamCoordination(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot> {
+    const path = coordinationPath(input);
+    return checkedCoordination(await this.authenticated(input.workspaceId, path, undefined, MAX_COORDINATION_RESPONSE), input);
+  }
+
+  async saveTeamCoordination(input: TeamCoordinationSave): Promise<TeamCoordinationSnapshot> {
+    const path = coordinationPath(input);
+    const { groupId, expectedRevision, cardIds, remove } = input;
+    if (!Number.isSafeInteger(expectedRevision) || (groupId === null ? expectedRevision !== 0 : !coordinationId(groupId) || expectedRevision < 1) ||
+      (remove !== undefined && typeof remove !== 'boolean') || !Array.isArray(cardIds) ||
+      (remove ? !groupId || cardIds.length !== 0 || input.agreement !== ''
+        : cardIds.length < 2 || cardIds.length > TEAM_CARD_LIMIT || !cardIds.every(coordinationId) ||
+          !cardIds.includes(input.cardId) || new Set(cardIds).size !== cardIds.length)) throw new Error(invalidCoordination);
+    const agreement = remove ? '' : coordinationText(input.agreement, TEAM_AGREEMENT_LIMIT);
+    const result = checkedCoordination(await this.authenticated(input.workspaceId, path,
+      { groupId, expectedRevision, cardIds, agreement, remove }, MAX_COORDINATION_RESPONSE), input);
+    const group = result.group;
+    if (!result.canManage || (remove ? group !== null : !group || (groupId && group.id !== groupId) ||
+      group.revision !== expectedRevision + 1 || group.agreement !== agreement || group.cards.length !== cardIds.length ||
+      group.cards.some((card) => !cardIds.includes(card.id)))) throw new Error(invalidCoordination);
+    return result;
+  }
+
+  /** Worker-only operations. Do not expose run-bound reads or agent-authored text over renderer IPC. */
+  async readTeamRunCoordination(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot> {
+    const path = coordinationPath(input) + '/read';
+    const result = checkedCoordination(await this.authenticated(input.workspaceId, path, coordinationRunBody(input), MAX_COORDINATION_RESPONSE), input);
+    if (!result.group || result.group.id !== input.groupId || result.group.revision !== input.revision || result.group.stale)
+      throw new Error(invalidCoordination);
+    return result;
+  }
+
+  async postTeamCoordination(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot> {
+    const path = coordinationPath(input) + '/messages';
+    const { mutationId, kind, replyTo } = input;
+    if (!coordinationId(mutationId) || !coordinationKind(kind) ||
+      (kind === 'answer' ? !coordinationId(replyTo) : replyTo !== undefined)) throw new Error(invalidCoordination);
+    const text = coordinationText(input.text, TEAM_MESSAGE_LIMIT);
+    const result = checkedCoordination(await this.authenticated(input.workspaceId, path,
+      { ...coordinationRunBody(input), mutationId, kind, text, replyTo }, MAX_COORDINATION_RESPONSE), input);
+    if (!result.group || result.group.id !== input.groupId || result.group.revision !== input.revision || result.group.stale ||
+      !result.group.messages.some((item) => item.cardId === input.cardId && item.runId === input.runId &&
+        item.kind === kind && item.text === text && item.replyTo === (replyTo ?? null))) throw new Error(invalidCoordination);
+    return result;
   }
 
   async projectPresence(input: { workspaceId: string; projectId: string }): Promise<TeamPresenceMember[]> {
@@ -2081,12 +2219,32 @@ export class TeamRemoteClient {
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+    if (!response.ok && /\/coordination(?:\/(?:read|messages))?$/.test(path)) {
+      if ([404, 405, 501].includes(response.status))
+        throw new Error('Dieser Teamserver unterstützt noch keine Agentenabsprachen. Bitte den Teamserver aktualisieren.');
+      if (response.status === 400 || response.status === 409) {
+        const detail = record(await limitedJson(response, 2_048));
+        if (detail?.error === 'Team coordination is locked by an active run.')
+          throw new Error('Ein Agent arbeitet noch an einer der Karten. Warte vor dem Ändern der Absprache auf das Laufende.');
+        if (detail?.error === 'Team coordination message limit reached.')
+          throw new Error('Für diese Absprache sind bereits 20 Nachrichten gespeichert.');
+        if (detail?.error === 'Team coordination contains sensitive content.')
+          throw new Error('Entferne vertrauliche Angaben vor dem Teilen.');
+        if (response.status === 409) throw new Error('Die Absprache hat sich geändert. Lade die Karte neu.');
+        throw new Error(invalidCoordination);
+      }
+    }
     if ([404, 405, 501].includes(response.status) && /^\/v1\/projects\/[^/]+\/invitations$/.test(path))
       throw new Error('Dieser Teamserver unterstützt keine Projekteinladungen. Bitte den Teamserver aktualisieren.');
     if (response.status === 409 && path.endsWith('/discussion/manager-replies')) {
       const detail = record(await limitedJson(response, 2_048));
       if (detail?.error === 'Team manager selection changed before start.')
         throw new Error('Die Manager-Auswahl hat sich geändert. Prüfe den aktuellen Team-Manager und frage erneut.');
+    }
+    if (response.status === 409 && /\/member-runs(?:\/[^/]+\/claim)?$/.test(path)) {
+      const detail = record(await limitedJson(response, 2_048));
+      if (detail?.error === 'Team coordination needs review.')
+        throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');
     }
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');

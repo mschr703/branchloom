@@ -3,6 +3,7 @@ import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../sha
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
 import { projectPauseRequested } from './project-pause';
+import { teamCoordinationBlocker } from './team-coordination';
 
 const DEFAULT_CAPACITY = 2;
 
@@ -89,7 +90,8 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
       AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done')
-    LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
+    LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision))
+    && !teamCoordinationBlocker(store, prerequisiteCardId, latestSessionId);
 }
 
 function dependencies(store: StudioStore, cardId: string): RunDependency[] {

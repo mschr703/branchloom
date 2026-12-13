@@ -1,7 +1,7 @@
 import { CARD_MEMORY_MAX_SOURCES } from './card-memory';
 import type { AgentPreset, ColumnEffort } from './types';
 
-export type RunSource = 'card-text' | 'manual-prompt' | 'saved-card-plan' | 'approved-wireframe' | 'api-contract' | 'component-reference' | 'card-memory' | 'codex-resume-id' | 'codex-resume-picker';
+export type RunSource = 'card-text' | 'manual-prompt' | 'saved-card-plan' | 'approved-wireframe' | 'api-contract' | 'component-reference' | 'card-memory' | 'team-coordination' | 'codex-resume-id' | 'codex-resume-picker';
 export type PromptDelivery = 'argv' | 'pty-delayed' | 'pty-written' | 'resume' | 'none' | 'unknown';
 export type VersionCheck = 'unchecked' | 'ready' | 'timeout' | 'error';
 

@@ -5,6 +5,7 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { cardRunGate } from './parallel-runs';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
+import { teamCoordinationBlocker } from './team-coordination';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch } from './queue-agent-review';
 import { reviewCardWorktree } from './git-worktree';
@@ -110,6 +111,11 @@ export class WorkflowEngine {
       const evidence = agent.kind === 'codex' ? finalMessage ?? '' : session.output;
       let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence)
         && !wasTaskRevisedDuringSession(this.store, session.id);
+      const coordination = completed && teamCoordinationBlocker(this.store, linked.cardId, session.id);
+      if (coordination) {
+        completed = false;
+        this.store.saveWorkflowStartError(current.id, new Error(coordination));
+      }
       if (completed && current.steps[linked.stepIndex]?.qualityReview) {
         try { completed = recordQueueAgentReview(this.store, { session, workflow: current, stepIndex: linked.stepIndex, finalOutput: evidence }); }
         catch (error) {
@@ -165,7 +171,21 @@ export class WorkflowEngine {
         const pending = progress.filter((row) => row.state === 'pending');
         if (!pending.length) {
           if (running) return;
-          this.store.advanceWorkflow(id);
+          // A peer may have asked a new question after an earlier card in this step finished.
+          this.store.db.transaction(() => {
+            for (const row of this.store.workflowProgress(id, workflow.currentStep)) {
+              if (!row.sessionId) continue;
+              const reason = teamCoordinationBlocker(this.store, row.cardId, row.sessionId);
+              if (!reason) continue;
+              this.store.db.prepare(`UPDATE workflow_progress SET state = 'needs_review' WHERE workflow_id = ?
+                AND step_index = ? AND card_id = ? AND session_id = ? AND state = 'complete'`)
+                .run(id, workflow.currentStep, row.cardId, row.sessionId);
+              this.store.saveWorkflowStartError(id, new Error(reason));
+              this.store.setWorkflowState(id, 'paused');
+              return;
+            }
+            this.store.advanceWorkflow(id);
+          }).immediate();
           continue;
         }
         const blocked: string[] = [];

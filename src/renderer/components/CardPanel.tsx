@@ -32,6 +32,7 @@ import { ConflictRadarNotice } from './ConflictRadarNotice';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { CardTeamDraftSection, type TeamReviewFocus } from './CardTeamDraftSection';
+import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
@@ -77,6 +78,14 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   const recordRevision = useCallback((revision: number | null) => setTeamRevision({ cardId: card.id, revision }), [card.id]);
   const workspaceId = host?.cardId === card.id ? host.workspaceId : undefined;
   const revision = teamRevision?.cardId === card.id ? teamRevision.revision : null;
+  const teamCards = useMemo(() => {
+    if (!workspaceId || revision === null || card.archivedAt) return [];
+    const running = new Map(snapshot.sessions.filter((session) => session.state === 'running')
+      .map((session) => [session.cardId, session]));
+    return snapshot.cards.filter((item) => item.projectId === card.projectId && !item.archivedAt)
+      .map(({ id, title, planningArea }) => ({ id, title, planningArea, runningSince: running.get(id)?.startedAt,
+        localAgentId: running.get(id)?.agentId }));
+  }, [workspaceId, revision, card.archivedAt, card.projectId, snapshot.cards, snapshot.sessions]);
   const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: string } | null>(null);
   const refreshTeamCard = async () => { await onTeamCardChanged?.(); };
   const [description, setDescription] = useState(card.description);
@@ -418,6 +427,8 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         {!card.archivedAt ? <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title}
           updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={teamReviewFocus} onTeamCardChanged={onTeamCardChanged} />
           : teamReviewFocus?.cardId === card.id ? <p role="status">Die Karte ist archiviert. Stelle sie wieder her, um den Vorschlag zu prüfen.</p> : null}
+        {workspaceId && !card.archivedAt && revision !== null ? <TeamCoordinationPanel
+          workspaceId={workspaceId} projectId={card.projectId} cardId={card.id} cards={teamCards} /> : null}
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}`}
           workspaceId={workspaceId} projectId={card.projectId} card={{ id: card.id, title: card.title, revision }}

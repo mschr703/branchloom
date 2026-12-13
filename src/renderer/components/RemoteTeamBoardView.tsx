@@ -16,6 +16,7 @@ import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTa
 import { TeamCardCreateControl } from './TeamCardCreateControl';
 import { BoardScroll } from './BoardScroll';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
+import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
@@ -481,6 +482,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
         offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
         focusRequestId={reviewFocus?.cardId === selected.id ? reviewFocus.requestId : null}
         focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
+      <TeamCoordinationPanel key={ownMemberId} workspaceId={workspaceId} projectId={projectId} cardId={selected.id}
+        cards={board.cards} offline={offline} />
       <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} projectMembers={members} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}

@@ -5,6 +5,7 @@ import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
 import { AgentSpawnError } from './cli';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
+import { teamCoordinationBlocker } from './team-coordination';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
@@ -51,7 +52,7 @@ const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
 function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'approval') return 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.';
   if (workflow.pauseReason === 'manual') return 'Workflow wartet auf Bestätigung eines manuellen Schritts.';
-  if (workflow.pauseReason === 'review') return 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.';
+  if (workflow.pauseReason === 'review') return workflow.startError?.message ?? 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.';
   if (workflow.pauseReason === 'wireframe') return 'Wireframe zur aktiven Karte im Designbereich speichern und aktuell freigeben. Danach Workflow und Queue bewusst fortsetzen.';
   return 'Aktiven Workflow prüfen und ausdrücklich fortsetzen.';
 }
@@ -137,6 +138,8 @@ export class ProjectQueueEngine {
     const linked = this.store.workflowForSession(session.id);
     if (current.state === 'running' && current.autoTest && linked && current.activeWorkflowId === linked.id
       && this.store.workflow(linked.id).state === 'done' && !this.postChecks.has(session.projectId)) {
+      const reason = teamCoordinationBlocker(this.store, linked.cardId, session.id);
+      if (reason) { this.pause(session.projectId, reason, linked.id); return; }
       const activation = this.store.db.prepare(`SELECT id FROM queue_activations
         WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
         .get(session.projectId) as { id: string } | undefined;
@@ -259,11 +262,15 @@ export class ProjectQueueEngine {
     }
   }
 
-  private pause(projectId: string, message: string): void {
+  private pause(projectId: string, message: string, completedWorkflowId?: string): void {
+    const queue = this.store.projectQueue(projectId);
+    if (completedWorkflowId && queue.activeWorkflowId !== completedWorkflowId) return;
     this.clearLaunchRetry(projectId);
     this.clearDeadline(projectId);
-    const queue = this.store.projectQueue(projectId);
-    this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: queue.activeWorkflowId, pauseReason: message });
+    // A completed claim cannot be retried or skipped. Keep its history and require an explicit new start.
+    this.store.saveProjectQueue({ projectId, state: 'paused', templateWorkflowId: queue.templateWorkflowId,
+      activeWorkflowId: completedWorkflowId ? null : queue.activeWorkflowId,
+      pauseReason: completedWorkflowId ? message + ' Ergebnis manuell prüfen und die Queue bewusst neu starten.' : message });
   }
 
   private clearLaunchRetry(projectId: string): void {
@@ -388,6 +395,12 @@ export class ProjectQueueEngine {
             this.pause(projectId, pauseMessage(active)); return;
           }
           if (active.currentStep < active.steps.length) { this.pause(projectId, 'Aktiver Workflow wurde vorzeitig als erledigt markiert; bitte prüfen.'); return; }
+          // Recheck the claimed workflow after asynchronous tests or QA, even if a newer direct session exists.
+          const last = this.store.db.prepare(`SELECT card_id, session_id FROM workflow_progress WHERE workflow_id = ?
+            AND state = 'complete' AND session_id IS NOT NULL ORDER BY step_index DESC LIMIT 1`).get(active.id) as
+              { card_id: string; session_id: string } | undefined;
+          const reason = last && teamCoordinationBlocker(this.store, last.card_id, last.session_id);
+          if (reason) { this.pause(projectId, reason, active.id); return; }
           if (queue.autoTest) {
             const approved = this.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
               .get(projectId) as { hash: string | null } | undefined;

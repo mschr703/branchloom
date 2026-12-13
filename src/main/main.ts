@@ -125,6 +125,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
+import { TeamAgentBridge } from './team-agent-bridge';
 import { inspectAgentBrowserPage } from './agent-browser-inspector';
 import { DevEnvironmentRunner, devEnvironmentAudit, devEnvironmentProfile, saveDevEnvironmentProfile, startApprovedDevEnvironment } from './dev-environment';
 import { runF01VisibleSmoke } from './smoke-f01';
@@ -183,6 +184,7 @@ let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
 let agentCardMetadataBridge: AgentCardMetadataBridge | null = null;
 let agentBrowserBridge: AgentBrowserBridge | null = null;
+let teamAgentBridge: TeamAgentBridge | null = null;
 let releaseUpdater: ReleaseUpdateController;
 let releaseCheckTimer: NodeJS.Timeout | null = null;
 let releaseStartTimer: NodeJS.Timeout | null = null;
@@ -326,7 +328,7 @@ function installIpc(): void {
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
-  }, agentCardMetadataBridge, agentBrowserBridge);
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   const devRunner = new DevEnvironmentRunner(db);
@@ -360,6 +362,8 @@ function installIpc(): void {
       .get(projectId) as { workspaceId: string } | undefined;
     return row ?? null;
   });
+  bind('teamCoordination', (input: Parameters<StudioAPI['teamCoordination']>[0]) => teamRemoteClient.teamCoordination(input));
+  bind('saveTeamCoordination', (input: Parameters<StudioAPI['saveTeamCoordination']>[0]) => teamRemoteClient.saveTeamCoordination(input));
   bind('hostedTeamMemberReceipts', (projectId: string) => hostedMemberReceipts(projectId,
     (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore));
   bind('openHostedTeamMemberReview', async (input: Parameters<StudioAPI['openHostedTeamMemberReview']>[0]) => {
@@ -504,7 +508,8 @@ function installIpc(): void {
     const controller = new AbortController();
     memberWorkerControllers.set(key, controller);
     try {
-      return await runTeamMemberWorker({ remote: teamRemoteClient, ...input,
+      return await runTeamMemberWorker({ remote: teamRemoteClient,
+        workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
         onEvent: (event) => {
@@ -1030,7 +1035,8 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => db.saveAgent(input));
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
-  bind('startSession', (input: Parameters<StudioAPI['startSession']>[0]) => runner?.start({ ...input, directCardStart: true }));
+  bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory }: Parameters<StudioAPI['startSession']>[0]) =>
+    runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, directCardStart: true }));
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
@@ -5968,6 +5974,8 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
   }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error));
   void agentCardMetadataBridge.start().catch(() => undefined);
   agentBrowserBridge = new AgentBrowserBridge(store, inspectAgentBrowserPage);
+  teamAgentBridge = new TeamAgentBridge();
+  await teamAgentBridge.start().catch(() => console.error('[Branchloom] team coordination bridge unavailable'));
   void agentBrowserBridge.start().catch((error) => console.error('[Branchloom] optional agent browser bridge unavailable', error));
   installIpc();
   void teamLocalService?.resumeSavedHost().catch((error: unknown) =>
@@ -6029,6 +6037,8 @@ app.on('before-quit', () => {
   agentCardMetadataBridge = null;
   agentBrowserBridge?.close();
   agentBrowserBridge = null;
+  teamAgentBridge?.close();
+  teamAgentBridge = null;
   commandRunner?.dispose();
   commandRunner = null;
   devEnvironmentRunner?.dispose();

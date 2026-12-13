@@ -13,6 +13,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
+import { postTeamCoordination, readTeamRunCoordination, saveTeamCoordination, teamCoordination } from './team-coordination';
+import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
@@ -664,6 +666,14 @@ export class TeamCoordinatorHttp {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
           const visibleCardIds = snapshot.cards.map((card) => card.id);
+          // Only the authenticated project board carries group links. Shared viewer links stay unchanged.
+          const links = visibleCardIds.length ? this.store.db.prepare(`SELECT l.card_id, g.id, (
+            SELECT COUNT(*) FROM team_coordination_messages m WHERE m.group_id = g.id AND m.revision = g.revision
+              AND m.kind = 'question' AND NOT EXISTS (SELECT 1 FROM team_coordination_messages a WHERE a.reply_to = m.id)
+            ) AS open_questions FROM team_coordination_cards l JOIN team_coordination_groups g ON l.group_id = g.id
+            WHERE g.project_id = ? AND l.card_id IN (${visibleCardIds.map(() => '?').join(',')})`)
+            .all(board[1]!, ...visibleCardIds) as Array<{ card_id: string; id: string; open_questions: number }> : [];
+          const groups = new Map(links.map((link) => [link.card_id, { id: link.id, openQuestions: link.open_questions }]));
           const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
             FROM cards WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
             .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }> : [];
@@ -694,6 +704,7 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+            ...(groups.has(card.id) ? { coordination: groups.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
@@ -710,8 +721,31 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
-          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
+          expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
+          coordinationVersion: value.coordinationVersion as number | undefined });
         return reply(response, result.repeated ? 200 : 201, result);
+      }
+      const coordination = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/coordination(?:\/(read|messages))?$/.exec(path);
+      if (coordination && (request.method === 'POST' || (!coordination[3] && request.method === 'GET'))) {
+        const projectId = coordination[1]!, cardId = coordination[2]!, action = coordination[3];
+        if (!UUID.test(projectId) || !UUID.test(cardId) || requestUrl.search) throw new Error('Invalid team coordination request.');
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const target = { credential: actorCredential, workspaceId: actor.workspaceId, projectId, cardId };
+        if (request.method === 'GET') return reply(response, 200, teamCoordination(this.store, target));
+        const value = await body(request, action ? MAX_BODY : 8_192);
+        const fields = action ? ['groupId', 'revision', 'runId', 'deviceId']
+          : ['groupId', 'expectedRevision', 'cardIds', 'agreement', 'remove'];
+        if (action === 'messages') fields.push('mutationId', 'kind', 'text', 'replyTo');
+        if (Object.keys(value).some((key) => !fields.includes(key))) throw new Error('Invalid team coordination request.');
+        if (!action) return reply(response, 200, saveTeamCoordination(this.store, { ...target,
+          groupId: value.groupId as string | null, expectedRevision: value.expectedRevision as number,
+          cardIds: value.cardIds as string[], agreement: value.agreement as string, remove: value.remove as boolean | undefined }));
+        // Only a worker for this exact run can refresh or post. The server derives ownership from the credential.
+        const run = { ...target, groupId: value.groupId as string, revision: value.revision as number,
+          runId: value.runId as string, deviceId: value.deviceId as string };
+        if (action === 'read') return reply(response, 200, readTeamRunCoordination(this.store, run));
+        return reply(response, 200, postTeamCoordination(this.store, { ...run, mutationId: value.mutationId as string,
+          kind: value.kind as TeamCoordinationPost['kind'], text: value.text as string, replyTo: value.replyTo as string | undefined }));
       }
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
       const activeMemberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/active$/.exec(path);
@@ -773,7 +807,8 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const input = { credential: actorCredential, projectId: memberRunAction[1]!,
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
-        if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, input));
+        if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
+          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined }));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           state: value.state as 'running' | 'succeeded' | 'failed',
@@ -939,6 +974,12 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Team coordination changed. Reload before retrying.' ||
+        message === 'Team coordination is locked by an active run.' ||
+        message === 'Team coordination message limit reached.') {
+        reply(response, 409, { error: message });
+      } else if (message === 'Invalid team coordination request.' || message === 'Team coordination contains sensitive content.') {
+        reply(response, 400, { error: message });
       } else if (message === 'Team project message mutation already used for another command.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team calendar event changed. Reload before saving.' ||
@@ -1031,6 +1072,8 @@ export class TeamCoordinatorHttp {
       } else if (message.includes('reserved this card') ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });
+      } else if (message === 'Team coordination needs review.') {
+        reply(response, 409, { error: message });
       } else if (message === 'Host Git base changed. Reserve again after review.' ||
         message === 'Team member run state changed. Reload before reporting.') {
         reply(response, 409, { error: message });

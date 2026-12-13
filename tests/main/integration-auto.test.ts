@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
+import { postLocalCoordination, recordTeamCoordinationLaunch, saveTeamCoordination } from '../../src/main/team-coordination';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -49,6 +52,46 @@ function fixture() {
 }
 
 describe('opt-in automatic integration', () => {
+  it('holds a reviewed, tested merge when the team asks a question or changes the agreement', async () => {
+    const f = fixture();
+    try {
+      const { card, tree } = f.completedCard('Service', 'result.txt');
+      const original = git(f.repo, ['rev-parse', 'HEAD']);
+      const peer = f.store.createCard({ projectId: f.project.id, columnId: card.columnId, title: 'Client' });
+      const owner = createTeamWorkspace(f.store.db, { workspaceName: 'Synthetic', projectId: f.project.id, ownerName: 'Owner' });
+      const scope = { workspaceId: owner.workspaceId, projectId: f.project.id };
+      const save = { ...scope, credential: owner.credential, cardId: card.id, cardIds: [card.id, peer.id],
+        groupId: null, expectedRevision: 0, agreement: 'Use JSON.' };
+      const group = saveTeamCoordination(f.store, save).group!;
+      const agentId = f.store.agents()[0]!.id;
+      const run = f.store.createSession({ cardId: card.id, agentId, worktreePath: tree.path });
+      recordTeamCoordinationLaunch(f.store, card.id, run.id, group);
+      f.store.finishSession(run.id, 'exited', 0);
+      prepareIntegration(f.store, card.id);
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      attestIntegrationReview(f.store, { cardId: card.id, confirm: true });
+      expect(await runIntegrationTest(f.store, card.id)).toMatchObject({ state: 'passed', current: true });
+      const other = f.store.createSession({ cardId: peer.id, agentId });
+      recordTeamCoordinationLaunch(f.store, peer.id, other.id, group);
+      postLocalCoordination(f.store, { ...scope, cardId: peer.id, runId: other.id, groupId: group.id,
+        revision: group.revision, mutationId: randomUUID(), kind: 'question', text: 'Which property?' });
+      f.store.finishSession(other.id, 'exited', 0);
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('Fragen');
+      const current = saveTeamCoordination(f.store, { ...save, groupId: group.id,
+        expectedRevision: group.revision, agreement: 'Use XML.' }).group!;
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('geändert');
+      const latest = f.store.createSession({ cardId: card.id, agentId, worktreePath: tree.path });
+      recordTeamCoordinationLaunch(f.store, card.id, latest.id, current);
+      f.store.finishSession(latest.id, 'exited', 0);
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      expect(integrationQueue(f.store, f.project.id)[0]?.reason).toContain('Card changed');
+      expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(original);
+    } finally { f.store.close(); }
+  }, 60_000);
+
   it('cannot be enabled after a queue start but can be disabled immediately', () => {
     const f = fixture();
     try {

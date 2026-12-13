@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { AgentPreset } from '../shared/types';
+import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
+  TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
+import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentContext, teamCodexArgs } from './team-agent-bridge';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { assertSafeModelContext } from './sensitive-content';
@@ -20,8 +23,11 @@ type WorkerTarget = { workspaceId: string; projectId: string; runId: string; dev
 /** The coordinator transport is injectable so the worker cannot access stored team credentials. */
 export interface TeamMemberRunRemote {
   reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number;
-    mutationId: string }): Promise<{ run: TeamMemberRun; repeated: boolean }>;
-  claimMemberRun(input: WorkerTarget): Promise<{ run: TeamMemberRun; claimed: boolean }>;
+    mutationId: string; coordinationVersion?: number }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef }>;
+  claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef }): Promise<{ run: TeamMemberRun; claimed: boolean }>;
+  teamCoordination?(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot>;
+  readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
+  postTeamCoordination?(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot>;
   reportMemberRun(input: WorkerTarget & { state: 'running' | 'succeeded' | 'failed';
     exitCode?: number | null; changedPaths?: string[] }): Promise<TeamMemberRun>;
   cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
@@ -105,11 +111,12 @@ function stopLocalProcessTree(pid: number): Promise<void> {
 }
 
 export function runLocalMemberProcess(input: { executable: string; args: string[]; cwd: string;
+  teamEnvironment?: typeof NO_TEAM_AGENT_ACCESS;
   codexJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0',
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment,
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
       BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
@@ -179,9 +186,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     throw new Error('The custom local agent must accept the task prompt explicitly.');
   }
   const root = checkoutRoot(input.checkoutPath);
+  const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
   const reserve = await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
     cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
-    mutationId: input.mutationId });
+    mutationId: input.mutationId, ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
   confirmedRun(reserve.run, input);
   const run = reserve.run;
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
@@ -191,17 +199,33 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     catch { /* A local view cannot change the durable run. */ }
   };
   let claimed = false;
+  let bridge: TeamAgentBridge | undefined;
   try {
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     if (run.state !== 'reserved') throw new Error('This member run has already been claimed or completed.');
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
     if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
     const planningContext = run.cardPlanningContext ?? '';
+    const binding = reserve.coordination;
+    const verify = (snapshot: TeamCoordinationSnapshot) => {
+      if (!binding || snapshot.workspaceId !== run.workspaceId || snapshot.projectId !== run.projectId ||
+        snapshot.cardId !== run.cardId) throw new Error('Invalid coordination scope.');
+      return requireCurrentGroup(snapshot.group, run.cardId, binding);
+    };
+    let shared = '';
+    if (binding) {
+      if (!canCoordinate) throw new Error('Update Branchloom to use this team agreement.');
+      const current = verify(await input.remote.teamCoordination!({ workspaceId: run.workspaceId,
+        projectId: run.projectId, cardId: run.cardId }));
+      shared = teamAgentContext(current, run.cardId, false, input.agent.kind === 'codex');
+      bridge = new TeamAgentBridge();
+      await bridge.start();
+    }
     assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
       { field: 'Team card brief', text: run.cardBrief },
       ...(planningContext ? [{ field: 'Saved team card planning', text: planningContext }] : [])]);
     const prompt = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}` +
-      (planningContext ? `\n\n${planningContext}` : '');
+      (planningContext ? `\n\n${planningContext}` : '') + (shared ? `\n\n${shared}` : '');
     if (prompt.length > 30_000) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     mkdirSync(input.worktreeBase, { recursive: true });
@@ -219,7 +243,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, input.agent),
       ...buildAgentArgs(input.agent, prompt, 'one-shot', undefined, undefined, 'workspace')];
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
-    const response = await input.remote.claimMemberRun(target);
+    const response = await input.remote.claimMemberRun(binding ? { ...target, coordination: binding } : target);
     confirmedRun(response.run, input);
     if (!response.claimed || response.run.id !== run.id || response.run.state !== 'dispatching') {
       throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');
@@ -272,8 +296,18 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           }
         }).finally(() => { runningReport = null; });
     };
+    const revoke = () => bridge?.revoke(run.id);
     try {
-      processResult = response.run.stopRequestedAt ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path,
+      let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
+      if (binding && bridge) {
+        const scope = { ...target, cardId: run.cardId, groupId: binding.id, revision: binding.revision };
+        teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding,
+          read: async () => verify(await input.remote.readTeamRunCoordination!(scope)),
+          post: async (message) => verify(await input.remote.postTeamCoordination!({ ...scope, ...message })) });
+        if (input.agent.kind === 'codex') args.splice(launcher.prefixArgs.length, 0, ...teamCodexArgs(teamEnvironment));
+        localSignal.addEventListener('abort', revoke, { once: true });
+      }
+      processResult = response.run.stopRequestedAt ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
         codexJson: input.agent.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();
@@ -284,6 +318,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       if (error instanceof ProcessStopUnconfirmedError) throw error;
       processResult = null;
     } finally {
+      revoke();
+      localSignal.removeEventListener('abort', revoke);
       childAlive = false;
       if (heartbeat) clearInterval(heartbeat);
     }
@@ -327,5 +363,5 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       catch { /* The coordinator may be unreachable or the claim may be uncertain. */ }
     }
     throw error;
-  }
+  } finally { bridge?.close(); }
 }

@@ -1,0 +1,57 @@
+.team-memory { container-type: inline-size; max-width: 1180px; }
+.team-memory-intro, .team-memory-reading header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.team-memory p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.team-memory > [role] { margin-bottom: 12px; }
+.team-memory-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 30%) minmax(0, 1fr);
+  gap: clamp(20px, 3cqw, 42px);
+  align-items: start;
+}
+.team-memory-layout aside { min-width: 0; border-right: 1px solid var(--border); padding-right: 18px; }
+.team-memory-layout aside > label { position: relative; display: flex; align-items: center; margin-bottom: 14px; }
+.team-memory-layout aside > label > svg { position: absolute; left: 10px; color: var(--muted); }
+.team-memory-layout aside > label > input { width: 100%; padding-left: 32px; min-width: 0; font-size: 13px; }
+.team-memory-list {
+  max-height: max(240px, 58vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent;
+}
+.team-memory-list h3 { margin: 3px 8px 7px; color: var(--muted); font-size: 12px; font-weight: 560; }
+.team-memory-list section + section { margin-top: 20px; }
+.team-memory-list button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  gap: 4px;
+  padding: 9px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.team-memory-list button:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+.team-memory-list button[aria-current] { background: color-mix(in srgb, currentColor 9%, transparent); font-weight: 590; }
+.team-memory-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.team-memory-list small { font-size: 12px; font-weight: 430; color: var(--muted); }
+.team-memory-reading { min-width: 0; max-width: 76ch; }
+.team-memory-reading header h3 { margin: 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.team-memory-reading header .text-button { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.team-memory-reading .team-coordination-content { gap: 13px; }
+.team-memory-reading .team-coordination-content p { line-height: 1.6; }
+@container (max-width: 620px) {
+  .team-memory-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .team-memory-layout aside { border-right: 0; padding-right: 0; }
+  .team-memory-list { max-height: 150px; }
+  .team-memory-reading header { flex-wrap: wrap; }
+}

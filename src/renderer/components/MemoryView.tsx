@@ -11,18 +11,21 @@ import type { Mutate } from './shared';
 import { MemoryVaultImportDialog } from './MemoryVaultImportDialog';
 import { MemoryGitSourcePanel } from './MemoryGitSourcePanel';
 import { ProjectKnowledgeIndex } from './ProjectKnowledgeIndex';
+import { TeamMemoryView } from './TeamMemoryView';
+import { UsersRound } from 'lucide-react';
 import '../memory.css';
 import '../memory-workspace.css';
 
 interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openNote?: { id: string; token: number } | null; onOpenSession?: (id: string) => void; onOpenCard?: (id: string) => void }
 
-type MemoryArea = 'notes' | 'graph' | 'sources';
+type MemoryArea = 'notes' | 'graph' | 'sources' | 'team';
 const areas = [['notes', 'Notizen', BookOpen], ['graph', 'Notizgraph', Network], ['sources', 'Projektquellen', Files]] as const;
 const blankDraft = { title: '', body: '', tags: '' };
 const draftFor = (note: MemoryNote | null) => note ? { title: note.title, body: note.body, tags: note.tags.join(', ') } : blankDraft;
 
-export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCard, registerLeaveGuard }: Props) {
+export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSession, onOpenCard, registerLeaveGuard }: Props & { workspaceId?: string }) {
   const [area, setArea] = useState<MemoryArea>(() => openNote ? 'notes' : snapshot.notes.length ? 'graph' : 'sources');
+  const [teamEditing, setTeamEditing] = useState(false);
   const [query, setQuery] = useState('');
   const [navigation, setNavigation] = useState(() => ({ ...emptyNoteNavigation(),
     currentId: openNote?.id ?? snapshot.notes[0]?.id ?? null }));
@@ -61,8 +64,9 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   const tags = useMemo(() => [...new Set(notes.flatMap((note) => note.tags))].sort((a, b) => a.localeCompare(b, 'de-DE')), [notes]);
   const original = draftFor(selected);
   const dirty = Boolean(newNote || selected) && (draft.body !== original.body || draft.title !== original.title || draft.tags !== original.tags);
-  const mayLeave = () => !saving && (!dirty || window.confirm('Ungespeicherte Änderungen an der Notiz verwerfen?'));
-  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, saving]);
+  const mayLeaveTeam = () => !teamEditing || window.confirm('Ungespeicherte Team-Absprache verwerfen?');
+  const mayLeave = () => !saving && mayLeaveTeam() && (!dirty || window.confirm('Ungespeicherte Änderungen an der Notiz verwerfen?'));
+  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, saving, teamEditing]);
 
   function selectNote(id: string) {
     if (!notes.some((item) => item.id === id)) return;
@@ -254,7 +258,7 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
   return <div className="standard-page memory-page">
     <div className="view-header" ref={notesAreaRef}>
       <div><h2>Memory</h2></div>
-      <div className="memory-header-actions">
+      {area !== 'team' && <div className="memory-header-actions">
         <details className="memory-transfer"><summary>Import &amp; Export</summary><div>
           <input ref={fileInputRef} className="sr-only" type="file" accept=".md,text/markdown" aria-label="Markdown-Datei auswählen" onChange={(event) => void importMarkdown(event)} />
           <button className="secondary-button" type="button" onClick={() => fileInputRef.current?.click()}><Upload size={16} /> Markdown importieren</button>
@@ -262,20 +266,24 @@ export function MemoryView({ snapshot, mutate, openNote, onOpenSession, onOpenCa
           <button className="secondary-button" type="button" disabled={!notes.length || exportPending} onClick={() => void exportVault()}><Download size={16} /> {exportPending ? 'Export läuft…' : 'Alle Notizen exportieren'}</button>
         </div></details>
         <button className="primary-button" type="button" disabled={saving} onClick={() => beginNew()}><Plus size={17} /> Neue Notiz</button>
-      </div>
+      </div>}
     </div>
     <nav className="memory-areas" aria-label="Memory">
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
-        aria-current={area === id ? 'page' : undefined} onClick={() => setArea(id)}>
+        aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
         <Icon size={16} aria-hidden="true" />{name}{id === 'notes' && dirty && <small>Ungespeichert</small>}
       </button>)}
+      {workspaceId && <button type="button" data-area="team" aria-current={area === 'team' ? 'page' : undefined}
+        onClick={() => setArea('team')}><UsersRound size={16} aria-hidden="true" />Team-Memory</button>}
     </nav>
     {linkAt && <NoteLinkPicker notes={notes} source={selectedId} onClose={() => setLinkAt(null)} onInsert={insertLink}
       initial={draft.body.slice(linkAt.start, linkAt.end).replace(/^\[\[/, '').replace(/\]\]$/, '')} />}
     {importError ? <p className="inline-error" role="alert">{importError}</p> : null}
     {exportMessage ? <p className="memory-vault-feedback" role="status">{exportMessage}</p> : null}
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
-    {area === 'sources' ? <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
+    {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
+      : <p role="status">Das Teamprojekt ist nicht verfügbar.</p>)
+      : area === 'sources' ? <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
     {tags.length ? <div className="memory-tag-filter" aria-label="Notizen nach Tag filtern"><button className={activeTag ? '' : 'active'} type="button" aria-pressed={!activeTag} onClick={() => setActiveTag('')}>Alle</button>{tags.map((tag) => <button className={activeTag === tag ? 'active' : ''} key={tag} type="button" aria-pressed={activeTag === tag} onClick={() => setActiveTag(tag)}>#{tag}</button>)}</div> : null}
     <div className={showNoteGraph ? 'memory-layout' : 'memory-layout without-note-graph'}>
       <aside className="memory-list">

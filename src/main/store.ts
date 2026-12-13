@@ -45,6 +45,7 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installWhiteboardImages } from './whiteboard-images';
 import { installTeamWhiteboard } from './team-whiteboard';
+import { installTeamCoordination } from './team-coordination';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
 import { installTeamManagerSettings } from './team-manager-settings';
@@ -280,6 +281,7 @@ export class StudioStore {
     installTeamReview(this.db);
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
+    installTeamCoordination(this.db);
     installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);

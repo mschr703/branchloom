@@ -6,6 +6,8 @@ import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../shared
 export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
 export type { TeamMemberColor } from '../shared/team-member-color';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
+import { coordinationForCard } from './team-coordination';
+import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { assertProjectCanStart } from './project-pause';
@@ -511,8 +513,8 @@ function expireMemberReservations(db: Database.Database, now: string): void {
 
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  cardId: string; deviceId: string; expectedRevision: number; mutationId: string }, now = new Date()):
-  { run: TeamMemberRun; repeated: boolean } {
+  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number }, now = new Date()):
+  { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team member run request.');
@@ -520,6 +522,14 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const timestamp = now.toISOString();
     expireMemberReservations(store.db, timestamp);
+    const binding = () => {
+      const card = store.card(input.cardId);
+      if (card.projectId !== input.projectId) throw new Error('Team card is unavailable.');
+      const group = coordinationForCard(store, card.id);
+      if (!group) return {};
+      if (input.coordinationVersion !== 1 || group.stale) throw new Error('Team coordination needs review.');
+      return { coordination: { id: group.id, revision: group.revision } };
+    };
     const previous = store.db.prepare('SELECT * FROM team_member_runs WHERE workspace_id = ? AND mutation_id = ?')
       .get(actor.workspaceId, input.mutationId) as TeamMemberRunRow | undefined;
     if (previous) {
@@ -527,7 +537,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
         throw new Error('Mutation ID was already used for another action.');
       assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
-      return { run: memberRun(previous), repeated: true };
+      return { run: memberRun(previous), repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
     }
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
@@ -544,6 +554,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       throw new Error('Team card is active. Pause the queue and finish its run before starting another agent.');
     if (store.db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(card.id))
       throw new Error('Another team member has reserved this card.');
+    const confirmedBinding = binding();
     const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
       encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     const baseCommit = git.status === 0 ? git.stdout.trim() : '';
@@ -557,7 +568,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       baseCommit, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
-    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false };
+    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false, ...confirmedBinding };
   }).immediate();
 }
 
@@ -578,7 +589,7 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string }): { run: TeamMemberRun; claimed: boolean } {
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef }): { run: TeamMemberRun; claimed: boolean } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
@@ -590,6 +601,9 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     // The planned date is part of the frozen agent prompt, but does not advance
     // content_revision. Compare the full saved context before dispatching.
     const card = store.card(row.card_id);
+    const group = coordinationForCard(store, row.card_id);
+    if (group ? group.stale || group.id !== input.coordination?.id || group.revision !== input.coordination?.revision
+      : input.coordination !== undefined) throw new Error('Team coordination needs review.');
     if (card.projectId !== input.projectId || card.archivedAt ||
       savedCardPlanningContext(card) !== row.card_plan_context)
       throw new Error('Card changed. Reload before applying this team action.');

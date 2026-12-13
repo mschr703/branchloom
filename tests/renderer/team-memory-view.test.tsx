@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
+import type { TeamCoordinationSnapshot, TeamCoordinationTarget } from '../../src/shared/team-coordination';
+import type { ProjectSnapshot } from '../../src/shared/types';
+import { App } from '../../src/renderer/App';
+import { MemoryView } from '../../src/renderer/components/MemoryView';
+import { TeamMemoryView } from '../../src/renderer/components/TeamMemoryView';
+
+// App also imports xterm, whose canvas renderer is unavailable in jsdom.
+vi.mock('../../src/renderer/components/SessionTerminal', () => ({ SessionTerminal: () => null }));
+vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
+  RemoteTeamBoardView: ({ projectId, focusCardId }: { projectId: string; focusCardId?: string }) =>
+    <div data-testid="member-board" data-project={projectId} data-card={focusCardId} />,
+}));
+
+const scope = { workspaceId: 'ws', projectId: 'shared' };
+const stamp = '2026-04-04T10:00:00Z';
+const card = (id: string, title: string, coordination?: { id: string; openQuestions: number }) => ({
+  id, title, coordination, columnId: 'todo', priority: 'none' as const, planningArea: null, nextStep: null,
+  runningSince: null, revision: 1, assigneeMemberId: null, plannedDueDate: null, completedAt: null, memberRun: null,
+});
+const quiet = { id: 'assets', openQuestions: 0 };
+const open = { id: 'schema', openQuestions: 1 };
+const icons = card('abcdef-icons', 'Symbole exportieren', quiet);
+const api = card('123456-api', 'Format festlegen', open);
+const board: CollaborativeTeamBoard = {
+  projectName: 'Shared', observedAt: stamp, columns: [{ id: 'todo', name: 'Offen' }],
+  queueState: 'off', projectPauseState: 'active', recentMemberRuns: [], truncated: false,
+  cards: [card('000000-docs', 'Handbuch'), icons, card('fedcba-colors', 'Farben prüfen', quiet),
+    api, card('654321-ui', 'Anzeige bauen', open)],
+};
+const agreement = 'Zeitangaben in UTC austauschen.';
+const otherAgreement = 'Grafiken als SVG liefern.';
+
+function details(target: TeamCoordinationTarget): TeamCoordinationSnapshot {
+  const group = board.cards.find(item => item.id === target.cardId)?.coordination;
+  return { ...target, canManage: true, group: group ? {
+    id: group.id, revision: 1, stale: false, updatedAt: stamp,
+    agreement: group.id === open.id ? agreement : otherAgreement,
+    cards: board.cards.filter(item => item.coordination?.id === group.id)
+      .map(({ id, title }) => ({ id, title, changed: false, active: true })),
+    messages: group.openQuestions ? [{ id: 'q', cardId: '654321-ui', runId: 'run', createdAt: stamp,
+      text: 'Welches Feld enthält die Uhrzeit?', kind: 'question', replyTo: null }] : [],
+  } : null };
+}
+
+function setup(extra: Record<string, unknown> = {}) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const teamBoard = vi.fn(async (_input: typeof scope) => board);
+  const teamCoordination = vi.fn(async (target: TeamCoordinationTarget) => details(target));
+  const saveTeamCoordination = vi.fn();
+  const onOpenCard = vi.fn();
+  vi.stubGlobal('studio', { teamBoard, teamCoordination, saveTeamCoordination, ...extra });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const render = (node: ReactNode = <TeamMemoryView {...scope} onOpenCard={onOpenCard} />) =>
+    act(async () => { root.render(node); });
+  const click = (node: HTMLElement) => act(async () => { node.click(); });
+  const button = (text: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text)!;
+  const list = () => [...host.querySelectorAll<HTMLButtonElement>('.team-memory-list button')];
+  const input = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return { host, render, click, input, button, list, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
+}
+
+it('reads one board index and opens and polls only the selected agreement, prioritising unanswered questions', async () => {
+  vi.useFakeTimers();
+  const { host, render, list, teamBoard, teamCoordination } = setup();
+  await render();
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: api.id });
+  expect(list()).toHaveLength(board.cards.length);
+  expect(list()[0]?.textContent).toContain('1 offene Frage');
+  expect(list()[0]?.getAttribute('aria-current')).toBe('true');
+  expect(host.querySelectorAll('.team-coordination')).toHaveLength(1);
+  expect(host.querySelector('details')?.open).toBe(true);
+  expect(host.querySelector('.team-coordination-agreement')?.textContent).toBe(agreement);
+  expect(host.textContent).toContain('Welches Feld enthält die Uhrzeit?');
+  expect(host.textContent).not.toContain(otherAgreement);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(teamBoard).toHaveBeenCalledTimes(1);
+  expect(teamCoordination).toHaveBeenCalledTimes(2);
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: api.id });
+});
+
+it('keeps an active editor bound to its card while the refreshed board is truncated', async () => {
+  vi.useFakeTimers();
+  const { host, click, render, input, button, teamBoard } = setup();
+  await render();
+  await click(button('Absprache bearbeiten'));
+  const editor = host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
+  await input(editor, 'Lokaler Zwischenstand');
+  teamBoard.mockResolvedValue({ ...board, truncated: true, cards: [icons] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: api.id });
+  expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(api.title);
+  expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Lokaler Zwischenstand');
+  await click(button('Abbrechen'));
+  expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(icons.title);
+});
+
+it('searches by title and short ID locally, then opens the chosen agreement and links to that exact card', async () => {
+  const { host, render, input, click, button, list, teamBoard, teamCoordination, onOpenCard } = setup();
+  await render();
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Teamkarten durchsuchen"]')!;
+  await input(search, ' handBUCH ');
+  expect(list()).toHaveLength(1);
+  expect(list()[0]?.textContent).toContain('Handbuch');
+  await input(search, '#ABCDEF');
+  expect(list()).toHaveLength(1);
+  expect(list()[0]?.textContent).toContain(icons.title);
+  expect(teamCoordination).toHaveBeenCalledTimes(1);
+  await click(list()[0]!);
+  expect(teamBoard).toHaveBeenCalledTimes(1);
+  expect(teamCoordination).toHaveBeenCalledTimes(2);
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: icons.id });
+  expect(host.querySelector('.team-coordination-agreement')?.textContent).toBe(otherAgreement);
+  expect(host.textContent).not.toContain(agreement);
+  await click(button('Zur Karte'));
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith(icons.id);
+});
+
+it('ignores a late board refresh and agreement response after switching projects within a workspace', async () => {
+  const { host, render, click, teamBoard, teamCoordination } = setup();
+  let resolveBoard!: (value: CollaborativeTeamBoard) => void;
+  let resolveDetails!: (value: TeamCoordinationSnapshot) => void;
+  teamCoordination.mockImplementationOnce(() => new Promise(resolve => { resolveDetails = resolve; }));
+  await render();
+  teamBoard.mockImplementationOnce(() => new Promise(resolve => { resolveBoard = resolve; }));
+  await click(host.querySelector('[aria-label="Team-Memory aktualisieren"]')!);
+  const next = { ...scope, projectId: 'next' };
+  teamBoard.mockResolvedValue({ ...board, cards: board.cards.filter(item => item.coordination?.id === quiet.id) });
+  await render(<TeamMemoryView {...next} />);
+  expect(host.textContent).toContain(otherAgreement);
+  await act(async () => {
+    resolveBoard(board);
+    resolveDetails(details({ ...scope, cardId: api.id }));
+  });
+  expect(host.textContent).toContain(otherAgreement);
+  expect(host.textContent).not.toContain(api.title);
+  expect(host.textContent).not.toContain(agreement);
+  expect(teamBoard).toHaveBeenLastCalledWith(next);
+  expect(teamCoordination).toHaveBeenCalledTimes(2);
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...next, cardId: icons.id });
+});
+
+it('keeps unsaved local notes out of the team view and requests, and guards an unfinished team edit', async () => {
+  const { host, render, input, click, button, list, teamBoard, teamCoordination, saveTeamCoordination } = setup();
+  const projectId = scope.projectId;
+  const snapshot: ProjectSnapshot = {
+    project: { id: projectId, name: 'Shared', path: '/synthetic', createdAt: stamp },
+    cards: [], agents: [], sessions: [], columns: [], workflows: [],
+    notes: [{ id: 'note', projectId, title: 'Private Idee', body: 'Lokaler Inhalt', tags: ['privat'],
+      links: [api.id], createdAt: stamp, updatedAt: stamp }],
+    queue: { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null,
+      pauseReason: null, completedCount: 0, updatedAt: null },
+    runPause: { projectId, state: 'active', requestedAt: null, running: [] },
+  };
+  const mutate = vi.fn();
+  await render(<MemoryView snapshot={snapshot} workspaceId={scope.workspaceId} openNote={{ id: 'note', token: 1 }} mutate={mutate} />);
+  expect(host.textContent).toContain('Lokaler Inhalt');
+  expect(teamBoard).not.toHaveBeenCalled();
+  await click(host.querySelector('.memory-modebar button.secondary-button')!);
+  await input(host.querySelector('.memory-body')!, 'Privater Entwurf');
+  const notes = host.querySelector<HTMLButtonElement>('[data-area="notes"]')!;
+  await click(host.querySelector('[data-area="team"]')!);
+  expect(host.textContent).toContain(agreement);
+  expect(host.textContent).not.toMatch(/Private Idee|Lokaler Inhalt|Privater Entwurf|#privat/);
+  expect(host.querySelector('.memory-body, .memory-transfer, .memory-preview')).toBeNull();
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: api.id });
+  await click(button('Absprache bearbeiten'));
+  const editor = host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
+  await input(editor, 'Technischer Entwurf');
+  expect(list().find(item => item.textContent?.includes(icons.title))?.disabled).toBe(true);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await click(notes);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Technischer Entwurf');
+  await click(button('Abbrechen'));
+  await click(notes);
+  expect(host.querySelector<HTMLTextAreaElement>('.memory-body')?.value).toBe('Privater Entwurf');
+  expect(mutate).not.toHaveBeenCalled();
+  expect(saveTeamCoordination).not.toHaveBeenCalled();
+});
+
+it('opens shared Memory from a member-only sidebar and routes the selected card back to the same board', async () => {
+  const { host, render, click, button, teamCoordination } = setup({
+    projects: async () => [],
+    teamWorkspace: async () => ({ member: { workspaceId: scope.workspaceId, id: 'guest', role: 'editor', revokedAt: null },
+      projects: [{ id: scope.projectId, name: 'Shared' }] }),
+    projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+    snapshot: () => new Promise(() => undefined),
+    hostedTeamProject: async () => null,
+    teamProjectPresence: async () => [],
+    setTeamProjectPresence: async () => [],
+    teamConnections: async () => [{ workspaceId: scope.workspaceId, memberId: 'guest', role: 'editor' }],
+    pendingTeamJoin: async () => null,
+    ownedTeamWorkspaces: async () => [],
+    reviewInboxItems: async () => ({ items: [], hasMore: false }),
+    agentQuestionDecisionCount: async () => 0,
+    onSessionEvent: () => () => undefined,
+    onBrowserSearchShortcut: () => () => undefined,
+  });
+  await render(<App />);
+  await click(host.querySelector('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Memory"]')!);
+  expect(host.textContent).toContain(agreement);
+  expect(host.querySelector('.memory-areas, .memory-transfer')).toBeNull();
+  expect(teamCoordination).toHaveBeenCalledWith({ ...scope, cardId: api.id });
+  await click(button('Zur Karte'));
+  expect(host.querySelector<HTMLElement>('[data-testid="member-board"]')?.dataset)
+    .toMatchObject({ project: scope.projectId, card: api.id });
+});

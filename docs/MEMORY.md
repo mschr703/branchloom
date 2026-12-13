@@ -1,5 +1,28 @@
 # Projektwissen und Memory-Notizen
 
+## Team-Memory für zusammengehörige Karten
+
+Öffne im Teamprojekt **Memory → Team-Memory** oder direkt den Abschnitt **Team-Memory** in einer Karte. Auf einem beigetretenen Gerät zeigt **Memory** direkt die Teamkarten. Die Suche findet Titel und Kartenkennungen im geladenen Board. Karten mit offenen Fragen stehen zuerst.
+
+1. Wähle als Projekt-Admin oder Eigentümer mit Planfreigabe **Karten verbinden**. Wähle zwei bis acht Karten aus demselben Projekt. Vorschläge orientieren sich am Planungsbereich und an gemeinsamen Begriffen im Titel.
+2. Halte die Zuständigkeiten und das gemeinsame Datenformat fest. Zum Beispiel übernimmt das Inventar alle Änderungen am Bestand. Der Shop fragt die Menge über `itemId` ab. Bestätige die Absprache. Eine Karte gehört gleichzeitig zu höchstens einer Gruppe.
+3. Startet eure Agenten wie gewohnt auf den jeweiligen Karten. Jeder neue Lauf erhält die Absprache, die beteiligten Kartentitel und einen begrenzten Auszug der Meldungen. Offene Fragen anderer Karten haben Vorrang. Der Abschnitt **Agentenabstimmung** zeigt gespeicherte Fragen, Antworten und Hinweise samt Karte, Laufkennung und Zeitpunkt. **Zur Karte** öffnet die Aufgabe im normalen Board.
+
+Die Agenten können den Verlauf lesen und Nachrichten hinterlassen. Eine Frage kann nur ein Lauf einer anderen beteiligten Karte beantworten. Ist gerade kein solcher Agent aktiv, bleibt die Frage bis zu einem späteren Lauf offen. Branchloom startet dafür keinen kostenpflichtigen Hilfslauf. Eine Antwort belegt den Austausch. Ob die Änderung zum vereinbarten Verhalten passt, muss ein Test oder eine Prüfung zeigen.
+
+### Was beim Start und beim Abschluss passiert
+
+- Codex bekommt pro Lauf die lokalen Werkzeuge `team_read` und `team_post`. Der Start verwendet eine [temporäre CLI-Konfiguration](https://developers.openai.com/codex/cli/reference/) und einen [Zugang aus der Prozessumgebung](https://developers.openai.com/codex/config-reference/). Andere unterstützte CLIs erhalten eine lokale HTTP-Anleitung. Die Freigaben der jeweiligen CLI gelten weiter. Ein unabhängiger Prüflauf erhält nur Lesekontext. Bei verknüpften Karten braucht Codex einen neuen Lauf mit aktueller Absprache.
+- Live-Abfragen erfolgen durch den Agenten. Die Oberfläche lädt den ausgewählten Verlauf regelmäßig nach. Eine CLI ohne Werkzeugzugriff oder ein Modell, das keine Rückfrage stellt, kann keine Abstimmung garantieren. Ein Startbeleg zeigt die mitgegebene Quelle. Erst gespeicherte Meldungen belegen den Austausch.
+- Offene Fragen sperren automatische Workflow-Abschlüsse, automatische Folgefreigaben und automatische Git-Integration. Ein Wechsel in die Spalte Review kann weiterhin auf einen zu prüfenden Einzelabschluss hinweisen. Nach einer Pause prüfe die Antworten und den Arbeitsstand vor dem bewussten Fortsetzen.
+- Änderungen an Titel, Beschreibung, Planungsbereich oder nächstem Schritt sowie entfernte Karten machen eine Absprache überprüfungsbedürftig. Während aktiver Läufe ist die Gruppe gesperrt. Eine neue Bestätigung beginnt einen neuen Nachrichtenverlauf. **Gruppe trennen** löscht die Absprache und ihre Nachrichten für alle beteiligten Karten. Die Versionsbindung früherer lokaler Läufe bleibt erhalten.
+
+### Freigabe und Grenzen
+
+Mitglieder mit Lesezugriff auf das Projekt können die Absprachen sehen. Die Gruppen begrenzen den Kontext der Agenten. Sie sind keine privaten Unterhaltungen. Der Teamzugang übergibt weder die persönliche Notizsammlung noch vollständige fremde Aufträge, lokale Zugangsdaten oder Terminalprotokolle. Teile nur projekttaugliche Inhalte. Die Erkennung bekannter Schlüsselformate und persönlicher Pfade ist begrenzt.
+
+Pro Version passen bis zu 1.200 Zeichen in die Absprache und bis zu 20 Meldungen mit jeweils höchstens 480 Zeichen in den Verlauf. Für jede offene Frage bleibt ein Antwortplatz reserviert. Aktualisiere Teamserver und Clients gemeinsam. Ältere Clients können auf einem aktualisierten Teamserver keine verknüpfte Karte ohne die zugehörige Absprache als Mitglied starten.
+
 ## Automatischer lokaler Projektindex
 
 Beim Öffnen von **Memory** aktualisiert Branchloom einen projektbezogenen Wortindex in der lokalen App-Datenbank. Dafür ist keine manuelle Notiz und kein `[[...]]`-Verweis nötig. Der Index liest gespeicherte Board-Aufgaben einschließlich Priorität und Labels, abgeschlossene Agentenläufe mit gespeichertem Terminaltext, bis zu 120 Commits und begrenzte, getrackte Quelldateien vom verfügbaren Standard-Branch. Ein vorhandener lokaler `main`- oder `master`-Stand hat Vorrang vor einem Remote-Tracking-Stand, sodass lokale Commits ohne Push erfasst werden. **Index aktualisieren** liest Git erneut, auch wenn sich der Commit-Hash nicht geändert hat; ein unvollständiger Scan wird beim nächsten Öffnen ebenfalls wiederholt. Die Oberfläche nennt die wirklichen Quellenzahlen, den Stand und unvollständige oder fehlende Git-Quellen. Aufgaben und Agentenverläufe bleiben auch ohne Git suchbar.

@@ -115,7 +115,7 @@ function navigationItem({ activeView, language = 'de', decisionCount, decisionHa
 }
 
 const sharedPlanning = primaryViews.filter(({ id }) => id === 'board' || id === 'whiteboard' || id === 'calendar');
-const sharedCollaboration = views.filter(({ id }) => id === 'team' || id === 'decisions');
+const sharedCollaboration = views.filter(({ id }) => id === 'team' || id === 'decisions' || id === 'memory');
 
 export function SharedProjectNavigation(props: NavigationProps) {
   const item = navigationItem(props);

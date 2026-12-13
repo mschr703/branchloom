@@ -12,6 +12,7 @@ const sourceLabel: Record<RunSource, string> = {
   'api-contract': 'Freigegebener API-Vertrag',
   'component-reference': 'Ausgewählte Komponentenreferenzen',
   'card-memory': 'Ausgewähltes Projektwissen',
+  'team-coordination': 'Team-Memory',
   'codex-resume-id': 'Gespeicherte Codex-Gesprächs-ID',
   'codex-resume-picker': 'Codex-Gesprächsauswahl im Terminal',
 };
