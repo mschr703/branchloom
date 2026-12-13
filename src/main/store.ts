@@ -900,6 +900,10 @@ export class StudioStore {
       const destination = input.action === 'move' ? this.column(input.columnId) : null;
       if (destination && destination.projectId !== input.projectId) throw new Error('Zielspalte gehört zu einem anderen Projekt.');
       const cards = input.cardIds.map((id) => this.card(id));
+      if (cards.some((item) => item.projectId !== input.projectId)) throw new Error('Karte gehört zu einem anderen Projekt.');
+      if (cards.some((item) => item.archivedAt)) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+      // An active member reservation blocks the action even if the owner refreshes the revision.
+      for (const item of cards) assertNoTeamMemberRun(this.db, item.id);
       const shared = Boolean(this.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId));
       if (shared) {
         const revision = this.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?');
@@ -909,9 +913,6 @@ export class StudioStore {
             throw new Error('Eine Teamkarte wurde geändert. Prüfe die Auswahl erneut.');
         }
       }
-      if (cards.some((item) => item.projectId !== input.projectId)) throw new Error('Karte gehört zu einem anderen Projekt.');
-      if (cards.some((item) => item.archivedAt)) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-      for (const item of cards) assertNoTeamMemberRun(this.db, item.id);
       const selected = new Set(input.cardIds);
       const runningSessions = this.db.prepare("SELECT card_id FROM sessions WHERE project_id = ? AND state = 'running'").all(input.projectId) as Array<{ card_id: string }>;
       if (runningSessions.some((row) => selected.has(row.card_id))) throw new Error('Laufende Agentensitzung zuerst stoppen.');

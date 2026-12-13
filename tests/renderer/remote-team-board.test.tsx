@@ -85,6 +85,45 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('pans empty space on the shared board without capturing cards or the native scrollbar', async () => {
+  const view = setup(false);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const scroll = view.host.querySelector<HTMLDivElement>('.board-scroll')!;
+    const columns = scroll.querySelector<HTMLElement>(':scope > .board-columns')!;
+    const card = columns.querySelector<HTMLButtonElement>('.task-card')!;
+    Object.defineProperties(scroll, { scrollWidth: { value: 1200 }, clientWidth: { value: 500 },
+      offsetWidth: { value: 500 }, clientHeight: { value: 390 }, offsetHeight: { value: 400 } });
+    scroll.getBoundingClientRect = () => new DOMRect(0, 0, 500, 400);
+    scroll.setPointerCapture = vi.fn();
+    scroll.hasPointerCapture = () => true;
+    scroll.releasePointerCapture = vi.fn();
+    scroll.scrollLeft = 25;
+    const pointer = (target: HTMLElement, type: string, clientX: number, clientY = 250) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperties(event, { pointerType: { value: 'mouse' }, pointerId: { value: 3 } });
+      target.dispatchEvent(event);
+    };
+    pointer(card, 'pointerdown', 320);
+    pointer(scroll, 'pointerdown', 320, 395);
+    pointer(scroll, 'pointermove', 220);
+    expect(scroll.setPointerCapture).not.toHaveBeenCalled();
+    expect(scroll.scrollLeft).toBe(25);
+    pointer(columns, 'pointerdown', 320);
+    pointer(scroll, 'pointermove', 318);
+    expect(scroll.scrollLeft).toBe(25);
+    pointer(scroll, 'pointermove', 220);
+    expect(scroll.scrollLeft).toBe(125);
+    expect(scroll.classList.contains('is-panning')).toBe(true);
+    pointer(scroll, 'pointerup', 220);
+    expect(scroll.releasePointerCapture).toHaveBeenCalledWith(3);
+    expect(scroll.classList.contains('is-panning')).toBe(false);
+    await act(async () => { card.click(); });
+    expect(view.host.querySelector('.remote-team-card-detail')?.textContent).toContain('Build sign-in');
+  } finally { await view.cleanup(); }
+});
+
 it('opens a directly linked shared plan box from the member board card', async () => {
   const view = setup(false);
   const nodeId = uuid('000000000022');
@@ -289,6 +328,9 @@ it('uses one personal assignee filter for Kanban, table, search and due sorting 
   };
   try {
     await renderView();
+    expect(view.host.querySelector('.board-filters > .board-layout-switch + .board-search')).not.toBeNull();
+    expect(view.host.querySelector('.board-toolbar .board-layout-switch')).toBeNull();
+    expect(view.host.querySelector('.task-card')?.textContent).not.toContain('Gemeinsamer Entwurf');
     const filter = () => view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamkarten nach Verantwortung filtern"]')!;
     const choose = async (value: string) => { await act(async () => { filter().value = value; filter().dispatchEvent(new Event('change', { bubbles: true })); }); };
     expect(view.host.querySelectorAll('.task-card')).toHaveLength(4);
@@ -867,7 +909,7 @@ it('drops a cached board when the coordinator rejects a later access check', asy
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     view.teamBoard.mockRejectedValueOnce(new Error('Access revoked.'));
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.textContent).not.toContain('Build sign-in');
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
@@ -905,13 +947,13 @@ it('retains the last authenticated draft during a transport outage but blocks ne
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     view.teamBoard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamBoard': Error: Coordinator is unavailable."));
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.textContent).toContain('Verbindung unterbrochen');
     expect(view.host.textContent).toContain('Tailscale und den aktivierten Team-Zugang');
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(false);

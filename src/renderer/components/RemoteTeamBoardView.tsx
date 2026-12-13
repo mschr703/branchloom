@@ -14,6 +14,7 @@ import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeam
   teamBoardAssigneeMatches, type TeamBoardAssigneeFilter } from '../team-board-assignee-filter';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { TeamCardCreateControl } from './TeamCardCreateControl';
+import { BoardScroll } from './BoardScroll';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
@@ -30,7 +31,7 @@ import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
 import './team-workspace-view.css';
 import './remote-team-board.css';
-import '../board-layout-switch.css';
+import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
@@ -53,7 +54,7 @@ export function SharedCardSummary({ card, members, observedAt }: {
     <span className="task-card-footer">
       <span className="task-card-agent-state" data-freshness={run ? memberRunFreshness(run.state, run.updatedAt, observedAt) : undefined}>
         {run ? `${run.actorName} · ${memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)}`
-          : card.runningSince ? 'Hostlauf gemeldet' : 'Gemeinsamer Entwurf'}
+          : card.runningSince ? 'Hostlauf gemeldet' : card.completedAt ? 'Abgeschlossen' : 'Kein Lauf gemeldet'}
       </span>
       {card.assigneeMemberId && <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>}
     </span>
@@ -433,8 +434,10 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
         <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
           canCreate={rights.canCreateCard} canPropose={rights.canProposePlan}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
-      <div className="board-layout-switch" role="group" aria-label="Boarddarstellung"><button type="button" aria-pressed={boardLayout === 'kanban'} onClick={() => chooseBoardLayout('kanban')}>Kanban</button><button type="button" aria-pressed={boardLayout === 'table'} onClick={() => chooseBoardLayout('table')}>Tabelle</button></div></div>
-    <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter"><label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
+    </div>
+    <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter">
+      <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} />
+      <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
       <label className="board-table-sort remote-team-assignee-filter">Verantwortung<select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label="Teamkarten nach Verantwortung filtern" title="Persönliche Ansicht; gemeinsame Karten bleiben unverändert"><option value="all">Alle Karten</option>{board && rights && ownMemberId ? <option value={`member:${ownMemberId}`}>Meine Karten</option> : null}<option value="unassigned">Nicht zugewiesen</option>{board && rights && ownMemberId ? members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>) : null}</select></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label="Aufgaben gruppieren"><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>Planungsbereich</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>Bearbeitungsstufe</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">Sortieren<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label="Teamaufgaben sortieren" title="Nur Ansicht; ändert weder Board- noch Agentenreihenfolge"><option value="board">Board-Reihenfolge</option><option value="due">Nächster Termin</option></select></label> : null}
@@ -449,7 +452,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { selectCard(cardId); setProposalFocusCardId(cardId); }}
       onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
-      onOpenCard={selectCard} /> : <div className="board-columns" aria-label="Gemeinsame Projektspalten">{board.columns.map((column) => {
+      onOpenCard={selectCard} /> : <BoardScroll columnsLabel="Gemeinsame Projektspalten">{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
@@ -457,7 +460,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           <SharedCardSummary card={card} members={members} observedAt={board.observedAt} />
         </button></div>)}{cards.length === 0 ? <p className="empty-column">{query || effectiveAssigneeFilter !== 'all' ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
-    })}</div>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+    })}</BoardScroll>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">Das Board zeigt bis zu 200 Karten. Ein direkter Kartenlink lädt auch eine Karte außerhalb dieses Ausschnitts.</p> : null}</> : null}
