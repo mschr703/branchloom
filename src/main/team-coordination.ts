@@ -172,7 +172,7 @@ export function teamCoordinationBlocker(store: StudioStore, cardId: string, sess
     if (sessionId) {
       const asked = questionsFromRun(group, sessionId, cardId);
       if (group.messages.some((m) => m.replyTo && asked.has(m.replyTo) && !m.fetchedAt))
-        return 'Der fragende Lauf hat eine Antwort im Team-Memory nicht abgerufen. Prüfe das Ergebnis vor der Freigabe.';
+        return 'Es ist nicht belegt, dass der fragende Lauf die Antwort im Team-Memory abgerufen hat. Prüfe das Ergebnis vor der Freigabe.';
     }
     return null;
   })();

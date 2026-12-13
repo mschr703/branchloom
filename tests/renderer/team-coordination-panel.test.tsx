@@ -295,7 +295,7 @@ it('distinguishes an unknown answer receipt from an uncollected or fetched answe
       ...group.messages, { ...answered.group.messages[1], fetchedAt },
     ] } });
     await tick();
-    expect(answer().textContent).toContain(fetchedAt ? 'Vom fragenden Lauf abgerufen' : 'Noch nicht vom fragenden Lauf abgerufen');
+    expect(answer().textContent).toContain(fetchedAt ? 'Vom fragenden Lauf abgerufen' : 'Noch kein Abruf durch den fragenden Lauf belegt');
     expect(answer().querySelector('small time')?.getAttribute('datetime') ?? null).toBe(fetchedAt);
     expect(answer().textContent).not.toMatch(/umgesetzt|bestätigt/);
   }
@@ -304,6 +304,8 @@ it('distinguishes an unknown answer receipt from an uncollected or fetched answe
   ] } });
   await tick();
   expect(answer().textContent).toContain('Der fragende Lauf ist beendet');
+  expect(answer().textContent).toContain('Ein Abruf der Antwort ist nicht belegt');
+  expect(answer().textContent).not.toContain('hat die Antwort nicht abgerufen');
   expect(answer().textContent).toContain('Prüfe das Ergebnis vor der Freigabe');
 });
 

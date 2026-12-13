@@ -319,6 +319,30 @@ it('only records an agent fetch for answers to questions from that exact live se
   expect(teamCoordinationBlocker(store, a.id, request.id)).toBeNull();
 });
 
+it('upgrades a conversation created before receipts without inventing whether the run collected its answer', () => {
+  const { db, a, b, target, save, local, read } = fixture();
+  const group = save();
+  const scope = { ...target, groupId: group.id, revision: group.revision };
+  const request = local(a.id), peer = local(b.id);
+  recordTeamCoordinationLaunch(store, a.id, request.id, group);
+  recordTeamCoordinationLaunch(store, b.id, peer.id, group);
+  const posted = postLocalCoordination(store, { ...scope, runId: request.id, mutationId: randomUUID(),
+    kind: 'question', text: 'Which format?' });
+  postLocalCoordination(store, { ...scope, cardId: b.id, runId: peer.id, mutationId: randomUUID(),
+    kind: 'answer', replyTo: posted.messages[0]!.id, text: 'ISO 8601' });
+  store.finishSession(peer.id, 'exited', 0);
+  store.finishSession(request.id, 'exited', 0);
+  // This in-memory fixture now has exactly the team tables available to the previous version.
+  db.exec('DROP TABLE team_coordination_fetches');
+  installTeamCoordination(db);
+  installTeamCoordination(db);
+  expect(read().messages).toMatchObject([
+    { kind: 'question', askingRunEnded: true }, { kind: 'answer', text: 'ISO 8601', fetchedAt: null },
+  ]);
+  expect(teamCoordinationBlocker(store, a.id, request.id)).toContain('nicht belegt');
+  expect(db.prepare('SELECT * FROM team_coordination_fetches').all()).toEqual([]);
+});
+
 it('prevents a changed plan or new messages being silently superseded while the admin is composing', () => {
   const { a, b, create, local, target, save, read } = fixture();
   const expectedCards = { [a.id]: 0, [b.id]: 0 };

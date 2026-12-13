@@ -101,8 +101,8 @@ function CoordinationHistory({ group, board, pending, ready }: {
           <p>{entry.text}</p>
           {entry.kind === 'answer' && entry.fetchedAt !== undefined && <small>
             {entry.fetchedAt ? <>Vom fragenden Lauf abgerufen · <time dateTime={entry.fetchedAt}>{displayTime(entry.fetchedAt)}</time></> : question?.askingRunEnded
-              ? 'Der fragende Lauf ist beendet und hat die Antwort nicht abgerufen. Prüfe das Ergebnis vor der Freigabe.'
-              : 'Noch nicht vom fragenden Lauf abgerufen'}
+              ? 'Der fragende Lauf ist beendet. Ein Abruf der Antwort ist nicht belegt. Prüfe das Ergebnis vor der Freigabe.'
+              : 'Noch kein Abruf durch den fragenden Lauf belegt'}
           </small>}
         </li>;
       })}

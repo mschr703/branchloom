@@ -12,9 +12,9 @@ Die Agenten können den Verlauf lesen und Nachrichten hinterlassen. Eine Frage k
 
 ### Wer wartet gerade auf wen?
 
-In Kanban und Tabelle steht **Antwort ausstehend** auf der fragenden Karte. **Antwort möglich** bedeutet, dass ein Lauf dieser Karte eine fremde Frage beantworten kann. Gehen Fragen in beide Richtungen, zeigt die Karte die beiden Anzahlen getrennt. Öffne eine beteiligte Karte, um den Verlauf zu sehen. Offene Fragen und nachweislich noch nicht abgerufene Antworten bleiben auch nach sechs neueren Meldungen sichtbar.
+In Kanban und Tabelle steht **Antwort ausstehend** auf der fragenden Karte. **Antwort möglich** bedeutet, dass ein Lauf dieser Karte eine fremde Frage beantworten kann. Gehen Fragen in beide Richtungen, zeigt die Karte die beiden Anzahlen getrennt. Öffne eine beteiligte Karte, um den Verlauf zu sehen. Offene Fragen und Antworten ohne belegten Abruf bleiben auch nach sechs neueren Meldungen sichtbar.
 
-Bei einer Antwort unterscheidet Branchloom zwischen dem Speichern der Nachricht und dem Abruf durch den fragenden Lauf. Nur ein erfolgreicher Lesezugriff dieses Laufs auf den gemeinsamen Verlauf zählt als Abruf. Wenn du selbst die Karte öffnest, bleibt der Abrufstatus unverändert. Der Zeitstempel sagt nichts darüber aus, ob der Agent die Antwort richtig verstanden und umgesetzt hat.
+Bei einer Antwort unterscheidet Branchloom zwischen dem Speichern der Nachricht und dem Abruf durch den fragenden Lauf. Nur der vom Teamserver erfasste Lesezugriff dieses Laufs auf den gemeinsamen Verlauf zählt als Abruf. Wenn du selbst die Karte öffnest, bleibt der Abrufstatus unverändert. Der Zeitstempel sagt nichts darüber aus, ob der Agent die Antwort richtig verstanden und umgesetzt hat. Frühere Versionen haben keine Abrufe erfasst. Bei diesen Antworten bleibt offen, ob der fragende Lauf sie erhalten hat.
 
 Endet der fragende Lauf vor dem Abruf, prüfe die Antwort und das Ergebnis zusammen. Beispiel: Der Shop fragt nach dem Inventarschlüssel, beendet aber seine Arbeit mit einer eigenen Annahme. Eine spätere Antwort des Inventar-Agenten kann den fertigen Shop nicht mehr ändern. Der betroffene Lauf bleibt für die automatische Freigabe gesperrt. Starte die Karte bei Bedarf mit der aktuellen Absprache erneut und prüfe das Zusammenspiel.
 
