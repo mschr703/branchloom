@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { AgentIdentity } from './AgentIdentity';
 
 export type PlanningSource = {
   messageId: string;
@@ -86,7 +87,8 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
   }
 
   return <section className="team-chat-planning-draft" aria-label="Planung aus Teamgespräch vorschlagen">
-    <header><div><strong>Planung vorschlagen</strong><span>Entwurf aus {source.managerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} von {source.author}</span></div>
+    <header><div><strong>Planung vorschlagen</strong><span>Entwurf aus {source.managerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} von {source.managerReplyId
+      ? <>Manager · <AgentIdentity name={source.author} kind="codex" role="management" /></> : source.author}</span></div>
       <button type="button" onClick={onClose} disabled={busy}>Schließen</button></header>
     <blockquote>{source.body}</blockquote>
     {submitted ? <p role="status">Vorschlag eingereicht (#{submitted.slice(0, 8)}). Die Karte bleibt bis zur Prüfung durch Owner oder Projekt-Admin unverändert.</p>

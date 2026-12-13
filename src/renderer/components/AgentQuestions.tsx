@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentQuestion, AgentQuestionSuggestion } from '../../shared/agent-questions';
 import { suggestAgentQuestionGroups } from '../../shared/agent-question-suggestions';
@@ -100,7 +101,7 @@ export function AgentQuestions({ projectId, onOpenCard, onOpenSession }: {
       return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id}>
         <label className="agent-question-choice"><input type="checkbox" checked={selected.includes(item.id)} disabled={!eligible || busy}
           onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
-          <span><strong>{item.question}</strong><small>{item.cardTitle} · {item.agentName} · Auftragsrevision {item.cardRevision} · {status(item)}</small></span></label>
+          <span><strong>{item.question}</strong><small>{item.cardTitle} · <AgentIdentity sessionId={item.sessionId} name={item.agentName} /> · Auftragsrevision {item.cardRevision} · {status(item)}</small></span></label>
         <div className="agent-question-links">{eligible ? <button type="button" className="decision-subaction" disabled={busy}
           onClick={() => { setSelected([item.id]); requestAnimationFrame(() => composeRef.current?.scrollIntoView({ block: 'nearest' })); }}>Antworten</button> : null}
           <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>Karte</button><button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>Sitzung</button></div>

@@ -29,10 +29,13 @@ it('keeps one owner-selected manager profile per team across restart without gra
     const saved = saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 0, agentId: agent.id, model: 'sample-model', effort: 'high',
       initiative: 'quiet', memberQuestionsEnabled: true });
-    expect(saved).toMatchObject({ agentId: agent.id, agentName: agent.name,
+    expect(saved).toMatchObject({ agentId: agent.id, agentName: agent.name, agentKind: agent.kind,
       model: 'sample-model', effort: 'high', initiative: 'quiet',
       memberQuestionsEnabled: true, revision: 1 });
     expect(readTeamManagerSettings(store, member.credential)).toEqual(saved);
+    expect(checkedTeamManagerSettings({ ...saved, agentKind: undefined }, owner.workspaceId).agentName).toBe(agent.name);
+    expect(() => checkedTeamManagerSettings({ ...saved, agentKind: 'unsupported' }, owner.workspaceId))
+      .toThrow(/invalid team manager settings/i);
     const legacySave = saveTeamManagerSettings(store, { credential: owner.credential,
       expectedRevision: 1, agentId: agent.id, model: 'legacy-model', effort: 'high',
       initiative: 'quiet' });

@@ -4,12 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('../../src/renderer/components/TeamWorkspaceView', () => ({
-  TeamWorkspaceView: ({ onOpenBoard, focusWhiteboard }: {
-    onOpenBoard: (target: { workspaceId: string; projectId: string; projectName: string }) => void;
+  TeamWorkspaceView: ({ area, workspaceId, projectId, focusWhiteboard }: {
+    area: string; workspaceId: string; projectId: string;
     focusWhiteboard?: { workspaceId: string; projectId: string; nodeId: string } | null;
-  }) => <div data-testid="team-workspace" data-focused-node={focusWhiteboard?.nodeId ?? ''}>
-    <button type="button" onClick={() => onOpenBoard({ workspaceId: 'workspace-a', projectId: 'project-a', projectName: 'Shared' })}>Open shared board</button>
-  </div>,
+  }) => <div data-testid="team-workspace" data-area={area} data-workspace={workspaceId}
+    data-project={projectId} data-focused-node={focusWhiteboard?.nodeId ?? ''} />,
 }));
 vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
   RemoteTeamBoardView: ({ onTeam }: { onTeam: (nodeId?: string) => void }) =>
@@ -25,13 +24,15 @@ it('routes a member board card link to the same team whiteboard node', async () 
   const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
-    projects: async () => [{ id: 'project-a', name: 'Shared', path: '/synthetic/a', createdAt: '' }],
+    projects: async () => [],
+    teamWorkspace: async () => ({ member: { workspaceId: 'workspace-a', id: 'guest', role: 'editor', revokedAt: null },
+      projects: [{ id: 'project-a', name: 'Shared' }] }),
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: () => new Promise(() => undefined),
     hostedTeamProject: async () => null,
     teamProjectPresence: async () => [],
     setTeamProjectPresence: async () => [],
-    teamConnections: async () => [],
+    teamConnections: async () => [{ workspaceId: 'workspace-a', memberId: 'guest', role: 'editor' }],
     pendingTeamJoin: async () => null,
     ownedTeamWorkspaces: async () => [],
     reviewInboxItems: async () => ({ items: [], hasMore: false }),
@@ -41,13 +42,20 @@ it('routes a member board card link to the same team whiteboard node', async () 
   } });
   try {
     await act(async () => { root.render(<App />); });
-    await act(async () => { mount.querySelector<HTMLButtonElement>('button[aria-label="Team"]')!.click(); });
-    await act(async () => { await Promise.resolve(); });
-    expect(mount.querySelector('[data-testid="team-workspace"]')).not.toBeNull();
-    await act(async () => { mount.querySelector<HTMLButtonElement>('[data-testid="team-workspace"] button')!.click(); });
+    const navigate = async (label: string) => {
+      const button = mount.querySelector<HTMLButtonElement>(`nav[aria-label="Gemeinsames Projekt"] button[aria-label="${label}"]`)!;
+      await act(async () => { button.click(); });
+    };
+    for (const [label, area] of [['Team', 'team'], ['Kalender', 'calendar'], ['Entscheidungen', 'reviews']]) {
+      await navigate(label!);
+      expect(mount.querySelector<HTMLElement>('[data-testid="team-workspace"]')?.dataset)
+        .toMatchObject({ area, workspace: 'workspace-a', project: 'project-a' });
+    }
+    await navigate('Board');
     await act(async () => { [...mount.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'Open linked team plan')!.click(); });
     expect(mount.querySelector('[data-testid="team-workspace"]')?.getAttribute('data-focused-node')).toBe('node-a');
+    expect(mount.querySelector('[data-testid="team-workspace"]')?.getAttribute('data-area')).toBe('whiteboard');
   } finally {
     await act(async () => { root.unmount(); });
     if (priorApi) Object.defineProperty(window, 'studio', priorApi); else Reflect.deleteProperty(window, 'studio');

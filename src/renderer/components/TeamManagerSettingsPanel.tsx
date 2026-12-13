@@ -1,3 +1,4 @@
+import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team-manager-settings';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
@@ -59,7 +60,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
   };
 
   return <details className="team-manager-settings">
-    <summary><span>Team-Manager</span><small>{currentSaved?.agentName ?? 'Noch kein Agent gewählt'} · {initiativeLabels[currentSaved?.initiative ?? 'attentive']}</small></summary>
+    <summary><span>Team-Manager</span><small>{currentSaved?.agentName ? <AgentIdentity name={currentSaved.agentName} kind={currentSaved.agentKind} agent={agents.find((item) => item.id === currentSaved.agentId)} role="management" /> : 'Noch kein Agent gewählt'} · {initiativeLabels[currentSaved?.initiative ?? 'attentive']}</small></summary>
     <div className="team-manager-settings-body">
       <p>Ein Manager-Profil für das ganze Team. Antworten sind derzeit nur mit Codex CLI ausführbar; ausgewählte Teamnachrichten können an dessen Modellanbieter gehen. Agentenläufe und Freigaben bleiben getrennt.</p>
       {!currentSaved && !error ? <p>Lade Einstellung …</p> : null}
@@ -71,7 +72,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
             if (!id) setMemberQuestionsEnabled(false);
           }}><option value="">Kein Agent</option>{agentId && !agents.some((item) => item.id === agentId) ?
             <option value={agentId} disabled>{currentSaved.agentName ?? 'Nicht verfügbar'} (nicht ausführbar)</option> : null}{agents.map((item) =>
-            <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{item.name}{item.kind !== 'codex' ? ' · nur Codex ausführbar' : ''}</option>)}</select></label>
+            <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{agentOptionLabel(item, 'management')}{item.kind !== 'codex' ? ' · nur Codex ausführbar' : ''}</option>)}</select></label>
           <label>Modell<input value={model} disabled={!agentId} maxLength={200} onChange={(event) => setModel(event.currentTarget.value)} placeholder="CLI-Standard" /></label>
           <label>Effort<select value={effort} disabled={!agentId} onChange={(event) => setEffort(event.currentTarget.value as ColumnEffort | '')}>
             <option value="">CLI-Standard</option>{(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) =>
@@ -87,7 +88,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner }: { workspaceId
             Frage und Antwort sind im Team sichtbar.</span></label>
         <button type="button" className="secondary-button" disabled={busy || !executableAgent} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
         {!executableAgent ? <p role="status">Dieses Manager-Profil kann nicht starten. Wähle Codex CLI oder deaktiviere den Manager.</p> : null}
-      </> : currentSaved ? <p>Ausgewählt: {currentSaved.agentName ?? 'kein Agent'}{currentSaved.model ? ` · ${currentSaved.model}` : ''}{currentSaved.effort ? ` · ${currentSaved.effort}` : ''} · {initiativeLabels[currentSaved.initiative]}. {currentSaved.memberQuestionsEnabled ? 'Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
+      </> : currentSaved ? <p>Ausgewählt: {currentSaved.agentName ? <AgentIdentity name={currentSaved.agentName} kind={currentSaved.agentKind} role="management" /> : 'kein Agent'}{currentSaved.model ? ` · ${currentSaved.model}` : ''}{currentSaved.effort ? ` · ${currentSaved.effort}` : ''} · {initiativeLabels[currentSaved.initiative]}. {currentSaved.memberQuestionsEnabled ? 'Mitglieder mit Planungsrecht dürfen den Manager ausdrücklich befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann diese Auswahl ändern.</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       <p className="team-manager-limitation">Kartenthemen im menschlichen Teamgespräch sind verfügbar. Die Manager-Auswahl startet noch keine automatischen Nachrichten oder Kalenderaktionen.</p>

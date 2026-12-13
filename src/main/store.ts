@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { AgentCapability, AgentCapabilityEvidence, AgentPreset, BulkCardAction, Card, CardAttachment, CardPriority, Column, ColumnEffort, ColumnTint, CommandShell, CommandTerminal, InterruptedSessionReview, MemoryNote, Project, ProjectOrganization, ProjectQueue, ProjectSnapshot, ProjectSort, QueueState, Session, SessionRawLog, SessionSearchHit, SessionState, TrelloImportPreview, TrelloImportResult, Workflow, WorkflowAgentSettings, WorkflowProposal, WorkflowState, WorkflowStep } from '../shared/types';
+import { AGENT_ROLES, type AgentRole } from '../shared/types';
 import type { UsageSessionPage } from '../shared/usage';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
@@ -102,7 +103,7 @@ function planningText(value: string | null, label: string, max: number): string 
 interface ProjectRow { id: string; name: string; path: string; created_at: string }
 interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint }
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
-interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number }
+interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null }
 interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
@@ -120,7 +121,8 @@ const columnTint = (value: unknown): ColumnTint => {
   throw new Error('Invalid column color.');
 };
 const card = (row: CardRow): Card => ({ id: row.id, projectId: row.project_id, columnId: row.column_id, title: row.title, description: row.description, priority: row.priority, labels: parseArray<string>(row.labels_json), wireframeRequired: asBool(row.wireframe_required), position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, archivedAt: row.archived_at, assigneeMemberId: row.assignee_member_id, plannedDueDate: row.planned_due_date, completedAt: row.completed_at, planningArea: row.planning_area, nextStep: row.next_step });
-const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled) });
+const agentSelect = 'SELECT a.*, r.role FROM agents a LEFT JOIN agent_profile_roles r ON r.agent_id = a.id';
+const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled), role: row.role });
 const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id, codexEphemeral: asBool(row.codex_ephemeral) });
 const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
@@ -145,6 +147,11 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS project_group_members (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS project_navigation (id INTEGER PRIMARY KEY CHECK (id = 1), sort TEXT NOT NULL CHECK (sort IN ('name', 'newest')));
       CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, args_json TEXT NOT NULL, model TEXT, enabled INTEGER NOT NULL);
+      -- Older versions insert seven positional values into agents. Keep its columns intact.
+      CREATE TABLE IF NOT EXISTS agent_profile_roles (
+        agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('coding', 'planning', 'design', 'review', 'management', 'testing', 'research'))
+      );
       CREATE TABLE IF NOT EXISTS columns (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, position INTEGER NOT NULL, auto_start INTEGER NOT NULL DEFAULT 0, agent_id TEXT REFERENCES agents(id), model TEXT, effort TEXT, tint TEXT NOT NULL DEFAULT 'default');
       CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, column_id TEXT NOT NULL REFERENCES columns(id), title TEXT NOT NULL, description TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT, priority TEXT NOT NULL DEFAULT 'none', labels_json TEXT NOT NULL DEFAULT '[]', wireframe_required INTEGER NOT NULL DEFAULT 0 CHECK (wireframe_required IN (0, 1)), planned_due_date TEXT, completed_at TEXT, planning_area TEXT, next_step TEXT);
       CREATE TABLE IF NOT EXISTS card_schedule_events (id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('planned-date','completion')), before_value TEXT, after_value TEXT, recorded_at TEXT NOT NULL);
@@ -469,10 +476,16 @@ export class StudioStore {
       AND interruption_reviewed_at IS NULL ORDER BY interrupted_at DESC, id DESC LIMIT 100`).all(projectId) as SessionRow[];
     const visibleSessions = [...new Map([...recentSessions, ...interruptedRows].map((row) => [row.id, row])).values()]
       .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const rows = this.db.prepare('SELECT * FROM cards WHERE project_id = ? ORDER BY position, created_at, id')
+      .all(projectId) as Array<CardRow & { content_revision: number }>;
+    const team = this.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
+      .get(projectId) as { workspaceId: string } | undefined;
     return {
       project: this.project(projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position').all(projectId) as ColumnRow[]).map(column),
-      cards: (this.db.prepare('SELECT * FROM cards WHERE project_id = ? ORDER BY position, created_at, id').all(projectId) as CardRow[]).map(card),
+      cards: rows.map(card),
+      ...(team ? { team: { workspaceId: team.workspaceId,
+        revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) } } : {}),
       agents: this.agents(),
       sessions: visibleSessions.map(session),
       interruptedSessions: this.interruptedSessions(projectId),
@@ -887,6 +900,15 @@ export class StudioStore {
       const destination = input.action === 'move' ? this.column(input.columnId) : null;
       if (destination && destination.projectId !== input.projectId) throw new Error('Zielspalte gehört zu einem anderen Projekt.');
       const cards = input.cardIds.map((id) => this.card(id));
+      const shared = Boolean(this.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId));
+      if (shared) {
+        const revision = this.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?');
+        for (const id of input.cardIds) {
+          const saved = revision.get(id) as { revision: number } | undefined;
+          if (!saved || input.expectedRevisions?.[id] !== saved.revision)
+            throw new Error('Eine Teamkarte wurde geändert. Prüfe die Auswahl erneut.');
+        }
+      }
       if (cards.some((item) => item.projectId !== input.projectId)) throw new Error('Karte gehört zu einem anderen Projekt.');
       if (cards.some((item) => item.archivedAt)) throw new Error('Archivierte Karte zuerst wiederherstellen.');
       for (const item of cards) assertNoTeamMemberRun(this.db, item.id);
@@ -903,11 +925,12 @@ export class StudioStore {
         const update = this.db.prepare('UPDATE cards SET priority = ?, updated_at = ? WHERE id = ?');
         for (const item of cards) if (item.priority !== priority) update.run(priority, stamp, item.id);
       } else {
-        const update = this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?');
+        const update = this.db.prepare(`UPDATE cards SET column_id = ?, position = ?, updated_at = ?,
+          content_revision = content_revision + ? WHERE id = ?`);
         const record = this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
         let position = (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination!.id) as { next: number }).next;
         for (const item of cards) if (item.columnId !== destination!.id) {
-          update.run(destination!.id, position++, stamp, item.id);
+          update.run(destination!.id, position++, stamp, shared ? 1 : 0, item.id);
           record.run(randomUUID(), item.id, item.columnId, destination!.id, this.column(item.columnId).name, destination!.name, stamp);
         }
       }
@@ -1080,12 +1103,13 @@ export class StudioStore {
     })();
   }
 
-  agents(): AgentPreset[] { return (this.db.prepare('SELECT * FROM agents ORDER BY name').all() as AgentRow[]).map(agent); }
-  agent(id: string): AgentPreset { return agent(required(this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined, 'Agent not found')); }
+  agents(): AgentPreset[] { return (this.db.prepare(`${agentSelect} ORDER BY a.name`).all() as AgentRow[]).map(agent); }
+  agent(id: string): AgentPreset { return agent(required(this.db.prepare(`${agentSelect} WHERE a.id = ?`).get(id) as AgentRow | undefined, 'Agent not found')); }
   agentCapabilityEvidence(): AgentCapabilityEvidence[] { return listAgentCapabilityEvidence(this.db); }
   recordAgentCapability(sessionId: string, capability: AgentCapability): void { recordAgentCapability(this.db, sessionId, capability); }
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): AgentPreset {
     if (!['codex', 'claude', 'gemini', 'antigravity', 'custom'].includes(input.kind)) throw new Error('Invalid agent kind');
+    if (input.role != null && !AGENT_ROLES.includes(input.role)) throw new Error('Invalid agent role');
     if (!Array.isArray(input.args) || input.args.length > 40 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 1000 || /[\0\r\n]/.test(arg))) throw new Error('Invalid agent arguments');
     const command = trimmed(input.command, 'Agent command', 1000);
     if (/[\r\n]/.test(command)) throw new Error('Invalid agent command');
@@ -1102,9 +1126,17 @@ export class StudioStore {
         WHERE q.state = 'running' AND json_extract(step.value, '$.agentId') = ? LIMIT 1`).get(value.id)) {
       throw new Error('Pause the project queue before changing an agent used by its route.');
     }
-    this.db.prepare('INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, command=excluded.command, args_json=excluded.args_json, model=excluded.model, enabled=excluded.enabled').run(value.id, value.name, value.kind, value.command, json(value.args), value.model, Number(value.enabled));
-    if (launchChanged) clearAgentCapabilityEvidence(this.db, value.id);
-    return value;
+    return this.db.transaction(() => {
+      this.db.prepare('INSERT INTO agents (id, name, kind, command, args_json, model, enabled) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, command=excluded.command, args_json=excluded.args_json, model=excluded.model, enabled=excluded.enabled').run(value.id, value.name, value.kind, value.command, json(value.args), value.model, Number(value.enabled));
+      // Clients that omit the role preserve it. Only an explicit null clears it.
+      if (input.role === null) {
+        this.db.prepare('DELETE FROM agent_profile_roles WHERE agent_id = ?').run(value.id);
+      } else if (input.role !== undefined) {
+        this.db.prepare('INSERT INTO agent_profile_roles (agent_id, role) VALUES (?, ?) ON CONFLICT(agent_id) DO UPDATE SET role=excluded.role').run(value.id, input.role);
+      }
+      if (launchChanged) clearAgentCapabilityEvidence(this.db, value.id);
+      return this.agent(value.id);
+    })();
   }
 
   latestSession(cardId: string): Session | null { const row = this.db.prepare('SELECT * FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(cardId) as SessionRow | undefined; return row ? session(row) : null; }

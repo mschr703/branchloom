@@ -339,7 +339,7 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
             workspaceId, projectId, replyId, messageId, topicCardId: sourceTopicCardId })}
           onPropose={canPropose ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
-            author: `Manager · ${entry.reply.agentName}`, body: entry.reply.body }) : undefined} />
+            author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
         : <li id={`team-message-${entry.id}`}
           className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">{initials(entry.message.authorName)}</span>

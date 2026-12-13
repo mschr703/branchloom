@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, CircleStop, GitBranch, TriangleAlert } from 'lucide-react';
 import type { ChangelogAgentRun, ProjectChangelog } from '../../shared/changelog';
@@ -60,8 +61,7 @@ export function ChangelogLanes({ result, agentName, gitAuthor, onDetail }: Props
       const shown = open ? rows : Math.min(rows, 3);
       return <div key={key} className={`cl-lane cl-tone-${tone}`}>
         <div className="cl-person">
-          <span className="cl-initial" aria-hidden="true">{Array.from(name)[0]?.toLocaleUpperCase()}</span>
-          <div><strong title={name}>{name}</strong>
+          <div><strong><AgentIdentity agentId={runs[0]?.agentId} sessionId={runs[0]?.id} name={name} /></strong>
             <small className={active.length ? 'active' : ''} title={describe(active[0] ?? runs[0]!)}>
               {agentState(runs, active)}</small></div>
         </div>

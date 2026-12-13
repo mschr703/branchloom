@@ -39,4 +39,10 @@
 .project-switcher-place button { padding: 5px 7px; border: 1px solid var(--border); font-size: 11px; }
 .project-switcher-project:has(.project-switcher-place) { flex-wrap: wrap; }
 .project-switcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); }
+.project-switcher-team { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; line-height: 1.35; font-weight: 400; }
+.project-switcher-status { margin: 0; padding: 7px 8px; color: var(--muted); font-size: 12px; }
+.project-switcher-trigger.is-compact { min-width: 0; min-height: 44px; }
+@media (max-width: 600px) {
+  .project-switcher-project > button:first-child { min-height: 44px; }
+}
 @media (max-width: 600px) { .mobile-workspace .project-switcher-trigger { flex: 1; min-width: 0; } .project-switcher-panel { max-height: min(560px, calc(100vh - 125px)); } }

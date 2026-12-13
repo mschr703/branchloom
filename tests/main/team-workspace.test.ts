@@ -218,6 +218,33 @@ it('keeps a newly linked project private across restart and later invitations', 
   } finally { reopened.close(); }
 });
 
+it('binds a project code at issue, preserves scope across restart and never grants another project on retry', () => {
+  const f = fixture();
+  const project = (label: string) => {
+    const path = join(f.root, label); mkdirSync(path);
+    return f.store.createProject({ name: label, path });
+  };
+  const shared = project('Shared');
+  const unrelated = project('Unrelated');
+  const later = project('Later');
+  const owner = createTeamWorkspace(f.store.db, { workspaceName: 'Sample', projectId: f.project.id, ownerName: 'Owner' });
+  addTeamProject(f.store.db, owner.credential, shared.id, true);
+  expect(() => createTeamMemberInvite(f.store.db, owner.credential, owner.workspaceId, 'editor', unrelated.id)).toThrow('unavailable');
+  const code = createTeamMemberInvite(f.store.db, owner.credential, owner.workspaceId, 'editor', shared.id);
+  expect(listActiveTeamMemberInvites(f.store.db, owner.credential)[0]).toMatchObject({ projectId: shared.id });
+  f.store.close();
+  const reopened = new StudioStore(f.file);
+  try {
+    const editor = acceptTeamMemberInvite(reopened.db, code.secret, 'Member');
+    expect(requireTeamProjectCapability(reopened.db, editor.credential, shared.id, 'edit_draft').id).toBe(editor.member.id);
+    expect(() => requireTeamProjectCapability(reopened.db, editor.credential, shared.id, 'accept_plan')).toThrow('not permitted');
+    expect(() => requireTeamProjectCapability(reopened.db, editor.credential, f.project.id, 'read')).toThrow('not permitted');
+    expect(() => acceptTeamMemberInvite(reopened.db, code.secret, 'Again')).toThrow('unavailable');
+    addTeamProject(reopened.db, owner.credential, later.id);
+    expect(() => requireTeamProjectCapability(reopened.db, editor.credential, later.id, 'read')).toThrow('not permitted');
+  } finally { reopened.close(); }
+});
+
 it('separates admin plan acceptance from member proposals and explicit developer grants', () => {
   const f = fixture();
   try {

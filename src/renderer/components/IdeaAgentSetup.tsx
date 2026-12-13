@@ -1,3 +1,4 @@
+import { agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import './idea-agent-setup.css';
@@ -65,7 +66,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
     <strong>Für {context === 'project' ? 'Projektfragen und Ideengespräche' : context === 'task' ? 'die Aufgabenklärung' : 'das Ideengespräch'} fehlt ein aktiver Codex-Workflow-Agent.</strong>
     {available.length ? <div className="ideas-agent-controls"><label>Codex-Agent
       <select aria-label={context === 'project' ? 'Codex-Agent für Projektgespräche' : context === 'task' ? 'Codex-Agent für Aufgabenklärung' : 'Codex-Agent für Ideengespräche'} value={choice} disabled={disabled || saving} onChange={(event) => setChoice(event.target.value)}>
-        {available.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+        {available.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, 'planning')}</option>)}
       </select></label><button className="secondary-button" type="button" disabled={disabled || saving || !choice} onClick={() => void save()}>{saving ? 'Speichere…' : context === 'project' ? 'Für Gespräche wählen' : context === 'task' ? 'Für Aufgabenklärung wählen' : 'Für Ideengespräche wählen'}</button></div>
       : <><p>Lege unter „Agenten“ ein aktives Codex-CLI-Profil an. Danach kannst du es hier wählen.</p>{onOpenAgents ? <button className="text-button" type="button" disabled={disabled} onClick={onOpenAgents}>Agenten öffnen</button> : null}</>}
     <small>Die Auswahl gilt für alle lokalen Projekte. Sie startet keinen Agentenlauf und speichert keine Idee oder Karte.</small>

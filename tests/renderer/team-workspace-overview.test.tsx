@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { TeamMemberOverview, TeamMemberColorControl, TeamMemberRoleControl, TeamWorkspaceCardRow, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
+import { TeamMemberOverview, TeamMemberColorControl, TeamMemberRoleControl, memberMonogram, sortTeamMembers } from '../../src/renderer/components/TeamWorkspaceView';
+import { SharedCardSummary } from '../../src/renderer/components/RemoteTeamBoardView';
 import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 
@@ -23,19 +24,18 @@ it('keeps a team card assignee distinct from the observed agent runner and handl
   const member = { id: 'member', displayName: 'Bert Novak', role: 'developer' as const, roleRevision: 0,
     projectAccess: 'edit' as const, canEditDraft: true, canManageTask: true, canStartAgent: true };
   const observedAt = '2026-11-29T10:30:30.000Z';
-  const assigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={[member]} selected={false} onSelect={() => undefined} />);
+  const assigned = renderToStaticMarkup(<SharedCardSummary card={card} observedAt={observedAt} members={[member]} />);
   expect(assigned).toContain('Zuständig: Bert Novak');
   expect(assigned).toContain('Ada · Laufend gemeldet');
   expect(assigned).toContain('Review navigation');
-  const stale = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt="2026-11-29T10:31:00.000Z"
-    members={[member]} selected={false} onSelect={() => undefined} />);
+  const stale = renderToStaticMarkup(<SharedCardSummary card={card} observedAt="2026-11-29T10:31:00.000Z"
+    members={[member]} />);
   expect(stale).toContain('Ada · Zustand ungewiss · keine aktuelle Meldung');
-  const unknown = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={null} selected={false} onSelect={() => undefined} />);
+  const unknown = renderToStaticMarkup(<SharedCardSummary card={card} observedAt={observedAt} members={null} />);
   expect(unknown).toContain('Zuständigkeit derzeit nicht auflösbar');
-  const revoked = renderToStaticMarkup(<TeamWorkspaceCardRow card={card} observedAt={observedAt} members={[]} selected={false} onSelect={() => undefined} />);
+  const revoked = renderToStaticMarkup(<SharedCardSummary card={card} observedAt={observedAt} members={[]} />);
   expect(revoked).toContain('Mitglied nicht mehr verfügbar');
-  const unassigned = renderToStaticMarkup(<TeamWorkspaceCardRow card={{ ...card, assigneeMemberId: null }} observedAt={observedAt} members={[member]}
-    selected={false} onSelect={() => undefined} />);
+  const unassigned = renderToStaticMarkup(<SharedCardSummary card={{ ...card, assigneeMemberId: null }} observedAt={observedAt} members={[member]} />);
   expect(unassigned).not.toContain('Zuständig:');
 });
 
@@ -55,7 +55,7 @@ describe('team member overview', () => {
     expect(live).toContain('Online · Team');
     expect(live).toContain('Letzte Kartenänderung:');
     expect(live).toContain('Keine aktuelle Ansicht gemeldet');
-    expect(live).toContain('Keine belegte Kartenänderung');
+    expect(live).not.toContain('Keine belegte Kartenänderung');
     expect(live).toContain('data-color="green"');
     expect(live).not.toContain('offline');
     const unavailable = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={members}
@@ -140,10 +140,10 @@ describe('team member overview', () => {
     const owner = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={projectMembers}
       currentMemberId="owner" workspaceId="workspace" projectId="project" onRoleChanged={() => undefined}
       canAssignColors />);
-    expect(owner.match(/<summary>Teamfarbe<\/summary>/g)).toHaveLength(2);
+    expect(owner.match(/class="team-member-color-control"/g)).toHaveLength(2);
     const member = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={projectMembers}
       currentMemberId="member" workspaceId="workspace" projectId="project" onRoleChanged={() => undefined} />);
-    expect(member.match(/<summary>Teamfarbe<\/summary>/g)).toHaveLength(1);
+    expect(member.match(/class="team-member-color-control"/g)).toHaveLength(1);
   });
 
   it('lists actual non-revoked members and their effective project access', () => {

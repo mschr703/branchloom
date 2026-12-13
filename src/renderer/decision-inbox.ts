@@ -1,3 +1,4 @@
+import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ProjectSnapshot, Workflow } from '../shared/types';
 
 export interface DecisionItem {
@@ -7,6 +8,7 @@ export interface DecisionItem {
   title: string;
   reason: string;
   context: string | null;
+  agentCaption?: AgentCaption;
   nextAction: string;
   updatedAt: string | null;
   workflowId: string | null;
@@ -60,23 +62,30 @@ export function decisionItems(snapshot: ProjectSnapshot): DecisionItem[] {
         .map((id) => cards.get(id)?.title)
         .filter((name): name is string => Boolean(name));
       const agent = step?.agentId ? agents.get(step.agentId) : null;
-      const parts = [step ? `Schritt ${workflow.currentStep + 1} von ${workflow.steps.length}` : null, column?.name, step ? (agent?.name ?? (step.agentId ? 'Agent nicht mehr vorhanden' : 'Ohne Agent')) : null, cardNames.length ? `Karten: ${cardNames.slice(0, 3).join(', ')}${cardNames.length > 3 ? ` und ${cardNames.length - 3} weitere` : ''}` : null];
+      const stepLabel = [step ? `Schritt ${workflow.currentStep + 1} von ${workflow.steps.length}` : null, column?.name].filter(Boolean).join(' · ');
+      const cardsLabel = cardNames.length ? `Karten: ${cardNames.slice(0, 3).join(', ')}${cardNames.length > 3 ? ` und ${cardNames.length - 3} weitere` : ''}` : null;
+      const caption = agent ? agentCaption(agent, stepLabel + ' · ', cardsLabel ? ' · ' + cardsLabel : '') : undefined;
+      const withoutAgent = step ? step.agentId ? 'Agent nicht mehr vorhanden' : 'Ohne Agent' : null;
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused', title: workflowTitle(workflow),
-        reason: workflowReason(workflow), context: parts.filter(Boolean).join(' · ') || null,
+        reason: workflowReason(workflow), agentCaption: caption,
+        context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
         nextAction: workflowNextAction(workflow), updatedAt: workflow.updatedAt,
         workflowId: workflow.id,
         sessionId: null, cardId: null,
       };
     });
-  const interruptions: DecisionItem[] = (snapshot.interruptedSessions ?? []).map((item) => ({
-    id: `session:${item.sessionId}`, kind: 'session', category: 'review',
-    title: `Unterbrochener Agentenlauf: ${item.cardTitle}`,
-    reason: 'Branchloom wurde während dieses Laufs beendet. Ob eine Datei oder externe Aktion bereits geändert wurde, ist nicht sicher. Der Auftrag wird nicht automatisch wiederholt.',
-    context: `${item.agentName} · Karte: ${item.cardTitle}${item.worktreePath ? ' · Git-Worktree vorhanden' : ''}`,
-    nextAction: 'Prüfe den gespeicherten Verlauf und die Projektdateien. Öffne bei Codex bei Bedarf bewusst den Gesprächs-Picker. Quittiere die Unterbrechung erst danach.',
-    updatedAt: item.interruptedAt, workflowId: null, sessionId: item.sessionId, cardId: item.cardId,
-  }));
+  const interruptions: DecisionItem[] = (snapshot.interruptedSessions ?? []).map((item) => {
+    const caption = agentCaption({ name: item.agentName, sessionId: item.sessionId }, '', ` · Karte: ${item.cardTitle}${item.worktreePath ? ' · Git-Worktree vorhanden' : ''}`);
+    return {
+      id: `session:${item.sessionId}`, kind: 'session', category: 'review',
+      title: `Unterbrochener Agentenlauf: ${item.cardTitle}`,
+      reason: 'Branchloom wurde während dieses Laufs beendet. Ob eine Datei oder externe Aktion bereits geändert wurde, ist nicht sicher. Der Auftrag wird nicht automatisch wiederholt.',
+      context: caption.text, agentCaption: caption,
+      nextAction: 'Prüfe den gespeicherten Verlauf und die Projektdateien. Öffne bei Codex bei Bedarf bewusst den Gesprächs-Picker. Quittiere die Unterbrechung erst danach.',
+      updatedAt: item.interruptedAt, workflowId: null, sessionId: item.sessionId, cardId: item.cardId,
+    };
+  });
   if (snapshot.queue.state !== 'paused') return [...interruptions, ...workflows];
   const active = snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId);
   return [

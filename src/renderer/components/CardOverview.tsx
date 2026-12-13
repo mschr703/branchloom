@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
 
@@ -30,7 +31,7 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
     <p className="card-overview-purpose">{card.description.trim() || 'Noch kein Ziel beschrieben.'}</p>
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
-      <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: {columnAgent.name}</small> : null}</dd></div>
+      <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
       {whiteboardContent}
       {sourceContent}
       {card.nextStep ? <div><dt>Geplanter Schritt</dt><dd>{card.nextStep}</dd></div> : null}

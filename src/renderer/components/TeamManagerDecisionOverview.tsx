@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
 import type { TeamCardPlanningSource } from '../../main/team-card-planning-requests';
@@ -196,7 +197,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
             : <button type="button" onClick={() => void openRequest(item, 'source')}>Quelle öffnen</button>}</div>
         {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
           <strong>Gespeicherte Teamnachricht</strong><p>{sourceReview.message?.body}</p>
-          {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
+          {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>
         {items.length > MAX_VISIBLE ? <p>{items.length - MAX_VISIBLE} weitere geladene Anträge stehen in den Prüfbereichen.</p> : null}

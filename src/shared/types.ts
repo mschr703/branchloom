@@ -61,13 +61,15 @@ export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState:
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
 export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null; planningArea?: string | null; nextStep?: string | null }
-export type BulkCardAction = { projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority };
+export type BulkCardAction = ({ projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority }) & { expectedRevisions?: Record<string, number> };
 export interface CardAttachment { id: string; cardId: string; name: string; size: number; addedAt: string; available: boolean; canOpen: boolean }
 export type CardContextKind = 'file' | 'folder' | 'url' | 'design';
 export interface CardDesignContextCandidate { selectionId: string; fingerprint: string; label: string; sourceUrl: string }
 export interface CardContextReference { id: string; cardId: string; projectId: string; kind: CardContextKind; target: string; addedAt: string; available: boolean; label?: string | null; note?: string | null }
 export interface CardContextPreview { id: string; kind: CardContextKind; target: string; text: string | null; truncated: boolean; note: string }
-export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude' | 'gemini' | 'antigravity' | 'custom'; command: string; args: string[]; model: string | null; enabled: boolean }
+export const AGENT_ROLES = ['coding', 'planning', 'design', 'review', 'management', 'testing', 'research'] as const;
+export type AgentRole = typeof AGENT_ROLES[number];
+export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude' | 'gemini' | 'antigravity' | 'custom'; command: string; args: string[]; model: string | null; enabled: boolean; role?: AgentRole | null }
 export interface AgentDetection { kind: AgentPreset['kind']; command: string; available: boolean; version: string | null; status: 'ready' | 'found' | 'missing' | 'timeout' | 'error'; profileId?: string }
 export type AgentCapability = 'start' | 'input' | 'stop' | 'resume';
 export interface AgentCapabilityEvidence { agentId: string; capability: AgentCapability; sessionId: string; observedAt: string }
@@ -95,7 +97,7 @@ export interface MemoryVaultImportPreview { token: string; directoryName: string
 export interface MemoryVaultImportResult { count: number }
 export interface ProjectPackagePreview { fingerprint: string; name: string; columns: number; cards: number; notes: number; workflows: number }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -164,13 +166,13 @@ export interface StudioAPI {
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
-  inviteHostedMember(input: { workspaceId: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
+  inviteHostedMember(input: { workspaceId: string; projectId?: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   teamInvitations(workspaceId: string): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
   revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void>;
   revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;

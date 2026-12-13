@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../main/team-card-planning-requests';
 import { validCalendarDate } from '../../shared/card-schedule';
@@ -28,7 +29,11 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const [sourceLoadingId, setSourceLoadingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const focusKey = `${workspaceId}:${projectId}:${card.id}:${focusRequestId ?? ''}:${focusToken}`;
+  const [decidedFocus, setDecidedFocus] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ focus: string; text: string } | null>(null);
+  const notice = feedback?.focus === focusKey ? feedback.text : '';
+  const setNotice = (text: string) => setFeedback(text ? { focus: focusKey, text } : null);
   const [refresh, setRefresh] = useState(0);
   const proposalMutation = useRef<string | null>(null);
   const decisionMutations = useRef(new Map<string, { id: string; reason: string }>());
@@ -44,11 +49,10 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   useEffect(() => {
     if (!focusRequestId || listState !== 'current' || !requests.some((request) =>
       request.id === focusRequestId && request.status === 'pending')) return;
-    const key = `${workspaceId}:${projectId}:${card.id}:${focusRequestId}:${focusToken}`;
-    if (lastFocused.current === key) return;
+    if (lastFocused.current === focusKey) return;
     const row = document.getElementById(`team-planning-request-${focusRequestId}`);
-    if (row) { lastFocused.current = key; row.scrollIntoView?.({ block: 'center' }); }
-  }, [workspaceId, projectId, card.id, focusRequestId, focusToken, requests, listState]);
+    if (row) { lastFocused.current = focusKey; row.scrollIntoView?.({ block: 'center' }); }
+  }, [focusKey, focusRequestId, requests, listState]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -138,6 +142,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
       await window.studio.decideTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
         requestId: request.id, decision, reason, expectedRevision: request.baseRevision, mutationId });
       decisionMutations.current.delete(key);
+      if (request.id === focusRequestId) setDecidedFocus(focusKey);
       setSourceReview(null);
       setNotice(decision === 'accept' ? 'Vorschlag übernommen.' : 'Vorschlag mit Begründung abgelehnt.');
       setRefresh((value) => value + 1);
@@ -189,7 +194,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
           <strong>Gespeicherte Teamnachricht</strong>
           <small>{sourceReview.message!.authorName} · {new Date(sourceReview.message!.createdAt).toLocaleString('de-DE')}</small>
           <p>{sourceReview.message!.body}</p>
-          {sourceReview.managerReply ? <><strong>Manager-Antwort · {sourceReview.managerReply.agentName}</strong>
+          {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <small>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE')}</small>
             <p>{sourceReview.managerReply.body}</p></> : null}
         </> : <p role="alert">Die verknüpfte Nachricht oder Manager-Antwort ist nicht mehr verfügbar. Nicht übernehmen; bei Bedarf mit Grund ablehnen.</p>}
@@ -213,7 +218,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         {request.status === 'accepted' ? 'Übernommen' : 'Abgelehnt'} · {request.authorName} · {request.rationale}
         {request.decisionReason ? ` · ${request.decisionReason}` : ''}</p>)}
     </details> : null}
-    {focusRequestId && listState === 'current' && !pending.some((request) => request.id === focusRequestId) ?
+    {focusRequestId && decidedFocus !== focusKey && listState === 'current' && !pending.some((request) => request.id === focusRequestId) ?
       <p role="status" className="inline-note">Der verknüpfte Antrag ist nicht mehr offen oder liegt außerhalb der geladenen 100 Kartenanträge. Prüfe den aktuellen Kartenstand.</p> : null}
     {offline ? <p className="inline-note">Verbindung unterbrochen. Vorschläge und Entscheidungen warten auf den Koordinator.</p> : null}
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}

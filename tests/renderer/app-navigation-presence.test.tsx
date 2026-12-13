@@ -4,6 +4,34 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 
+it('keeps the compact picker usable with multiple shared projects and no local folder', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    projects: async () => [],
+    projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+    teamConnections: async () => [{ workspaceId: 'ws', memberId: 'peer' }],
+    ownedTeamWorkspaces: async () => [],
+    teamWorkspace: async () => ({ member: { workspaceId: 'ws', id: 'peer', revokedAt: null },
+      projects: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] }),
+    reviewInboxItems: async () => ({ items: [], hasMore: false }),
+    agentQuestionDecisionCount: async () => 0,
+    onSessionEvent: () => () => undefined,
+    onBrowserSearchShortcut: () => () => undefined,
+  });
+  try {
+    await act(async () => { root.render(<App />); });
+    expect(mount.querySelector('.empty-intro h2')?.textContent).toBe('Freigegebene Projekte');
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.mobile-workspace .project-switcher-trigger')!.click(); });
+    expect(document.querySelectorAll('.project-switcher-project[data-workspace-id="ws"]')).toHaveLength(2);
+  } finally {
+    await act(async () => { root.unmount(); });
+    vi.unstubAllGlobals();
+    mount.remove();
+  }
+});
+
 it('shows another member only on their reported view and clears stale navigation presence', async () => {
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
@@ -25,8 +53,12 @@ it('shows another member only on their reported view and clears stale navigation
     ],
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: () => new Promise(() => undefined),
-    hostedTeamProject: async (id: string) => id === 'project-a' ? { workspaceId: 'workspace-a',
-      members: [{ id: 'owner', role: 'owner', revokedAt: null }] } : null,
+    teamProjectLink: async (id: string) => id === 'project-a' ? { workspaceId: 'workspace-a' } : null,
+    teamWorkspace: async () => ({ member: { id: 'owner', role: 'owner', revokedAt: null },
+      projects: [{ id: 'project-a', name: 'Project A' }] }),
+    teamProjectMembers: async () => [],
+    teamBoard: async () => ({ cards: [], columns: [] }),
+    hostedTeamProject: async () => null,
     teamProjectPresence: presence,
     setTeamProjectPresence: async () => [],
     teamConnections: async () => [],
@@ -48,7 +80,8 @@ it('shows another member only on their reported view and clears stale navigation
     expect(mount.querySelector<HTMLButtonElement>('button[aria-label="Board · Aktuell hier: Ava Chen"]')).toBeNull();
 
     await act(async () => { mount.querySelector<HTMLButtonElement>('button[aria-label="Team"]')!.click(); });
-    expect(mount.querySelector<HTMLButtonElement>('button[aria-label*="Ava Chen"]')).toBeNull();
+    // Team now shares the project's navigation and presence scope.
+    expect(mount.querySelector<HTMLButtonElement>('button[aria-label="Workflows · Aktuell hier: Ava Chen"]')).not.toBeNull();
     await act(async () => { mount.querySelector<HTMLButtonElement>('button[aria-label="Board"]')!.click(); });
     expect(mount.querySelector<HTMLButtonElement>('button[aria-label="Workflows · Aktuell hier: Ava Chen"]')).not.toBeNull();
 

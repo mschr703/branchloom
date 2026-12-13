@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
@@ -32,7 +33,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   return <li className="team-manager-reply" data-manager-reply-id={reply.id}>
     <span className="team-discussion-avatar" aria-hidden="true">M</span>
     <div className="team-discussion-entry">
-      <div className="team-discussion-meta"><strong>Manager · {reply.agentName}</strong>
+      <div className="team-discussion-meta"><strong>Manager · <AgentIdentity name={reply.agentName} kind="codex" role="management" /></strong>
         <time dateTime={reply.createdAt}>{new Date(reply.createdAt).toLocaleString('de-DE',
           { dateStyle: 'short', timeStyle: 'short' })}</time></div>
       <p className="team-manager-reply-question">Gefragt: {reply.question}</p>

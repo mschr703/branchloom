@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { changelogCardStories } from '../../src/renderer/changelog-card-stories';
+import { AgentIdentityProvider } from '../../src/renderer/components/AgentIdentity';
 import { ChangelogReport, changelogMarkdown } from '../../src/renderer/components/ChangelogView';
 import type { ProjectChangelog } from '../../src/shared/changelog';
 
@@ -40,7 +41,9 @@ describe('card-focused changelog evidence', () => {
     }));
     expect(markup).toContain('Ergebnisse nach Karte');
     expect(markup).toContain('Übernahmebeleg: Nicht mehr im aktuellen Projekt-HEAD');
-    expect(markup).toContain('Agent</strong> Codex: Ergebnis ungeklärt');
+    const story = new DOMParser().parseFromString(markup, 'text/html').querySelector('.changelog-story-evidence');
+    expect(story?.textContent).toContain('Agent Codex: Ergebnis ungeklärt');
+    expect(story?.querySelector('.agent-identity')?.getAttribute('data-kind')).toBe('unknown');
     expect(markup).toContain('Sitzung öffnen');
     expect(markup).toContain('Bericht öffnen');
     expect(markup).toContain('Diff-Review</strong> 2 Kommentare · keine Freigabe');
@@ -49,6 +52,27 @@ describe('card-focused changelog evidence', () => {
     expect(changelogMarkdown(report)).toContain('## Arbeit nach Karte');
     expect(changelogMarkdown(report)).toContain('Ergebnis ungeklärt (Sitzung run-1)');
     expect(changelogMarkdown(report)).not.toContain('Unlinked HEAD commit (card-1)');
+  });
+
+  it('keeps duplicate historical names separate by agent ID after the profiles were renamed', () => {
+    const run = report.agentRuns[0]!;
+    const result: ProjectChangelog = { ...report, agentRuns: [
+      { ...run, agentId: 'one', agentName: 'Historical' },
+      { ...run, id: 'run-2', agentId: 'two', agentName: 'Historical' },
+    ], agentRunTotal: 2 };
+    const markup = renderToStaticMarkup(<AgentIdentityProvider agents={[
+      { id: 'one', name: 'New name', kind: 'gemini', role: 'research', command: 'sample', args: [], model: null, enabled: true },
+      { id: 'two', name: 'Other name', kind: 'claude', role: 'design', command: 'sample', args: [], model: null, enabled: true },
+    ]}><ChangelogReport result={result} /></AgentIdentityProvider>);
+    const history = new DOMParser().parseFromString(markup, 'text/html');
+    for (const selector of ['.cl-person', '.changelog-event-run', '.changelog-runs li']) {
+      const identities = [...history.querySelectorAll<HTMLElement>(selector + ' .agent-identity')];
+      expect(identities.map((identity) => identity.textContent)).toEqual(['Historical', 'Historical']);
+      expect(identities.map((identity) => [identity.dataset.kind, identity.dataset.role])).toEqual(
+        expect.arrayContaining([['gemini', 'research'], ['claude', 'design']]),
+      );
+    }
+    expect(history.body.textContent).not.toContain('New name');
   });
 
   it('does not imply a card story from unlinked Git history', () => {
@@ -100,7 +124,7 @@ describe('card-focused changelog evidence', () => {
     const markup = renderToStaticMarkup(createElement(ChangelogReport, { result: multi, onOpenSession: () => undefined }));
     const cardSection = markup.match(/<section id="project-results" class="changelog-card-stories"[\s\S]*?<\/section>/)?.[0] ?? '';
     expect(cardSection).toContain('2 geladene Agentenläufe · 1 Karten-Worktree-Commit ansehen');
-    expect(cardSection).toContain('Claude</strong> · fehlgeschlagen (Exit 1)');
+    expect(new DOMParser().parseFromString(cardSection, 'text/html').body.textContent).toContain('Claude · fehlgeschlagen (Exit 1)');
     expect(cardSection).toContain('Card branch change');
     expect(cardSection).toContain('Nur im geprüften Karten-Worktree');
     expect(cardSection).not.toContain('Unlinked HEAD commit');

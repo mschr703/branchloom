@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { QueueResultItem, QueueResultStatus, QueueResults } from '../../shared/queue-results';
 import { queueResultsMarkdown } from '../../shared/queue-results-markdown';
@@ -53,7 +54,7 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
         {' · '}{item.review.matchesSavedIntegration ? 'passt zum gespeicherten Integrationsstand' : 'frühere vorbereitete Revision'}
       </small> : null}
       {item.agentReview ? <small title={`Agentenreview · Quell-Commit ${item.agentReview.sourceHead} · Ziel-Commit ${item.agentReview.targetHead}`}>
-        Unabhängiger Agentenreview · {item.agentReview.agentName}{item.agentReview.model ? ` · ${item.agentReview.model}` : ''}
+        Unabhängiger Agentenreview · <AgentIdentity sessionId={item.agentReview.sessionId} name={item.agentReview.agentName} role="review" />{item.agentReview.model ? ` · ${item.agentReview.model}` : ''}
         {' · '}{onOpenSession ? <button type="button" className="queue-result-link" onClick={() => onOpenSession(item.agentReview!.sessionId)}>Review-Sitzung</button> : 'Sitzung gespeichert'}
         {' · '}{item.agentReview.matchesSavedIntegration ? 'passt zum gespeicherten Integrationsstand' : 'frühere Revision'}
       </small> : null}

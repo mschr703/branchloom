@@ -56,3 +56,24 @@ it('saves explicitly edited planning fields through the actual card API and can 
     expect(updateCard).toHaveBeenLastCalledWith({ id: 'card', planningArea: null, nextStep: null });
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('updates clean fields after a team decision, preserving edits and saving only the changed field', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const updateCard = vi.fn().mockResolvedValue({ ...card, planningArea: 'Local', nextStep: 'Next' });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { updateCard } });
+  const render = (current: Card) => root.render(<CardPlanningEditor card={current} mutate={(action) => action()} />);
+  try {
+    await act(async () => { render(card); });
+    const inputs = host.querySelectorAll<HTMLInputElement>('.card-planning-editor input');
+    await act(async () => { type(inputs[0]!, 'Local'); });
+    await act(async () => { render({ ...card, planningArea: 'Accepted', nextStep: 'Next' }); });
+    expect(inputs[0]!.value).toBe('Local');
+    expect(inputs[1]!.value).toBe('Next');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Accepted');
+    expect(updateCard).not.toHaveBeenCalled();
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+    expect(updateCard).toHaveBeenCalledWith({ id: card.id, planningArea: 'Local' });
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

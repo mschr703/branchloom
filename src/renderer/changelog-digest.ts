@@ -1,3 +1,4 @@
+import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ChangelogCommit, ChangelogPushReceipt, ProjectChangelog } from '../shared/changelog';
 
 export type DigestEntry = {
@@ -10,6 +11,7 @@ export type DigestEntry = {
   source: string;
   authorName?: string;
   agentName?: string;
+  agentCaption?: AgentCaption;
   cardId?: string;
   qaReportId?: string;
   sessionId?: string;
@@ -67,10 +69,11 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
           : codex.kind === 'command-finished' ? `Befehl beendet${codex.exitCode === undefined ? ' · Exit unbekannt' : ` · Exit ${codex.exitCode}`}`
             : codex.kind === 'file-change' ? `Dateiänderung gemeldet${codex.fileCount === undefined ? '' : ` · ${codex.fileCount} Pfade`}`
               : 'Fehler gemeldet · Einzelheiten im Laufverlauf';
+    const caption = agentCaption({ name: codex.agentName, sessionId: codex.sessionId, kind: 'codex' }, '', ': ' + detail);
     entries.push({
       id: `codex:${codex.id}`, kind: 'codex', at: codex.observedAt, title: codex.cardTitle,
-      detail: `${codex.agentName}: ${detail}`, source: 'Codex-CLI-Ereignis · kein geprüfter Gitstand',
-      agentName: codex.agentName, cardId: codex.cardId, sessionId: codex.sessionId,
+      detail: caption.text, source: 'Codex-CLI-Ereignis · kein geprüfter Gitstand',
+      agentName: codex.agentName, agentCaption: caption, cardId: codex.cardId, sessionId: codex.sessionId,
       ...(codex.result === 'failed' ? { status: 'failed' as const } : {}),
     });
   }

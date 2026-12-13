@@ -1,3 +1,4 @@
+import { agentOptionLabel } from './AgentIdentity';
 import type { AgentPreset, Column } from '../../shared/types';
 import { COLUMN_EFFORTS } from '../../shared/column-settings';
 import './workflow-step-rows.css';
@@ -41,7 +42,7 @@ export function WorkflowStepRows(props: Props) {
           <label className="approval-check"><input type="checkbox" aria-label={`Unabhängiger Review für ${column.name}`} checked={props.reviewIds?.includes(column.id) ?? false} disabled={!selected || agent?.kind !== 'codex' || !props.worktreeIds.includes(column.id) || props.parallelIds.includes(column.id)} onChange={() => props.toggleReview?.(column.id)} /> Unabhängiger Review</label>
         </div>
         <div className="workflow-step-row-settings">
-          <label>Agent<select aria-label={`Agent für ${column.name}`} value={agentId} disabled={!selected} onChange={(event) => props.changeAgent(column.id, event.target.value)}><option value="">Manuell</option>{props.agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id} disabled={!item.enabled}>{item.name}{item.enabled ? '' : ' (deaktiviert)'}</option>)}</select></label>
+          <label>Agent<select aria-label={`Agent für ${column.name}`} value={agentId} disabled={!selected} onChange={(event) => props.changeAgent(column.id, event.target.value)}><option value="">Manuell</option>{props.agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id} disabled={!item.enabled}>{agentOptionLabel(item)}{item.enabled ? '' : ' (deaktiviert)'}</option>)}</select></label>
           <label>Modell<input aria-label={`Modell für ${column.name}`} value={props.modelByColumn[column.id] ?? ''} disabled={!canSetModel} maxLength={200} placeholder={inheritedModel || 'Spalten-/Profilstandard'} onChange={(event) => props.changeModel(column.id, event.target.value)} /></label>
           <label>Effort<select aria-label={`Effort für ${column.name}`} value={props.effortByColumn[column.id] ?? ''} disabled={!canSetEffort} onChange={(event) => props.changeEffort(column.id, event.target.value)}><option value="">Spalten-/CLI-Standard</option>{COLUMN_EFFORTS.filter((item) => agent?.kind !== 'antigravity' || item.value !== 'ultra').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
         </div>

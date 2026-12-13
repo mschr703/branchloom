@@ -1,7 +1,10 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Search } from 'lucide-react';
-import type { Card, CardContextReference, MemoryNote, ProjectSnapshot, Session } from '../../shared/types';
+import { agentCaption } from '../agent-caption';
+import { AgentCaption } from './AgentCaption';
+import type { AgentPreset, Card, CardContextReference, MemoryNote, ProjectSnapshot, Session } from '../../shared/types';
 import type { ProjectMemoryHit, ProjectMemoryMapSources, ProjectMemorySourceDetail } from '../../shared/project-memory-index';
 import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles, visibleKnowledgeSessionNotes } from '../project-knowledge-map';
 import { defaultKnowledgeFocus, initialKnowledgeNetworkViewport, knowledgeNeighborhood, layoutKnowledgeNetwork } from '../knowledge-network-layout';
@@ -17,9 +20,9 @@ interface Props {
   onOpenNote?: (noteId: string) => void;
 }
 
-function nodeLabel(kind: 'task' | 'conversation' | 'file' | 'folder' | 'commit' | 'code' | 'note', title: string, detail: string) {
+function nodeLabel(kind: 'task' | 'conversation' | 'file' | 'folder' | 'commit' | 'code' | 'note', title: string, detail: string, agent?: AgentPreset) {
   const label = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' }[kind];
-  return <div className="knowledge-map-node-label"><span>{label}</span><strong title={title}>{title}</strong><small>{detail}</small></div>;
+  return <div className="knowledge-map-node-label"><span>{label}</span><strong title={title}>{agent ? <AgentIdentity agent={agent} /> : title}</strong><small>{detail}</small></div>;
 }
 
 const referenceNodeId = (reference: CardContextReference) => `source:${reference.kind}:${reference.target}`;
@@ -50,7 +53,7 @@ export function knowledgeMapRelationships(selectedId: string, edges: Pick<Edge, 
 export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPage>['groups'], agents: ProjectSnapshot['agents'], selectedId: string,
   sources: ProjectMemoryMapSources | null = null, layer: KnowledgeMapLayer = 'all', fileQuery = '', arrangement: KnowledgeMapArrangement = 'structure',
   sessionNotes: ReadonlyArray<{ note: MemoryNote; sessionId: string }> = []): { nodes: Node[]; edges: Edge[]; shownCodeFiles: ProjectMemoryMapSources['codeFiles'] } {
-  const names = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const seenSources = new Set<string>();
@@ -69,8 +72,8 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
       type: 'default', draggable: false, className: `knowledge-map-node task${selectedId === taskId ? ' selected' : ''}` });
     for (const [runIndex, session] of group.sessions.entries()) {
       const runId = `conversation:${session.id}`;
-      const agentName = names.get(session.agentId) ?? 'Agent';
-      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agentName, new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE')) },
+      const agent = agentsById.get(session.agentId);
+      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agent?.name ?? 'Agent', new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE'), agent) },
         type: 'default', draggable: false, className: `knowledge-map-node conversation${selectedId === runId ? ' selected' : ''}` });
       edges.push({ id: `${taskId}-${runId}`, source: taskId, target: runId, type: 'smoothstep', className: 'knowledge-map-link' });
       const note = noteByRun.get(session.id);
@@ -304,14 +307,17 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     setSelectionHistory((history) => history.slice(0, index));
   }
 
+  const selectedAgent = selectedRun && snapshot.agents.find((agent) => agent.id === selectedRun.session.agentId);
   const listItems = allNodes.map((node) => {
     if (node.id.startsWith('note:')) return { id: node.id, group: 'Memory-Notizen', title: sessionNotes.links.find((entry) => entry.note.id === node.id.slice(5))?.note.title ?? node.id };
     if (node.id.startsWith('task:')) return { id: node.id, group: 'Aufgaben', title: map.groups.find((group) => group.card.id === node.id.slice(5))?.card.title ?? node.id };
     if (node.id.startsWith('conversation:')) {
       const related = map.groups.flatMap((group) => group.sessions.map((session) => ({ session, card: group.card })))
         .find((item) => item.session.id === node.id.slice('conversation:'.length));
-      const agent = snapshot.agents.find((item) => item.id === related?.session.agentId)?.name ?? 'Agent';
-      return { id: node.id, group: 'Agentenläufe', title: `${agent}${related ? ` · ${related.card.title}` : ''}` };
+      const agent = snapshot.agents.find((item) => item.id === related?.session.agentId);
+      const suffix = related ? ' · ' + related.card.title : '';
+      const caption = agent ? agentCaption(agent, '', suffix) : undefined;
+      return { id: node.id, group: 'Agentenläufe', title: caption?.text ?? 'Agent' + suffix, caption };
     }
     if (node.id.startsWith('commit:')) return { id: node.id, group: 'Git-Quellen', title: `Git-Stand · ${indexed?.headCommit?.title ?? node.id}` };
     if (node.id.startsWith('source:file:')) return { id: node.id, group: 'Dateien & Ordner', title: node.id.slice('source:file:'.length) };
@@ -368,7 +374,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
         {selected ? selected.kind === 'source' ? <><span>{selected.code ? 'Indexierte Datei' : selected.links[0]?.reference.kind === 'file' ? 'Kontextdatei' : 'Kontextordner'}</span><h3>{selected.code?.path ?? selected.links[0]?.reference.target}</h3>
           {selected.links.length ? <p>{selected.links[0]!.reference.available ? 'Als Kontext an eine Aufgabe geheftet.' : 'Gespeicherter Kartenbezug; die Arbeitsdatei ist derzeit nicht verfügbar.'} Verknüpft am {new Date(selected.links[0]!.reference.addedAt).toLocaleString('de-DE')}.</p> : null}
           {selected.code ? <><p>Indexierter Git-Stand {indexed?.gitRef?.slice(0, 12)}. Arbeitsdateien können inzwischen anders aussehen.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Quellausschnitt wird geladen…'}</p>}</> : null}
-        </> : selected.kind === 'commit' ? <><span>Git-Stand</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>Commit vom {new Date(selected.commit.updatedAt).toLocaleString('de-DE')}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Committext wird geladen…'}</p>}</> : selected.kind === 'note' ? <><span>Memory-Notiz</span><h3>{selected.note.title}</h3><p>Diese gespeicherte Notiz nennt im Kopf einen vorhandenen Agentenlauf dieses Projekts. Ihr Text kann seit der Übernahme bearbeitet worden sein und ist kein geprüfter Laufbericht.</p><small>Bearbeitet am {new Date(selected.note.updatedAt).toLocaleString('de-DE')}</small>{onOpenNote ? <button className="secondary-button" type="button" onClick={() => onOpenNote(selected.note.id)}>Notiz öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}</> : <><span>{selected.kind === 'task' ? 'Aufgabe' : 'Agentenlauf'}</span><h3>{selected.kind === 'task' ? selected.card.title : snapshot.agents.find((agent) => agent.id === selected.session.agentId)?.name ?? 'Agentenlauf'}</h3>
+        </> : selected.kind === 'commit' ? <><span>Git-Stand</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>Commit vom {new Date(selected.commit.updatedAt).toLocaleString('de-DE')}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Committext wird geladen…'}</p>}</> : selected.kind === 'note' ? <><span>Memory-Notiz</span><h3>{selected.note.title}</h3><p>Diese gespeicherte Notiz nennt im Kopf einen vorhandenen Agentenlauf dieses Projekts. Ihr Text kann seit der Übernahme bearbeitet worden sein und ist kein geprüfter Laufbericht.</p><small>Bearbeitet am {new Date(selected.note.updatedAt).toLocaleString('de-DE')}</small>{onOpenNote ? <button className="secondary-button" type="button" onClick={() => onOpenNote(selected.note.id)}>Notiz öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}</> : <><span>{selected.kind === 'task' ? 'Aufgabe' : 'Agentenlauf'}</span><h3>{selected.kind === 'task' ? selected.card.title : selectedAgent ? <AgentIdentity agent={selectedAgent} /> : 'Agentenlauf'}</h3>
           <p>{selected.kind === 'task' ? selected.card.description || 'Keine Beschreibung gespeichert.' : `Gehört zu „${selected.card.title}“. Beendet am ${new Date(selected.session.endedAt ?? selected.session.startedAt).toLocaleString('de-DE')}. Zustand: ${selected.session.state}.`}</p>
           {(selected.kind === 'task' ? onOpenCard : onOpenSession) ? <button className="secondary-button" type="button" onClick={() => selected.kind === 'task' ? onOpenCard?.(selected.card.id) : onOpenSession?.(selected.session.id)}>Quelle öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}
         </> : <><span>Beziehungen</span><h3>Quelle auswählen</h3><p>Wähle einen Knoten oder nutze die Quellenliste. Doppelklick öffnet Aufgaben und Agentenläufe.</p></>}
@@ -376,7 +382,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
           <div className="knowledge-map-related-heading"><strong>Belegte Verbindungen</strong><span>{relatedItems.length}</span></div>
           {relatedItems.length ? <ul>{relatedItems.map(({ id, item, group, reason }) => <li key={id}>
             <button type="button" onClick={() => inspectSource(id)}>
-              <span className="knowledge-map-related-copy"><small>{group} · {reason}</small><span>{item.title}</span></span>
+              <span className="knowledge-map-related-copy"><small>{group} · {reason}</small><span>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</span></span>
               <ArrowRight size={13} aria-hidden="true" />
             </button>
             {id.startsWith('task:') && onOpenCard ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenCard(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button>
@@ -385,7 +391,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
           </li>)}</ul> : <p>Für diese Quelle ist in diesem Ausschnitt keine Beziehung gespeichert.</p>}
           <button type="button" className="knowledge-map-clear" onClick={() => { setSelectedId(''); setSelectionHistory([]); if (focusedNetwork) setNetworkScope('all'); }}>{focusedNetwork ? 'Gesamtbild zeigen' : 'Auswahl aufheben'}</button>
         </div> : null}
-        <details className="knowledge-map-list" ref={sourceListRef} open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}><summary>Quellen als Liste ({listItems.length})</summary><label className="knowledge-map-list-search"><Search size={14} aria-hidden="true" /><input aria-label="Graphquellen filtern" value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder="Quelle finden…" /></label><ul onKeyDown={onListKeyDown}>{listGroups.map((group) => { const items = visibleListItems.filter((item) => item.group === group); return items.length ? <li className="knowledge-map-list-group" key={group}><h4>{group} <small>{items.length}</small></h4><ul>{items.map((item) => <li key={item.id}><button type="button" aria-current={inspectedId === item.id ? 'true' : undefined} onClick={() => inspectSource(item.id)}>{item.title}</button></li>)}</ul></li> : null; })}{visibleListItems.length === 0 ? <li className="knowledge-map-list-none">Keine Quelle in diesem Ausschnitt gefunden.</li> : null}</ul></details>
+        <details className="knowledge-map-list" ref={sourceListRef} open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}><summary>Quellen als Liste ({listItems.length})</summary><label className="knowledge-map-list-search"><Search size={14} aria-hidden="true" /><input aria-label="Graphquellen filtern" value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder="Quelle finden…" /></label><ul onKeyDown={onListKeyDown}>{listGroups.map((group) => { const items = visibleListItems.filter((item) => item.group === group); return items.length ? <li className="knowledge-map-list-group" key={group}><h4>{group} <small>{items.length}</small></h4><ul>{items.map((item) => <li key={item.id}><button type="button" aria-current={inspectedId === item.id ? 'true' : undefined} onClick={() => inspectSource(item.id)}>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</button></li>)}</ul></li> : null; })}{visibleListItems.length === 0 ? <li className="knowledge-map-list-none">Keine Quelle in diesem Ausschnitt gefunden.</li> : null}</ul></details>
       </aside>
     </div> : !indexLoading ? <p className="knowledge-map-empty">{layer === 'code' ? fileQuery ? 'Keine indexierte Datei passt zu diesem Pfad.' : 'Für dieses Projekt ist noch kein Git-Quellstand indexiert.' : 'Noch keine gespeicherten Aufgaben oder Git-Quellen.'}</p> : null}
     <div className="knowledge-map-pagination"><span>Aufgaben {map.page + 1}/{map.pages}{map.hiddenSessions ? ` · ${map.hiddenSessions} ältere Läufe ausgeblendet` : ''}{map.hiddenReferences ? ` · ${map.hiddenReferences} weitere Dateibezüge ausgeblendet` : ''}{layer !== 'work' && indexed ? ` · ${shownCodeFiles.length}/${indexed.totalCodeFiles} Dateien im Ausschnitt` : ''}</span><div><button className="icon-button" type="button" aria-label="Neuere Aufgaben zeigen" disabled={map.page === 0} onClick={() => changePage(map.page - 1)}><ArrowLeft size={16} /></button><button className="icon-button" type="button" aria-label="Weitere Aufgaben zeigen" disabled={map.page >= map.pages - 1} onClick={() => changePage(map.page + 1)}><ArrowRight size={16} /></button></div></div>

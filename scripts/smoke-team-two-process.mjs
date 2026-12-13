@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
+import { teamProjectNavigation } from './team-project-navigation.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -144,7 +145,12 @@ class DebugPage {
       (result.exceptionDetails.exception?.description ?? 'unknown renderer exception'));
     return result.result?.value;
   }
-  reload() { return this.command('Page.reload', { ignoreCache: true }); }
+  async reload() {
+    const previous = await this.evaluate('performance.timeOrigin');
+    await this.command('Page.reload', { ignoreCache: true });
+    await waitFor(() => this.evaluate(`performance.timeOrigin !== ${previous} && typeof window.studio === 'object' &&
+      Boolean(document.querySelector('.app-shell .sidebar'))`).catch(() => false), 'fresh Electron renderer', 20_000);
+  }
   close() {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
@@ -208,8 +214,8 @@ async function launch(profileName) {
     socket.addEventListener('error', (error) => { clearTimeout(timeout); rejectOpen(error); }, { once: true });
   });
   const page = new DebugPage(socket);
-  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
-    `${profileName} preload and project selector`);
+  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector(".app-shell .sidebar"))'),
+    `${profileName} preload and app navigation`);
   return { child, page, profile };
 }
 
@@ -239,42 +245,17 @@ const waitForText = async (page, marker) => {
     throw new Error(`${error.message}: ${JSON.stringify(diagnostic)}`);
   }
 };
-const navigateTeam = async (page) => {
-  try { await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('button')]
-    .find((button) => button.getAttribute('aria-label') === 'Team' ||
-      button.getAttribute('aria-label')?.startsWith('Team ·') || button.textContent.trim() === 'Team öffnen'))`), 'team navigation'); }
-  catch (error) {
-    const debug = await page.evaluate(`({ text: document.body.textContent.slice(0, 700),
-      nav: [...document.querySelectorAll('nav button')].map((button) => button.getAttribute('aria-label')) })`);
-    throw new Error(`${error.message}: ${JSON.stringify(debug)}`);
-  }
-  await page.evaluate(`[...document.querySelectorAll('button')]
-    .find((button) => button.getAttribute('aria-label') === 'Team' ||
-      button.getAttribute('aria-label')?.startsWith('Team ·') || button.textContent.trim() === 'Team öffnen').click()`);
-  try { await waitFor(() => page.evaluate('Boolean(document.querySelector(".team-workspace-page"))'), 'team page'); }
-  catch (error) {
-    const debug = await page.evaluate(`({ text: document.body.textContent.slice(0, 700),
-      nav: [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].map((button) => button.getAttribute('aria-label')) })`);
-    throw new Error(`${error.message}: ${JSON.stringify(debug)}`);
-  }
+const { selectProject, openProjectView, navigateTeam, selectTeamArea, openOwnerDraft, openDecision, joinWithCode }
+  = teamProjectNavigation(waitFor);
+const openMemberBoard = async (page) => {
+  await openProjectView(page, 'Board');
+  await waitFor(() => page.evaluate(`document.querySelector('.remote-team-board .board-layout-switch')?.checkVisibility()`),
+    'visible member Board entry', 20_000);
 };
 const openTeamWhiteboard = async (page) => {
-  await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Whiteboard'))`), 'shared Whiteboard tab');
-  await page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Whiteboard')).click()`);
+  await openProjectView(page, 'Whiteboard');
   await waitFor(() => page.evaluate(`document.querySelector('.team-wb-status')?.textContent.includes('Live verbunden') &&
     Boolean(document.querySelector('.team-wb-canvas .react-flow'))`), 'live shared Whiteboard', 20_000);
-};
-const openDraft = async (page, title) => {
-  try { await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-card')]
-    .find((card) => card.textContent.includes(${JSON.stringify(title)})))`), `${title} in shared board`, 15_000); }
-  catch (error) { throw new Error(`${error.message}: ${JSON.stringify(await page.evaluate(`({
-    text: document.body.textContent.slice(0, 900), selected: document.querySelector('#project-select')?.value })`))}`); }
-  await page.evaluate(`[...document.querySelectorAll('.team-workspace-card')]
-    .find((card) => card.textContent.includes(${JSON.stringify(title)})).click()`);
-  await waitFor(() => page.evaluate('Boolean(document.querySelector(".team-card-draft textarea:not(:disabled)"))'),
-    'editable shared draft');
 };
 const typeDraft = (page, addition) => page.evaluate(`(() => {
   const field = document.querySelector('.team-card-draft textarea');
@@ -297,50 +278,32 @@ try {
     projectId: ${JSON.stringify(project.id)}, workspaceName: 'Two-process team', ownerName: 'Owner' })`);
   const invite = await owner.page.evaluate(`window.studio.inviteTeamMember({ projectId: ${JSON.stringify(project.id)}, role: 'editor' })`);
   await owner.page.reload();
-  try { await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('#project-select option[value=${JSON.stringify(project.id)}]'))`),
-    'new owner project after reload'); }
-  catch (error) { throw new Error(`${error.message}: ${JSON.stringify(await owner.page.evaluate(`({
-    text: document.body.textContent.slice(0, 700), options: [...document.querySelectorAll('#project-select option')]
-      .map((item) => ({ text: item.textContent, value: item.value })) })`))}`); }
-  await owner.page.evaluate(`(() => {
-    const picker = document.querySelector('#project-select');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(picker, ${JSON.stringify(project.id)});
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await navigateTeam(owner.page);
-  await openDraft(owner.page, card.title);
+  await selectProject(owner.page, project.id);
+  await openOwnerDraft(owner.page, card);
 
   member = await launch('member');
-  const inviteCode = `BL1.${Buffer.from(invite.coordinatorUrl, 'ascii').toString('base64url')}.${invite.inviteSecret}`;
-  const preview = await member.page.evaluate(`window.studio.inspectTeamInviteCode(${JSON.stringify(inviteCode)})`);
-  if (preview.coordinatorUrl !== invite.coordinatorUrl) throw new Error('The one-value invitation hid its destination.');
-  const joined = await member.page.evaluate(`window.studio.joinTeam({ inviteCode: ${JSON.stringify(inviteCode)},
-    displayName: 'Member' })`);
-  if (joined.workspaceId !== hosted.workspaceId || joined.memberId === hosted.members[0]?.id) {
+  const joined = await joinWithCode(member.page, invite, hosted.workspaceId);
+  if (!joined || joined.workspaceId !== hosted.workspaceId || !joined.memberId || joined.memberId === hosted.members[0]?.id) {
     throw new Error('The second app did not obtain an independent member identity.');
   }
   await member.page.evaluate(`localStorage.setItem('branchloom:team-calendar-reminder-preferences:v1',
     JSON.stringify({ enabled: true, leadMinutes: 15, quietStart: '00:00', quietEnd: '00:00' }))`);
   await member.page.reload();
-  await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
-    'member reload');
-  await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
-    'member shared board entry');
+  await selectProject(member.page, project.id, hosted.workspaceId);
+  await openMemberBoard(member.page);
   if (!planningOnly) {
   // The host creates a real shared meeting through its UI. The second
   // authenticated Electron process must read the same coordinator record.
   const meetingTitle = 'Synthetic two-client review';
   // The member window hides the owner in some CI sessions, suspending its
   // periodic roster poll. Use the visible Refresh control after joining.
-  await owner.page.evaluate(`document.querySelector('.team-members-controls button').click()`);
+  await selectTeamArea(owner.page, 'members');
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-members-controls [aria-label="Mitglieder aktualisieren"]')?.checkVisibility()`),
+    'owner member refresh');
+  await owner.page.evaluate(`document.querySelector('.team-members-controls [aria-label="Mitglieder aktualisieren"]').click()`);
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
-    .find((item) => item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Kalender'))`), 'owner calendar tab after roster refresh');
-  await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Kalender')).click()`);
+    .find((item) => item.checkVisibility() && item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
+  await openProjectView(owner.page, 'Kalender');
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="datetime-local"]'))`),
     'owner team calendar form');
   try {
@@ -475,8 +438,7 @@ try {
     }
     process.stdout.write('TEAM_CALENDAR_DST_UI_OK\n');
   }
-  await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Kalender')).click()`);
+  await openProjectView(member.page, 'Kalender');
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-calendar-header button'))`),
     'member team calendar');
   await member.page.evaluate(`document.querySelector('.team-calendar-header button').click()`);
@@ -522,17 +484,12 @@ try {
     .find((button) => button.textContent.includes(${JSON.stringify(reminderTitle)}))).click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-detail input[maxlength="160"]')
     ?.value === ${JSON.stringify(reminderTitle)}`), 'member opens exact reminder source');
-  await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten')).click()`);
-  await member.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten')).click()`);
   }
   // The host commits planning from its real Board card editor. The invited
   // editor must see the same canonical fields but cannot bypass approval rights.
   const sharedPlanningArea = 'Synthetic product area';
   const sharedNextStep = 'Review the next synthetic task';
-  await owner.page.evaluate(`([...document.querySelectorAll('.side-nav button')]
-    .find((button) => button.textContent.trim() === 'Board')).click()`);
+  await openProjectView(owner.page, 'Board');
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}))`),
     'host card on normal Board before planning', 20_000);
   await owner.page.evaluate(`document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}).click()`);
@@ -560,16 +517,17 @@ try {
   }).then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
   if (canonicalPlanning?.planningArea !== sharedPlanningArea || canonicalPlanning?.nextStep !== sharedNextStep)
     throw new Error(`Host planning did not reach the canonical Board: ${JSON.stringify(canonicalPlanning)}`);
-  await navigateTeam(owner.page);
-  await openDraft(owner.page, card.title);
+  await openOwnerDraft(owner.page, card);
   const linkedPlanBox = await owner.page.evaluate(`window.studio.createWhiteboardNode({
     projectId: ${JSON.stringify(project.id)}, title: 'Synthetic linked plan', x: 620, y: 380,
     reference: { kind: 'card', cardId: ${JSON.stringify(card.id)} }, planState: 'accepted'
   })`);
+  await selectTeamArea(member.page, 'members');
+  await selectTeamArea(owner.page, 'members');
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
-    .find((item) => item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
+    .find((item) => item.checkVisibility() && item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
       item.querySelector('.team-member-evidence')?.textContent.includes('Online · Team')))`), 'guest team-page location', 15_000);
-  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await openMemberBoard(member.page);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
     'host card on the member main board');
@@ -674,9 +632,7 @@ try {
     throw new Error('A concurrent draft edit implicitly accepted a card.');
   for (const profile of [owner, member]) {
     await profile.page.reload();
-    await waitFor(() => profile.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
-      'Whiteboard profile reload');
-    await navigateTeam(profile.page);
+    await selectProject(profile.page, project.id, profile === owner ? null : hosted.workspaceId);
     await openTeamWhiteboard(profile.page);
     await waitFor(() => profile.page.evaluate(`Boolean([...document.querySelectorAll('.team-wb-node')]
       .find((node) => node.dataset.id === ${JSON.stringify(sharedDraftBox.id)} &&
@@ -693,10 +649,8 @@ try {
   }).then((shared) => shared.cards.length)`);
   if (cardsAfterDraft !== cardsBeforeDraft) throw new Error('Concurrent Whiteboard edits implicitly changed accepted cards.');
   process.stdout.write('TEAM_WHITEBOARD_TWO_PROFILE_FIELDS_OK\n');
-  await owner.page.evaluate(`([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten')).click()`);
-  await openDraft(owner.page, card.title);
-  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await openOwnerDraft(owner.page, card);
+  await openMemberBoard(member.page);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board .board-layout-switch'))`),
     'member returns to the shared Board from the plan box', 20_000);
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
@@ -781,12 +735,8 @@ try {
   if (!deniedPlanningWrite || !(/Only a project owner or admin|not permitted/i).test(deniedPlanningWrite))
     throw new Error(`Member unexpectedly applied shared planning: ${deniedPlanningWrite}`);
   await member.page.reload();
-  await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
-    'member reload after shared planning');
-  await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-open-shared-board"))'),
-    'member shared Board after planning reload', 20_000);
-  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await selectProject(member.page, project.id, hosted.workspaceId);
+  await openMemberBoard(member.page);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)}) &&
       item.textContent.includes(${JSON.stringify(sharedPlanningArea)}) &&
@@ -827,19 +777,22 @@ try {
     cardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) => item.nextStep === ${JSON.stringify(proposedStep)}))`);
   if (!planningProposal || planningProposal.status !== 'pending')
     throw new Error('Member proposal did not reach the owner coordinator.');
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await owner.page.command('Page.bringToFront');
+  await openDecision(owner.page, card, planningProposal.id);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}) &&
       [...item.querySelectorAll('button')].some((button) => button.textContent.includes('Übernehmen'))))`),
   'owner sees member planning proposal in the team card drawer', 20_000);
   await owner.page.evaluate(`(() => {
-    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
       .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent.includes('Übernehmen'));
     if (!accept || accept.disabled) throw new Error('Owner cannot approve the visible proposal.');
     accept.click();
   })()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests .inline-note[role="status"]')
-    ?.textContent.includes('Vorschlag übernommen')`), 'owner approved proposal through the visible UI', 20_000);
+  await waitFor(() => owner.page.evaluate(`[...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-requests .inline-note[role="status"]')]
+    .some((item) => item.checkVisibility() && item.textContent.includes('Vorschlag übernommen'))`), 'owner approved proposal through the visible UI', 20_000);
+  await member.page.command('Page.bringToFront');
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]')
     ?.value === ${JSON.stringify(proposedStep)}`), 'accepted member planning visible on the canonical card', 20_000);
   const memberProposalHistory = await member.page.evaluate(`window.studio.teamCardPlanningRequests({
@@ -863,13 +816,17 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('Member') &&
     document.querySelector('.team-card-presence')?.textContent.includes('Owner')`), 'two-client live presence', 15_000);
+  await selectTeamArea(owner.page, 'members');
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-members-list')?.textContent.includes('Owner') &&
     [...document.querySelectorAll('.team-members-list li')].find((item) =>
-      item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
+      item.checkVisibility() && item.querySelector('.team-member-identity strong')?.textContent === 'Member' &&
       item.querySelector('.team-member-evidence')?.textContent.includes('Online · Board')))`), 'two-client project view locations', 15_000);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('button[aria-label="Team · Aktuell hier: Owner"] .nav-presence'))`),
     'owner location in member navigation', 15_000);
 
+  await openOwnerDraft(owner.page, card);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-card-draft textarea:not(:disabled)')?.checkVisibility()`),
+    'owner draft still available after checking presence');
   await typeDraft(owner.page, 'Owner idea. ');
   await waitForText(member.page, 'Owner idea.');
   await typeDraft(member.page, 'Member addition. ');
@@ -914,21 +871,12 @@ try {
   }
 
   // The host must be able to join the same live draft from the regular Board card drawer.
-  await owner.page.evaluate(`([...document.querySelectorAll('.side-nav button')]
-    .find((button) => button.textContent.trim() === 'Board')).click()`);
-  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}))`),
-    'owner card on the normal Board');
-  await owner.page.evaluate(`document.querySelector(${JSON.stringify(`#board-card-${card.id}`)}).click()`);
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer details summary')]
-    .find((summary) => summary.textContent.includes('Gemeinsamer Entwurf')))`), 'host draft section');
-  await owner.page.evaluate(`[...document.querySelectorAll('.card-drawer details summary')]
-    .find((summary) => summary.textContent.includes('Gemeinsamer Entwurf')).click()`);
+  await openOwnerDraft(owner.page, card);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.card-drawer .team-card-draft textarea')?.value.includes('Member addition.') &&
     document.querySelector('.card-drawer .team-card-presence')?.textContent.includes('Member')`),
   'shared draft and member presence in host card drawer', 15_000);
-  await owner.page.evaluate(`document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click()`);
   await navigateTeam(owner.page);
-  await openDraft(owner.page, card.title);
+  await openOwnerDraft(owner.page, card);
 
   if (!existsSync(join(owner.profile, 'team-secret-key.bin')) ||
     !existsSync(join(owner.profile, 'team-connections.bin'))) {
@@ -951,14 +899,8 @@ try {
     projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} }).then((items) => items.length === 1)`),
     'encrypted pending member edit');
   owner = await launch('owner');
-  await owner.page.evaluate(`(() => {
-    const picker = document.querySelector('#project-select');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(picker, ${JSON.stringify(project.id)});
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await navigateTeam(owner.page);
-  await openDraft(owner.page, card.title);
+  await selectProject(owner.page, project.id);
+  await openOwnerDraft(owner.page, card);
   try { await waitForText(owner.page, 'Offline member idea.'); }
   catch (error) {
     const memberState = await member.page.evaluate(`(async () => ({
@@ -1022,9 +964,7 @@ try {
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-member-activity-log pre')
     ?.textContent.includes('edit src/member-result.txt')`), 'local CLI transcript in the shared Board dock', 20_000);
   await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-open-shared-board'))`),
-    'member shared Board entry after navigation', 20_000);
-  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await openMemberBoard(member.page);
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
     'local CLI activity after leaving and returning to the shared Board', 20_000);
   await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]
@@ -1148,10 +1088,13 @@ try {
   }
   // Revoking an active editor must remove the previously loaded board and card,
   // not merely reject the next write while keeping private project data visible.
+  if (restartMemberBeforeReconnect) {
+    // Restore the authenticated project list after startup while the host was offline.
+    await member.page.reload();
+    await selectProject(member.page, project.id, hosted.workspaceId);
+  }
   await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-open-shared-board"))'),
-    'member Board entry before revocation', 20_000);
-  await member.page.evaluate('document.querySelector(".team-open-shared-board").click()');
+  await openMemberBoard(member.page);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-team-board .task-card')]
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`),
   'member canonical card before revocation', 20_000);

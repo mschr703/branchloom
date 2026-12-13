@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import type { StudioStore } from './store';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
-import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites,
+import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites, teamInviteWorkspaceId,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember, revokeTeamMemberInvite,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor,
@@ -241,6 +241,10 @@ export class TeamCoordinatorHttp {
         const ready = this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_workspaces'").get();
         return reply(response, ready ? 200 : 503, { status: ready ? 'ok' : 'unavailable' });
       }
+      if (request.method === 'POST' && path === '/v1/invitations/target') {
+        const value = await body(request);
+        return reply(response, 200, { workspaceId: teamInviteWorkspaceId(this.store.db, value.secret) });
+      }
       if (request.method === 'POST' && path === '/v1/invitations/accept') {
         const value = await body(request);
         const claim = { inviteSecret: value.secret as string, displayName: value.displayName as string,
@@ -284,12 +288,14 @@ export class TeamCoordinatorHttp {
         const receipt = this.memberTransfers.receive(manifest, bytes);
         return reply(response, 201, receipt);
       }
-      if (request.method === 'POST' && path === '/v1/workspace/invitations') {
+      const projectInvite = /^\/v1\/projects\/([0-9a-f-]{36})\/invitations$/.exec(path);
+      if (request.method === 'POST' && (path === '/v1/workspace/invitations' || projectInvite)) {
         const actor = authenticateTeamMember(this.store.db, actorCredential);
         const value = await body(request);
+        if ('projectId' in value && value.projectId !== projectInvite?.[1]) throw new Error('Invalid request body');
         const invite = createTeamMemberInvite(this.store.db, actorCredential, actor.workspaceId,
-          value.role as Exclude<TeamRole, 'owner'>);
-        return reply(response, 201, invite);
+          value.role as Exclude<TeamRole, 'owner'>, projectInvite?.[1]);
+        return reply(response, 201, projectInvite ? { ...invite, projectId: projectInvite[1] } : invite);
       }
       if (request.method === 'GET' && path === '/v1/workspace/invitations') {
         return reply(response, 200, { invitations: listActiveTeamMemberInvites(this.store.db, actorCredential) });
@@ -331,13 +337,17 @@ export class TeamCoordinatorHttp {
       }
       if (request.method === 'GET' && path === '/v1/workspace') {
         const actor = authenticateTeamMember(this.store.db, actorCredential);
+        const workspace = this.store.db.prepare('SELECT name FROM team_workspaces WHERE id = ?')
+          .get(actor.workspaceId) as { name: string } | undefined;
+        if (!workspace) throw new Error('Team credential is unavailable.');
         const projects = this.store.db.prepare(`SELECT project.id, project.name FROM team_projects linked
           JOIN projects project ON project.id = linked.project_id
           LEFT JOIN team_project_permissions permission ON permission.project_id = project.id AND permission.member_id = ?
           LEFT JOIN team_project_defaults defaults ON defaults.project_id = project.id
           WHERE linked.workspace_id = ? AND (? = 'owner' OR COALESCE(permission.access, defaults.access, 'edit') != 'none')
           ORDER BY project.name, project.id`).all(actor.id, actor.workspaceId, actor.role) as Array<{ id: string; name: string }>;
-        return reply(response, 200, { member: actor, ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
+        return reply(response, 200, { member: actor, workspaceName: workspace.name,
+          ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;

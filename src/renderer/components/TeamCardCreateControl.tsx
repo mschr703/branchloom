@@ -29,11 +29,12 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
   useEffect(() => {
     let active = true;
     setLoading(true); setPending(null); setError(''); setFormError('');
+    if (!canCreate) return;
     void window.studio.pendingTeamCardCreate({ workspaceId, projectId })
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
       .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
     return () => { active = false; };
-  }, [workspaceId, projectId]);
+  }, [workspaceId, projectId, canCreate]);
 
   const finish = async (command: PendingTeamCardCreate, cardId: string) => {
     await onCreated(cardId);
@@ -63,7 +64,7 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmedTitle = title.trim();
-    if (!trimmedTitle || !selectedColumnId || busy || loading || pending || error) return;
+    if (!canCreate || !trimmedTitle || !selectedColumnId || board.queueState === 'running' || busy || loading || pending || error) return;
     const command: PendingTeamCardCreate = { workspaceId, projectId, memberId: '',
       columnId: selectedColumnId, title: trimmedTitle, mutationId: crypto.randomUUID(), cardId: null };
     setPending(command);

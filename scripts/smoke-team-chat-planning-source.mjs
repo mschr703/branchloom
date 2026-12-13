@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve, join, sep } from 'node:path';
 import { createRequire } from 'node:module';
+import { teamProjectNavigation } from './team-project-navigation.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -104,7 +105,12 @@ class Page {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result?.value;
   }
-  reload() { return this.command('Page.reload', { ignoreCache: true }); }
+  async reload() {
+    const previous = await this.evaluate('performance.timeOrigin');
+    await this.command('Page.reload', { ignoreCache: true });
+    await waitFor(() => this.evaluate(`performance.timeOrigin !== ${previous} && typeof window.studio === 'object' &&
+      Boolean(document.querySelector('.app-shell .sidebar'))`).catch(() => false), 'fresh Electron renderer', 20_000);
+  }
   close() { this.socket.close(); }
 }
 
@@ -134,7 +140,7 @@ async function launch(name) {
     socket.addEventListener('error', (error) => { clearTimeout(timer); reject(error); }, { once: true });
   });
   const page = new Page(socket);
-  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
+  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector(".app-shell .sidebar"))'),
     `${name} preload`);
   return { child, page };
 }
@@ -152,15 +158,8 @@ async function stop(instance) {
   } finally { instance.page.close(); }
 }
 
-async function navigateTeam(page) {
-  await waitFor(() => page.evaluate(`Boolean([...document.querySelectorAll('button')].find((button) =>
-    button.getAttribute('aria-label') === 'Team' || button.getAttribute('aria-label')?.startsWith('Team ·') ||
-    button.textContent.trim() === 'Team öffnen'))`), 'Team navigation');
-  await page.evaluate(`[...document.querySelectorAll('button')].find((button) =>
-    button.getAttribute('aria-label') === 'Team' || button.getAttribute('aria-label')?.startsWith('Team ·') ||
-    button.textContent.trim() === 'Team öffnen').click()`);
-  await waitFor(() => page.evaluate('Boolean(document.querySelector(".team-workspace-page"))'), 'Team page');
-}
+const { selectProject, openProjectView, selectTeamArea, openOwnerDraft, openDecision, joinWithCode }
+  = teamProjectNavigation(waitFor);
 
 const watchdog = setTimeout(() => {
   process.stderr.write('TEAM_CHAT_SOURCE_SMOKE_FAILED: overall deadline exceeded.\n');
@@ -191,26 +190,13 @@ try {
   const invite = await owner.page.evaluate(`window.studio.inviteTeamMember({ projectId: ${JSON.stringify(project.id)},
     role: 'editor' })`);
   await owner.page.reload();
-  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('#project-select option[value=${JSON.stringify(project.id)}]'))`),
-    'owner project picker');
-  await owner.page.evaluate(`(() => { const picker = document.querySelector('#project-select');
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(picker, ${JSON.stringify(project.id)});
-    picker.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await navigateTeam(owner.page);
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-header-actions button')]
-    .find((button) => button.textContent?.includes('Manager & Agenten')))`),
-    'owner Manager entry after Team connections load');
-  const managerEntry = await owner.page.evaluate(`(() => {
-    const entry = [...document.querySelectorAll('.team-workspace-header-actions button')]
-      .find((button) => button.textContent?.includes('Manager & Agenten'));
-    if (!entry) throw new Error('Owner cannot find the Manager entry from Team.');
-    entry.click();
-    const settings = document.querySelector('.team-manager-settings');
-    if (!(settings instanceof HTMLDetailsElement)) throw new Error('Manager settings are missing.');
-    settings.querySelector('summary')?.click();
-    return settings.open;
-  })()`);
-  if (!managerEntry) throw new Error('Owner could not open Manager settings.');
+  await selectProject(owner.page, project.id);
+  await selectTeamArea(owner.page, 'manager');
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-manager-settings summary')?.checkVisibility()`),
+    'owner Manager settings');
+  await owner.page.evaluate(`document.querySelector('.team-manager-settings summary').click()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-manager-settings[open] .team-manager-fields')?.checkVisibility()`),
+    'visible Manager profile controls');
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-settings select option')]
     .find((option) => option.value === ${JSON.stringify(managerAgent.id)}))`), 'configured agent in Manager selector');
   await owner.page.evaluate(`(() => {
@@ -228,26 +214,15 @@ try {
   await waitFor(() => owner.page.evaluate(`window.studio.teamManagerSettings(${JSON.stringify(hosted.workspaceId)})
     .then((settings) => settings.revision === 1 && settings.agentId === ${JSON.stringify(managerAgent.id)} &&
       settings.initiative === 'balanced')`), 'owner saved Manager profile through UI');
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-card')]
-    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})))`), 'owner canonical card');
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-workspace-card')]
-    .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
-  await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-workspace-detail .team-planning-requests"))'),
-    'owner card review panel');
+  await openOwnerDraft(owner.page, card);
 
   member = await launch('member');
-  const joined = await member.page.evaluate(`window.studio.joinTeam({ coordinatorUrl: ${JSON.stringify(invite.coordinatorUrl)},
-    inviteSecret: ${JSON.stringify(invite.inviteSecret)}, displayName: 'Member' })`);
-  if (joined.workspaceId !== hosted.workspaceId || joined.memberId === hosted.members[0]?.id)
+  const joined = await joinWithCode(member.page, invite, hosted.workspaceId);
+  if (!joined || joined.workspaceId !== hosted.workspaceId || !joined.memberId || joined.memberId === hosted.members[0]?.id)
     throw new Error('The second Electron process did not join with an independent identity.');
   await member.page.reload();
-  await waitFor(() => member.page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector("#project-select"))'),
-    'member reload');
-  await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch'))`), 'member work area loaded');
-  await member.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await selectProject(member.page, project.id, hosted.workspaceId);
+  await selectTeamArea(member.page, 'discussion');
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'member team conversation');
   // The topic selector renders before the asynchronously fetched board cards.
@@ -284,8 +259,7 @@ try {
   // The owner must explicitly select the saved human message in the UI.
   await owner.page.command('Page.bringToFront');
   await owner.page.evaluate('window.focus()');
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await selectTeamArea(owner.page, 'discussion');
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'owner discussion');
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
@@ -317,6 +291,7 @@ try {
       item.sourceMessageId === ${JSON.stringify(source.id)}))`);
   if (!managerReply || !managerReply.citedMessageIds.includes(source.id))
     throw new Error('Synthetic manager CLI response did not persist with the selected source.');
+  await member.page.command('Page.bringToFront');
   await member.page.evaluate(`document.querySelector('[aria-label="Teamgespräch aktualisieren"]').click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
     .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.')))`),
@@ -357,46 +332,40 @@ try {
   const before = await owner.page.evaluate(`window.studio.teamBoard({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)} }).then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)}))`);
   if (before.nextStep === proposedStep) throw new Error('Pending proposal changed the canonical card before review.');
-  // The host window can be backgrounded while the member types. Reopen the
-  // card view so the component performs a fresh authorized read on mount.
+  // Open the pending team decision through the normal project navigation.
   await owner.page.command('Page.bringToFront');
   await owner.page.evaluate('window.focus()');
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-work-area-switch button[aria-current="page"]')
-    ?.textContent.trim() === 'Teamgespräch'`), 'owner conversation selected');
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten').click()`);
+  await openDecision(owner.page, card, proposal.id);
   try {
-    await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
       .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)})))`), 'owner proposal review card');
   } catch (error) {
     const state = await owner.page.evaluate(`({ hidden: document.hidden, visibility: document.visibilityState,
-      workArea: document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent,
-      selected: [...document.querySelectorAll('.team-workspace-card')].filter((item) => item.classList.contains('selected')).map((item) => item.textContent),
-      detail: document.querySelector('.team-workspace-detail')?.textContent.slice(0, 1000),
+      workArea: document.querySelector('.side-nav [aria-current="page"] .nav-label')?.textContent,
+      selected: document.querySelector('.card-drawer .drawer-header h2')?.textContent,
+      detail: document.querySelector('.card-drawer .card-team-draft')?.textContent.slice(0, 1000),
       body: document.body.textContent.slice(0, 800) })`);
     throw new Error(`${error.message}: ${JSON.stringify(state)}`);
   }
-  const disabledBeforeInspection = await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  const disabledBeforeInspection = await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
     return [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen')?.disabled; })()`);
   if (disabledBeforeInspection !== true) throw new Error('Sourced proposal could be accepted without inspecting its source.');
-  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
     [...request.querySelectorAll('button')].find((button) => button.textContent === 'Quelle prüfen').click(); })()`);
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}) &&
       item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)}) &&
       item.querySelector('.team-planning-source')?.textContent.includes('First agree on the review owner and navigation scope.')))`),
     'owner exact human and manager source inspection');
-  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await owner.page.evaluate(`(() => { const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(proposedStep)}));
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
     if (!accept || accept.disabled) throw new Error('Inspected proposal is not available for owner acceptance.');
     accept.click(); })()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-workspace-detail .team-planning-requests .inline-note[role="status"]')
-    ?.textContent.includes('Vorschlag übernommen')`), 'owner accepted inspected proposal');
+  await waitFor(() => owner.page.evaluate(`[...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-requests .inline-note[role="status"]')]
+    .some((item) => item.checkVisibility() && item.textContent.includes('Vorschlag übernommen'))`), 'owner accepted inspected proposal');
   const after = await waitFor(() => member.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} })
     .then((board) => board.cards.find((item) => item.id === ${JSON.stringify(card.id)} &&
@@ -410,7 +379,7 @@ try {
   // The same two independent profiles also exercise the table-to-proposal path.
   await member.page.command('Page.bringToFront');
   await member.page.evaluate('window.focus()');
-  await member.page.evaluate(`document.querySelector('.team-open-shared-board').click()`);
+  await openProjectView(member.page, 'Board');
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-board .board-layout-switch"))'),
     'member shared board');
   await waitFor(() => member.page.evaluate(`(() => {
@@ -459,10 +428,7 @@ try {
     throw new Error('Pending table proposal changed the canonical card.');
   await owner.page.command('Page.bringToFront');
   await owner.page.evaluate('window.focus()');
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten').click()`);
+  await openDecision(owner.page, card, tableProposal.id);
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector(
     ${JSON.stringify(`#team-planning-request-${tableProposal.id}`)}))`), 'owner exact table request');
   await owner.page.evaluate(`(() => { const request = document.querySelector(
@@ -479,12 +445,18 @@ try {
     'admin accepted exact table proposal');
   if (tableAfter.memberRun || tableAfter.runningSince) throw new Error('Table planning acceptance started an agent.');
   await owner.page.command('Page.bringToFront');
+  await selectTeamArea(owner.page, 'manager');
+  await waitFor(() => owner.page.evaluate(`(() => {
+    const settings = document.querySelector('.team-manager-settings');
+    if (!settings?.querySelector('summary')?.checkVisibility()) return false;
+    if (!settings.open) settings.querySelector('summary').click();
+    return settings.querySelector('.team-manager-fields label:first-child select')?.value === ${JSON.stringify(managerAgent.id)} &&
+      settings.querySelector('.team-manager-member-questions input:not(:disabled)')?.checkVisibility();
+  })()`), 'saved manager profile and member question settings');
   await owner.page.evaluate(`(() => {
     const settings = document.querySelector('.team-manager-settings');
-    if (!(settings instanceof HTMLDetailsElement)) throw new Error('Owner Manager settings are missing.');
-    settings.open = true;
     const grant = settings.querySelector('.team-manager-member-questions input[type="checkbox"]');
-    if (!(grant instanceof HTMLInputElement) || grant.checked) throw new Error('Member questions are not disabled by default.');
+    if (!(grant instanceof HTMLInputElement) || !grant.checkVisibility() || grant.disabled || grant.checked) throw new Error('Member questions are not disabled by default.');
     grant.click();
     [...settings.querySelectorAll('button')].find((button) => button.textContent === 'Auswahl speichern')?.click();
   })()`);
@@ -493,11 +465,7 @@ try {
   'owner granted member questions through UI');
   await member.page.command('Page.bringToFront');
   await member.page.evaluate('window.focus()');
-  await navigateTeam(member.page);
-  await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-work-area-switch"))'),
-    'member team work areas after Manager grant');
-  await member.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
+  await selectTeamArea(member.page, 'discussion');
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
     .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'member card topic after Manager grant');
   await member.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
@@ -597,28 +565,24 @@ try {
     memberProposal.sourceManagerReplyId !== memberReply.id)
     throw new Error('Member Manager proposal lost its exact human and AI sources.');
   await owner.page.command('Page.bringToFront');
-  await navigateTeam(owner.page);
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Teamgespräch').click()`);
-  await owner.page.evaluate(`[...document.querySelectorAll('.team-work-area-switch button')]
-    .find((button) => button.textContent.trim() === 'Karten').click()`);
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await openDecision(owner.page, card, memberProposal.id);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(memberStep)})))`),
   'owner sees member Manager proposal');
   await owner.page.evaluate(`(() => {
-    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
       .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}));
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
     if (!accept?.disabled) throw new Error('Owner could accept the member Manager proposal without source review.');
     [...request.querySelectorAll('button')].find((button) => button.textContent === 'Quelle prüfen').click();
   })()`);
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
     .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}) &&
       item.querySelector('.team-planning-source')?.textContent.includes(${JSON.stringify(sourceBody)}) &&
       item.querySelector('.team-planning-source')?.textContent.includes('First agree on the review owner and navigation scope.')))`),
   'owner reviewed exact member Manager sources');
   await owner.page.evaluate(`(() => {
-    const request = [...document.querySelectorAll('.team-workspace-detail .team-planning-request')]
+    const request = [...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-request')]
       .find((item) => item.textContent.includes(${JSON.stringify(memberStep)}));
     const accept = [...request.querySelectorAll('button')].find((button) => button.textContent === 'Übernehmen');
     if (!accept || accept.disabled) throw new Error('Reviewed member Manager proposal cannot be accepted.');

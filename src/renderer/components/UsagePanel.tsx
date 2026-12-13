@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { UsageSession, UsageSessionPage } from '../../shared/usage';
@@ -28,7 +29,7 @@ function agentOutcomes(agent: AgentUsage): string {
 export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; onShowAgent: (name: string) => void }) {
   return <div className="usage-agent-list">{agents.map((agent) => <button type="button" className="usage-agent" key={agent.id}
     onClick={() => onShowAgent(agent.name)} aria-label={`${agent.name}: ${agent.runs} Läufe; ${agentOutcomes(agent)}; ${agentDuration(agent)}. In Aktivität anzeigen`}>
-    <span className="usage-agent-name">{agent.name}</span>
+    <AgentIdentity className="usage-agent-name" agentId={agent.id} name={agent.name} />
     <span className="usage-agent-count">{agent.runs} {agent.runs === 1 ? 'Lauf' : 'Läufe'}</span>
     <span className="usage-agent-outcome-meter" aria-hidden="true">
       {(['completed', 'failed', 'stopped', 'unknownOutcome', 'active'] as const).map((outcome) =>
@@ -46,15 +47,16 @@ export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpe
   now: number;
   onOpenCard: (id: string) => void;
 }) {
-  const names = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   return <section className="usage-recent" aria-label="Letzte Agentenläufe">
     <div className="usage-section-head"><h3>Letzte Läufe</h3><span>gespeicherte Sitzungen</span></div>
     {sessions.length ? <div className="usage-recent-list">{sessions.map((session) => {
       const outcome = usageOutcome(session);
+      const agent = agentsById.get(session.agentId);
       const duration = usageRunDurationMs(session, now);
       const content = <>
         <time dateTime={session.startedAt}>{new Date(session.startedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
-        <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{names.get(session.agentId) ?? 'Entfernter Agent'} · {originLabel[usageOrigin(session)]}</small></span>
+        <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{agent ? <AgentIdentity agent={agent} /> : 'Entfernter Agent'} · {originLabel[usageOrigin(session)]}</small></span>
         <span className={`usage-recent-state is-${outcome}`}>{outcomeLabel[outcome]}</span>
         <span className="usage-recent-duration">{duration === null ? 'Zeit unbekannt' : formatUsageDuration(duration)}</span>
       </>;

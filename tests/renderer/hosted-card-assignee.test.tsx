@@ -77,6 +77,28 @@ it('keeps assignment controls unavailable when no host team is configured', asyn
   } finally { await view.cleanup(); }
 });
 
+it('shares the owner revision with the title control on card changes while retaining an unsaved assignment', async () => {
+  const view = setup();
+  const onRevision = vi.fn();
+  const render = (updatedAt: string) => view.root.render(<HostedCardAssigneeControl projectId={projectId}
+    cardId={cardId} assigneeMemberId={null} updatedAt={updatedAt} onRevision={onRevision} />);
+  try {
+    await act(async () => { render('first'); });
+    expect(onRevision).toHaveBeenLastCalledWith(4);
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5 });
+    await act(async () => { render('next'); });
+    expect(onRevision).toHaveBeenLastCalledWith(5);
+    expect(select.value).toBe(memberId);
+    await act(async () => { render('next'); });
+    expect(view.hostedCardAssigneeOptions).toHaveBeenCalledTimes(2);
+    view.hostedCardAssigneeOptions.mockRejectedValueOnce(new Error('Access revoked'));
+    await act(async () => { render('revoked'); });
+    expect(onRevision).toHaveBeenLastCalledWith(null);
+  } finally { await view.cleanup(); }
+});
+
 it('refreshes a card left open after another member changes its assignee', async () => {
   vi.useFakeTimers();
   const view = setup();

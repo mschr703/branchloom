@@ -31,8 +31,6 @@
 .cl-person strong { font-size: 13.5px; line-height: 1.4; font-weight: 540; }
 .cl-person small { font-size: 12px; line-height: 1.4; color: var(--muted); }
 .cl-person .active { color: var(--focus); }
-.cl-initial { flex: 0 0 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; font-size: 13px; font-weight: 550;
-  background: color-mix(in srgb, var(--lane) 12%, var(--surface)); color: color-mix(in srgb, var(--lane) 68%, var(--text)); }
 .cl-track { height: 100%; }
 .cl-guides { position: absolute; inset: 0; pointer-events: none; }
 .cl-guides span { position: absolute; height: 100%; border-left: 1px dashed var(--guide); }

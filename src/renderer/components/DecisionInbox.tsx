@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AgentCaption } from './AgentCaption';
 import { ArrowRight, Inbox } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ReviewInboxItem, ReviewInboxPage } from '../../shared/review-inbox';
@@ -200,7 +201,7 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
           : visible.length ? <div className="decision-list" aria-label="Offene Entscheidungen">{visible.map((item) => <article className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{item.kind === 'queue' ? 'Warteschlange' : item.kind === 'session' ? 'Agentenlauf' : 'Workflow'}</span>{pauseTime(item.updatedAt) ? <time dateTime={item.updatedAt ?? undefined}>Aktualisiert {pauseTime(item.updatedAt)}</time> : null}</div>
-              <h3>{item.title}</h3><p>{item.reason}</p>{item.context ? <p className="decision-context">{item.context}</p> : null}
+              <h3>{item.title}</h3><p>{item.reason}</p>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
               <p className="decision-next"><strong>Nächster Schritt:</strong> {item.nextAction}</p>
             </div>
             <div className="decision-actions">

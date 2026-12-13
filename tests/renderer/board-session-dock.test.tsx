@@ -142,12 +142,15 @@ it('can filter to an older agent even while newer sessions exist', async () => {
     state: 'exited' as const, startedAt: `2026-01-01T12:0${index}:00.000Z` }));
   try {
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [older, ...newer],
-      agents: [...base.agents, { ...base.agents[0]!, id: 'old', name: 'Older Agent' }] }} onOpenSession={() => undefined} />); });
+      agents: [...base.agents, { ...base.agents[0]!, id: 'old', name: 'Older Agent', kind: 'claude', role: 'design' }] }} onOpenSession={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
     expect(host.querySelector('.board-session-agent-list')?.textContent).not.toContain('Older Agent');
     const filter = host.querySelector<HTMLSelectElement>('select[aria-label="Agent filtern"]')!;
     await act(async () => { filter.value = 'old'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(host.querySelector('.board-session-agent-list')?.textContent).toContain('Older Agent');
+    expect(filter.selectedOptions[0]?.textContent).toBe('Older Agent · Claude Code · Design');
+    expect(host.querySelectorAll('.board-session-agent .agent-identity[data-kind="claude"][data-role="design"]')).toHaveLength(1);
+    expect(host.querySelector('.board-session-source .agent-identity')?.textContent).toBe('Older Agent');
   } finally {
     await act(async () => { root.unmount(); });
     if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);

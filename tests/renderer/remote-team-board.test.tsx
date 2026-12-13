@@ -30,6 +30,9 @@ afterEach(() => {
 function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer',
   planningRights: { canProposePlan?: boolean; canAcceptPlan?: boolean } = {}) {
   const teamBoard = vi.fn().mockResolvedValue(board);
+  const pendingTeamCardCreate = vi.fn().mockResolvedValue(null);
+  const createTeamCard = vi.fn();
+  const acknowledgeTeamCardCreate = vi.fn().mockResolvedValue(undefined);
   const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [], hasMore: false });
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role },
     projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask,
@@ -58,7 +61,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   const pendingCardPlanningDecisions = vi.fn().mockResolvedValue({ items: [], truncated: false });
   const teamCardPlanningRequests = vi.fn().mockResolvedValue([]);
   const teamWhiteboard = vi.fn().mockResolvedValue({ projectId, revision: 0, nodes: [], edges: [] });
-  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard,
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamBoard, pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, teamMemberRunEvents, teamWorkspace, setTeamCardPriority, assignTeamCard,
     teamMemberCheckout: vi.fn().mockResolvedValue('C:\\synthetic-repo'),
     teamProjectMembers,
     teamMemberRunForCard, requestTeamMemberRunStop, pendingTeamMemberReportForCard, teamMemberRunCollisions, agents: vi.fn().mockResolvedValue([{ id: uuid('000000000098'), name: 'Local Codex',
@@ -74,7 +77,7 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  return { host, root, teamBoard, teamMemberRunEvents, teamWorkspace, teamWhiteboard, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
+  return { host, root, teamBoard, pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, teamMemberRunEvents, teamWorkspace, teamWhiteboard, setTeamCardPriority, assignTeamCard, teamProjectMembers, startTeamMemberAgent, teamMemberRunForCard, requestTeamMemberRunStop,
     pendingTeamMemberReportForCard, teamMemberRunCollisions, localTeamMemberActivity, previewTeamMemberResult, teamConnections,
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     pendingCardPlanningDecisions, teamCardPlanningRequests,
@@ -109,11 +112,79 @@ it('opens the canonical remote board but does not expose task controls to a read
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     expect(view.teamBoard).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(view.host.textContent).toContain('Build sign-in');
+    expect(view.host.querySelector('.team-card-create-area, .team-card-create-proposal, .board-view-tabs')).toBeNull();
+    expect(view.pendingTeamCardCreate).not.toHaveBeenCalled();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.textContent).toContain('Read-only shared draft');
     expect(view.host.textContent).not.toContain('wartet auf Bestätigung');
     expect(view.host.querySelector('select[aria-label="Teamkarten-Priorität"]')).toBeNull();
     expect(view.host.querySelector('select[aria-label="Teamkarten-Spalte"]')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('routes editor proposals and team management separately without reading or creating pending cards', async () => {
+  const view = setup(true, false, false, 'editor', { canProposePlan: true, canAcceptPlan: true });
+  const onTeam = vi.fn();
+  const onOpenWhiteboard = vi.fn();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={onTeam} onOpenWhiteboard={onOpenWhiteboard} />));
+    expect(view.host.querySelector('.team-card-create-trigger')).toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-proposal button')!.click());
+    expect(onOpenWhiteboard).toHaveBeenCalledOnce();
+    expect(onTeam).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-project-masthead button')!.click());
+    expect(onTeam).toHaveBeenCalledExactlyOnceWith();
+    expect(view.pendingTeamCardCreate).not.toHaveBeenCalled();
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['owner', 'admin'])('opens a newly created %s card outside the first page before acknowledging it', async (role) => {
+  const view = setup(true, false, false, role, { canAcceptPlan: true });
+  const createdId = uuid('000000000221');
+  const createdCard = { ...board.cards[0]!, id: createdId, title: 'Verify search' };
+  const page = { ...board, truncated: true };
+  view.teamBoard.mockImplementation(async ({ focusCardId }) => focusCardId === createdId
+    ? { ...page, cards: [...page.cards, createdCard] } : page);
+  view.createTeamCard.mockResolvedValue({ cardId: createdId, repeated: false });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click());
+    const input = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, createdCard.title);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-form button[type="submit"]')!.click());
+    expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, title: createdCard.title, mutationId: expect.any(String) });
+    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId });
+    expect(view.host.querySelector('[aria-label="Karte Verify search"]')).not.toBeNull();
+    expect(view.acknowledgeTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
+      cardId: createdId, mutationId: view.createTeamCard.mock.calls[0]![0].mutationId });
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+    expect(view.host.querySelector('[aria-label="Karte Verify search"]')).not.toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Karte schließen"]')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+    expect(view.teamBoard.mock.calls.at(-1)?.[0].focusCardId).toBeUndefined();
+  } finally { await view.cleanup(); }
+});
+
+it('keeps a confirmed card pending if the host does not return it even with an explicit focus', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const createdId = uuid('000000000262');
+  view.pendingTeamCardCreate.mockResolvedValue({ workspaceId, projectId, memberId: uuid('000000000097'),
+    cardId: createdId, columnId, title: 'Outside page', mutationId: uuid('000000000263') });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click());
+    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId });
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+    expect(view.acknowledgeTeamCardCreate).not.toHaveBeenCalled();
+    expect(view.host.querySelector('.team-card-create-error')?.textContent).toContain('noch nicht sichtbar');
   } finally { await view.cleanup(); }
 });
 
@@ -123,6 +194,7 @@ it('opens an explicitly focused card from a rechecked team reminder', async () =
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Synthetic app" onTeam={() => undefined}
       focusCardId={cardId} focusToken={1} />); });
+    expect(view.teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, focusCardId: cardId });
     expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')).not.toBeNull();
   } finally { await view.cleanup(); }
 });

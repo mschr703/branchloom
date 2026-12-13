@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { CardQaReport, Session } from '../../shared/types';
 import type { RunSource, SessionRunEvidence } from '../../shared/session-evidence';
@@ -65,7 +66,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
       <p>Lokale Startdaten und bewusst zugeordnete Prüfberichte. Ein gestarteter Prozess oder QA-Bericht beweist keine Modellantwort und keine abgeschlossene Kartenaufgabe.</p>
       <label className="session-evidence-select">Agentenlauf<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString('de-DE')} · {item.state}</option>)}</select></label>
       {loading ? <p role="status">Laufbeleg wird geladen…</p> : launch ? <><dl className="session-evidence-facts">
-        <div><dt>Agent beim Start</dt><dd>{launch.agentName} · {launch.agentKind}</dd></div>
+        <div><dt>Agent beim Start</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>
         <div><dt>CLI-Version</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? 'Prüfung erfolgreich, keine Versionsangabe' : launch.versionCheck === 'timeout' ? 'Versionsprüfung: Zeitlimit' : launch.versionCheck === 'error' ? 'Versionsprüfung fehlgeschlagen' : 'Nicht geprüft'}</dd></div>
         <div><dt>Startmodus</dt><dd>{launch.mode === 'one-shot' ? 'Einzelschritt' : launch.mode === 'resume' ? 'Codex fortsetzen' : 'Interaktiv'} · {launch.promptDelivery === 'argv' ? 'Starttext beim Prozessstart als CLI-Argument übergeben' : launch.promptDelivery === 'pty-written' ? 'Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft' : launch.promptDelivery === 'pty-delayed' ? 'Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft' : launch.promptDelivery === 'resume' ? 'Alter Auftrag nicht erneut gesendet' : launch.promptDelivery === 'none' ? 'Kein Starttext übergeben' : 'Promptübergabe ungeprüft'}</dd></div>
         <div><dt>Konfiguration</dt><dd>Modell: {launch.configuredModel ?? 'CLI-/Profilstandard, nicht ermittelt'} · Effort: {launch.configuredEffort ?? 'Standard, nicht ermittelt'} · {launch.profileArgumentCount} Profilargumente (Inhalt hier nicht gespeichert)</dd></div>

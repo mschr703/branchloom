@@ -1,0 +1,56 @@
+/* Keep the two marks legible when a long profile name has to yield space. */
+.agent-identity {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+}
+/* The global search sits above ordinary editing surfaces. */
+.modal-backdrop:has(.agent-profile-fields) { z-index: 50; }
+.agent-identity__name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+svg.agent-identity__provider,
+svg.agent-identity__role {
+  display: block;
+  flex: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}
+svg.agent-identity__role { width: 14px; height: 14px; }
+.agent-identity[data-role='unknown'] .agent-identity__role { color: var(--muted); }
+svg.agent-identity__provider[data-kind='codex'] { color: #1562a6; }
+svg.agent-identity__provider[data-kind='claude'] { color: #b04f31; }
+svg.agent-identity__provider[data-kind='gemini'] { color: #534bc4; }
+svg.agent-identity__provider[data-kind='antigravity'] { color: #17785c; }
+:root[data-theme='dark'] .agent-identity__provider[data-kind='codex'] { color: #86c3ff; }
+:root[data-theme='dark'] .agent-identity__provider[data-kind='claude'] { color: #f39975; }
+:root[data-theme='dark'] .agent-identity__provider[data-kind='gemini'] { color: #b3aaff; }
+:root[data-theme='dark'] .agent-identity__provider[data-kind='antigravity'] { color: #78d7af; }
+
+/* Reserve space for run status or the card title without clipping short names in a compact footer. */
+.task-card-agent-state .agent-identity,
+.board-live-strip .agent-identity { max-width: min(100%, clamp(92px, 52%, 130px)); }
+.preset-item > .agent-profile-copy { flex: 1; min-width: 0; }
+.agent-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr));
+  gap: 12px;
+}
+.agent-profile-fields label, .agent-capability-select select { min-width: 0; }
+.agent-profile-fields label > span { display: flex; align-items: center; gap: 6px; min-height: 16px; }
+.agent-profile-fields select:focus-visible,
+.preset-list .preset-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

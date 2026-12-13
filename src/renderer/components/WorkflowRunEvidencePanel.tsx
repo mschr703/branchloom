@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { Column, SessionState, Workflow } from '../../shared/types';
 import type { WorkflowRunEvidence, WorkflowProgressState } from '../../shared/workflow-evidence';
@@ -33,7 +34,7 @@ export function WorkflowEvidenceRows({ evidence, workflow, columns, onOpenCard, 
       return <li key={`${row.stepIndex}:${row.cardId}`}>
         <div className="workflow-evidence-row-head"><strong>Schritt {row.stepIndex + 1} · {column?.name ?? 'Entfernte Spalte'}</strong><span>{progressLabels[row.state] ?? 'Unbekannter Zustand'}</span></div>
         <p>{row.cardTitle ?? 'Entfernte Karte'}</p>
-        {row.session ? <p>{row.session.agentName} · Sitzung {sessionLabels[row.session.state] ?? 'unbekannt'} · Exit-Code: {row.session.exitCode ?? 'nicht erfasst'}</p>
+        {row.session ? <p><AgentIdentity sessionId={row.session.id} name={row.session.agentName} /> · Sitzung {sessionLabels[row.session.state] ?? 'unbekannt'} · Exit-Code: {row.session.exitCode ?? 'nicht erfasst'}</p>
           : row.missingSession ? <p>Verknüpfte Sitzung nicht verfügbar.</p>
             : <p>Für diesen Fortschritt ist keine Sitzung gespeichert.</p>}
         <div className="workflow-evidence-links">

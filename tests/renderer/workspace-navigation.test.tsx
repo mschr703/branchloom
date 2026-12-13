@@ -61,7 +61,7 @@ describe('compact workspace navigation', () => {
       agents: [{ id: 'a1', name: 'Codex fixture' }], sessions: [{ id: 's1', state: 'running', cardId: 'c1', agentId: 'a1' }],
     } as ProjectSnapshot;
     const status = projectNavigationStatus(snapshot, 'p');
-    expect(status?.firstRunning).toEqual({ cardId: 'c1', cardTitle: 'Synthetic task', agentName: 'Codex fixture' });
+    expect(status?.firstRunning).toEqual({ cardId: 'c1', cardTitle: 'Synthetic task', agentId: 'a1', agentName: 'Codex fixture' });
     const html = renderToStaticMarkup(createElement(WorkspaceNavigation, { activeView: 'board', decisionCount: 0, onView: () => undefined, onOpenCard: () => undefined, status }));
     expect(html).toContain('aria-label="Board: 1 aktive Agentenläufe"');
     expect(html).toContain('class="nav-running-indicator"');

@@ -1,3 +1,4 @@
+import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, Copy, FileJson2, FolderOpen, GripVertical, Layers2, MessageCircle, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Terminal, X } from 'lucide-react';
@@ -10,6 +11,7 @@ import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { COLUMN_EFFORTS } from '../../shared/column-settings';
 import type { Mutate } from './shared';
 import { CardPanel } from './CardPanel';
+import type { TeamReviewFocus } from './CardTeamDraftSection';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { TaskDraftAssistant, type TaskDraftState } from './TaskDraftAssistant';
 import { QaCoveragePanel } from './QaCoveragePanel';
@@ -33,7 +35,11 @@ import '../board-card-actions.css';
 import '../board-drag.css';
 import '../board-layout-switch.css';
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void }
+interface Props {
+  teamReviewFocus?: TeamReviewFocus | null;
+  onTeamCardChanged?: () => Promise<void>;
+  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
+}
 
 interface TouchCardDrag { pointerId: number; cardId: string; sourceColumnId: string; startX: number; startY: number; x: number; y: number; active: boolean }
 interface BoardPanDrag { pointerId: number; startX: number; startScrollLeft: number; active: boolean }
@@ -52,8 +58,9 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
   return index === 0 ? 'Erstelle unten deine erste Aufgabe. Verschiebe sie später zwischen den Spalten.' : null;
 }
 
-export function BoardView({ snapshot, mutate, language = 'de', openCard, decisionCount, decisionHasMore, onNavigate, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, onOpenQaReport, teamPresence, onOpenTeamCard, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, onOpenQaReport, teamPresence, onOpenTeamCard, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
   const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>(() => readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
   const [tableSort, setTableSort] = useState<BoardTableSort>(() => readBoardTableSort(boardPreferenceStorage(), snapshot.project.id));
@@ -129,6 +136,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   const filtersActive = Boolean(query.trim() || filterColumnId || filterPriority || filterLabel) || visibility !== 'active';
   const selected = snapshot.cards.find((card) => card.id === selectedId) ?? null;
   const requestedCardAvailable = Boolean(openCard && snapshot.cards.some((card) => card.id === openCard.id));
+  const requestedTeamCardAvailable = Boolean(teamReviewFocus && snapshot.cards.some((card) => card.id === teamReviewFocus.cardId));
   const columnOrder = new Map(columns.map((column, index) => [column.id, index]));
   const selectableCards = visibleCards.filter((card) => !card.archivedAt).sort((a, b) => (columnOrder.get(a.columnId) ?? 0) - (columnOrder.get(b.columnId) ?? 0) || compareCardOrder(a, b));
   const selectedBulkCards = selectableCards.filter((card) => bulkIds.has(card.id));
@@ -221,6 +229,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   // a newly created card. Open it when that card becomes available as well.
   useEffect(() => { if (openCard && requestedCardAvailable) openBoardCard(openCard.id); }, [openCard?.id, openCard?.token, snapshot.project.id, requestedCardAvailable]);
   useEffect(() => {
+    if (!teamReviewFocus || !requestedTeamCardAvailable) return;
+    openBoardCard(teamReviewFocus.cardId);
+    setReviewTarget(teamReviewFocus);
+  }, [teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, snapshot.project.id, requestedTeamCardAvailable]);
+  useEffect(() => {
     if (!focusMoved || snapshot.cards.find((card) => card.id === focusMoved.cardId)?.columnId !== focusMoved.columnId) return;
     const button = document.getElementById(`board-card-${focusMoved.cardId}`);
     const tableRow = [...document.querySelectorAll<HTMLElement>('.planner-table-view tr[data-card-id]')]
@@ -282,6 +295,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   }
 
   function openBoardCard(cardId: string, showSession = false, sessionId: string | null = null) {
+    setReviewTarget(null);
     if (!selectedId) focusBeforeDrawer.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFocusSession(showSession);
     setFocusSessionId(sessionId);
@@ -297,6 +311,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
   }
 
   function closeBoardCard() {
+    setReviewTarget(null);
     const cardId = selectedId;
     const previous = focusBeforeDrawer.current;
     focusBeforeDrawer.current = null;
@@ -320,9 +335,16 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     if (card.archivedAt || card.columnId === columnId) return false;
     const destination = columns.find((column) => column.id === columnId);
     if (!destination) return false;
-    const moved = await mutate(() => window.studio.moveCard({ id: card.id, columnId }));
+    const team = snapshot.team;
+    const moved = team ? await mutate(() => window.studio.moveTeamCard({
+      workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
+      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!,
+    })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId }));
     if (!moved) { setAnnouncement(`„${card.title}“ konnte nicht verschoben werden.`); return false; }
-    setAnnouncement(`„${card.title}“ wurde nach „${destination.name}“ verschoben.${destination.autoStart && destination.agentId ? ' Der Spaltenagent wurde automatisch gestartet.' : ''}`);
+    const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;
+    const detail = launch === 'started' ? ' Der Spaltenagent wurde automatisch gestartet.'
+      : launch === 'failed' ? ' Der Agentenstart ist fehlgeschlagen.' : launch ? ' Agentenstart angefordert.' : '';
+    setAnnouncement(`„${card.title}“ wurde nach „${destination.name}“ verschoben.${detail}`);
     if (filterColumnId && filterColumnId !== columnId) setFilterColumnId('');
     setFocusMoved({ cardId: card.id, columnId });
     return true;
@@ -496,6 +518,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     });
   }
 
+  function bulkRevisions(ids: string[]) {
+    const team = snapshot.team;
+    return team ? { expectedRevisions: Object.fromEntries(ids.map((id) => [id, team.revisions[id]!])) } : {};
+  }
+
   async function applyBulk(action: 'move' | 'archive') {
     if (!selectedBulkCards.length || bulkBusy || snapshot.queue?.state === 'running') return;
     if (action === 'move' && (!bulkDestination || !bulkMoveCount)) return;
@@ -503,8 +530,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     setBulkBusy(true);
     try {
       const changed = await mutate(() => window.studio.bulkUpdateCards(action === 'move'
-        ? { projectId: snapshot.project.id, cardIds, action, columnId: bulkDestinationId }
-        : { projectId: snapshot.project.id, cardIds, action }));
+        ? { projectId: snapshot.project.id, cardIds, ...bulkRevisions(cardIds), action, columnId: bulkDestinationId }
+        : { projectId: snapshot.project.id, cardIds, ...bulkRevisions(cardIds), action }));
       if (!changed) return;
       setBulkIds(new Set());
       setConfirmBulkArchive(false);
@@ -520,7 +547,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
     if (!confirmation || bulkBusy || snapshot.queue?.state === 'running') return;
     setBulkBusy(true);
     try {
-      const changed = await mutate(() => window.studio.bulkUpdateCards({ projectId: snapshot.project.id, cardIds: confirmation.cardIds, action: 'priority', priority: confirmation.priority }));
+      const changed = await mutate(() => window.studio.bulkUpdateCards({ projectId: snapshot.project.id, cardIds: confirmation.cardIds, ...bulkRevisions(confirmation.cardIds), action: 'priority', priority: confirmation.priority }));
       if (!changed) return;
       setBulkIds(new Set());
       setConfirmBulkPriority(null);
@@ -564,7 +591,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{activeCardCount} {activeCardCount === 1 ? 'Aufgabe' : 'Aufgaben'} · {columns.length} {columns.length === 1 ? 'Spalte' : 'Spalten'}</span></div>
       <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? 'Projekt fortsetzen' : runPauseState === 'requested' ? 'Anhalten angefordert' : 'Sicher anhalten'} title={runPauseState === 'paused' ? 'Projekt fortsetzen' : runPauseState === 'requested' ? 'Anhalten angefordert' : 'Sicher anhalten'} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? 'Projekt fortsetzen' : runPauseState === 'requested' ? 'Anhalten angefordert' : 'Sicher anhalten'}</span></button>
     </div>
-    {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{runningSessions.length} {runningSessions.length === 1 ? 'Agent aktiv' : 'Agenten aktiv'}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={`${agent?.name ?? 'Agent'}: ${card?.title ?? 'Aufgabe'} öffnen`}>{agent?.name ?? 'Agent'} <span aria-hidden="true">→</span> {card?.title ?? 'Aufgabe'}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} weitere</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} offen</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
+    {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{runningSessions.length} {runningSessions.length === 1 ? 'Agent aktiv' : 'Agenten aktiv'}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={`${agent?.name ?? 'Agent'}: ${card?.title ?? 'Aufgabe'} öffnen`}>{agent ? <AgentIdentity agent={agent} /> : 'Agent'} <span aria-hidden="true">→</span> {card?.title ?? 'Aufgabe'}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} weitere</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} offen</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className="board-toolbar board-header-actions">
       <nav className="board-view-tabs" data-planning-view="board" aria-label={language === 'en' ? 'Project views' : 'Projektansichten'}><span className="is-active" aria-current="page">Board</span><button type="button" onClick={() => onNavigate?.('ideas')}>{language === 'en' ? 'Ideas' : 'Ideenraum'}</button><button type="button" onClick={() => onNavigate?.('workflows')}>Workflows</button></nav>
       <div className="board-header-tools"><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> Weitere Aktionen</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title="Mit einem Agenten aus einer Idee eine überprüfbare Aufgabe formulieren"><MessageCircle size={16} /> Aufgabe vorbereiten</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> Trello-Ideen sammeln</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{language === 'en' ? 'New task' : 'Neue Aufgabe'}</button> : null}</div>
@@ -639,7 +666,9 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, decisio
       onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)}
       onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard}
       onOpenQaReport={onOpenQaReport} />
-    {selected ? <CardPanel card={selected} snapshot={snapshot} mutate={mutate} onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
+    {selected ? <CardPanel card={selected} snapshot={snapshot} mutate={mutate}
+      teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
+      onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
     {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} initialDraft={resumedTaskDraft.current} onOpenAgents={onTaskDraftOpenAgents} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
     {showImport ? <TrelloImportPanel key={snapshot.project.id} projectId={snapshot.project.id} columns={columns} mutate={mutate} destination="ideas" onIdeasImported={async () => { importedIdeas.current = true; }} onBoardImported={() => { importedIdeas.current = false; setShowImport(false); }} onClose={() => { setShowImport(false); const goToIdeas = importedIdeas.current; importedIdeas.current = false; if (goToIdeas) onNavigate?.('ideas'); }} /> : null}
   </div>;
@@ -691,7 +720,7 @@ function BoardColumn({ column, columns, cards, snapshot, projectMembers, workflo
   const activeOrder = snapshot.cards.filter((card) => card.columnId === column.id && !card.archivedAt).sort(compareCardOrder);
   const columnAgent = snapshot.agents.find((item) => item.id === column.agentId);
   return <section className={`board-column${isDropTarget ? ' is-drop-target' : ''}`} data-column-id={column.id} data-tint={column.tint ?? 'default'} data-run-mode={column.agentId ? column.autoStart ? 'automatic' : 'manual-agent' : 'manual'} onDragOver={(event) => { if (event.dataTransfer.types.includes('text/card-id')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }} onDrop={(event) => onDrop(event, column.id)} aria-label={`Spalte ${column.name}`}>
-    <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" role="img" aria-label={columnAgent ? column.autoStart ? 'Agent startet automatisch' : 'Agent startet auf Anfrage' : 'Ohne Spaltenagent'} title={columnAgent ? column.autoStart ? 'Agent startet automatisch' : 'Agent startet auf Anfrage' : 'Ohne Spaltenagent'}>{columnAgent ? column.autoStart ? <Play size={13} aria-hidden="true" /> : <Terminal size={14} aria-hidden="true" /> : <Layers2 size={14} aria-hidden="true" />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div>{columnAgent ? <span className="column-run-summary">{columnAgent.name} · {column.autoStart ? 'Start beim Verschieben' : 'Start auf Anfrage'}</span> : null}</div><div className="column-header-actions">{canCreate ? <button className="column-header-add" type="button" aria-label={`Neue Karte in ${column.name}`} title="Neue Karte" onClick={onCreate}><Plus size={16} aria-hidden="true" /></button> : null}<button ref={settingsTrigger} className="column-settings-trigger" type="button" aria-label={`Spalte ${column.name} einstellen`} aria-haspopup="dialog" aria-expanded={settingsOpen} title="Spalte einstellen" onClick={() => setSettingsOpen(true)}><Pencil size={16} aria-hidden="true" /></button></div></header>
+    <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" role="img" aria-label={columnAgent ? column.autoStart ? 'Agent startet automatisch' : 'Agent startet auf Anfrage' : 'Ohne Spaltenagent'} title={columnAgent ? column.autoStart ? 'Agent startet automatisch' : 'Agent startet auf Anfrage' : 'Ohne Spaltenagent'}>{columnAgent ? column.autoStart ? <Play size={13} aria-hidden="true" /> : <Terminal size={14} aria-hidden="true" /> : <Layers2 size={14} aria-hidden="true" />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div>{columnAgent ? <span className="column-run-summary"><AgentIdentity agent={columnAgent} /> · {column.autoStart ? 'Start beim Verschieben' : 'Start auf Anfrage'}</span> : null}</div><div className="column-header-actions">{canCreate ? <button className="column-header-add" type="button" aria-label={`Neue Karte in ${column.name}`} title="Neue Karte" onClick={onCreate}><Plus size={16} aria-hidden="true" /></button> : null}<button ref={settingsTrigger} className="column-settings-trigger" type="button" aria-label={`Spalte ${column.name} einstellen`} aria-haspopup="dialog" aria-expanded={settingsOpen} title="Spalte einstellen" onClick={() => setSettingsOpen(true)}><Pencil size={16} aria-hidden="true" /></button></div></header>
     <div className="column-body">
       {cards.map((card) => {
         const index = activeOrder.findIndex((item) => item.id === card.id);
@@ -721,7 +750,7 @@ export function ColumnAgentSettings({ column, agents, mutate }: { column: Column
   }
 
   return <form className="column-settings" onSubmit={(event) => void save(event)}>
-    <label>Agent<select aria-label={`Agent für ${column.name}`} value={agentId} onChange={(event) => { setAgentId(event.target.value); setModel(''); setEffort(''); }}><option value="">Manueller Schritt</option>{agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <label>Agent<select aria-label={`Agent für ${column.name}`} value={agentId} onChange={(event) => { setAgentId(event.target.value); setModel(''); setEffort(''); }}><option value="">Manueller Schritt</option>{agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item)}</option>)}</select></label>
     <label>Modell<input aria-label={`Modell für ${column.name}`} value={model} maxLength={200} disabled={!modelSupported} onChange={(event) => setModel(event.target.value)} placeholder={selectedAgent?.model || 'CLI-/Profilstandard'} /></label>
     <label>Effort<select aria-label={`Effort für ${column.name}`} value={effort} disabled={!effortSupported} onChange={(event) => setEffort(event.target.value as ColumnEffort | '')}><option value="">Modellstandard</option>{COLUMN_EFFORTS.filter((item) => selectedAgent?.kind !== 'antigravity' || item.value !== 'ultra').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
     <small>{!selectedAgent ? 'Wähle einen Agenten. Modell und Effort bleiben sonst leer.' : selectedAgent.kind === 'custom' ? 'Eigene CLI: Modellargumente im Agentenprofil setzen.' : !effortSupported ? 'Effort ist für diesen CLI-Typ nicht verfügbar.' : `Verfügbare Effort-Stufen hängen vom gewählten ${selectedAgent.kind === 'antigravity' ? 'Antigravity' : 'Codex'}-Modell ab.`} Ein Workflow-Schritt mit einem anderen Agenten nutzt dessen Profilwerte.</small>
@@ -856,7 +885,7 @@ function BoardCard({ card, column, columns, snapshot, projectMembers, workflowSi
 
   return <div className={`board-card-wrap${bulkMode ? ' is-selecting' : ''}${isDragOrigin ? ' is-drag-origin' : ''}`} data-card-id={card.id}>
     {!card.archivedAt && bulkMode ? <label className="board-bulk-card-select"><input type="checkbox" checked={bulkSelected} onChange={() => onToggleBulk(card.id)} aria-label={`„${card.title}“ für Sammelaktion auswählen`} /><span className="sr-only">Auswählen</span></label> : null}
-    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen${card.archivedAt ? ', archiviert' : ''}${active ? ', Agent läuft' : ''}`} aria-describedby={[card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? 'M' : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }}>
+    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen${card.archivedAt ? ', archiviert' : ''}${active ? ', Agent läuft' : ''}`} aria-describedby={[card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null, assignedAgent || latestAgent ? `board-card-agent-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? 'M' : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }}>
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers cardId={card.id} signal={workflowSignal} /> : null}
       <span className="task-card-kicker"><span title={`Karten-ID: ${card.id}`}>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{card.priority === 'low' ? <ArrowDown size={12} aria-hidden="true" /> : card.priority === 'medium' ? null : <ArrowUp size={12} aria-hidden="true" />}{priority?.label ?? card.priority}</span> : null}</span>
@@ -868,7 +897,15 @@ function BoardCard({ card, column, columns, snapshot, projectMembers, workflowSi
       </span> : null}
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{card.description}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
-      {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer"><span>{assignedAgent || latestAgent ? <span className="task-card-agent-mark" aria-hidden="true">{(assignedAgent?.name ?? latestAgent?.name ?? 'A').slice(0, 1).toLocaleUpperCase()}</span> : null}<span className="task-card-agent-state">{active ? <>{assignedAgent?.name ?? 'Agent'} arbeitet</> : latestSession?.state === 'failed' ? <>{latestAgent?.name ?? 'Agent'} · Lauf fehlgeschlagen</> : latestSession?.state === 'stopped' ? <>{latestAgent?.name ?? 'Agent'} · Lauf gestoppt</> : assignedAgent ? <>{assignedAgent.name} {column.autoStart ? '· Start beim Verschieben' : '· bereit'}</> : sessions.length ? 'Letzter Lauf beendet' : 'Kein Agent zugewiesen'}</span></span>{!active && sessions.length > 0 ? <span className="task-card-run-count">{sessions.length} Lauf{sessions.length === 1 ? '' : 'e'}</span> : null}</span> : null}
+      {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">
+        <span><span className="task-card-agent-state" id={`board-card-agent-${card.id}`}>{active
+          ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : 'Agent'} arbeitet</>
+          : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
+            ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : 'Agent'} · {latestSession.state === 'failed' ? 'Lauf fehlgeschlagen' : 'Lauf gestoppt'}</>
+            : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {column.autoStart ? '· Start beim Verschieben' : '· bereit'}</>
+              : sessions.length ? 'Letzter Lauf beendet' : 'Kein Agent zugewiesen'}</span></span>
+        {!active && sessions.length > 0 ? <span className="task-card-run-count">{sessions.length} Lauf{sessions.length === 1 ? '' : 'e'}</span> : null}
+      </span> : null}
     </button>
     <button ref={actionsTrigger} className="card-quick-trigger" type="button" aria-label={`Schnellaktionen für „${card.title}“`} aria-expanded={actionsOpen} aria-controls={actionsOpen ? `card-actions-${card.id}` : undefined} onKeyDown={(event) => { if (actionsOpen && event.key === 'Escape') { event.preventDefault(); closeActions(); } }} onClick={() => { setActionError(''); if (!actionsOpen) { const rect = actionsTrigger.current?.getBoundingClientRect(); if (rect) { const height = 220; const top = rect.bottom + 5 + height <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - height - 5); setActionsPosition({ top, left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)) }); } } setActionsOpen((open) => !open); }}><MoreHorizontal size={18} aria-hidden="true" /></button>
     {actionsOpen ? createPortal(<div ref={actionsPanel} className="card-quick-actions card-quick-popover" style={actionsPosition} id={`card-actions-${card.id}`} role="group" aria-label={`Schnellaktionen für „${card.title}“`} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeActions(); } }}>
@@ -880,6 +917,6 @@ function BoardCard({ card, column, columns, snapshot, projectMembers, workflowSi
       <button type="button" onClick={() => void copyCardId()}><Copy size={15} aria-hidden="true" /> Karten-ID kopieren</button>
       {actionError ? <p className="card-quick-error" role="alert">{actionError}</p> : null}
     </div>, document.body) : null}
-    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>Zielspalte für „{card.title}“</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{destination.autoStart && destination.agentId ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>Beim Verschieben versucht Jarvis, {destinationAgent?.name ?? 'den Spaltenagenten'} automatisch zu starten.</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId ? `board-move-warning-${card.id}` : undefined}>Nach „{destination.name}“ verschieben</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>Abbrechen</button></div></form>, document.body) : null}
+    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>Zielspalte für „{card.title}“</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{destination.autoStart && destination.agentId ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>Beim Verschieben versucht Branchloom, {destinationAgent ? <AgentIdentity agent={destinationAgent} /> : 'den Spaltenagenten'} automatisch zu starten.</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId ? `board-move-warning-${card.id}` : undefined}>Nach „{destination.name}“ verschieben</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>Abbrechen</button></div></form>, document.body) : null}
   </div>;
 }

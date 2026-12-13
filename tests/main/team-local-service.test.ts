@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,6 +49,69 @@ it('does not resume a stopped coordinator when the owner lists or opens a receiv
   }
 });
 
+it('keeps the stopped coordinator offline when the card drawer polls member runs and collisions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-offline-card-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const host = new TeamLocalService(store, new TeamConnectionStore(root, secure));
+  try {
+    const project = store.createProject({ name: 'Sample', path: root });
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+      title: 'Offline owner draft' });
+    const workspace = await host.create({ projectId: project.id, workspaceName: 'Team', ownerName: 'Owner' });
+    await host.close();
+    expect(await host.memberRunForCard(project.id, card.id)).toBeNull();
+    await expect(host.memberRunCollisions(project.id, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'))
+      .rejects.toThrow('Team member run is unavailable');
+    await expect(fetch(`${workspace.coordinatorUrl}/v1/instance`, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
+    expect(await host.resumeSavedHost()).toBe(workspace.coordinatorUrl);
+  } finally {
+    await host.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('preserves an offline owner assignment when an invited member retries a stale move', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-offline-owner-'));
+  const guestRoot = join(root, 'guest');
+  mkdirSync(guestRoot);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const host = new TeamLocalService(store, new TeamConnectionStore(root, secure));
+  const guest = new TeamRemoteClient(new TeamConnectionStore(guestRoot, secure), new TeamJoinAttemptStore(guestRoot, secure));
+  try {
+    const project = store.createProject({ name: 'Sample', path: root });
+    const columns = store.snapshot(project.id).columns;
+    const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Shared card' });
+    const workspace = await host.create({ projectId: project.id, workspaceName: 'Team', ownerName: 'Owner' });
+    const invite = await host.invite(project.id, 'editor');
+    const member = await guest.beginJoin({ coordinatorUrl: invite.coordinatorUrl,
+      inviteSecret: invite.inviteSecret, displayName: 'Member' });
+    await host.setCapabilityGrant(project.id, member.memberId, 'manage_task', true);
+    const scope = { projectId: project.id, workspaceId: workspace.workspaceId };
+    const before = (await guest.board(scope)).cards.find((item) => item.id === card.id)!;
+    const move = { ...scope, cardId: card.id, columnId: columns[1]!.id, expectedRevision: before.revision, mutationId: randomUUID() };
+    await host.close();
+    const assignment = await host.assignHostedCard({ projectId: project.id, cardId: card.id,
+      assigneeMemberId: member.memberId, expectedRevision: before.revision, mutationId: randomUUID() });
+    expect(assignment.revision).toBe(before.revision + 1);
+    expect(await host.hostedCardAssigneeOptions(project.id, card.id)).toMatchObject({
+      assigneeMemberId: member.memberId, revision: assignment.revision });
+    await expect(guest.moveCard(move)).rejects.toThrow('Coordinator is unavailable');
+    await host.resumeSavedHost();
+    await expect(guest.moveCard(move)).rejects.toThrow('changed');
+    expect(store.card(card.id)).toMatchObject({ assigneeMemberId: member.memberId, columnId: card.columnId });
+    const refreshed = (await guest.board(scope)).cards.find((item) => item.id === card.id)!;
+    expect(refreshed).toMatchObject({ assigneeMemberId: member.memberId, revision: assignment.revision });
+    const saved = await guest.moveCard({ ...move, expectedRevision: refreshed.revision, mutationId: randomUUID() });
+    expect(saved).toMatchObject({ columnId: move.columnId, revision: refreshed.revision + 1 });
+    expect(store.card(card.id).assigneeMemberId).toBe(member.memberId);
+  } finally {
+    await host.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('hosts a project, refreshes the loopback port after restart, and revokes a joined member', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-host-service-'));
   const guestRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-guest-service-'));
@@ -84,8 +148,9 @@ it('hosts a project, refreshes the loopback port after restart, and revokes a jo
     expect((await guest.workspace(member.workspaceId)).projects.map((item) => item.id)).toEqual([project.id]);
     const laterInvite = await host.invite(second.id, 'viewer');
     const laterGuest = acceptTeamMemberInvite(store.db, laterInvite.inviteSecret, 'Later viewer');
-    expect(() => requireTeamProjectCapability(store.db, laterGuest.credential, second.id, 'read')).toThrow('not permitted');
-    expect(requireTeamProjectCapability(store.db, laterGuest.credential, project.id, 'read').id).toBe(laterGuest.member.id);
+    expect(requireTeamProjectCapability(store.db, laterGuest.credential, second.id, 'read').id).toBe(laterGuest.member.id);
+    expect(() => requireTeamProjectCapability(store.db, laterGuest.credential, second.id, 'edit_draft')).toThrow('not permitted');
+    expect(() => requireTeamProjectCapability(store.db, laterGuest.credential, project.id, 'read')).toThrow('not permitted');
     const narrowed = await host.setProjectAccess(project.id, member.memberId, 'read');
     expect(narrowed.members.find((item) => item.id === member.memberId)?.projectAccess).toBe('read');
     expect((await guest.workspace(member.workspaceId)).projects[0]?.canManageTask).toBe(false);

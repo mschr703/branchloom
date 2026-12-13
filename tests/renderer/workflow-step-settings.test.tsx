@@ -46,12 +46,12 @@ describe('workflow step controls', () => {
 
   it('shows a saved disabled agent instead of mislabeling the step as manual', () => {
     const html = renderToStaticMarkup(createElement(WorkflowStepRows, {
-      columns: [column], agents: agents.map((item) => item.id === 'codex' ? { ...item, enabled: false } : item),
+      columns: [column], agents: agents.map((item) => item.id === 'codex' ? { ...item, role: 'review', enabled: false } : item),
       selectedIds: ['execute'], approvalIds: [], worktreeIds: [], parallelIds: [], agentByColumn: { execute: 'codex' },
       modelByColumn: {}, effortByColumn: {},
       toggleStep: noop, toggleApproval: noop, toggleWorktree: noop, toggleParallel: noop, changeAgent: noop, changeModel: noop, changeEffort: noop,
     }));
-    expect(html).toContain('<option value="codex" disabled="" selected="">Codex (deaktiviert)</option>');
+    expect(html).toContain('<option value="codex" disabled="" selected="">Codex · Review (deaktiviert)</option>');
     expect(html).not.toContain('<option value="" selected="">Manuell</option>');
   });
 });

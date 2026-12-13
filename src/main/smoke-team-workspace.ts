@@ -18,6 +18,70 @@ import { readTeamInviteCode } from '../shared/team-invite-code';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
 
+/** Exercise the same project navigation a user sees. Team owns people and conversation only. */
+function selectTeamArea(area: 'members' | 'cards' | 'reviews' | 'manager' | 'whiteboard' | 'discussion' | 'calendar'): string {
+  const view = { cards: 'Board', reviews: 'Entscheidungen', calendar: 'Kalender', whiteboard: 'Whiteboard',
+    manager: 'Team', members: 'Team', discussion: 'Team' }[area];
+  return `await (async () => {
+    const close = document.querySelector('.card-drawer button[aria-label="Karte schließen"]');
+    if (close?.checkVisibility()) close.click();
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const entry = [...document.querySelectorAll('nav.side-nav button')].find((item) =>
+        item.querySelector('.nav-label')?.textContent?.trim() === '${view}' && item.checkVisibility());
+      if (entry && !document.querySelector('.card-drawer')) {
+        if (entry.getAttribute('aria-current') !== 'page') entry.click();
+        else if ('${view}' !== 'Team') return;
+        else {
+          const tab = document.querySelector('.team-work-area-switch button[data-area="${area}"]');
+          if (tab?.checkVisibility()) {
+            if (tab.getAttribute('aria-current') === 'page') return;
+            tab.click();
+          }
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Project navigation is unavailable: ${area}');
+  })();`;
+}
+
+function openOwnerDraft(cardId: string): string {
+  return `${selectTeamArea('cards')}
+    await (async () => {
+      const id = ${JSON.stringify(cardId)};
+      const target = () => document.getElementById('board-card-' + id);
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const drawer = document.querySelector('.card-drawer');
+        if (!drawer && target()?.checkVisibility()) target().click();
+        if (drawer?.querySelector('h2')?.id === 'card-dialog-title-' + id) {
+          const group = drawer.querySelector('details.card-team-draft');
+          if (group && !group.open) group.querySelector('summary').click();
+          if (group?.querySelector('.team-card-draft textarea:enabled:not([readonly])')?.checkVisibility() &&
+            group.querySelector('.team-card-presence-state')?.dataset.state === 'live') return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('The live shared draft did not open on the canonical board card.');
+    })();`;
+}
+
+const openTeamRights = `(async () => {
+  const button = await wait(() => document.querySelector('.team-workspace-header-actions [aria-label="Zugriff verwalten"]'),
+    'owner access settings');
+  if (!button.checkVisibility()) throw new Error('The owner access settings are hidden.');
+  button.click();
+  return wait(() => document.querySelector('dialog.team-access-dialog[open] .team-workspace-hosted'),
+    'hosted Team access dialog');
+})()`;
+
+const closeTeamAccess = `{
+  const close = await wait(() => document.querySelector('dialog.team-access-dialog[open] button[aria-label="Schließen"]:enabled'),
+    'enabled Team dialog close action');
+  if (!close.checkVisibility()) throw new Error('The Team dialog close action is hidden.');
+  close.click();
+  await wait(() => !document.querySelector('dialog.team-access-dialog'), 'closed Team dialog');
+}`;
+
 async function captureTeamColorSurface(window: BrowserWindow, surface: 'card' | 'whiteboard', selector: string): Promise<void> {
   const directory = process.env.BRANCHLOOM_TEAM_COLOR_CAPTURE_DIR;
   if (!directory) return;
@@ -225,10 +289,16 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.getAttribute('aria-label') === 'Team'), 'team button');
     team.click();
-    const section = await wait(() => document.querySelector('.team-workspace-settings'), 'team settings');
-    const createForm = () => [...section.querySelectorAll('form.team-workspace-form')]
-      .find((candidate) => candidate.querySelector('button[type="submit"]')?.textContent === 'Auf diesem Gerät erstellen');
-    const form = await wait(createForm, 'create form');
+    const section = await wait(() => document.querySelector('.team-entry .team-workspace-settings'), 'Team entry');
+    await wait(() => section.querySelector('.team-workspace-code-join')?.checkVisibility() &&
+      section.querySelector('.team-entry-switch [aria-pressed="true"]')?.textContent?.trim() === 'Beitreten',
+      'initial invitation entry');
+    const create = [...section.querySelectorAll('.team-entry-switch button')]
+      .find((button) => button.textContent.trim() === 'Team erstellen' && button.checkVisibility());
+    if (!create) throw new Error('Team creation tab is missing.');
+    create.click();
+    const createForm = () => section.querySelector('form.team-workspace-create');
+    const form = await wait(() => createForm()?.checkVisibility() && createForm(), 'create form');
     const inputs = form.querySelectorAll('input');
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     inputSetter.call(inputs[0], 'Synthetic team'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
@@ -241,7 +311,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       throw new Error('Team workspace smoke inputs were not accepted by the form.');
     let submitted = false;
     readyForm.addEventListener('submit', () => { submitted = true; }, { once: true });
-    readyForm.requestSubmit();
+    const createButton = readyForm.querySelector('button[type="submit"]:enabled');
+    if (!createButton?.checkVisibility() || createButton.textContent.trim() !== 'Auf diesem Gerät erstellen')
+      throw new Error('Visible local creation action is missing.');
+    createButton.click();
     if (!submitted) throw new Error('Team workspace form did not submit; valid=' + readyForm.checkValidity()
       + '; inputs=' + JSON.stringify([...readyInputs].map((input) => ({ value: input.value,
         type: input.type, placeholder: input.placeholder, required: input.required,
@@ -249,8 +322,11 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(() => {
       const error = document.querySelector('.team-workspace-settings [role="alert"]')?.textContent;
       if (error) throw new Error('Team workspace creation failed: ' + error);
-      return document.querySelector('.team-workspace-hosted');
-    }, 'hosted workspace', 400).catch((error) => {
+      return document.querySelector('.team-workspace-header h2')?.textContent === 'Synthetic team' &&
+        document.querySelector('.team-work-area-switch [data-area="members"][aria-current="page"]') &&
+        document.querySelector('.team-members-list')?.checkVisibility() &&
+        document.querySelector('.team-members-list')?.textContent?.includes('Owner');
+    }, 'hosted workspace with visible owner roster', 400).catch((error) => {
       const current = document.querySelector('.team-workspace-settings');
       const pendingForm = createForm();
       const submit = pendingForm?.querySelector('button[type="submit"]');
@@ -259,15 +335,25 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         + '; busy=' + (submit?.disabled ?? 'missing') + ': '
         + (current?.textContent ?? 'team settings unavailable').slice(-600));
     });
-    await wait(() => document.querySelector('.team-member-review-inbox')?.textContent
-      ?.includes('Noch kein Ergebnis wurde ausdrücklich geteilt.'), 'empty owner result inbox');
+    ${selectTeamArea('reviews')}
+    await wait(() => document.querySelector('.team-member-review-inbox')?.checkVisibility() &&
+      document.querySelector('.team-member-review-inbox')?.textContent
+        ?.includes('Noch kein Ergebnis wurde ausdrücklich geteilt.'), 'empty owner result inbox');
+    ${selectTeamArea('members')}
     const hosted = await window.studio.hostedTeamProject(${JSON.stringify(project.id)});
     if (hosted.name !== 'Synthetic team' || hosted.members.length !== 1) throw new Error('Team creation was not persisted.');
-    const inviteButton = [...section.querySelectorAll('button')].find((button) => button.textContent === 'Einladung erstellen');
+    const inviteEntry = document.querySelector('.team-workspace-header-actions .primary-button');
+    if (!inviteEntry?.checkVisibility() || inviteEntry.textContent.trim() !== 'Einladen')
+      throw new Error('Team invitation entry is missing.');
+    inviteEntry.click();
+    const dialog = await wait(() => document.querySelector('dialog.team-access-dialog[open]'), 'invitation dialog');
+    const inviteButton = await wait(() => [...dialog.querySelectorAll('.team-workspace-invite button:enabled')]
+      .find((button) => button.checkVisibility() && button.textContent.trim() === 'Einladung erstellen'), 'invitation action');
     inviteButton.click();
-    const code = await wait(() => section.querySelector('.team-workspace-invitation input')?.value, 'invitation');
-    if (!/^BL1\./.test(code)) throw new Error('Team invitation is malformed.');
-    if (!section.isConnected || !document.querySelector('.team-workspace-invitation')) throw new Error('Team settings disappeared during the visible flow.');
+    const code = await wait(() => dialog.querySelector('.team-workspace-invitation input')?.value, 'invitation');
+    if (!/^BL1\\./.test(code)) throw new Error('Team invitation is malformed.');
+    if (!dialog.querySelector('.team-workspace-invitation')?.checkVisibility()) throw new Error('Team invitation is hidden.');
+    ${closeTeamAccess}
     return { workspaceId: hosted.workspaceId, coordinatorUrl: hosted.coordinatorUrl, code };
   })()`) as { workspaceId: string; coordinatorUrl: string; code: string };
   const parsedInvite = readTeamInviteCode(result.code);
@@ -307,15 +393,28 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Second project smoke timed out: ' + label);
     };
-    const selector = document.querySelector('#project-select');
-    if (!(selector instanceof HTMLSelectElement)) throw new Error('Project selector is unavailable.');
+    const selector = await wait(() => document.querySelector('#project-select option[value="${secondProject.id}"]')?.parentElement,
+      'local second project option');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     setter.call(selector, ${JSON.stringify(secondProject.id)});
     selector.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')?.textContent?.trim() ===
+      ${JSON.stringify(secondProject.name)}, 'selected second project');
     const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.getAttribute('aria-label') === 'Team'), 'team navigation');
     team.click();
-    const attach = await wait(() => document.querySelector('.team-workspace-attach'), 'attach project controls');
+    const section = await wait(() => document.querySelector('.team-entry .team-workspace-settings'),
+      'unlinked project Team entry');
+    if (document.querySelector('.team-work-area-switch')) throw new Error('Unlinked project showed another project’s Team.');
+    const create = await wait(() => [...section.querySelectorAll('.team-entry-switch button')]
+      .find((button) => button.textContent.trim() === 'Team erstellen' && button.checkVisibility()), 'create Team tab');
+    create.click();
+    const disclosure = await wait(() => section.querySelector('.team-attach-disclosure summary'), 'attach project disclosure');
+    if (!disclosure.checkVisibility()) throw new Error('Project attachment disclosure is hidden.');
+    disclosure.click();
+    const attach = await wait(() => section.querySelector('.team-attach-disclosure[open] .team-workspace-attach'), 'attach project controls');
+    if (!attach.checkVisibility() || attach.querySelector('select')?.value !== ${JSON.stringify(result.workspaceId)})
+      throw new Error('Project attachment did not offer the intended workspace.');
     const add = [...attach.querySelectorAll('button')].find((button) => button.textContent === 'Projekt hinzufügen');
     if (!add) throw new Error('Attach action is unavailable.');
     add.click();
@@ -324,6 +423,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     confirm.click();
     await wait(async () => (await window.studio.hostedTeamProject(${JSON.stringify(secondProject.id)}))?.defaultMemberAccess === 'none',
       'private project default');
+    await wait(() => !document.querySelector('.team-entry'), 'completed attachment');
+    ${selectTeamArea('members')}
+    await wait(() => document.querySelector('.team-workspace-switches span')?.textContent ===
+      ${JSON.stringify(secondProject.name)}, 'attached second project in header');
     return true;
   })()`);
   if ((await guest.workspace(result.workspaceId)).projects.some((item) => item.id === secondProject.id)) {
@@ -343,12 +446,14 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     };
     const roleControl = await wait(() => [...document.querySelectorAll('.team-members-list li')]
       .find((item) => item.textContent?.includes('Guest'))?.querySelector('.team-member-role-control'), 'owner role control');
-    roleControl.open = true;
+    if (!roleControl.checkVisibility()) throw new Error('Owner role control is hidden.');
+    roleControl.querySelector('summary').click();
     const select = roleControl.querySelector('select');
     const button = roleControl.querySelector('button');
     if (!(select instanceof HTMLSelectElement) || !(button instanceof HTMLButtonElement)) throw new Error('Role control is incomplete.');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     setter.call(select, 'developer'); select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => button.checkVisibility() && !button.disabled, 'role review action');
     button.click();
     await wait(() => button.textContent?.includes('bestätigen'), 'role confirmation');
     button.click();
@@ -371,9 +476,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Second project grant timed out: ' + label);
     };
-    const setup = document.querySelector('.team-workspace-setup');
-    if (!(setup instanceof HTMLDetailsElement)) throw new Error('Team settings are unavailable.');
-    setup.open = true;
+    ${selectTeamArea('members')}
+    const setup = await ${openTeamRights};
     const refresh = await wait(() => [...setup.querySelectorAll('button')]
       .find((button) => button.textContent === 'Mitglieder aktualisieren'), 'member refresh');
     refresh.click();
@@ -381,7 +485,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       .find((item) => item.textContent?.includes('Guest')), 'guest member');
     const rights = member.querySelector('.team-workspace-member-rights');
     if (!(rights instanceof HTMLDetailsElement)) throw new Error('Project rights are unavailable.');
-    rights.open = true;
+    rights.querySelector('summary').click();
     const access = rights.querySelector('select');
     if (!(access instanceof HTMLSelectElement) || !access.textContent?.includes('Projektstandard: kein Zugang')) {
       throw new Error('The new project did not show its private default.');
@@ -397,10 +501,22 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       throw new Error(String(reason) + '; members=' + JSON.stringify(current?.members.map((item) => ({
         id: item.id, name: item.displayName, access: item.projectAccess }))) + '; ui=' + rights.textContent?.slice(0, 500));
     }
+    await wait(() => access.checkVisibility() && access.value === 'read' && !access.disabled, 'visible saved access');
+    ${closeTeamAccess}
     const selector = document.querySelector('#project-select');
     setter.call(selector, ${JSON.stringify(project.id)}); selector.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(() => document.querySelector('.team-workspace-settings select')?.textContent?.includes('Teamrolle übernehmen'),
-      'original project rights');
+    await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')?.textContent?.trim() ===
+      ${JSON.stringify(projectName)}, 'selected original local project');
+    ${selectTeamArea('members')}
+    await wait(() => document.querySelector('.team-workspace-switches span')?.textContent ===
+      ${JSON.stringify(projectName)}, 'original project in Team header');
+    const original = await ${openTeamRights};
+    const originalRights = await wait(() => [...original.querySelectorAll('.team-workspace-members li')]
+      .find((item) => item.textContent?.includes('Guest'))?.querySelector('.team-workspace-member-rights'), 'original project member');
+    originalRights.querySelector('summary').click();
+    await wait(() => originalRights.querySelector('select')?.checkVisibility() &&
+      originalRights.querySelector('select')?.textContent?.includes('Teamrolle übernehmen'), 'original project rights');
+    ${closeTeamAccess}
     return true;
   })()`);
   if (!(await guest.workspace(result.workspaceId)).projects.some((item) => item.id === secondProject.id)) {
@@ -425,52 +541,64 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Team workspace smoke timed out: ' + label);
     };
-    const team = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((button) => button.getAttribute('aria-label') === 'Team');
-    if (!team) throw new Error('Team view is unavailable.');
-    team.click();
-    const board = await wait(() => document.querySelector('.team-workspace-board'), 'shared board');
-    if (!board.textContent.includes(${JSON.stringify(card.title)})) throw new Error('Team card is absent from shared board.');
-    board.querySelector('.team-workspace-card').click();
-    const editor = await wait(() => document.querySelector('.team-card-draft textarea:not(:disabled)'), 'draft editor');
-    const assignee = await wait(() => document.querySelector('.team-card-assignee select[aria-label="Zuständige Person"]'),
-      'human assignee control').catch((reason) => { throw new Error(String(reason) + '; detail=' +
-        document.querySelector('.team-card-assignee')?.textContent?.slice(0, 400) + '; worker=' +
-        document.querySelector('.remote-member-worker-error')?.textContent?.slice(0, 200)); });
+    ${openOwnerDraft(card.id)}
+    const teamCard = () => document.getElementById(${JSON.stringify(`board-card-${card.id}`)});
+    if (teamCard()?.querySelector('strong')?.textContent !== ${JSON.stringify(card.title)})
+      throw new Error('The board does not show the requested team card.');
+    const editor = document.querySelector('.card-team-draft textarea:enabled:not([readonly])');
+    const assignee = await wait(() => {
+      const field = document.querySelector('.hosted-card-assignee select[aria-label="Zuständige Person"]');
+      return field?.checkVisibility() && [...field.options].some((option) => option.value === ${JSON.stringify(joined.memberId)}) && field;
+    }, 'human assignee control').catch((reason) => { throw new Error(String(reason) + '; detail=' +
+      document.querySelector('.hosted-card-assignee')?.textContent?.slice(0, 400)); });
     const assigneeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     assigneeSetter.call(assignee, ${JSON.stringify(joined.memberId)});
     assignee.dispatchEvent(new Event('change', { bubbles: true }));
-    const assign = await wait(() => [...document.querySelectorAll('.team-card-assignee button')]
+    const assign = await wait(() => [...document.querySelectorAll('.hosted-card-assignee button')]
       .find((button) => button.textContent?.includes('Zuweisen') && !button.disabled), 'assign member action');
     assign.click();
     await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
       projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})
       ?.assigneeMemberId === ${JSON.stringify(joined.memberId)}, 'persisted human assignee');
-    await wait(() => document.querySelector('.team-card-assignee-current')?.textContent?.includes('Guest'),
+    await wait(() => document.querySelector('.hosted-card-assignee > span')?.textContent?.includes('Guest'),
       'visible human assignee');
-    await wait(() => board.querySelector('.team-workspace-card .team-card-assignee-identity')?.textContent?.includes('Guest'),
+    await wait(() => teamCard()?.querySelector('.team-card-assignee-identity')?.textContent?.includes('Guest'),
       'human assignee on the shared card');
-    await wait(() => board.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color') === ${JSON.stringify(guestColor)},
+    await wait(() => teamCard()?.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color') === ${JSON.stringify(guestColor)},
       'project color on the assigned card');
-    const priority = await wait(() => document.querySelector('select[aria-label="Teamkarten-Priorität"]'), 'priority control');
-    const prioritySetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    prioritySetter.call(priority, 'high'); priority.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.team-card-priority .secondary-button').click();
-    await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
-      projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})?.priority === 'high',
-      'revisioned team priority command');
-    await wait(() => document.querySelector('.team-workspace-card.selected small')?.textContent === 'high',
-      'refreshed card revision before moving');
-    const column = await wait(() => document.querySelector('select[aria-label="Teamkarten-Spalte"]'), 'column control');
+    const form = document.querySelector('.card-drawer .card-content-editor');
+    form.querySelector('.card-metadata-group > summary').click();
+    const priority = form.querySelector('select[aria-label="Teamkarten-Priorität"]');
+    const column = form.querySelector('select[aria-label="Teamkarten-Spalte"]');
+    if (!priority?.checkVisibility() || !column?.checkVisibility()) throw new Error('Priority or column editor is hidden.');
+    const nextPriority = priority.value === 'high' ? 'urgent' : 'high';
+    const currentRevision = async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      projectId: ${JSON.stringify(project.id)}, focusCardId: ${JSON.stringify(card.id)} })).cards
+      .find((item) => item.id === ${JSON.stringify(card.id)});
+    const previous = await currentRevision();
+    const checkRevision = (revision) => form.querySelector('.card-metadata-group')?.dataset.teamRevision === String(revision);
+    await wait(() => checkRevision(previous.revision), 'current assignment revision before priority change');
+    assigneeSetter.call(priority, nextPriority); priority.dispatchEvent(new Event('change', { bubbles: true }));
+    const applyPriority = await wait(() => priority.closest('.team-card-priority').querySelector('.secondary-button:enabled'), 'priority action');
+    applyPriority.click();
+    const prioritized = await wait(async () => {
+      const saved = await currentRevision();
+      return saved?.priority === nextPriority && saved.revision > previous.revision && saved;
+    }, 'revisioned team priority command');
+    await wait(() => teamCard()?.dataset.priority === nextPriority && checkRevision(prioritized.revision) &&
+      form.textContent.includes('Priorität gespeichert.'), 'refreshed card priority before moving');
     const destination = [...column.options].find((option) => option.value !== column.value);
     if (!destination) throw new Error('Team board needs another column for a visible move.');
-    prioritySetter.call(column, destination.value); column.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(() => !column.closest('.team-card-priority')?.querySelector('.secondary-button')?.disabled, 'move enabled');
-    column.closest('.team-card-priority').querySelector('.secondary-button').click();
-    await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
-      projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})?.columnId === destination.value,
-      'revisioned team column move');
-    await wait(() => document.querySelector('.team-workspace-detail [role="status"]')?.textContent?.includes('Spalte gespeichert'),
+    assigneeSetter.call(column, destination.value); column.dispatchEvent(new Event('change', { bubbles: true }));
+    const applyColumn = await wait(() => column.closest('.team-card-priority').querySelector('.secondary-button:enabled'), 'move action');
+    applyColumn.click();
+    const moved = await wait(async () => {
+      const current = await currentRevision();
+      return current?.columnId === destination.value && current.revision > prioritized.revision && current;
+    }, 'revisioned team column move');
+    await wait(() => teamCard()?.closest('.board-column')?.dataset.columnId === destination.value &&
+      checkRevision(moved.revision) && form.textContent.includes('Spalte gespeichert.') &&
+      document.querySelector('.card-drawer .drawer-header small')?.textContent.includes(destination.textContent),
       'visible move confirmation');
     await wait(() => document.querySelector('.team-card-presence')?.textContent?.includes('Live verbunden') &&
       document.querySelector('.team-card-presence')?.textContent?.includes('Owner') &&
@@ -526,10 +654,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
       projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})
       ?.title === 'Approved shared title', 'saved owner title');
-    await wait(() => [...document.querySelectorAll('.team-workspace-card')]
-      .some((row) => row.textContent?.includes('Approved shared title') && row.classList.contains('selected')),
-    'same selected card with new title');
-    if (!document.querySelector('.team-card-draft-heading')?.textContent?.includes('Approved shared title'))
+    await wait(() => document.getElementById(${JSON.stringify(`board-card-${card.id}`)})?.querySelector('strong')?.textContent ===
+      'Approved shared title' && document.getElementById(${JSON.stringify(`card-dialog-title-${card.id}`)})?.textContent ===
+      'Approved shared title', 'same selected card with new title');
+    if (document.querySelector('.team-card-draft')?.getAttribute('aria-label') !== 'Gemeinsamer Entwurf für Approved shared title')
       throw new Error('The live draft did not receive the current canonical title.');
     return true;
   })()`);
@@ -560,7 +688,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           await new Promise((resolve) => setTimeout(resolve, 180));
           const titleButton = document.querySelector('.team-card-title-row .secondary-button');
-          const createButton = document.querySelector('.team-card-create-trigger');
+          const createButton = document.querySelector('.board-column .column-header-add');
           if (!(titleButton instanceof HTMLButtonElement) || !(createButton instanceof HTMLButtonElement) ||
             !titleButton.disabled || getComputedStyle(titleButton).opacity !== '1' ||
             (createButton.disabled && getComputedStyle(createButton).opacity !== '1') ||
@@ -579,8 +707,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const originalSize = window.getSize();
     window.showInactive();
     await window.webContents.executeJavaScript(`(async () => {
+      ${selectTeamArea('members')}
       for (let attempt = 0; attempt < 120; attempt += 1) {
-        if (document.querySelector('.team-members-list')?.textContent?.includes('Letzte Kartenänderung:')) return true;
+        if (document.querySelector('.team-members-list')?.checkVisibility() &&
+          document.querySelector('.team-members-list')?.textContent?.includes('Letzte Kartenänderung:')) return true;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       throw new Error('Persisted card edit did not appear in the visible member roster.');
@@ -597,7 +727,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         await window.webContents.executeJavaScript(`(() => {
           document.documentElement.dataset.theme = ${JSON.stringify(appearance)};
           document.documentElement.dataset.palette = ${JSON.stringify(appearance === 'dark' ? 'ink' : 'stone')};
-          document.querySelector('.team-members-overview')?.scrollIntoView({ block: 'start' });
+          const header = document.querySelector('.team-workspace-header');
+          if (!header?.checkVisibility()) throw new Error('Team header is missing from member capture.');
+          header.scrollIntoView({ block: 'start', behavior: 'instant' });
         })()`);
         window.showInactive();
         await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -613,6 +745,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         if (theme.palette) document.documentElement.dataset.palette = theme.palette;
         else delete document.documentElement.dataset.palette;
       })()`);
+      await window.webContents.executeJavaScript(`(async () => { ${openOwnerDraft(card.id)} })()`);
     }
   }
   guestDocument.getText('body').insert(0, 'Guest note. ');
@@ -643,18 +776,16 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Team rights smoke timed out: ' + label);
     };
-    const setup = document.querySelector('.team-workspace-setup');
-    if (!(setup instanceof HTMLDetailsElement)) throw new Error('Team settings are unavailable.');
-    setup.open = true;
-    const refresh = [...setup.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Mitglieder aktualisieren');
-    if (!refresh) throw new Error('Member refresh is unavailable.');
+    ${selectTeamArea('members')}
+    const setup = await ${openTeamRights};
+    const refresh = await wait(() => [...setup.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Mitglieder aktualisieren'), 'member refresh');
     refresh.click();
     const member = await wait(() => [...setup.querySelectorAll('.team-workspace-members li')]
       .find((item) => item.textContent?.includes('Guest')), 'joined member');
     const rights = member.querySelector('.team-workspace-member-rights');
     if (!(rights instanceof HTMLDetailsElement)) throw new Error('Project rights are unavailable.');
-    rights.open = true;
+    rights.querySelector('summary').click();
     const allow = await wait(() => [...rights.querySelectorAll('button')]
       .find((button) => button.textContent === 'Aufgabensteuerung erlauben' && !button.disabled), 'task grant action');
     allow.click();
@@ -664,6 +795,11 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(async () => (await window.studio.hostedTeamProject(${JSON.stringify(project.id)}))?.members
       .some((item) => item.id === ${JSON.stringify(joined.memberId)} && item.extraCapabilities.includes('manage_task')),
       'persisted task grant');
+    await wait(() => [...rights.querySelectorAll('.team-workspace-extra-right')].some((section) =>
+      section.querySelector('strong')?.textContent === 'Aufgabensteuerung' &&
+      section.querySelector('button:enabled')?.textContent === 'Zusatzrecht entfernen'), 'visible task grant');
+    ${closeTeamAccess}
+    ${openOwnerDraft(card.id)}
     return true;
   })()`);
   await window.webContents.executeJavaScript(`(() => {
@@ -681,9 +817,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     columnId: returnColumn, expectedRevision: beforeGuestMove.revision, mutationId: randomUUID() });
   await window.webContents.executeJavaScript(`(async () => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
-      const selected = document.querySelector('.team-workspace-card.selected');
-      if (window.__teamCardEventSeen && selected?.closest('section')?.getAttribute('aria-label') ===
-        'Spalte ' + ${JSON.stringify(store.snapshot(project.id).columns[0]!.name)}) {
+      const selected = document.getElementById(${JSON.stringify(`board-card-${card.id}`)});
+      if (window.__teamCardEventSeen && selected?.closest('.board-column')?.dataset.columnId === ${JSON.stringify(returnColumn)} &&
+        document.querySelector('.card-drawer .drawer-header small')?.textContent.includes(${JSON.stringify(store.snapshot(project.id).columns[0]!.name)})) {
         window.__stopTeamCardEventCheck();
         return true;
       }
@@ -748,6 +884,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   if ((await guest.cardDraft({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id })).revision !== 3) {
     throw new Error('A later poll replayed the same offline edit twice.');
   }
+  await window.webContents.executeJavaScript(`(async () => { ${selectTeamArea('members')} })()`);
   const topbarSize = window.getSize();
   const topbarWasVisible = window.isVisible();
   try {
@@ -827,13 +964,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         }
         throw new Error('Shared Whiteboard smoke timed out: ' + label);
       };
-      const team = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-        .find((button) => button.getAttribute('aria-label') === 'Team');
-      if (!team) throw new Error('Team navigation is missing.');
-      team.click();
-      const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
-        .find((button) => button.textContent === 'Whiteboard'), 'Whiteboard tab');
-      tab.click();
+      ${selectTeamArea('whiteboard')}
       await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live canvas');
       const add = document.querySelector('.team-wb-tool-add');
       if (!(add instanceof HTMLButtonElement)) throw new Error('Whiteboard add tool is missing.');
@@ -1049,18 +1180,14 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         store.activeSessionForProject(project.id))
         throw new Error('Explicit human AI draft Share did not preserve team author, source, cards and agent state.');
       const visible = await window.webContents.executeJavaScript(`(async () => {
-        const tabs = [...document.querySelectorAll('.team-work-area-switch button')];
-        const discussion = tabs.find((button) => button.textContent === 'Teamgespräch');
-        const whiteboard = tabs.find((button) => button.textContent === 'Whiteboard');
-        if (!(discussion instanceof HTMLButtonElement) || !(whiteboard instanceof HTMLButtonElement))
-          throw new Error('Team work area tabs are missing.');
-        discussion.click();
+        ${selectTeamArea('discussion')}
         for (let attempt = 0; attempt < 160; attempt += 1) {
           if ([...document.querySelectorAll('.team-discussion-messages li')]
             .some((message) => message.textContent?.includes('AI-Entwurf') &&
               message.textContent?.includes('Shared product direction') &&
               message.querySelector('.team-discussion-meta strong')?.textContent === 'Du')) {
-            whiteboard.click(); return true;
+            ${selectTeamArea('whiteboard')}
+            return true;
           }
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
@@ -1121,18 +1248,15 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     await window.webContents.executeJavaScript(`(async () => {
-      const tab = [...document.querySelectorAll('.team-work-area-switch button')]
-        .find((button) => button.textContent?.trim() === 'Karten');
-      if (!(tab instanceof HTMLButtonElement)) throw new Error('Team card tab is missing.');
-      tab.click();
+      ${selectTeamArea('cards')}
       for (let attempt = 0; attempt < 120; attempt += 1) {
-        const card = [...document.querySelectorAll('.team-workspace-card')]
-          .find((item) => item.textContent?.includes('Shared product direction'));
-        if (card instanceof HTMLButtonElement) { card.click(); break; }
+        const card = document.getElementById('board-card-' + ${JSON.stringify(promotedCardId)});
+        if (card instanceof HTMLButtonElement && card.checkVisibility() &&
+          card.textContent?.includes('Shared product direction')) { card.click(); break; }
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       for (let attempt = 0; attempt < 120; attempt += 1) {
-        const link = document.querySelector('.team-card-plan-links button');
+        const link = document.querySelector('.card-drawer .card-overview-whiteboard-link button');
         if (link instanceof HTMLButtonElement && link.textContent?.includes('Planbox öffnen')) {
           link.click();
           for (let ready = 0; ready < 120; ready += 1) {
@@ -1157,9 +1281,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (planRequest.request.status !== 'pending' || store.snapshot(project.id).cards.some((card) => card.title === 'Review the sketch together'))
       throw new Error('Member proposal created a card without admin approval.');
     await window.webContents.executeJavaScript(`(async () => {
+      ${selectTeamArea('reviews')}
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-request-${planRequest.request.id}`)});
-        if (item?.textContent?.includes('Review the sketch together')) {
+        if (item?.checkVisibility() && item.textContent?.includes('Review the sketch together')) {
           const summary = item.querySelector('.team-plan-decision summary');
           if (!(summary instanceof HTMLElement)) throw new Error('Admin decision preview is missing.');
           summary.click();
@@ -1211,7 +1336,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await window.webContents.executeJavaScript(`(async () => {
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-request-${linkRequest.request.id}`)});
-        if (item?.textContent?.includes(${JSON.stringify(existing.id.slice(0, 8))})) {
+        if (item?.checkVisibility() && item.textContent?.includes(${JSON.stringify(existing.id.slice(0, 8))})) {
           const summary = item.querySelector('.team-plan-decision summary');
           if (!(summary instanceof HTMLElement)) throw new Error('Link approval preview is missing.');
           summary.click();
@@ -1276,7 +1401,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await window.webContents.executeJavaScript(`(async () => {
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-bundle-request-${submitted.request.id}`)});
-        if (item) {
+        if (item?.checkVisibility()) {
           const text = item.textContent ?? '';
           if (!text.includes('Bundle account access') || !text.includes('Bundle profile view') ||
             !text.includes('Check the account boundary.') || !text.includes('Show the saved display name.') ||
@@ -1315,9 +1440,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Team discussion smoke timed out: ' + label);
     };
-    const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
-      .find((button) => button.textContent === 'Teamgespräch'), 'discussion tab');
-    tab.click();
+    ${selectTeamArea('discussion')}
     const compose = await wait(() => {
       const area = document.querySelector('.team-project-discussion');
       return area?.parentElement?.hidden ? null : area?.querySelector('textarea');
@@ -1457,12 +1580,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     originalProject.click();
     await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')
       ?.textContent?.trim() === ${JSON.stringify(projectName)}, 'selected project after reload');
-    const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((button) => button.getAttribute('aria-label') === 'Team'), 'Team navigation');
-    team.click();
-    const tab = await wait(() => [...document.querySelectorAll('.team-work-area-switch button')]
-      .find((button) => button.textContent === 'Whiteboard'), 'Whiteboard tab');
-    tab.click();
+    ${selectTeamArea('whiteboard')}
     await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live Whiteboard');
     let row;
     try {
@@ -1508,10 +1626,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     .filter((node) => node.title === offlineWhiteboardTitle).length !== 1)
     throw new Error('Manual Whiteboard retry did not create exactly one host node.');
   const persistedDiscussion = await window.webContents.executeJavaScript(`(async () => {
-    const tab = [...document.querySelectorAll('.team-work-area-switch button')]
-      .find((button) => button.textContent === 'Teamgespräch');
-    if (!(tab instanceof HTMLButtonElement)) throw new Error('Team discussion tab disappeared after reload.');
-    tab.click();
+    ${selectTeamArea('discussion')}
     for (let attempt = 0; attempt < 160; attempt += 1) {
       const area = document.querySelector('.team-project-discussion');
       const transcript = area?.querySelector('.team-discussion-messages');
@@ -1583,11 +1698,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
       setter.call(select, ${JSON.stringify(project.id)});
       select.dispatchEvent(new Event('change', { bubbles: true }));
-      const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-        .find((button) => button.getAttribute('aria-label') === 'Team'), 'Team navigation');
-      team.click();
+      ${selectTeamArea('manager')}
       const link = await wait(() => [...document.querySelectorAll('.team-active-member-runs .team-active-run-identity button')]
-        .find((button) => button.textContent === ${JSON.stringify(`Lauf ${reservation.run.id.slice(0, 8)} öffnen`)}),
+        .find((button) => button.checkVisibility() && button.textContent === ${JSON.stringify(`Lauf ${reservation.run.id.slice(0, 8)} öffnen`)}),
         'reserved run link');
       if (!link.closest('li')?.textContent?.includes('Start reserviert'))
         throw new Error('Manager run link lacks its truthful reserved state.');
@@ -1639,13 +1752,14 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       agenda: 'Review the synthetic plan', participantIds: [], cardId: null, cancelled: false });
     if (saved.event.title !== title || saved.event.startsAt !== startsAt)
       throw new Error('Synthetic manager calendar event was not saved.');
+    ${selectTeamArea('manager')}
     const request = await wait(() => [...document.querySelectorAll('.team-manager-calendar button')]
-      .find((button) => button.textContent === 'Kalenderausblick abrufen'), 'calendar request');
+      .find((button) => button.checkVisibility() && button.textContent === 'Kalenderausblick abrufen'), 'calendar request');
     request.click();
     const link = await wait(() => [...document.querySelectorAll('.team-manager-calendar-outlook button')]
       .find((button) => button.textContent?.includes(title)), 'source-bound calendar link');
     link.click();
-    await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
+    await wait(() => document.querySelector('nav[aria-label="Hauptnavigation"] [aria-current="page"] .nav-label')?.textContent
       === 'Kalender', 'calendar route');
     await wait(() => document.querySelector('.team-calendar-detail input[maxlength="160"]')?.value === title &&
       document.querySelector('.team-calendar')?.textContent?.includes('Verknüpften Termin geöffnet.'),
@@ -1735,7 +1849,9 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
         }
         throw new Error('Real G# UI timed out: ' + label);
       };
+      ${selectTeamArea('manager')}
       const details = await wait(() => document.querySelector('.team-active-run-checkpoints'), 'manager checkpoints');
+      if (!details.checkVisibility()) throw new Error('Manager checkpoints are hidden.');
       if (!details.open) details.querySelector('summary').click();
       const row = await wait(() => [...details.querySelectorAll('li')]
         .find((item) => item.textContent?.includes(${JSON.stringify(`Quelle G#${source.sourceId}`)})), 'exact manager G# row');

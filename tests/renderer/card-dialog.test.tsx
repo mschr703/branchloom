@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -45,9 +46,14 @@ describe('card dialog accessibility', () => {
       agents: [{ id: 'agent', name: 'Synthetic CLI', kind: 'custom', command: 'synthetic', args: [], model: null, enabled: true }],
     };
     const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withAgent, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
-    expect(html).toContain('ist Synthetic CLI eingestellt');
-    expect(html).toContain('Keine Person zugewiesen</span></div><small>Spaltenagent für einen Start: Synthetic CLI</small>');
-    expect(html).toContain('<summary>Agent wechseln · aktuell Synthetic CLI</summary>');
+    const drawer = new DOMParser().parseFromString(html, 'text/html');
+    expect(drawer.body.textContent).toContain('ist Synthetic CLI eingestellt');
+    const assignment = drawer.querySelector('.card-overview .hosted-card-assignee');
+    expect(assignment?.textContent).toContain('Keine Person zugewiesen');
+    expect(assignment?.nextElementSibling?.textContent).toBe('Spaltenagent für einen Start: Synthetic CLI');
+    expect(assignment?.nextElementSibling?.querySelector('.agent-identity')?.getAttribute('data-kind')).toBe('custom');
+    expect(drawer.querySelector('.card-agent-choice summary')?.textContent).toBe('Agent wechseln · aktuell Synthetic CLI');
+    expect(drawer.querySelector('.card-agent-choice option')?.textContent).toContain('Synthetic CLI · Eigener CLI-Agent');
     expect(html).toContain('Agent nur für diesen Start');
   });
 

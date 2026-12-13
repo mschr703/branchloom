@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
 vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWorkspaceSettings: () => null }));
-vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
+vi.mock('../../src/renderer/components/TeamMemberReviewInbox', () => ({ TeamMemberReviewInbox: () => null }));
+vi.mock('../../src/renderer/components/TeamPlanBundleInbox', () => ({ TeamPlanBundleInbox: () => null }));
+vi.mock('../../src/renderer/components/TeamSharedWhiteboard', () => ({ TeamSharedWhiteboard: ({ openNodeId, canEdit, onOpenCard }: {
+  openNodeId: string | null; canEdit: boolean; onOpenCard: (cardId: string) => void;
+}) => <button data-testid="whiteboard" data-node={openNodeId ?? ''} data-edit={canEdit} onClick={() => onOpenCard('card')}>Open linked card</button> }));
 vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: ({ onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
   onOpenRun: (cardId: string, runId: string) => void;
@@ -19,9 +24,10 @@ vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManage
 vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: ({ focusTopic }: {
   focusTopic?: { cardId: string | null; runId?: string | null } | null;
 }) => <div data-testid="focused-run" data-card={focusTopic?.cardId ?? ''} data-run={focusTopic?.runId ?? ''} /> }));
-vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: ({ focusEvent }: {
+vi.mock('../../src/renderer/components/TeamCalendarView', () => ({ TeamCalendarView: ({ focusEvent, canManage }: {
+  canManage: boolean;
   focusEvent?: { id: string; startsAt: string; token: string | number } | null;
-}) => <section aria-label="Teamkalender" data-event={focusEvent?.id ?? ''}
+}) => <section aria-label="Teamkalender" data-manage={canManage} data-event={focusEvent?.id ?? ''}
   data-start={focusEvent?.startsAt ?? ''} data-token={focusEvent?.token ?? ''} /> }));
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: ({ onCardChanged }: { onCardChanged?: () => void }) =>
   <button type="button" data-testid="draft-card-event" onClick={onCardChanged}>Synthetic card event</button> }));
@@ -34,383 +40,277 @@ vi.mock('../../src/renderer/components/TeamCardPlanningRequests', () => ({ TeamC
 vi.mock('../../src/renderer/components/TeamManagerDecisionOverview', () => ({ TeamManagerDecisionOverview: ({ onOpenCard }: {
   onOpenCard: (cardId: string, requestId: string) => boolean;
 }) => <button type="button" data-testid="open-card-request" onClick={() => onOpenCard('card', 'proposal')}>Open card proposal</button> }));
-vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId }: {
+vi.mock('../../src/renderer/components/TeamPlanRequestInbox', () => ({ TeamPlanRequestInbox: ({ workspaceId, projectId, focusRequestId, onOpenNode }: {
+  onOpenNode: (id: string) => void;
   workspaceId: string; projectId: string; focusRequestId: string | null;
-}) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId} /> }));
-const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-afterEach(() => {
-  if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-  if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-});
+}) => <div data-testid="target" data-workspace={workspaceId} data-project={projectId} data-request={focusRequestId}><button onClick={() => onOpenNode('node')}>Plan öffnen</button></div> }));
 
-it('opens a teammate’s last changed card outside the ordinary board slice and retains the focus on refresh', async () => {
-  const targetId = 'card-201';
-  const ordinary = { projectName: 'Large project', projectId: 'project',
-    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }], cards: [],
-    observedAt: '2026-12-12T00:00:00.000Z', truncated: true };
-  const focused = { ...ordinary, cards: [{ id: targetId, columnId: 'todo', title: 'The exact target',
-    priority: 'none', runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }] };
-  const teamBoard = vi.fn(({ focusCardId }: { focusCardId?: string }) =>
-    Promise.resolve(focusCardId === targetId ? focused : ordinary));
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'member', memberId: 'member' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'member', displayName: 'Me', role: 'viewer' },
-      projects: [{ id: 'project', name: 'Large project', canEditDraft: false, canManageTask: false,
-        canProposePlan: false, canAcceptPlan: false }] }),
-    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([{ id: 'teammate', displayName: 'Teammate',
-      role: 'editor', roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false,
-      canStartAgent: false, lastCardChangeAt: '2026-12-12T00:00:00.000Z',
-      lastCardChangeCard: { id: targetId, title: 'The exact target' } }]),
-    teamProjectPresence: vi.fn().mockResolvedValue([]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const scope = { workspaceId: 'workspace', projectId: 'project' };
+const card = { id: 'card', title: 'Current shared task', columnId: 'todo', priority: 'none',
+  runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null };
+const farCard = { ...card, id: 'card-201', title: 'The exact target' };
+const board = { projectName: 'Target', projectId: scope.projectId,
+  columns: [{ id: 'todo', name: 'To Do', startsAgent: false }], cards: [card], queueState: 'off',
+  projectPauseState: 'active', observedAt: '2026-12-10T00:00:00.000Z', truncated: true };
+const focused = { ...board, cards: [card, farCard] };
+const teammate = { id: 'guest', displayName: 'Noa', role: 'editor', roleRevision: 0, projectAccess: 'edit',
+  canEditDraft: true, canManageTask: false, canStartAgent: false, extraCapabilities: [],
+  lastCardChangeAt: board.observedAt, lastCardChangeCard: { id: farCard.id, title: farCard.title } };
+
+function setup(role: 'viewer' | 'owner' | 'admin' = 'viewer') {
+  const admin = role === 'owner' || role === 'admin';
+  const project = { id: scope.projectId, name: 'Target', canEditDraft: admin, canManageTask: admin,
+    canProposePlan: admin, canAcceptPlan: admin, canStartAgent: false, canShareResult: false };
+  const workspace = { workspaceName: 'Studio', member: { id: 'member', displayName: 'Sam', role },
+    projects: [{ ...project, id: 'other', name: 'Other project' }, project] };
+  const api = {
+    teamConnections: vi.fn(),
+    teamWorkspace: vi.fn().mockResolvedValue(workspace),
+    teamBoard: vi.fn().mockImplementation(async ({ focusCardId }) => focusCardId === farCard.id ? focused : board),
+    teamProjectMembers: vi.fn().mockResolvedValue([teammate]),
+    teamProjectPresence: vi.fn().mockResolvedValue([{ memberId: teammate.id, displayName: teammate.displayName,
+      view: 'board', cardId: farCard.id, observedAt: board.observedAt }]),
+    hostedTeamProject: vi.fn().mockResolvedValue({ ...scope, members: [teammate], defaultMemberAccess: 'edit' }),
+    onTeamMemberWorkerEvent: vi.fn(() => () => undefined), localTeamMemberActivity: vi.fn().mockResolvedValue({}),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
+    teamMemberCheckout: vi.fn().mockResolvedValue(null), agents: vi.fn().mockResolvedValue([]),
+    teamMemberRunForCard: vi.fn().mockResolvedValue(null), pendingTeamMemberReportForCard: vi.fn().mockResolvedValue(null),
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
+  };
+  vi.stubGlobal('studio', api);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
-    expect(host.querySelector('.team-workspace-detail')?.textContent).toContain('Wähle eine Karte');
-    await act(async () => { host.querySelector<HTMLButtonElement>(
-      '[aria-label="Zuletzt geänderte Karte The exact target öffnen"]')!.click(); });
-    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: targetId });
-    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('The exact target');
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: targetId });
-    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('The exact target');
-    teamBoard.mockResolvedValueOnce(ordinary);
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(host.querySelector('.team-workspace-card.selected')).toBeNull();
-    expect(host.textContent).toContain('Die geöffnete Karte ist nicht mehr verfügbar.');
-    teamBoard.mockRejectedValueOnce(new Error('No longer authorized for this project.'));
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(host.textContent).not.toContain('The exact target');
-    expect(host.querySelector('.team-workspace-detail')).toBeNull();
-  } finally { await act(async () => root.unmount()); host.remove(); }
+  const render = async (element: ReactElement) => act(async () => root.render(element));
+  const click = async (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const remote = (focusCardId?: string, focusToken = 1) => render(<RemoteTeamBoardView {...scope}
+    projectName={board.projectName} onTeam={() => undefined} focusCardId={focusCardId} focusToken={focusToken} />);
+  const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
+  cleanups.push(cleanup);
+  return { ...api, host, render, click, remote, workspace, root };
+}
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.unstubAllGlobals();
 });
 
-it('drops an old focused card when another visible card is chosen, even if its read returns late', async () => {
-  const normalCard = { id: 'card-a', columnId: 'todo', title: 'Visible task', priority: 'none',
-    runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null };
-  const targetCard = { ...normalCard, id: 'card-201', title: 'Far task' };
-  const ordinary = { projectName: 'Large project', projectId: 'project',
-    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }], cards: [normalCard],
-    observedAt: '2026-12-12T00:00:00.000Z', truncated: true };
-  const focused = { ...ordinary, cards: [normalCard, targetCard] };
-  let delayed: Promise<typeof focused> | null = null;
-  let release!: (board: typeof focused) => void;
-  const teamBoard = vi.fn(({ focusCardId }: { focusCardId?: string }) =>
-    focusCardId === targetCard.id ? delayed ?? Promise.resolve(focused) : Promise.resolve(ordinary));
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team', role: 'member', memberId: 'member' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'member', displayName: 'Me', role: 'viewer' },
-      projects: [{ id: 'project', name: 'Large project', canEditDraft: false, canManageTask: false,
-        canProposePlan: false, canAcceptPlan: false }] }),
-    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([{ id: 'teammate', displayName: 'Teammate',
-      role: 'editor', roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false,
-      canStartAgent: false }]),
-    teamProjectPresence: vi.fn().mockResolvedValue([{ memberId: 'teammate', displayName: 'Teammate',
-      view: 'board', cardId: targetCard.id, observedAt: '2026-12-12T00:00:00.000Z' }]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const selectNormal = () => { Array.from(host.querySelectorAll<HTMLButtonElement>('.team-workspace-card'))
-    .find((button) => button.textContent?.includes('Visible task'))!.click(); };
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Geöffnete Karte laden"]')!.click(); });
-    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Far task');
-    await act(async () => selectNormal());
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: undefined });
-    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Visible task');
-    expect(host.textContent).not.toContain('Far task');
+const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 
-    delayed = new Promise((resolve) => { release = resolve; });
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Geöffnete Karte laden"]')!.click(); });
-    await act(async () => selectNormal());
-    await act(async () => release(focused));
-    expect(host.querySelector('.team-workspace-card.selected')?.textContent).toContain('Visible task');
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', focusCardId: undefined });
-    expect(host.textContent).not.toContain('Far task');
-  } finally { await act(async () => root.unmount()); host.remove(); }
+it('routes member activity to the shared board, preserving a card beyond the first page until it disappears', async () => {
+  const v = setup();
+  const open = vi.fn();
+  await v.render(<TeamWorkspaceView {...scope} onOpenCard={open} />);
+  expect(v.host.querySelector('.team-workspace-board, .team-workspace-detail, .team-workspace-switches select')).toBeNull();
+  expect([...v.host.querySelectorAll('[data-area]')].map((item) => item.getAttribute('data-area')))
+    .toEqual(['members', 'discussion', 'manager']);
+  expect(v.host.querySelector('[data-area="members"]')?.getAttribute('aria-current')).toBe('page');
+  await v.click('[aria-label="Zuletzt geänderte Karte The exact target öffnen"]');
+  await v.click('[aria-label="Geöffnete Karte laden"]');
+  expect(open.mock.calls).toEqual([[farCard.id], [farCard.id]]);
+  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  await v.remote(open.mock.calls[0]![0]);
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: farCard.id });
+  expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(farCard.title);
+  await refresh();
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: farCard.id });
+  expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(farCard.title);
+  v.teamBoard.mockResolvedValueOnce(board);
+  await refresh();
+  expect(v.host.querySelector('[role="dialog"]')).toBeNull();
+  expect(v.host.textContent).toContain('Karte ist nicht mehr verfügbar');
+  expect(v.host.textContent).not.toContain(farCard.title);
 });
 
-it('does not render the previous project roster or presence while a new project is loading', async () => {
-  const projectA = 'project-a'; const projectB = 'project-b';
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team', role: 'owner', memberId: 'owner' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' }, projects: [
-      { id: projectA, name: 'Project A', canEditDraft: true, canManageTask: true, canProposePlan: true, canAcceptPlan: true },
-      { id: projectB, name: 'Project B', canEditDraft: true, canManageTask: true, canProposePlan: true, canAcceptPlan: true },
-    ] }),
-    teamBoard: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
-      ? Promise.resolve({ projectName: 'Project A', columns: [], cards: [], observedAt: '2026-12-12T00:00:00.000Z', truncated: false })
-      : new Promise(() => undefined)),
-    teamProjectMembers: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
-      ? Promise.resolve([{ id: 'alice', displayName: 'Alice from A', role: 'editor', roleRevision: 0,
-        projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false,
-        colorKey: 'blue', colorRevision: 0, lastCardChangeAt: null }]) : new Promise(() => undefined)),
-    teamProjectPresence: vi.fn(({ projectId }: { projectId: string }) => projectId === projectA
-      ? Promise.resolve([{ memberId: 'alice', displayName: 'Alice from A', view: 'team', cardId: null,
-        lastSeenAt: '2026-12-12T00:00:00.000Z' }]) : new Promise(() => undefined)),
-    hostedTeamProject: vi.fn().mockResolvedValue(null),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId={projectA} />));
-    expect(host.textContent).toContain('Alice from A');
-    expect(host.textContent).toContain('Online · Team');
-    expect(host.querySelector('.team-workspace-card-jump')?.textContent).toContain('0 Karten');
-    const projectSelect = host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')[1]!;
-    await act(async () => {
-      flushSync(() => { projectSelect.value = projectB;
-        projectSelect.dispatchEvent(new Event('change', { bubbles: true })); });
-      expect(host.textContent).not.toContain('Alice from A');
-      expect(host.querySelector('.team-workspace-board-layout')).toBeNull();
-      expect(host.querySelector('.team-workspace-card-jump')).toBeNull();
-    });
-  } finally { await act(async () => root.unmount()); host.remove(); }
+it('does not reopen an old focused card after selecting a visible card while the older response is in flight', async () => {
+  const v = setup();
+  await v.remote(farCard.id);
+  await v.click('[aria-label="Karte schließen"]');
+  await v.click('.task-card');
+  await refresh();
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
+  expect(v.host.textContent).not.toContain(farCard.title);
+  let release!: (value: typeof board) => void;
+  v.teamBoard.mockReturnValueOnce(new Promise<typeof board>((resolve) => { release = resolve; }));
+  await v.remote(farCard.id, 2);
+  await v.click('.task-card');
+  await act(async () => release(focused));
+  expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(card.title);
+  await refresh();
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
+  expect(v.host.textContent).not.toContain(farCard.title);
 });
 
-it('opens a plan request in its linked workspace when another saved workspace is listed first', async () => {
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'first', displayName: 'First', role: 'member', memberId: 'm1' },
-      { workspaceId: 'second', displayName: 'Second', role: 'member', memberId: 'm2' }]),
-    teamWorkspace: vi.fn((id: string) => Promise.resolve({ member: { displayName: 'Alex', role: 'editor' },
-      projects: id === 'second' ? [{ id: 'project-2', name: 'Target', canEditDraft: true, canManageTask: false, canProposePlan: true, canAcceptPlan: false }] :
-        [{ id: 'project-1', name: 'Other', canEditDraft: true, canManageTask: false, canProposePlan: true, canAcceptPlan: false }] })),
-    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project-2', columns: [], cards: [], observedAt: '2026-11-29T00:00:00.000Z', truncated: false }),
-    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project-2" focusPlanRequest={{ workspaceId: 'second', projectId: 'project-2', requestId: 'r2' }} />));
-    const target = host.querySelector<HTMLElement>('[data-testid="target"]');
-    expect(target?.dataset).toMatchObject({ workspace: 'second', project: 'project-2', request: 'r2' });
-    const selectors = [...host.querySelectorAll<HTMLSelectElement>('.team-workspace-switches select')];
-    expect(selectors[0]?.value).toBe('second');
-    expect(selectors[1]?.value).toBe('project-2');
-  } finally { await act(async () => root.unmount()); host.remove(); }
+it('drops roster and presence synchronously when the selected project changes before the new data arrives', async () => {
+  const v = setup();
+  await v.render(<TeamWorkspaceView {...scope} />);
+  expect(v.host.textContent).toContain('Noa');
+  expect(v.host.textContent).toContain('Online · Board');
+  v.teamProjectMembers.mockReturnValueOnce(new Promise(() => undefined));
+  await act(async () => {
+    flushSync(() => v.root.render(<TeamWorkspaceView {...scope} projectId="other" />));
+    expect(v.host.textContent).not.toContain('Noa');
+    expect(v.host.textContent).not.toContain('Online · Board');
+  });
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, projectId: 'other' });
+  expect(v.host.textContent).not.toContain('Noa');
 });
 
-it('routes a manager decision to the exact card proposal review, including repeat clicks', async () => {
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'owner', memberId: 'owner' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
-      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
-        canProposePlan: true, canAcceptPlan: true }] }),
-    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
-      columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
-      cards: [{ id: 'card', title: 'Source card', columnId: 'todo', priority: 'none',
-        runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
-      observedAt: '2026-12-10T00:00:00.000Z', truncated: false }),
-    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
-    hostedTeamProject: vi.fn().mockResolvedValue(null),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
-    const open = host.querySelector<HTMLButtonElement>('[data-testid="open-card-request"]')!;
-    await act(async () => open.click());
-    expect(host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
-      .toMatchObject({ request: 'proposal', token: '1' });
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
-      .toBe('Karten');
-    await act(async () => open.click());
-    expect(host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
-      .toMatchObject({ request: 'proposal', token: '2' });
-  } finally { await act(async () => root.unmount()); host.remove(); }
+it('binds plan reviews to the selected workspace and project, ignoring a stale link to another team', async () => {
+  const v = setup();
+  const open = vi.fn();
+  const show = (workspaceId: string) => v.render(<TeamWorkspaceView {...scope} area="reviews"
+    onOpenWhiteboard={open} focusPlanRequest={{ workspaceId, projectId: scope.projectId, requestId: 'r2' }} />);
+  await show(scope.workspaceId);
+  expect(v.teamConnections).not.toHaveBeenCalled();
+  expect(v.teamWorkspace).toHaveBeenCalledExactlyOnceWith(scope.workspaceId);
+  expect(v.host.querySelector<HTMLElement>('[data-testid="target"]')?.dataset)
+    .toMatchObject({ workspace: scope.workspaceId, project: scope.projectId, request: 'r2' });
+  expect(v.host.querySelector('.team-work-area-switch, .team-workspace-switches, [data-testid="open-card-request"]')).toBeNull();
+  await v.click('[data-testid="target"] button');
+  expect(open).toHaveBeenCalledExactlyOnceWith('node');
+  await show('other-workspace');
+  expect(v.host.querySelector('[data-testid="target"]')?.hasAttribute('data-request')).toBe(false);
+  expect(v.teamWorkspace).toHaveBeenCalledTimes(1);
 });
 
-it('opens an exact manager run source in the matching card discussion', async () => {
-  const scroll = vi.fn();
-  const previousScroll = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = scroll;
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'owner', memberId: 'owner' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
-      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
-        canProposePlan: true, canAcceptPlan: true }] }),
-    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
-      columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
-      cards: [{ id: 'card', title: 'Source card', columnId: 'todo', priority: 'none',
-        runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
-      observedAt: '2026-12-10T00:00:00.000Z', truncated: false }),
-    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
-    hostedTeamProject: vi.fn().mockResolvedValue(null),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project" />));
-    await act(async () => host.querySelector<HTMLButtonElement>('.team-workspace-header-actions .text-button')!.click());
-    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
-      .toBe('Karten');
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-run"]')!.click());
-    expect(scroll).toHaveBeenCalledTimes(2);
-    expect(host.querySelector<HTMLElement>('[data-testid="focused-run"]')?.dataset)
-      .toMatchObject({ card: 'card', run: 'run-source' });
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
-      .toBe('Teamgespräch');
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-event"]')!.click());
-    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset)
-      .toMatchObject({ event: 'meeting', start: '2026-12-10T18:00:00.000Z', token: 'manager:1' });
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Gemeinsame Arbeit"] [aria-current="page"]')?.textContent)
-      .toBe('Kalender');
-    expect(scroll).toHaveBeenCalledTimes(3);
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-event"]')!.click());
-    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset.token).toBe('manager:2');
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="open-manager-calendar"]')!.click());
-    expect(host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset.event).toBe('');
-  } finally {
-    await act(async () => root.unmount()); host.remove();
-    if (previousScroll) Element.prototype.scrollIntoView = previousScroll;
-    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+it('routes an admin decision to the exact board proposal, including repeat visits', async () => {
+  const v = setup('admin');
+  const open = vi.fn();
+  for (const token of [1, 2]) {
+    await v.render(<TeamWorkspaceView {...scope} area="reviews" onOpenCard={open} />);
+    await v.click('[data-testid="open-card-request"]');
+    expect(open).toHaveBeenCalledTimes(token);
+    expect(open).toHaveBeenLastCalledWith(card.id, 'proposal');
+    const [cardId, requestId] = open.mock.calls.at(-1)!;
+    await v.render(<RemoteTeamBoardView {...scope} projectName={board.projectName} onTeam={() => undefined}
+      teamReviewFocus={{ cardId, requestId, token }} />);
+    expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
+    expect(v.host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
+      .toMatchObject({ request: 'proposal', token: String(token) });
   }
 });
 
-it('scrolls a linked project calendar request to the actual team calendar', async () => {
-  const scroll = vi.fn();
-  const previousScroll = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = scroll;
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'target', displayName: 'Team',
-      role: 'owner', memberId: 'owner' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Owner', role: 'owner' },
-      projects: [{ id: 'project', name: 'Target', canEditDraft: true, canManageTask: true,
-        canProposePlan: true, canAcceptPlan: true }] }),
-    teamBoard: vi.fn().mockResolvedValue({ projectName: 'Target', projectId: 'project',
-      columns: [], cards: [], observedAt: '2026-11-29T00:00:00.000Z', truncated: false }),
-    teamProjectMembers: vi.fn().mockResolvedValue([]), teamProjectPresence: vi.fn().mockResolvedValue([]),
-    hostedTeamProject: vi.fn().mockResolvedValue(null),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<TeamWorkspaceView projectId="project"
-      focusCalendar={{ workspaceId: 'target', projectId: 'project', token: 1 }} />));
-    expect(host.querySelector('[aria-label="Teamkalender"]')).toBeTruthy();
-    expect(scroll).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
-  } finally {
-    await act(async () => root.unmount()); host.remove();
-    if (previousScroll) Element.prototype.scrollIntoView = previousScroll;
-    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-  }
+it('opens an exact manager run in the discussion and delegates calendar navigation to the project', async () => {
+  const v = setup('owner');
+  const calendar = vi.fn();
+  await v.render(<TeamWorkspaceView {...scope} onOpenCalendar={calendar} />);
+  expect(v.host.querySelector('[data-testid="open-manager-run"]')).toBeNull();
+  expect(v.host.querySelector('[aria-label="Zugriff verwalten"]')).not.toBeNull();
+  await v.click('[data-area="manager"]');
+  await v.click('[data-testid="open-manager-event"]');
+  expect(calendar).toHaveBeenCalledWith({ id: 'meeting', startsAt: '2026-12-10T18:00:00.000Z' });
+  await v.click('[data-testid="open-manager-calendar"]');
+  expect(calendar).toHaveBeenLastCalledWith();
+  await v.click('[data-testid="open-manager-run"]');
+  expect(v.host.querySelector('[data-area="discussion"]')?.getAttribute('aria-current')).toBe('page');
+  expect(v.host.querySelector<HTMLElement>('[data-testid="focused-run"]')?.dataset)
+    .toMatchObject({ card: 'card', run: 'run-source' });
+  expect(v.host.querySelector('[aria-label="Teamkalender"]')).toBeNull();
 });
 
-it('removes previously visible shared cards after a later authorized board read fails', async () => {
-  const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Private project', projectId: 'project',
-    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
-    cards: [{ id: 'card', columnId: 'todo', title: 'Sensitive task title', priority: 'none',
-      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
-    observedAt: '2026-11-29T00:00:00.000Z', truncated: false });
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'member', memberId: 'member' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
-      projects: [{ id: 'project', name: 'Private project', canEditDraft: false, canManageTask: false,
-        canProposePlan: false, canAcceptPlan: false }] }),
-    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
-    teamProjectPresence: vi.fn().mockResolvedValue([]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
-    expect(host.textContent).toContain('Sensitive task title');
-    teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
-      .mockRejectedValue(new Error('No longer authorized for this project.'));
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(teamBoard).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain('Sensitive task title');
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(teamBoard).toHaveBeenCalledTimes(3);
-    expect(host.textContent).not.toContain('Sensitive task title');
-    expect(host.querySelector('.team-workspace-board')).toBeNull();
-  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+it('refreshes owner grants on join without restarting a stopped host after a failed roster poll', async () => {
+  const v = setup('owner');
+  v.teamProjectMembers.mockResolvedValueOnce([]).mockResolvedValueOnce([teammate])
+    .mockRejectedValue(new Error('Coordinator is unavailable.'));
+  v.hostedTeamProject.mockResolvedValueOnce({ ...scope, members: [] });
+  await v.render(<TeamWorkspaceView {...scope} localOwner />);
+  expect(v.host.querySelector('h2')?.textContent).toBe('Studio');
+  expect(v.host.querySelector('.team-members-list')?.textContent).not.toContain('Noa');
+  await refresh();
+  expect(v.host.querySelector('.team-members-list')?.textContent).toContain('Noa');
+  expect(v.hostedTeamProject).toHaveBeenCalledTimes(2);
+  await refresh();
+  expect(v.teamProjectMembers).toHaveBeenCalledTimes(3);
+  expect(v.hostedTeamProject).toHaveBeenCalledTimes(2);
+  expect(v.host.textContent).not.toContain('Noa');
+  expect(v.host.querySelector('[role="alert"]')?.textContent).toContain('Mitgliederliste nicht erreichbar');
+});
+
+it('opens only calendar events belonging to the selected project, with role-bound editing', async () => {
+  const v = setup('admin');
+  const show = (projectId: string, token: number) => v.render(<TeamWorkspaceView {...scope} area="calendar"
+    focusCalendar={{ ...scope, projectId, token, eventId: 'meeting', startsAt: '2026-12-10T18:00:00.000Z' }} />);
+  await show(scope.projectId, 1);
+  const event = () => v.host.querySelector<HTMLElement>('[aria-label="Teamkalender"]')?.dataset;
+  expect(event()).toMatchObject({ event: 'meeting', start: '2026-12-10T18:00:00.000Z', token: '1', manage: 'true' });
+  await show(scope.projectId, 2);
+  expect(event()?.token).toBe('2');
+  await show('other', 3);
+  expect(event()?.event).toBe('');
+  v.teamWorkspace.mockResolvedValue({ ...v.workspace, member: { ...v.workspace.member, role: 'editor' } });
+  await refresh();
+  expect(event()?.manage).toBe('false');
+  expect(v.teamProjectPresence).not.toHaveBeenCalled();
+});
+
+it('gives a read-only Whiteboard the matching node and routes linked cards to the project', async () => {
+  const v = setup();
+  const open = vi.fn();
+  const show = (workspaceId: string) => v.render(<TeamWorkspaceView {...scope} area="whiteboard" onOpenCard={open}
+    focusWhiteboard={{ ...scope, workspaceId, nodeId: 'node', token: 1 }} />);
+  await show(scope.workspaceId);
+  expect(v.host.querySelector<HTMLElement>('[data-testid="whiteboard"]')?.dataset).toMatchObject({ node: 'node', edit: 'false' });
+  await v.click('[data-testid="whiteboard"]');
+  expect(open).toHaveBeenCalledExactlyOnceWith(card.id);
+  await show('different');
+  expect(v.host.querySelector<HTMLElement>('[data-testid="whiteboard"]')?.dataset.node).toBe('');
+});
+
+it('does not silently substitute another project after project access is revoked', async () => {
+  const v = setup();
+  await v.render(<TeamWorkspaceView {...scope} />);
+  expect(v.host.textContent).toContain('Noa');
+  v.teamWorkspace.mockResolvedValue({ ...v.workspace, projects: [v.workspace.projects[0]] });
+  await refresh();
+  expect(v.host.querySelector('[role="alert"]')?.textContent).toContain('nicht mehr für dich freigegeben');
+  expect(v.host.textContent).not.toContain('Noa');
+  expect(v.host.querySelector('.team-work-area-switch, [aria-label="Zugriff verwalten"]')).toBeNull();
+  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(v.teamProjectMembers).toHaveBeenCalledExactlyOnceWith(scope);
+});
+
+it('keeps the card during a transport outage and clears it after an authorization failure', async () => {
+  const v = setup();
+  await v.remote(card.id);
+  expect(v.host.textContent).toContain(card.title);
+  v.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
+    .mockRejectedValueOnce(new Error('No longer authorized for this project.'));
+  await refresh();
+  expect(v.host.textContent).toContain(card.title);
+  expect(v.host.querySelector('[role="dialog"]')).not.toBeNull();
+  await refresh();
+  expect(v.teamBoard).toHaveBeenCalledTimes(3);
+  expect(v.host.textContent).not.toContain(card.title);
+  expect(v.host.querySelector('[role="dialog"], .task-card')).toBeNull();
 });
 
 it('does not restore revoked card content from a delayed live card event', async () => {
-  const savedBoard = { projectName: 'Private project', projectId: 'project',
-    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
-    cards: [{ id: 'card', columnId: 'todo', title: 'Sensitive task title', priority: 'none',
-      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
-    observedAt: '2026-11-29T00:00:00.000Z', truncated: false };
-  let releaseOldRead!: (board: typeof savedBoard) => void;
-  const oldRead = new Promise<typeof savedBoard>((resolve) => { releaseOldRead = resolve; });
-  const teamBoard = vi.fn().mockResolvedValueOnce(savedBoard).mockImplementationOnce(() => oldRead)
+  const v = setup();
+  let release!: (value: typeof board) => void;
+  await v.remote(card.id);
+  v.teamBoard.mockReturnValueOnce(new Promise<typeof board>((resolve) => { release = resolve; }))
     .mockRejectedValueOnce(new Error('No longer authorized for this project.'));
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'member', memberId: 'member' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
-      projects: [{ id: 'project', name: 'Private project', canEditDraft: false, canManageTask: false,
-        canProposePlan: false, canAcceptPlan: false }] }),
-    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
-    teamProjectPresence: vi.fn().mockResolvedValue([]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.team-workspace-card')!.click(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
-    expect(teamBoard).toHaveBeenCalledTimes(2);
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(teamBoard).toHaveBeenCalledTimes(3);
-    expect(host.textContent).not.toContain('Sensitive task title');
-    await act(async () => { releaseOldRead(savedBoard); });
-    expect(host.textContent).not.toContain('Sensitive task title');
-    expect(host.querySelector('.team-workspace-board')).toBeNull();
-  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+  await v.click('[data-testid="draft-card-event"]');
+  expect(v.teamBoard).toHaveBeenCalledTimes(2);
+  await refresh();
+  expect(v.teamBoard).toHaveBeenCalledTimes(3);
+  expect(v.host.textContent).not.toContain(card.title);
+  await act(async () => release(board));
+  expect(v.host.textContent).not.toContain(card.title);
+  expect(v.host.querySelector('[role="dialog"], .task-card')).toBeNull();
 });
 
 it('keeps a newer authorized board when an older card refresh fails later', async () => {
-  const savedBoard = { projectName: 'Shared project', projectId: 'project',
-    columns: [{ id: 'todo', name: 'To Do', startsAgent: false }],
-    cards: [{ id: 'card', columnId: 'todo', title: 'Current shared task', priority: 'none',
-      runningSince: null, revision: 1, assigneeMemberId: null, memberRun: null }],
-    observedAt: '2026-11-29T00:00:00.000Z', truncated: false };
-  let rejectOldRead!: (reason: Error) => void;
-  const oldRead = new Promise<typeof savedBoard>((_, reject) => { rejectOldRead = reject; });
-  const teamBoard = vi.fn().mockResolvedValueOnce(savedBoard).mockImplementationOnce(() => oldRead)
-    .mockResolvedValueOnce(savedBoard);
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'workspace', displayName: 'Team',
-      role: 'member', memberId: 'member' }]),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { displayName: 'Alex', role: 'viewer' },
-      projects: [{ id: 'project', name: 'Shared project', canEditDraft: false, canManageTask: false,
-        canProposePlan: false, canAcceptPlan: false }] }),
-    teamBoard, teamProjectMembers: vi.fn().mockResolvedValue([]),
-    teamProjectPresence: vi.fn().mockResolvedValue([]),
-  } });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => { root.render(<TeamWorkspaceView projectId="project" />); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.team-workspace-card')!.click(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="draft-card-event"]')!.click(); });
-    expect(teamBoard).toHaveBeenCalledTimes(3);
-    await act(async () => { rejectOldRead(new Error('No longer authorized for this project.')); });
-    expect(host.textContent).toContain('Current shared task');
-    expect(host.querySelector('.team-workspace-board')).not.toBeNull();
-  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+  const v = setup();
+  let reject!: (reason: Error) => void;
+  await v.remote(card.id);
+  v.teamBoard.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  await v.click('[data-testid="draft-card-event"]');
+  await v.click('[data-testid="draft-card-event"]');
+  expect(v.teamBoard).toHaveBeenCalledTimes(3);
+  await act(async () => reject(new Error('No longer authorized for this project.')));
+  expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(card.title);
+  expect(v.host.querySelector('.remote-team-board-error')).toBeNull();
 });

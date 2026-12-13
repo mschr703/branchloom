@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, FileCode2, X } from 'lucide-react';
 import type { ProjectChangelog } from '../../shared/changelog';
@@ -37,7 +38,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
       const status = !current ? 'Nicht mehr im aktuellen Abruf' : run.state === 'running' ? 'Läuft' : run.state === 'stopped' ? 'Gestoppt'
         : run.state === 'failed' || (run.exitCode ?? 0) !== 0 ? 'Fehlgeschlagen' : 'Beendet';
       return <>
-        <h3 tabIndex={-1}>{run.agentName}</h3>
+        <h3 tabIndex={-1}><AgentIdentity agentId={run.agentId} sessionId={run.id} name={run.agentName} /></h3>
         <dl><dt>Karte</dt><dd title={run.cardId}>{cardLabel(run.cardId)} · {run.cardTitle}</dd>
           <dt>Lauf</dt><dd>{status}{run.exitCode !== null && ' · Exit ' + run.exitCode}</dd>
           <dt>Beginn</dt><dd>{fullTime(run.startedAt)}</dd>

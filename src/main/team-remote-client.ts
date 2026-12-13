@@ -13,7 +13,7 @@ import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import type { TeamManagerSettings, TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
-import type { ColumnEffort } from '../shared/types';
+import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardDraft } from './team-card-draft';
 import type { TeamCardPlanningDecisionList, TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
@@ -609,6 +609,8 @@ export function checkedTeamManagerSettings(value: unknown, workspaceId: string):
   if (!item || item.workspaceId !== workspaceId ||
     (item.agentId !== null && (typeof item.agentId !== 'string' || !UUID.test(item.agentId))) ||
     (item.agentId === null && (item.agentName !== null || item.model !== null || item.effort !== null)) ||
+    (item.agentKind !== undefined && (item.agentId === null || typeof item.agentKind !== 'string' ||
+      !['codex', 'claude', 'gemini', 'antigravity', 'custom'].includes(item.agentKind))) ||
     (item.agentName !== null && (typeof item.agentName !== 'string' ||
       !item.agentName.trim() || item.agentName.length > 80)) ||
     (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
@@ -724,6 +726,7 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 
 /** Network calls never follow redirects with a member credential. Pending joins survive uncertain replies. */
 export class TeamRemoteClient {
+  private startingJoin = false;
   private readonly whiteboardSending = new Set<string>();
   private readonly whiteboardDiscarding = new Set<string>();
   private readonly messageSending = new Set<string>();
@@ -772,14 +775,17 @@ export class TeamRemoteClient {
       displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
   }
 
-  async inviteHostedMember(input: { workspaceId: string; role: Exclude<TeamRole, 'owner'> }):
+  async inviteHostedMember(input: { workspaceId: string; projectId?: string; role: Exclude<TeamRole, 'owner'> }):
     Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }> {
     if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
-    const value = record(await this.authenticated(input.workspaceId, '/v1/workspace/invitations',
+    if (input.projectId !== undefined && (typeof input.projectId !== 'string' || !UUID.test(input.projectId)))
+      throw new Error('Invalid invitation project.');
+    const endpoint = input.projectId ? `/v1/projects/${input.projectId}/invitations` : '/v1/workspace/invitations';
+    const value = record(await this.authenticated(input.workspaceId, endpoint,
       { role: input.role }, MAX_RESPONSE, connection.memberId));
-    if (!value || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
+    if (!value || value.projectId !== input.projectId || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
       typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
       throw new Error('Coordinator returned an invalid invitation.');
@@ -794,11 +800,13 @@ export class TeamRemoteClient {
     return value.invitations.map((item) => {
       const row = record(item);
       if (!row || typeof row.id !== 'string' || !UUID.test(row.id) ||
+        (row.projectId !== undefined && (typeof row.projectId !== 'string' || !UUID.test(row.projectId))) ||
         !['admin', 'editor', 'developer', 'viewer'].includes(String(row.role)) ||
         typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
         typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)))
         throw new Error('Coordinator returned an invalid invitation list.');
       return { id: row.id, role: row.role as ActiveTeamInvitation['role'],
+        ...(typeof row.projectId === 'string' ? { projectId: row.projectId } : {}),
         createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
   }
@@ -818,8 +826,38 @@ export class TeamRemoteClient {
   }
 
   async beginJoin(input: { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<SavedTeamConnection> {
-    await this.attempts.prepare(input);
-    return this.resumeJoin();
+    if (this.startingJoin) throw new Error('Ein Teambeitritt läuft bereits.');
+    this.startingJoin = true;
+    try {
+      const coordinatorUrl = checkedCoordinatorUrl(input.coordinatorUrl);
+      if ((await this.connections.list()).some((saved) => saved.coordinatorUrl === coordinatorUrl)) {
+        if (await this.attempts.load()) throw new Error('Finish or cancel the pending team invitation first.');
+        await this.checkInviteTarget(coordinatorUrl, input.inviteSecret);
+      }
+      await this.attempts.prepare({ ...input, coordinatorUrl });
+      return await this.resumeJoin();
+    } finally { this.startingJoin = false; }
+  }
+
+  // Only for a fresh invitation. A saved retry may already have consumed its code on the coordinator.
+  private async checkInviteTarget(coordinatorUrl: string, secret: string): Promise<void> {
+    if (typeof secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('Invalid team invitation.');
+    let response: Response;
+    try {
+      response = await this.guardedRequest(`${coordinatorUrl}/v1/invitations/target`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error',
+        signal: AbortSignal.timeout(15_000), body: JSON.stringify({ secret }),
+      });
+    } catch { throw new Error('Teamserver nicht erreichbar. Die Einladung wurde nicht eingelöst.'); }
+    // Older coordinators require a bearer even for unknown routes.
+    if ([401, 404, 405, 501].includes(response.status))
+      throw new Error('Dieser Teamserver kann das Einladungsziel nicht prüfen. Bitte den Teamserver aktualisieren.');
+    if (!response.ok) throw new Error('Die Einladung konnte nicht geprüft werden.');
+    const target = record(await limitedJson(response, 1_024));
+    if (!target || typeof target.workspaceId !== 'string' || !UUID.test(target.workspaceId))
+      throw new Error('Der Teamserver hat kein gültiges Einladungsziel bestätigt.');
+    if (await this.connections.get(target.workspaceId))
+      throw new Error('Dieses Team ist auf dem Gerät bereits verbunden. Bitte den Owner, das Projekt für dein bestehendes Mitgliedskonto freizugeben.');
   }
 
   async resumeJoin(): Promise<SavedTeamConnection> {
@@ -855,7 +893,7 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): Promise<{ member: TeamMember; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }> {
+  async workspace(workspaceId: string): ReturnType<StudioAPI['teamWorkspace']> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     let response: Response;
@@ -869,6 +907,11 @@ export class TeamRemoteClient {
     const member = checkedMember(value?.member);
     if (member.workspaceId !== workspaceId || member.id !== connection.memberId || !Array.isArray(value?.projects) ||
       value.projects.length > 500) throw new Error('Coordinator returned an invalid workspace.');
+    const workspaceName = value.workspaceName;
+    if (workspaceName !== undefined && (typeof workspaceName !== 'string' || !workspaceName.trim() ||
+      workspaceName.length > 80 || /[\x00-\x1f\x7f]/.test(workspaceName))) {
+      throw new Error('Coordinator returned an invalid workspace name.');
+    }
     const projects = value.projects.map((item) => {
       const project = record(item);
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
@@ -883,7 +926,7 @@ export class TeamRemoteClient {
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
         canAcceptPlan: project.canAcceptPlan };
     });
-    return { member, projects };
+    return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }) };
   }
 
   async cardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<TeamCardDraft> {
@@ -2035,6 +2078,8 @@ export class TeamRemoteClient {
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+    if ([404, 405, 501].includes(response.status) && /^\/v1\/projects\/[^/]+\/invitations$/.test(path))
+      throw new Error('Dieser Teamserver unterstützt keine Projekteinladungen. Bitte den Teamserver aktualisieren.');
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))

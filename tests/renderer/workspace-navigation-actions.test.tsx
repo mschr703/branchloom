@@ -2,9 +2,34 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
+import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
 
 afterEach(() => { document.body.replaceChildren(); });
+
+it('navigates the selected shared project directly, with presence only at reported destinations', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onView = vi.fn();
+  const teammates = [{ memberId: 'm', displayName: 'Ada Tor', view: 'team' as const, observedAt: '2026-01-01T10:00:00Z' }];
+  try {
+    await act(async () => root.render(<SharedProjectNavigation activeView="calendar" onView={onView} teammates={teammates} />));
+    const nav = host.querySelector('nav[aria-label="Gemeinsames Projekt"]')!;
+    const buttons = [...nav.querySelectorAll('button')];
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Board', 'Whiteboard', 'Kalender', 'Team · Aktuell hier: Ada Tor', 'Entscheidungen',
+    ]);
+    expect(nav.querySelector('[aria-current="page"]')?.getAttribute('aria-label')).toBe('Kalender');
+    expect(nav.querySelectorAll('.nav-presence')).toHaveLength(1);
+    expect(nav.querySelector('.nav-count, .sidebar-status')).toBeNull();
+    await act(async () => { buttons.forEach((button) => button.click()); });
+    expect(onView.mock.calls.map(([id]) => id)).toEqual(['board', 'whiteboard', 'calendar', 'team', 'decisions']);
+    await act(async () => root.render(<SharedProjectNavigation activeView="team" language="en" onView={onView} />));
+    expect(host.querySelector('nav[aria-label="Shared project"] button[aria-current="page"]')?.getAttribute('aria-label')).toBe('Team');
+    expect(host.querySelector('.nav-presence')).toBeNull();
+  } finally { await act(async () => root.unmount()); }
+});
 
 it('opens the session view from the factual lower-left count, even when no run is active', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

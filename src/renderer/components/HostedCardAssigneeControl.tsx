@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostedCardAssigneeOptions } from '../../main/team-local-service';
 
 /** Reads host team data without starting a coordinator or granting a new capability. */
-export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId }: {
+export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId, updatedAt, onRevision }: {
   projectId: string; cardId: string; assigneeMemberId: string | null;
+  updatedAt?: string;
+  onRevision?: (revision: number | null) => void;
 }) {
   const [options, setOptions] = useState<HostedCardAssigneeOptions | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -48,6 +50,14 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId 
     }, 5_000);
     return () => { request.current += 1; clearInterval(timer); };
   }, [refresh]);
+  // Share the authenticated revision with the owner's title editor. Never reset a pending assignment on a live update.
+  const lastUpdate = useRef(updatedAt);
+  useEffect(() => {
+    if (lastUpdate.current === updatedAt) return;
+    lastUpdate.current = updatedAt;
+    if (!inFlight.current && !busyRef.current && options) void refresh();
+  }, [updatedAt, refresh, options]);
+  useEffect(() => { if (loaded) onRevision?.(options?.revision ?? null); }, [loaded, options?.revision, onRevision]);
   const currentId = options ? options.assigneeMemberId : null;
   const currentMember = options?.members.find((member) => member.id === currentId);
   const label = !loaded ? (assigneeMemberId ? 'Zugewiesenes Mitglied wird geprüft…' : 'Keine Person zugewiesen')

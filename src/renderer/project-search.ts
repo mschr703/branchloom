@@ -1,3 +1,4 @@
+import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ProjectSnapshot, SessionSearchHit } from '../shared/types';
 
 export type SearchKind = 'card' | 'note' | 'workflow' | 'session';
@@ -9,15 +10,17 @@ export interface ProjectSearchResult {
   id: string;
   title: string;
   context: string;
+  agentCaption?: AgentCaption;
   snippet: string;
   updatedAt: string;
 }
 interface IndexedResult extends ProjectSearchResult { searchable: string }
 
 export function sessionSearchResult(hit: SessionSearchHit): ProjectSearchResult {
+  const caption = agentCaption({ name: hit.agentName, sessionId: hit.sessionId }, 'Agentenverlauf · ', ' · ' + new Date(hit.startedAt).toLocaleDateString('de-DE'));
   return {
     kind: 'session', id: hit.sessionId, title: hit.cardTitle,
-    context: `Agentenverlauf · ${hit.agentName} · ${new Date(hit.startedAt).toLocaleDateString('de-DE')}`,
+    context: caption.text, agentCaption: caption,
     snippet: hit.snippet.slice(0, 220), updatedAt: hit.startedAt,
   };
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AgentCaption } from './AgentCaption';
 import { ArrowUpRight, Bot, BrainCircuit, CircleAlert, CircleStop, Clock3, Columns3, Download, GitBranch, Search, X } from 'lucide-react';
 import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types';
 import { activityItems, formatDuration, sessionDuration, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
@@ -187,7 +188,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
         <span className="activity-icon"><Icon size={18} /></span>
         <div className="activity-main">
           <div className="activity-title-row"><h3>{item.title}</h3><span className={`activity-badge ${item.status}`}>{item.statusLabel}</span></div>
-          <p>{item.subtitle} · {item.detail}</p>
+          <p>{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.subtitle} · {item.detail}</p>
           <div className="activity-meta"><span><Clock3 size={13} /> {item.kind === 'card' ? 'Letzter Lauf' : item.kind === 'session' ? 'Gestartet' : 'Aktualisiert'}: {item.kind === 'card' && item.status === 'idle' ? 'nicht erfasst' : dateTime(item.timestamp)}</span><span>Dauer: {formatDuration(item.durationMs)}</span>{item.exitCode !== null ? <span>Exit-Code: {item.exitCode}</span> : null}</div>
         </div>
         <div className="activity-row-actions">

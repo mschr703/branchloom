@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { Activity, ArrowUpRight, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, GitCommitHorizontal, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { TeamPresenceMember, TeamPresenceView } from '../../shared/team-presence';
@@ -75,7 +76,7 @@ export function navigationPresenceLabel(teammates: TeamPresenceMember[], view: T
   return names.length ? `${language === 'en' ? 'Viewing: ' : 'Aktuell hier: '}${names.join(', ')}` : '';
 }
 
-export interface ProjectNavigationStatus { activeCards: number; runningSessions: number; firstRunning?: { cardId: string; cardTitle: string; agentName: string } }
+export interface ProjectNavigationStatus { activeCards: number; runningSessions: number; firstRunning?: { cardId: string; cardTitle: string; agentId?: string; agentName: string } }
 
 export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projectId: string | null): ProjectNavigationStatus | null {
   if (!snapshot || !projectId || snapshot.project.id !== projectId) return null;
@@ -85,13 +86,15 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
   return {
     activeCards: snapshot.cards.filter((card) => !card.archivedAt).length,
     runningSessions: running.length,
-    ...(first && card ? { firstRunning: { cardId: card.id, cardTitle: card.title, agentName: snapshot.agents?.find((agent) => agent.id === first.agentId)?.name ?? 'Agent' } } : {}),
+    ...(first && card ? { firstRunning: { cardId: card.id, cardTitle: card.title, agentId: first.agentId, agentName: snapshot.agents?.find((agent) => agent.id === first.agentId)?.name ?? 'Agent' } } : {}),
   };
 }
 
-/** Project context stays above this compact, fully labelled navigation. */
-export function WorkspaceNavigation({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, onOpenCard, status, teammates = [] }: Props) {
-  const item = ({ id, icon: Icon }: typeof views[number]) => {
+type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView'>;
+
+function navigationItem({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, status, teammates = [] }:
+  NavigationProps & Partial<Pick<Props, 'decisionCount' | 'decisionHasMore' | 'status'>>) {
+  return ({ id, icon: Icon }: typeof views[number]) => {
     const name = viewName(id, language);
     const runningOnBoard = id === 'board' && Boolean(status?.runningSessions);
     const viewers = navigationPresenceLabel(teammates, id, language);
@@ -109,6 +112,32 @@ export function WorkspaceNavigation({ activeView, language = 'de', decisionCount
       {id === 'decisions' && Boolean(decisionCount) ? <span className="nav-count" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''}</span> : null}
     </button>);
   };
+}
+
+const sharedPlanning = primaryViews.filter(({ id }) => id === 'board' || id === 'whiteboard' || id === 'calendar');
+const sharedCollaboration = views.filter(({ id }) => id === 'team' || id === 'decisions');
+
+export function SharedProjectNavigation(props: NavigationProps) {
+  const item = navigationItem(props);
+  const en = props.language === 'en';
+  return <nav className="side-nav" aria-label={en ? 'Shared project' : 'Gemeinsames Projekt'}>
+    <div className="nav-primary" role="group" aria-label={en ? 'Planning' : 'Planung'}>
+      <span className="nav-other-title" aria-hidden="true">{en ? 'Planning' : 'Planung'}</span>
+      {sharedPlanning.map(item)}
+    </div>
+    <div className="nav-other" role="group" aria-label={en ? 'Collaboration' : 'Zusammenarbeit'}>
+      <div className="nav-other-group">
+        <span className="nav-other-title" aria-hidden="true">{en ? 'Collaboration' : 'Zusammenarbeit'}</span>
+        <div className="nav-other-items">{sharedCollaboration.map(item)}</div>
+      </div>
+    </div>
+  </nav>;
+}
+
+/** Project context stays above this compact, fully labelled navigation. */
+export function WorkspaceNavigation(props: Props) {
+  const { language = 'de', onView, onOpenCard, status } = props;
+  const item = navigationItem(props);
   return <><nav className="side-nav" aria-label={language === 'en' ? 'Main navigation' : 'Hauptnavigation'}>
     <div className="nav-primary" role="group" aria-label={language === 'en' ? 'Planning' : 'Planung'}><span className="nav-other-title" aria-hidden="true">{language === 'en' ? 'Planning' : 'Planung'}</span>{primaryViews.map(item)}</div>
     <div className="nav-other" role="group" aria-label={language === 'en' ? 'More views' : 'Weitere Ansichten'}>{secondaryGroups.map((group) =>
@@ -128,6 +157,6 @@ export function WorkspaceNavigation({ activeView, language = 'de', decisionCount
       <span className="sidebar-status-separator" aria-hidden="true">·</span>
       <span><strong>{status.activeCards}</strong> {language === 'en' ? `${status.activeCards === 1 ? 'card' : 'cards'}` : `${status.activeCards === 1 ? 'Karte' : 'Karten'}`}</span>
     </div>
-    {status.firstRunning && onOpenCard ? <button type="button" className="sidebar-running-card" onClick={() => onOpenCard(status.firstRunning!.cardId)} title={`${status.firstRunning.agentName}: ${status.firstRunning.cardTitle}`}><span className="sidebar-running-agent">{status.firstRunning.agentName}</span><span aria-hidden="true">→</span><span className="sidebar-running-title">{status.firstRunning.cardTitle}</span></button> : null}
+    {status.firstRunning && onOpenCard ? <button type="button" className="sidebar-running-card" onClick={() => onOpenCard(status.firstRunning!.cardId)} title={`${status.firstRunning.agentName}: ${status.firstRunning.cardTitle}`}><span className="sidebar-running-agent"><AgentIdentity agentId={status.firstRunning.agentId} name={status.firstRunning.agentName} /></span><span aria-hidden="true">→</span><span className="sidebar-running-title">{status.firstRunning.cardTitle}</span></button> : null}
   </div> : null}</>;
 }

@@ -9,6 +9,38 @@ import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createT
   type TeamMember } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 
+it('returns only the authenticated team name even if a different workspace is requested', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-names-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const server = new TeamCoordinatorHttp(store);
+  try {
+    const create = (workspaceName: string) => {
+      const path = join(root, workspaceName);
+      mkdirSync(path);
+      const project = store.createProject({ name: 'Project', path });
+      return createTeamWorkspace(store.db, { workspaceName, projectId: project.id, ownerName: 'Owner' });
+    };
+    const first = create('First team');
+    const second = create('Second team');
+    const viewer = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, second.credential, second.workspaceId, 'viewer').secret, 'Viewer');
+    const base = await server.start();
+    const url = `${base}/v1/workspace?workspaceId=${first.workspaceId}`;
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${viewer.credential}` } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ workspaceName: 'Second team', member: { workspaceId: second.workspaceId } });
+    expect(JSON.stringify(body)).not.toContain('First team');
+    const anonymous = await fetch(url);
+    expect(anonymous.status).toBe(401);
+    expect(await anonymous.json()).not.toHaveProperty('workspaceName');
+  } finally {
+    await server.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('authenticates two separate HTTP clients, rejects stale writes, and survives coordinator restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-coordinator-'));
   const file = join(root, 'studio.sqlite');

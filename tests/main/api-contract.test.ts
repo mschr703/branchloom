@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
@@ -12,9 +13,8 @@ import type { ApiContractDraft } from '../../src/shared/api-contract';
 
 const roots: string[] = [];
 afterEach(async () => {
-  // Windows can retain a ConPTY directory handle briefly after the process exits.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  // Keep the event loop free while Windows releases ConPTY handles from parallel worktrees.
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })));
 });
 const draft: ApiContractDraft = { method: 'GET', path: '/api/items', response: 'array', fields: [
   { name: 'id', type: 'string', required: true }, { name: 'count', type: 'number', required: true }, { name: 'active', type: 'boolean', required: false },

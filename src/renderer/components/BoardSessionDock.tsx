@@ -1,5 +1,6 @@
+import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bell, ChevronDown, Code2, Eye, Sparkles, Terminal } from 'lucide-react';
+import { AlertTriangle, Bell, ChevronDown, Eye, Terminal } from 'lucide-react';
 import type { ProjectSnapshot, Session } from '../../shared/types';
 import type { SessionRunEvidence } from '../../shared/session-evidence';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
@@ -59,9 +60,10 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
   const [runEvidence, setRunEvidence] = useState<{ sessionId: string; value: SessionRunEvidence | null; error: boolean } | null>(null);
   const previousCount = useRef(running.length);
   const followedCardId = useRef<string | null>(null);
-  const agentOptions = [...new Set(snapshot.sessions.map((session) => session.agentId))].map((id) => ({
-    id, name: snapshot.agents.find((agent) => agent.id === id)?.name ?? 'Agent unbekannt',
-  }));
+  const agentOptions = [...new Set(snapshot.sessions.map((session) => session.agentId))].map((id) => {
+    const agent = snapshot.agents.find((item) => item.id === id);
+    return { id, label: agent ? agentOptionLabel(agent) : 'Agent unbekannt' };
+  });
   const agentOptionKey = agentOptions.map((agent) => agent.id).join('|');
   const filtered = agentFilter === 'all' ? visible : visible.filter((session) => session.agentId === agentFilter);
   const selected = (followAgentId ? filtered.find((session) => session.id === followedLatest?.id) : null)
@@ -155,7 +157,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
           </>}
         </div>
         {showLocal ? <label>Agent <select aria-label="Agent filtern" value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(null); }}>
-          <option value="all">Alle Agenten</option>{agentOptions.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          <option value="all">Alle Agenten</option>{agentOptions.map((agent) => <option key={agent.id} value={agent.id}>{agent.label}</option>)}
         </select></label> : null}
         {!memberActivity ? <span className="board-session-scope-note">Meine/Team: Mitgliedszuordnung fehlt noch</span> : null}
       </div>
@@ -170,8 +172,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
             const lastOutputTime = outputTime(session);
             return <button type="button" key={session.id} className="board-session-agent" data-attention={rowAttention?.kind ?? undefined}
               aria-pressed={selected?.id === session.id} onClick={() => { setFollowAgentId(null); followedCardId.current = null; setSelectedSessionId(session.id); setDetailTab('result'); }}>
-              <span className="board-session-agent-icon" aria-hidden="true">{agent?.kind === 'codex' ? <Code2 size={16} /> : agent?.kind === 'claude' ? <Sparkles size={16} /> : <Terminal size={16} />}</span>
-              <span className="board-session-agent-copy"><strong>{agent?.name ?? 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span>{session.output ? <small className="board-session-output-time">{lastOutputTime ? <>Ausgabe <time dateTime={session.lastOutputAt!}>{lastOutputTime}</time></> : 'Ausgabezeit nicht erfasst'}</small> : null}</span>
+              <span className="board-session-agent-copy"><strong>{agent ? <AgentIdentity agent={agent} /> : 'Agent unbekannt'}</strong><small>#{card?.id.slice(0, 6) ?? '—'} · {snapshot.columns.find((column) => column.id === card?.columnId)?.name ?? 'Karte fehlt'}</small><span className="board-session-agent-card">{card?.title ?? 'Karte nicht mehr verfügbar'}</span><span>{activity ?? (session.state === 'running' ? 'Wartet auf erste Ausgabe' : 'Keine Ausgabe gespeichert')}</span>{session.output ? <small className="board-session-output-time">{lastOutputTime ? <>Ausgabe <time dateTime={session.lastOutputAt!}>{lastOutputTime}</time></> : 'Ausgabezeit nicht erfasst'}</small> : null}</span>
               <span className="board-session-agent-state">{rowAttention?.kind === 'review' || rowAttention?.kind === 'manual'
                 ? <><AlertTriangle size={13} aria-hidden="true" /> {rowAttention.kind === 'review' ? 'Review nötig' : 'Manuell offen'}</>
                 : stateLabel(session)}</span>
@@ -180,7 +181,7 @@ export function BoardSessionDock({ snapshot, onOpenSession, memberActivity = nul
           {!filtered.length ? <p className="board-session-empty">Für diesen Agenten ist gerade kein Lauf sichtbar.</p> : null}
         </div>
         {selected ? <><section className="board-session-detail" aria-label="Ausgewählter Agentenlauf">
-          <header><div><span className="board-session-source">{selectedAgent?.name ?? 'Agent unbekannt'} · {selectedAgent?.kind ?? 'CLI'} · #{selectedCard?.id.slice(0, 6) ?? '—'}</span><strong>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</strong><span>{selectedColumn?.name ?? 'Karte nicht verfügbar'} · {stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
+          <header><div><span className="board-session-source">{selectedAgent ? <AgentIdentity agent={selectedAgent} /> : 'Agent unbekannt'} · {selectedAgent?.kind ?? 'CLI'} · #{selectedCard?.id.slice(0, 6) ?? '—'}</span><strong>{selectedCard?.title ?? 'Karte nicht mehr verfügbar'}</strong><span>{selectedColumn?.name ?? 'Karte nicht verfügbar'} · {stateLabel(selected)} · {Number.isNaN(Date.parse(selected.startedAt)) ? 'Startzeit unbekannt' : 'Start ' + new Date(selected.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span></div>
             {selectedCard ? <button type="button" title={selected.state === 'running' && selectedInputMode === 'interactive' ? 'Öffnet die Karte mit der laufenden Sitzung und dem Nachrichtenfeld' : undefined}
               onClick={() => onOpenSession(selectedCard.id, selected.id)}>{selected.state === 'running' && selectedInputMode === 'interactive' ? 'Agent lenken' : 'Sitzung öffnen'}</button> : null}</header>
           {selectedCard ? <div className="board-session-follow"><span>Aktuelle Karte: <strong>#{selectedCard.id.slice(0, 6)} · {selectedCard.title}</strong></span>

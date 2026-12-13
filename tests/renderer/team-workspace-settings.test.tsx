@@ -1,358 +1,471 @@
 // @vitest-environment jsdom
-import { act } from 'react';
-import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { act, type ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TeamAccessDialog, TeamEntry } from '../../src/renderer/components/TeamAccess';
 import { TeamWorkspaceSettings } from '../../src/renderer/components/TeamWorkspaceSettings';
 import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
 import { makeTeamInviteCode } from '../../src/shared/team-invite-code';
 
-const testSecret = 'a'.repeat(43);
-const testInviteId = '11111111-1111-4111-8111-111111111111';
-
 const owner = { id: 'owner', workspaceId: 'workspace', displayName: 'Owner', role: 'owner' as const, revokedAt: null,
-  projectAccess: null, extraCapabilities: [] };
+  roleRevision: 0, projectAccess: null, extraCapabilities: [] };
 const colleague = { id: 'colleague', workspaceId: 'workspace', displayName: 'Colleague', role: 'editor' as const, revokedAt: null,
-  projectAccess: null, extraCapabilities: [] };
+  roleRevision: 0, projectAccess: null, extraCapabilities: [] };
 const workspace: HostedTeamWorkspace = { workspaceId: 'workspace', projectId: 'project', name: 'Sample team',
   coordinatorUrl: 'http://127.0.0.1:4567', defaultMemberAccess: 'edit', members: [owner] };
+const ownedTeam = { workspaceId: workspace.workspaceId, name: workspace.name, projectCount: 1, memberCount: 1 };
+const remoteProject = { id: 'project', name: 'Synthetic project' };
 
-function setInput(input: HTMLInputElement, value: string) {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+let host: HTMLDivElement;
+let root: Root;
+const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+const needsDialogStub = !HTMLDialogElement.prototype.showModal;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  if (needsDialogStub) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  host.remove();
+  vi.unstubAllGlobals();
+  if (needsDialogStub) {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  }
+  if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
+  else Reflect.deleteProperty(navigator, 'clipboard');
+});
+
+function studio(overrides: object) {
+  vi.stubGlobal('studio', {
+    pendingTeamJoin: vi.fn().mockResolvedValue(null),
+    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+    teamInvitations: vi.fn().mockResolvedValue([]),
+    teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
+    ...overrides,
+  });
 }
 
-it('creates a local workspace, exposes an invitation once, and requires a second click to revoke', async () => {
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+async function render(props: ComponentProps<typeof TeamWorkspaceSettings>) {
+  // The team dialog remounts the form whenever its operation or target changes.
+  const key = [props.mode ?? 'start', props.workspaceId, props.projectId].join(':');
+  await act(async () => { root.render(<TeamWorkspaceSettings key={key} {...props} />); });
+}
+
+async function click(label: string) {
+  const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+  expect(button, label).toBeDefined();
+  expect(button!.disabled).toBe(false);
+  await act(async () => { button!.click(); });
+}
+
+async function expand(selector: string) {
+  const details = host.querySelector<HTMLDetailsElement>(selector)!;
+  await act(async () => { details.querySelector('summary')!.click(); });
+  expect(details.open).toBe(true);
+  return details;
+}
+
+async function fill(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function select(input: HTMLSelectElement, value: string) {
+  await act(async () => {
+    input.value = value;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+const freshSecret = () => randomBytes(32).toString('base64url');
+function freshInvite(coordinatorUrl: string) {
+  return { inviteId: randomUUID(), coordinatorUrl, inviteSecret: freshSecret(),
+    expiresAt: '2027-01-19T12:00:00.000Z' };
+}
+
+function invitations(coordinatorUrl: string) {
+  const created = freshInvite(coordinatorUrl);
+  let open = false;
+  const invite = vi.fn(async () => { open = true; return created; });
+  const teamInvitations = vi.fn(async () => open ? [{ id: created.inviteId,
+    role: 'editor', createdAt: '2027-01-12T12:00:00.000Z', expiresAt: created.expiresAt }] : []);
+  const revokeTeamInvitation = vi.fn(async () => { open = false; return []; });
+  return { invite, teamInvitations, revokeTeamInvitation, id: created.inviteId,
+    code: makeTeamInviteCode(coordinatorUrl, created.inviteSecret) };
+}
+
+it('offers only a separate connection when redeeming an invitation from a linked project', async () => {
+  const hostedTeamProject = vi.fn();
+  studio({ hostedTeamProject, ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]) });
+  await act(async () => { root.render(<TeamAccessDialog mode="start" teamName={workspace.name} onDismiss={vi.fn()} />); });
+  expect(host.querySelector('dialog h2')?.textContent).toBe('Einladung einlösen');
+  expect(host.querySelector('.team-workspace-code-join')).not.toBeNull();
+  expect(host.querySelector('.team-entry-switch, .team-workspace-create, .team-attach-disclosure')).toBeNull();
+  expect(hostedTeamProject).not.toHaveBeenCalled();
+});
+
+it('starts on join and hands the newly created local team and project to the parent', async () => {
   const create = vi.fn().mockResolvedValue(workspace);
+  const changed = vi.fn();
+  studio({ createLocalTeamWorkspace: create });
+  await render({ projectId: 'project', projectName: 'Synthetic project', onConnectionChange: changed });
+  expect(host.querySelector('.team-workspace-code-join')).not.toBeNull();
+  expect(host.querySelector('.team-workspace-create')).toBeNull();
+  await click('Team erstellen');
+  expect(host.querySelector('.team-workspace-code-join')).toBeNull();
+  expect(host.textContent).toContain('Synthetic project');
+  expect(create).not.toHaveBeenCalled();
+  const inputs = host.querySelectorAll<HTMLInputElement>('.team-workspace-create input');
+  await fill(inputs[0]!, 'Sample team');
+  await fill(inputs[1]!, 'Owner');
+  await click('Auf diesem Gerät erstellen');
+  expect(create).toHaveBeenCalledWith({ projectId: 'project', workspaceName: 'Sample team', ownerName: 'Owner' });
+  expect(changed).toHaveBeenCalledExactlyOnceWith(workspace.workspaceId, 'project');
+  expect(host.querySelector('.team-workspace-invite')).toBeNull();
+  studio({ ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), hostedTeamProject: vi.fn().mockResolvedValue(workspace) });
+  await render({ mode: 'rights', workspaceId: workspace.workspaceId, projectId: 'project' });
+  expect(host.querySelectorAll('.team-workspace-members li')).toHaveLength(1);
+  expect(host.querySelector('.team-workspace-members')?.textContent).toContain('Owner');
+});
+
+it('offers project creation when no project is open and prevents creating a second team for a hosted project', async () => {
+  const onCreateProject = vi.fn();
+  studio({ hostedTeamProject: vi.fn().mockResolvedValue(workspace) });
+  await render({ onCreateProject });
+  await click('Team erstellen');
+  await click('Projekt hinzufügen');
+  expect(onCreateProject).toHaveBeenCalledOnce();
+  await render({ projectId: 'project' });
+  await click('Team erstellen');
+  expect(host.textContent).toContain(workspace.name);
+  expect(host.querySelector('.team-workspace-create')).toBeNull();
+});
+
+it('shows a local invite code once, copies it and requires confirmation before withdrawing it', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  let invitationOpen = false;
-  const invite = vi.fn().mockImplementation(async () => { invitationOpen = true; return {
-    inviteId: testInviteId, coordinatorUrl: workspace.coordinatorUrl, inviteSecret: testSecret,
-    expiresAt: '2026-11-27T12:00:00.000Z' }; });
-  const teamInvitations = vi.fn().mockImplementation(async () => invitationOpen ? [{ id: testInviteId,
-    role: 'editor', createdAt: '2026-11-26T12:00:00.000Z', expiresAt: '2026-11-27T12:00:00.000Z' }] : []);
-  const revokeInvitation = vi.fn().mockImplementation(async () => { invitationOpen = false; return []; });
-  const revoke = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, revokedAt: '2026-11-26T12:00:00.000Z' }] });
-  const setProjectAccess = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, projectAccess: 'read' }] });
-  const setCapabilityGrant = vi.fn().mockResolvedValue({ ...workspace, members: [owner,
-    { ...colleague, projectAccess: 'read', extraCapabilities: ['manage_task'] }] });
-  let hosted: HostedTeamWorkspace | null = null;
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    hostedTeamProject: vi.fn().mockImplementation(async () => hosted), teamConnections: vi.fn().mockResolvedValue([]),
-    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
-    pendingTeamJoin: vi.fn().mockResolvedValue(null), createLocalTeamWorkspace: create,
-    inviteTeamMember: invite, revokeTeamMember: revoke,
-    teamInvitations, revokeTeamInvitation: revokeInvitation,
-    openTeamLanGuide: vi.fn().mockResolvedValue(undefined),
-    teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
+  const { invite, teamInvitations, revokeTeamInvitation, code, id } = invitations(workspace.coordinatorUrl);
+  studio({ hostedTeamProject: vi.fn().mockResolvedValue(workspace), ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]),
+    inviteTeamMember: invite, teamInvitations, revokeTeamInvitation });
+  const scope = { projectId: 'project', workspaceId: workspace.workspaceId };
+  await render({ mode: 'invite', ...scope });
+  expect(host.querySelector('.team-workspace-members, .team-entry-switch, .team-workspace-attach')).toBeNull();
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenCalledWith({ projectId: 'project', role: 'editor', transport: 'local' });
+  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
+  await click('Code kopieren');
+  expect(writeText).toHaveBeenCalledWith(code);
+  expect(host.textContent).toContain('Offene Einladungen');
+  await render({ mode: 'rights', ...scope });
+  expect(host.querySelector('.team-workspace-invitation, .team-workspace-invite')).toBeNull();
+  await render({ mode: 'invite', ...scope });
+  expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+  expect(host.innerHTML).not.toContain(code);
+  await click('Code zurückziehen');
+  expect(revokeTeamInvitation).not.toHaveBeenCalled();
+  await click('Zurückziehen bestätigen');
+  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: workspace.workspaceId, inviteId: id });
+  expect(host.querySelector('.team-workspace-active-invites')).toBeNull();
+});
+
+it('supports explicit Tailscale and HTTPS invitations for a local project', async () => {
+  const invite = vi.fn(async () => freshInvite(workspace.coordinatorUrl));
+  studio({ hostedTeamProject: vi.fn().mockResolvedValue(workspace), ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]),
+    inviteTeamMember: invite, openTeamLanGuide: vi.fn().mockResolvedValue(undefined),
     enableTeamTailnet: vi.fn().mockResolvedValue({ enabled: true, coordinatorUrl: 'http://100.73.95.17:4567' }),
-    disableTeamTailnet: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }),
-    setTeamProjectAccess: setProjectAccess, setTeamCapabilityGrant: setCapabilityGrant,
-  } });
-  try {
-    await act(async () => { root.render(<TeamWorkspaceSettings key="first" projectId="project" />); });
-    expect(create).not.toHaveBeenCalled();
-    const inputs = host.querySelectorAll<HTMLInputElement>('.team-workspace-create input');
-    await act(async () => { setInput(inputs[0]!, 'Sample team'); setInput(inputs[1]!, 'Owner'); });
-    await act(async () => { host.querySelector<HTMLFormElement>('.team-workspace-create')!.dispatchEvent(
-      new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(create).toHaveBeenCalledWith({ projectId: 'project', workspaceName: 'Sample team', ownerName: 'Owner' });
-    expect(host.textContent).toContain('1 Mitglieder');
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Einladung erstellen')!.click(); });
-    expect(invite).toHaveBeenCalledWith({ projectId: 'project', role: 'editor', transport: 'local' });
-    expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value)
-      .toBe(makeTeamInviteCode(workspace.coordinatorUrl, testSecret));
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-invitation button')]
-      .find((button) => button.textContent === 'Code kopieren')!.click(); });
-    expect(writeText).toHaveBeenCalledWith(makeTeamInviteCode(workspace.coordinatorUrl, testSecret));
-    expect(host.textContent).toContain('Offene Einladungen');
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
-      .find((button) => button.textContent === 'Code zurückziehen')!.click(); });
-    expect(revokeInvitation).not.toHaveBeenCalled();
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
-      .find((button) => button.textContent === 'Zurückziehen bestätigen')!.click(); });
-    expect(revokeInvitation).toHaveBeenCalledWith({ workspaceId: workspace.workspaceId, inviteId: testInviteId });
-    expect(host.querySelector('.team-workspace-invitation')).toBeNull();
-    hosted = { ...workspace, members: [owner, colleague] };
-    await act(async () => { root.render(<TeamWorkspaceSettings key="second" projectId="project" />); });
-    expect(host.querySelector('.team-workspace-invitation')).toBeNull();
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Tailscale-Zugang aktivieren')!.click(); });
-    expect(window.studio.enableTeamTailnet).toHaveBeenCalledWith('project');
-    expect(host.textContent).toContain('100.73.95.17');
-    await act(async () => {
-      const transport = host.querySelectorAll<HTMLSelectElement>('.team-workspace-invite select')[1]!;
-      transport.value = 'tailnet'; transport.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Einladung erstellen')!.click(); });
-    expect(invite).toHaveBeenLastCalledWith({ projectId: 'project', role: 'editor', transport: 'tailnet' });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Tailscale-Zugang beenden')!.click(); });
-    expect(window.studio.disableTeamTailnet).toHaveBeenCalledWith('project');
-    await act(async () => {
-      const transport = host.querySelectorAll<HTMLSelectElement>('.team-workspace-invite select')[1]!;
-      transport.value = 'lan'; transport.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await act(async () => { setInput(host.querySelector<HTMLInputElement>('.team-workspace-lan input')!,
-      'https://192.168.1.20:8443'); });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Einladung erstellen')!.click(); });
-    expect(invite).toHaveBeenLastCalledWith({ projectId: 'project', role: 'editor', transport: 'lan',
-      lanOrigin: 'https://192.168.1.20:8443' });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Einrichtung öffnen')!.click(); });
-    expect(window.studio.openTeamLanGuide).toHaveBeenCalledOnce();
-    const rights = host.querySelector<HTMLDetailsElement>('.team-workspace-member-rights')!;
-    await act(async () => { rights.open = true; });
-    await act(async () => {
-      const access = rights.querySelector<HTMLSelectElement>('select')!;
-      access.value = 'read';
-      access.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(setProjectAccess).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague', access: 'read' });
-    expect(rights.textContent).toContain('erst bei vollem Projektzugang');
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Aufgabensteuerung erlauben')!.click(); });
-    expect(setCapabilityGrant).not.toHaveBeenCalled();
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Aufgabensteuerung bestätigen')!.click(); });
-    expect(setCapabilityGrant).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague',
-      capability: 'manage_task', grant: true });
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Agentenstart erlauben')!.click(); });
-    expect(setCapabilityGrant).toHaveBeenCalledTimes(1);
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Agentenstart bestätigen')!.click(); });
-    expect(setCapabilityGrant).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague',
-      capability: 'start_agent', grant: true });
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Ergebnisweitergabe erlauben')!.click(); });
-    expect(setCapabilityGrant).toHaveBeenCalledTimes(2);
-    await act(async () => { [...rights.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Weitergabe bestätigen')!.click(); });
-    expect(setCapabilityGrant).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague',
-      capability: 'share_result', grant: true });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Zugriff widerrufen')!.click(); });
-    expect(revoke).not.toHaveBeenCalled();
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Widerruf bestätigen')!.click(); });
-    expect(revoke).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague' });
-    expect(host.textContent).not.toContain('Colleague');
-  } finally {
-    await act(async () => { root.unmount(); });
-    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-    if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
-    else Reflect.deleteProperty(navigator, 'clipboard');
-    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    host.remove();
-  }
+    disableTeamTailnet: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false }) });
+  await render({ mode: 'invite', projectId: 'project', workspaceId: workspace.workspaceId });
+  await expand('.team-invite-network');
+  await click('Tailscale-Zugang aktivieren');
+  expect(window.studio.enableTeamTailnet).toHaveBeenCalledWith('project');
+  expect(host.textContent).toContain('100.73.95.17');
+  const transport = host.querySelectorAll<HTMLSelectElement>('.team-workspace-invite select')[1]!;
+  await select(transport, 'tailnet');
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenLastCalledWith({ projectId: 'project', role: 'editor', transport: 'tailnet' });
+  await click('Tailscale-Zugang beenden');
+  expect(window.studio.disableTeamTailnet).toHaveBeenCalledWith('project');
+  expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+  await select(transport, 'lan');
+  await fill(host.querySelector<HTMLInputElement>('.team-workspace-lan input')!, 'https://192.168.1.20:8443');
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenLastCalledWith({ projectId: 'project', role: 'editor', transport: 'lan',
+    lanOrigin: 'https://192.168.1.20:8443' });
+  await click('Einrichtung öffnen');
+  expect(window.studio.openTeamLanGuide).toHaveBeenCalledOnce();
 });
 
 it('labels an interrupted tailnet listener and lets the owner cancel its automatic retry', async () => {
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const disable = vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: false });
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    hostedTeamProject: vi.fn().mockResolvedValue(workspace), teamConnections: vi.fn().mockResolvedValue([]),
-    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]), pendingTeamJoin: vi.fn().mockResolvedValue(null),
-    teamInvitations: vi.fn().mockResolvedValue([]),
+  studio({ hostedTeamProject: vi.fn().mockResolvedValue(workspace), ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]),
     teamTailnetStatus: vi.fn().mockResolvedValue({ enabled: false, coordinatorUrl: null, reconnecting: true }),
-    disableTeamTailnet: disable,
-  } });
-  try {
-    await act(async () => { root.render(<TeamWorkspaceSettings projectId="project" />); });
-    expect(host.textContent).toContain('Listener auf diesem Gerät wiederherzustellen');
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Tailscale-Zugang beenden')!.click(); });
-    expect(disable).toHaveBeenCalledWith('project');
-  } finally {
-    await act(async () => { root.unmount(); }); host.remove();
-    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  }
+    disableTeamTailnet: disable });
+  await render({ mode: 'invite', projectId: 'project', workspaceId: workspace.workspaceId });
+  expect(host.querySelector<HTMLDetailsElement>('.team-invite-network')?.open).toBe(true);
+  expect(host.textContent).toContain('Listener auf diesem Gerät wiederherzustellen');
+  await click('Tailscale-Zugang beenden');
+  expect(disable).toHaveBeenCalledWith('project');
 });
 
-it('joins from the visible member form without a local project and reports the saved connection', async () => {
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+it('keeps local project access and each confirmed capability or revocation in the rights dialog', async () => {
+  const hosted = { ...workspace, members: [owner, colleague] };
+  const revoke = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, revokedAt: '2026-11-26T12:00:00.000Z' }] });
+  const setProjectAccess = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, projectAccess: 'read' }] });
+  const setCapabilityGrant = vi.fn(async ({ capability }: { capability: string }) => ({ ...workspace, members: [owner,
+    { ...colleague, projectAccess: 'read', extraCapabilities: [capability] }] }));
+  studio({ hostedTeamProject: vi.fn().mockResolvedValue(hosted), ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]),
+    revokeTeamMember: revoke, setTeamProjectAccess: setProjectAccess, setTeamCapabilityGrant: setCapabilityGrant });
+  await render({ mode: 'rights', projectId: 'project', workspaceId: workspace.workspaceId });
+  expect(window.studio.teamInvitations).not.toHaveBeenCalled();
+  expect(window.studio.teamTailnetStatus).not.toHaveBeenCalled();
+  await click('Mitglieder aktualisieren');
+  expect(window.studio.hostedTeamProject).toHaveBeenLastCalledWith('project');
+  const rights = await expand('.team-workspace-member-rights');
+  await select(rights.querySelector('select')!, 'read');
+  expect(setProjectAccess).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague', access: 'read' });
+  expect(rights.textContent).toContain('erst bei vollem Projektzugang');
+  const grants = [
+    ['Aufgabensteuerung erlauben', 'Aufgabensteuerung bestätigen', 'manage_task'],
+    ['Agentenstart erlauben', 'Agentenstart bestätigen', 'start_agent'],
+    ['Ergebnisweitergabe erlauben', 'Weitergabe bestätigen', 'share_result'],
+  ] as const;
+  for (const [index, [grant, confirm, capability]] of grants.entries()) {
+    await click(grant);
+    expect(setCapabilityGrant).toHaveBeenCalledTimes(index);
+    await click(confirm);
+    expect(setCapabilityGrant).toHaveBeenLastCalledWith({ projectId: 'project', memberId: 'colleague', capability, grant: true });
+  }
+  await click('Aus Team entfernen');
+  expect(revoke).not.toHaveBeenCalled();
+  await click('Entfernen aus dem ganzen Team bestätigen');
+  expect(revoke).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague' });
+  expect(host.textContent).not.toContain('Colleague');
+});
+
+it('checks the invitation address before joining without a local project and still supports older invitations', async () => {
   const connection = { workspaceId: 'workspace', memberId: 'member', displayName: 'Guest', role: 'editor' as const,
-    coordinatorUrl: 'http://127.0.0.1:4567' };
+    coordinatorUrl: workspace.coordinatorUrl };
   const join = vi.fn().mockResolvedValue(connection);
-  const list = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([connection]);
   const changed = vi.fn();
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: list, pendingTeamJoin: vi.fn().mockResolvedValue(null), joinTeam: join,
-    inspectTeamInviteCode: vi.fn().mockImplementation(async (code: string) => {
-      if (code !== makeTeamInviteCode(connection.coordinatorUrl, testSecret)) throw new Error('Invalid code.');
-      return { coordinatorUrl: connection.coordinatorUrl };
-    }),
-    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
-  } });
-  try {
-    await act(async () => { root.render(<TeamWorkspaceSettings onConnectionChange={changed} />); });
-    const form = host.querySelector<HTMLFormElement>('.team-workspace-code-join')!;
-    expect(host.textContent).toContain('Der Code gilt nur einmal');
-    const inputs = form.querySelectorAll<HTMLInputElement>('input');
-    const code = makeTeamInviteCode(connection.coordinatorUrl, testSecret);
-    await act(async () => { setInput(inputs[0]!, 'broken-code'); });
-    expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
-    expect(join).not.toHaveBeenCalled();
-    await act(async () => {
-      setInput(inputs[0]!, code);
-      setInput(inputs[1]!, 'Guest');
-    });
-    expect(window.studio.inspectTeamInviteCode).toHaveBeenCalledWith(code);
-    expect(host.textContent).toContain(`Verbindung zu ${connection.coordinatorUrl}`);
-    await act(async () => { setInput(inputs[0]!, makeTeamInviteCode('https://other.example.org', testSecret)); });
-    expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
-    expect(join).not.toHaveBeenCalled();
-    await act(async () => { setInput(inputs[0]!, code); });
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(join).toHaveBeenCalledWith({ inviteCode: code, displayName: 'Guest' });
-    expect(changed).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain('gemeinsamen Kartenentwurf öffnen');
-    expect(host.textContent).toContain('Gespeicherte Teamzugänge: 1');
-    expect(host.textContent).toContain('Karten- und Whiteboard-Entwürfe können gemeinsam bearbeitet werden');
-    expect(host.textContent).not.toContain('Whiteboard-Bearbeitung folgt');
-    expect(inputs[0]?.value).toBe('');
-    const legacy = host.querySelector<HTMLDetailsElement>('.team-workspace-legacy')!;
-    await act(async () => { legacy.open = true; });
-    const oldForm = legacy.querySelector<HTMLFormElement>('form')!;
-    const oldInputs = oldForm.querySelectorAll<HTMLInputElement>('input');
-    await act(async () => {
-      setInput(oldInputs[0]!, connection.coordinatorUrl);
-      setInput(oldInputs[1]!, testSecret);
-      setInput(oldInputs[2]!, 'Guest');
-    });
-    await act(async () => { oldForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(join).toHaveBeenLastCalledWith({ coordinatorUrl: connection.coordinatorUrl,
-      inviteSecret: testSecret, displayName: 'Guest' });
-  } finally {
-    await act(async () => { root.unmount(); });
-    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    host.remove();
-  }
+  const code = makeTeamInviteCode(connection.coordinatorUrl, freshSecret());
+  studio({ joinTeam: join, inspectTeamInviteCode: vi.fn(async (value: string) => {
+    if (value !== code) throw new Error('Invalid code.');
+    return { coordinatorUrl: connection.coordinatorUrl };
+  }) });
+  await act(async () => { root.render(<TeamEntry onConnectionChange={changed} />); });
+  expect(host.textContent).toContain('Teilt Karten, plant am Whiteboard');
+  const form = host.querySelector<HTMLFormElement>('.team-workspace-code-join')!;
+  expect(host.textContent).toContain('Der Code gilt einmal');
+  const inputs = form.querySelectorAll('input');
+  await fill(inputs[1]!, 'Guest');
+  await fill(inputs[0]!, 'broken-code');
+  expect(form.querySelector('button')?.disabled).toBe(true);
+  expect(form.textContent).toContain('Code nicht erkannt');
+  expect(join).not.toHaveBeenCalled();
+  await fill(inputs[0]!, code);
+  expect(window.studio.inspectTeamInviteCode).toHaveBeenCalledWith(code);
+  expect(host.textContent).toContain(`Verbindung zu ${connection.coordinatorUrl}`);
+  await fill(inputs[0]!, makeTeamInviteCode('https://other.example.org', freshSecret()));
+  expect(form.querySelector('button')?.disabled).toBe(true);
+  expect(form.querySelector('.team-workspace-code-destination')).toBeNull();
+  expect(join).not.toHaveBeenCalled();
+  await fill(inputs[0]!, code);
+  await click('Team beitreten');
+  expect(join).toHaveBeenCalledWith({ inviteCode: code, displayName: 'Guest' });
+  expect(changed).toHaveBeenCalledExactlyOnceWith(connection.workspaceId);
+  expect(host.textContent).toContain('Team beigetreten.');
+  expect(inputs[0]?.value).toBe('');
+  const legacy = await expand('.team-workspace-legacy');
+  const oldInputs = legacy.querySelectorAll('input');
+  const secret = freshSecret();
+  await fill(oldInputs[0]!, connection.coordinatorUrl);
+  await fill(oldInputs[1]!, secret);
+  await fill(oldInputs[2]!, 'Guest');
+  await click('Mit älterer Einladung verbinden');
+  expect(join).toHaveBeenLastCalledWith({ coordinatorUrl: connection.coordinatorUrl, inviteSecret: secret, displayName: 'Guest' });
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(oldInputs[1]?.value).toBe('');
 });
 
-it('connects a hosted owner without echoing the key and manages remote invitations and revocation', async () => {
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+it('hands a connected owner to the parent, then manages remote invitations and revocation without another team selection', async () => {
   const connection = { workspaceId: 'hosted-workspace', memberId: 'hosted-owner', displayName: 'Ada',
     role: 'owner' as const, coordinatorUrl: 'https://team.example.org' };
+  const credential = freshSecret();
   const connect = vi.fn().mockResolvedValue(connection);
-  let invitationOpen = false;
-  const invite = vi.fn().mockImplementation(async () => { invitationOpen = true; return {
-    inviteId: testInviteId, coordinatorUrl: connection.coordinatorUrl,
-    inviteSecret: testSecret, expiresAt: '2026-12-19T12:00:00.000Z' }; });
-  const teamInvitations = vi.fn().mockImplementation(async () => invitationOpen ? [{ id: testInviteId,
-    role: 'editor', createdAt: '2026-12-12T12:00:00.000Z', expiresAt: '2026-12-19T12:00:00.000Z' }] : []);
-  const revokeInvitation = vi.fn().mockImplementation(async () => { invitationOpen = false; return []; });
+  const changed = vi.fn();
+  const { invite, teamInvitations, revokeTeamInvitation, id, code } = invitations(connection.coordinatorUrl);
   const revoke = vi.fn().mockResolvedValue(undefined);
-  const ownerMember = { id: connection.memberId, displayName: 'Ada', role: 'owner', roleRevision: 0,
-    projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true };
+  const ownerMember = { ...owner, workspaceId: connection.workspaceId, id: connection.memberId, displayName: 'Ada' };
   const editorMember = { ...ownerMember, id: 'editor', displayName: 'Bea', role: 'editor' };
   const members = vi.fn().mockResolvedValueOnce([ownerMember, editorMember]).mockResolvedValueOnce([ownerMember]);
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    teamConnections: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([connection]),
-    pendingTeamJoin: vi.fn().mockResolvedValue(null), ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
-    connectHostedOwner: connect, teamWorkspace: vi.fn().mockResolvedValue({ member: ownerMember,
-      projects: [{ id: 'project', name: 'Synthetic project' }] }),
-    teamProjectMembers: members, inviteHostedMember: invite, revokeHostedMember: revoke,
-    teamInvitations, revokeTeamInvitation: revokeInvitation,
-  } });
-  try {
-    await act(async () => { root.render(<TeamWorkspaceSettings />); });
-    const form = host.querySelector<HTMLFormElement>('.team-workspace-owner-connect form')!;
-    const inputs = form.querySelectorAll<HTMLInputElement>('input');
-    expect(inputs[1]?.type).toBe('password');
-    await act(async () => { setInput(inputs[0]!, connection.coordinatorUrl); setInput(inputs[1]!, 'private-test-key'); });
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(connect).toHaveBeenCalledWith({ coordinatorUrl: connection.coordinatorUrl, credential: 'private-test-key' });
-    expect(inputs[1]?.value).toBe('');
-    expect(host.textContent).not.toContain('private-test-key');
-    const panel = host.querySelector<HTMLElement>('.team-workspace-remote-owner')!;
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Aktualisieren')!.click(); });
-    expect(panel.textContent).toContain('Synthetic project');
-    expect(panel.textContent).toContain('Bea');
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Gehostete Einladung erstellen')!.click(); });
-    expect(invite).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, role: 'editor' });
-    expect(panel.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value)
-      .toBe(makeTeamInviteCode(connection.coordinatorUrl, testSecret));
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
-      .find((button) => button.textContent === 'Code zurückziehen')!.click(); });
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('.team-workspace-active-invites button')]
-      .find((button) => button.textContent === 'Zurückziehen bestätigen')!.click(); });
-    expect(revokeInvitation).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, inviteId: testInviteId });
-    expect(panel.querySelector('.team-workspace-invitation')).toBeNull();
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Aus Workspace entfernen')!.click(); });
-    expect(revoke).not.toHaveBeenCalled();
-    await act(async () => { [...panel.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Für ganzen Workspace bestätigen')!.click(); });
-    expect(revoke).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, memberId: 'editor' });
-    expect(panel.textContent).not.toContain('Bea');
-  } finally {
-    await act(async () => { root.unmount(); }); host.remove();
-    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  }
+  studio({ connectHostedOwner: connect, teamWorkspace: vi.fn().mockResolvedValue({ member: ownerMember, projects: [remoteProject] }),
+    teamProjectMembers: members, inviteHostedMember: invite, revokeHostedMember: revoke, teamInvitations, revokeTeamInvitation });
+  await render({ onConnectionChange: changed });
+  const details = await expand('.team-workspace-owner-connect');
+  const inputs = details.querySelectorAll('input');
+  expect(inputs[1]?.type).toBe('password');
+  await fill(inputs[0]!, connection.coordinatorUrl);
+  await fill(inputs[1]!, credential);
+  await click('Owner-Zugang verbinden');
+  expect(connect).toHaveBeenCalledWith({ coordinatorUrl: connection.coordinatorUrl, credential });
+  expect(inputs[1]?.value).toBe('');
+  expect(host.innerHTML).not.toContain(credential);
+  expect(changed).toHaveBeenCalledExactlyOnceWith(connection.workspaceId);
+  const scope = { projectId: remoteProject.id, workspaceId: connection.workspaceId };
+  await render({ mode: 'invite', ...scope });
+  expect(window.studio.teamWorkspace).toHaveBeenCalledWith(connection.workspaceId);
+  expect(members).not.toHaveBeenCalled();
+  expect(host.querySelectorAll('select')).toHaveLength(1);
+  expect(host.querySelector('.team-invite-network, .team-workspace-owner-connect')).toBeNull();
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, projectId: remoteProject.id, role: 'editor' });
+  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
+  await click('Code zurückziehen');
+  expect(revokeTeamInvitation).not.toHaveBeenCalled();
+  await click('Zurückziehen bestätigen');
+  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, inviteId: id });
+  expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+  await render({ mode: 'rights', ...scope });
+  expect(members).toHaveBeenCalledExactlyOnceWith(scope);
+  const panel = host.querySelector<HTMLElement>('.team-workspace-remote-owner')!;
+  expect(panel.querySelector('select')).toBeNull();
+  expect(panel.textContent).toContain('Bea');
+  expect(panel.textContent).toContain('ganzen Workspace');
+  await click('Aus Team entfernen');
+  expect(revoke).not.toHaveBeenCalled();
+  await click('Entfernen aus dem ganzen Team bestätigen');
+  expect(revoke).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, memberId: 'editor' });
+  expect(members).toHaveBeenCalledTimes(2);
+  expect(panel.textContent).not.toContain('Bea');
 });
 
-it('adds a second project only after an explicit confirmation and shows its private default', async () => {
-  const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
-  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+it('adds a second project only after an explicit confirmation and shows its private default in the rights dialog', async () => {
   const added: HostedTeamWorkspace = { ...workspace, projectId: 'second-project', defaultMemberAccess: 'none',
     members: [owner, { ...colleague, projectAccess: null }] };
+  const changed = vi.fn();
   const add = vi.fn().mockResolvedValue(added);
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    hostedTeamProject: vi.fn().mockResolvedValue(null), teamConnections: vi.fn().mockResolvedValue([]),
-    pendingTeamJoin: vi.fn().mockResolvedValue(null), ownedTeamWorkspaces: vi.fn().mockResolvedValue([
-      { workspaceId: 'workspace', name: 'Sample team', projectCount: 1, memberCount: 2 }]),
-    addProjectToTeamWorkspace: add, teamInvitations: vi.fn().mockResolvedValue([]),
-  } });
-  try {
-    await act(async () => { root.render(<TeamWorkspaceSettings projectId="second-project" />); });
-    expect(host.textContent).toContain('Bestehende und spätere Mitglieder');
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Projekt hinzufügen')!.click(); });
-    expect(add).not.toHaveBeenCalled();
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Projekt hinzufügen bestätigen')!.click(); });
-    expect(add).toHaveBeenCalledWith({ projectId: 'second-project', workspaceId: 'workspace' });
-    expect(host.textContent).toContain('Projektstandard: kein Zugang');
-  } finally {
-    await act(async () => { root.unmount(); });
-    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
-    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    host.remove();
+  studio({ hostedTeamProject: vi.fn().mockResolvedValueOnce(null).mockResolvedValue(added),
+    ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), addProjectToTeamWorkspace: add });
+  await render({ projectId: added.projectId, onConnectionChange: changed });
+  await click('Team erstellen');
+  await expand('.team-attach-disclosure');
+  expect(host.textContent).toContain('Bestehende und spätere Mitglieder');
+  await click('Projekt hinzufügen');
+  expect(add).not.toHaveBeenCalled();
+  await click('Projekt hinzufügen bestätigen');
+  expect(add).toHaveBeenCalledWith({ projectId: added.projectId, workspaceId: workspace.workspaceId });
+  expect(changed).toHaveBeenCalledExactlyOnceWith(workspace.workspaceId, added.projectId);
+  await render({ mode: 'rights', workspaceId: workspace.workspaceId, projectId: added.projectId });
+  const rights = await expand('.team-workspace-member-rights');
+  expect(rights.querySelector('select')?.selectedOptions[0]?.textContent).toBe('Projektstandard: kein Zugang');
+});
+
+it.each(['invite', 'rights'] as const)('rejects missing or mismatched local targets for %s', async (mode) => {
+  const hosted = vi.fn().mockResolvedValueOnce({ ...workspace, workspaceId: 'different-team' })
+    .mockResolvedValueOnce({ ...workspace, projectId: 'different-project' }).mockResolvedValueOnce(null);
+  studio({ ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), hostedTeamProject: hosted });
+  await render({ mode, projectId: 'project' });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Wähle zuerst ein Team');
+  expect(hosted).not.toHaveBeenCalled();
+  for (const projectId of ['project', 'another-project', 'missing-project']) {
+    await render({ mode, workspaceId: workspace.workspaceId, projectId });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('gehört nicht zu diesem Team');
+    expect(host.querySelector('.team-workspace-members, .team-workspace-invite')).toBeNull();
   }
+  expect(window.studio.teamInvitations).not.toHaveBeenCalled();
+  expect(window.studio.teamTailnetStatus).not.toHaveBeenCalled();
+});
+
+it.each(['invite', 'rights'] as const)('blocks remote %s without owner rights or access to the selected project', async (mode) => {
+  const teamWorkspace = vi.fn()
+    .mockResolvedValueOnce({ member: { ...owner, role: 'admin' }, projects: [remoteProject] })
+    .mockResolvedValueOnce({ member: owner, projects: [remoteProject] });
+  const members = vi.fn().mockResolvedValue([]);
+  studio({ teamWorkspace, teamProjectMembers: members });
+  await render({ mode, workspaceId: workspace.workspaceId, projectId: remoteProject.id });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Nur der Owner');
+  expect(host.querySelector('button, select')).toBeNull();
+  await render({ mode, workspaceId: workspace.workspaceId, projectId: 'different-project' });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kein Zugriff auf dieses Projekt');
+  expect(host.querySelector('button, select')).toBeNull();
+  expect(members).not.toHaveBeenCalled();
+  expect(window.studio.teamInvitations).not.toHaveBeenCalled();
+});
+
+it('recovers a pending invitation even when the local project cannot be read', async () => {
+  const resumeTeamJoin = vi.fn().mockResolvedValue({ workspaceId: 'target' });
+  const changed = vi.fn();
+  studio({ resumeTeamJoin, hostedTeamProject: vi.fn().mockRejectedValue(new Error('Project unavailable')),
+    pendingTeamJoin: vi.fn().mockResolvedValue({ coordinatorUrl: 'https://team.example.org', displayName: 'Ada' }) });
+  await render({ projectId: 'p', onConnectionChange: changed });
+  expect(host.querySelector('.team-workspace-code-join')).toBeNull();
+  await click('Team erstellen');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Project unavailable');
+  await click('Beitreten');
+  await click('Erneut verbinden');
+  expect(changed).toHaveBeenCalledWith('target');
+});
+
+it('isolates visible codes, pending confirmation and late invitation results across team dialogs', async () => {
+  const first = freshInvite('https://first.example.org');
+  const late = freshInvite('https://first.example.org');
+  const second = freshInvite('https://second.example.org');
+  let finish!: (value: typeof late) => void;
+  const pending = new Promise<typeof late>((resolve) => { finish = resolve; });
+  const invite = vi.fn().mockResolvedValueOnce(first).mockReturnValueOnce(pending).mockResolvedValueOnce(second);
+  const dismiss = vi.fn();
+  studio({
+    teamWorkspace: vi.fn(async (workspaceId: string) => ({ member: { ...owner, workspaceId }, projects: [remoteProject] })),
+    teamInvitations: vi.fn(async (workspaceId: string) => workspaceId === 'first' ? [{ id: first.inviteId, role: 'editor',
+      createdAt: '2027-01-12T12:00:00.000Z', expiresAt: first.expiresAt }] : []),
+    inviteHostedMember: invite,
+  });
+  const open = (workspaceId: string) => act(async () => {
+    root.render(<TeamAccessDialog key={`invite:${workspaceId}/${remoteProject.id}`} mode="invite"
+      workspaceId={workspaceId} teamName={workspaceId} projectId={remoteProject.id}
+      projectName={remoteProject.name} onDismiss={dismiss} />);
+  });
+  const closeButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Schließen"]')!;
+  const code = () => host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value;
+  await open('first');
+  expect(host.querySelector('dialog[open] h2')?.textContent).toBe('Mitglied einladen');
+  expect(host.querySelector('header')?.textContent).toContain(`first · ${remoteProject.name}`);
+  await select(host.querySelector('select')!, 'viewer');
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenCalledWith({ workspaceId: 'first', projectId: remoteProject.id, role: 'viewer' });
+  expect(code()).toBe(makeTeamInviteCode(first.coordinatorUrl, first.inviteSecret));
+  await click('Code zurückziehen');
+  await open('second');
+  expect(host.querySelector('header')?.textContent).toContain(`second · ${remoteProject.name}`);
+  expect(code()).toBeUndefined();
+  expect(host.innerHTML).not.toContain(first.inviteSecret);
+  expect(host.textContent).not.toContain('Zurückziehen bestätigen');
+  expect(host.querySelector('select')?.value).toBe('editor');
+  await open('first');
+  expect(host.textContent).not.toContain('Zurückziehen bestätigen');
+  await click('Einladung erstellen');
+  expect(closeButton().disabled).toBe(true);
+  await act(async () => { host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(dismiss).not.toHaveBeenCalled();
+  await open('second');
+  expect(closeButton().disabled).toBe(false);
+  await click('Einladung erstellen');
+  expect(invite).toHaveBeenLastCalledWith({ workspaceId: 'second', projectId: remoteProject.id, role: 'editor' });
+  await act(async () => { finish(late); });
+  expect(code()).toBe(makeTeamInviteCode(second.coordinatorUrl, second.inviteSecret));
+  expect(host.innerHTML).not.toContain(late.inviteSecret);
+  expect(host.querySelector('.team-workspace-active-invites')).toBeNull();
+  await act(async () => { closeButton().click(); });
+  expect(dismiss).toHaveBeenCalledOnce();
 });

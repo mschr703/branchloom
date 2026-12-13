@@ -103,6 +103,55 @@ it('explains when a linked request is no longer among the current pending card r
   expect(api.decideTeamCardPlanning).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['Übernehmen', 'Vorschlag übernommen.'],
+  ['Ablehnen', 'Vorschlag mit Begründung abgelehnt.'],
+])('shows only the confirmed decision for the current link after clicking %s', async (action, result) => {
+  const api = setup([pendingRequest]);
+  const render = (focusRequestId: string, focusToken: number) => root!.render(<TeamCardPlanningRequests
+    workspaceId={workspaceId} projectId={projectId} card={card} canPropose={false} canDecide
+    offline={false} onReload={async () => undefined} focusRequestId={focusRequestId} focusToken={focusToken} />);
+  await act(async () => render(pendingRequest.id, 1));
+  if (action === 'Ablehnen') await act(async () => change(input('Entscheidungsgrund für Alex'), 'No longer needed.'));
+  api.teamCardPlanningRequests.mockResolvedValue([]);
+  await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === action)!.click(); });
+  expect(mount?.textContent).toContain(result);
+  expect(mount?.textContent).not.toContain('Der verknüpfte Antrag ist nicht mehr offen');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(mount?.textContent).not.toContain('Der verknüpfte Antrag ist nicht mehr offen');
+  await act(async () => render('different-request', 1));
+  expect(mount?.textContent).toContain('Der verknüpfte Antrag ist nicht mehr offen');
+  expect(mount?.textContent).not.toContain(result);
+  await act(async () => render(pendingRequest.id, 2));
+  expect(mount?.textContent).toContain('Der verknüpfte Antrag ist nicht mehr offen');
+  expect(mount?.textContent).not.toContain(result);
+});
+
+it('retains the warning when the host did not confirm the linked decision and the proposal disappears', async () => {
+  const api = setup([pendingRequest]);
+  api.decideTeamCardPlanning.mockRejectedValueOnce(new Error('Host declined the decision.'));
+  await act(async () => root!.render(<TeamCardPlanningRequests workspaceId={workspaceId} projectId={projectId}
+    card={card} canPropose={false} canDecide offline={false} onReload={async () => undefined}
+    focusRequestId={pendingRequest.id} />));
+  await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Übernehmen')!.click(); });
+  expect(mount?.textContent).toContain('Host declined the decision.');
+  api.teamCardPlanningRequests.mockResolvedValue([]);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(mount?.textContent).toContain('Der verknüpfte Antrag ist nicht mehr offen');
+  expect(mount?.textContent).not.toContain('Vorschlag übernommen.');
+});
+
+it('keeps the missing-target warning when a different proposal was decided', async () => {
+  const api = setup([pendingRequest]);
+  await act(async () => root!.render(<TeamCardPlanningRequests workspaceId={workspaceId} projectId={projectId}
+    card={card} canPropose={false} canDecide offline={false} onReload={async () => undefined}
+    focusRequestId="unavailable" />));
+  api.teamCardPlanningRequests.mockResolvedValue([]);
+  await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Übernehmen')!.click(); });
+  expect(api.decideTeamCardPlanning).toHaveBeenCalledOnce();
+  expect(mount?.textContent).toContain('Der verknüpfte Antrag ist nicht mehr offen');
+});
+
 it('submits a member proposal without directly editing the canonical card', async () => {
   const api = setup();
   await act(async () => { root!.render(<TeamCardPlanningRequests workspaceId={workspaceId}

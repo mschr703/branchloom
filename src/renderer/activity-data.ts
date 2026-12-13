@@ -1,4 +1,5 @@
-import type { Card, ProjectSnapshot, Session, Workflow } from '../shared/types';
+import { agentCaption, type AgentCaption } from './agent-caption';
+import type { AgentPreset, Card, ProjectSnapshot, Session, Workflow } from '../shared/types';
 
 export type ActivityKind = 'session' | 'workflow' | 'card';
 export type ActivityStatus = 'running' | 'attention' | 'finished' | 'stopped' | 'paused' | 'idle';
@@ -11,6 +12,7 @@ export interface ActivityItem {
   targetId: string;
   title: string;
   subtitle: string;
+  agentCaption?: AgentCaption;
   status: ActivityStatus;
   statusLabel: string;
   timestamp: string;
@@ -43,14 +45,16 @@ function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: st
   return { status: 'paused', label: 'Pausiert', detail: 'Pausengrund nicht erfasst' };
 }
 
-function sessionItem(session: Session, cards: Map<string, Card>, agents: Map<string, string>, now: number, kind: 'session' | 'card'): ActivityItem {
+function sessionItem(session: Session, cards: Map<string, Card>, agents: Map<string, AgentPreset>, now: number, kind: 'session' | 'card'): ActivityItem {
   const card = cards.get(session.cardId);
-  const agentName = agents.get(session.agentId);
+  const agent = agents.get(session.agentId);
+  const prefix = kind === 'card' ? 'Karte · ' : 'Agentenlauf · ';
+  const caption = agent ? agentCaption(agent, prefix) : undefined;
   const state = sessionStatus(session);
   return {
     kind, id: kind === 'card' ? session.cardId : session.id, targetId: session.cardId,
     title: card?.title ?? 'Entfernte Karte',
-    subtitle: `${kind === 'card' ? 'Karte' : 'Agentenlauf'} · ${agentName ?? 'Entfernter Agent'}`,
+    subtitle: caption?.text ?? prefix + 'Entfernter Agent', agentCaption: caption,
     status: state.status, statusLabel: state.label, timestamp: session.startedAt,
     durationMs: sessionDuration(session, now), exitCode: session.exitCode,
     detail: kind === 'card' ? 'Letzter Agentenlauf dieser Karte' : 'Agentenlauf',
@@ -59,7 +63,7 @@ function sessionItem(session: Session, cards: Map<string, Card>, agents: Map<str
 
 export function activityItems(snapshot: ProjectSnapshot, now: number, kind: ActivityKindFilter = 'all'): ActivityItem[] {
   const cardById = new Map(snapshot.cards.map((card) => [card.id, card]));
-  const agentById = new Map(snapshot.agents.map((agent) => [agent.id, agent.name]));
+  const agentById = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
   const latestByCard = new Map<string, Session>();
   for (const session of snapshot.sessions) {
     const previous = latestByCard.get(session.cardId);

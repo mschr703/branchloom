@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -21,6 +21,27 @@ const secure = {
     return { result: [...value.toString().slice(7)].reverse().join(''), shouldReEncrypt: false };
   },
 };
+
+it('accepts a legacy host without a team name and validates names before forwarding them to the renderer', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-heading-'));
+  try {
+    const connections = new TeamConnectionStore(root, secure);
+    const member = { workspaceId: randomUUID(), id: randomUUID(), displayName: 'Guest', role: 'viewer' as const, revokedAt: null };
+    await connections.save({ workspaceId: member.workspaceId, memberId: member.id, displayName: member.displayName,
+      role: member.role, coordinatorUrl: 'https://team.example.org', credential: randomBytes(32).toString('base64url') });
+    const read = (fields: object) => new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure),
+      async () => Response.json({ member, projects: [], ...fields })).workspace(member.workspaceId);
+    await expect(read({})).resolves.toStrictEqual({ member, projects: [] });
+    await expect(read({ workspaceName: '  Team Köln  ', extra: 'ignored' }))
+      .resolves.toStrictEqual({ member, projects: [], workspaceName: 'Team Köln' });
+    await expect(read({ workspaceName: 'A'.repeat(80) })).resolves.toMatchObject({ workspaceName: 'A'.repeat(80) });
+    for (const workspaceName of [null, 7, ['Team'], {}, '', '  ', 'A'.repeat(81), 'Bad\nname', 'Bad\x7fname']) {
+      await expect(read({ workspaceName })).rejects.toThrow('invalid workspace name');
+    }
+    await expect(read({ workspaceName: 'Other team', member: { ...member, workspaceId: randomUUID() } }))
+      .rejects.toThrow('invalid workspace.');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 it('resumes a lost invitation reply with the same credential and recognizes later revocation', async () => {
   const hostRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-host-'));
@@ -53,7 +74,9 @@ it('resumes a lost invitation reply with the same credential and recognizes late
     expect(await resumed.pendingJoin()).toEqual({ coordinatorUrl, displayName: 'Colleague' });
     const joined = await resumed.resumeJoin();
     expect(joined.workspaceId).toBe(owner.workspaceId);
-    expect((await resumed.workspace(joined.workspaceId)).projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false, canStartAgent: false, canShareResult: false, canProposePlan: true, canAcceptPlan: false }]);
+    const workspace = await resumed.workspace(joined.workspaceId);
+    expect(workspace.workspaceName).toBe('Sample team');
+    expect(workspace.projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false, canStartAgent: false, canShareResult: false, canProposePlan: true, canAcceptPlan: false }]);
     expect(await resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id })).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: owner.owner.id, displayName: 'Owner', role: 'owner', projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }),
       expect.objectContaining({ id: joined.memberId, displayName: 'Colleague', role: 'editor', projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }),

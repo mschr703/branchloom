@@ -41,6 +41,19 @@ describe('activity data', () => {
     expect(activityItems(snapshot, Date.parse(t1), 'card').map((item) => item.id)).toEqual(['c1', 'c2']);
   });
 
+  it('keeps the original search text and renders just the stored profile as an identity', () => {
+    const profile = { ...snapshot.agents[0]!, name: 'Agentenlauf · Atlas', role: 'testing' as const };
+    const source = { ...snapshot, agents: [profile] };
+    const row = activityItems(source, Date.parse(t1), 'card').find((item) => item.id === 'c1');
+    expect(row?.subtitle).toBe('Karte · Agentenlauf · Atlas');
+    const html = renderToStaticMarkup(<ActivityView snapshot={source} onOpenCard={() => undefined} onOpenWorkflow={() => undefined} />);
+    const view = new DOMParser().parseFromString(html, 'text/html');
+    const identities = view.querySelectorAll('.activity-item .agent-identity[data-kind="codex"][data-role="testing"]');
+    expect(identities).toHaveLength(2);
+    expect(identities[0]?.textContent).toBe('Agentenlauf · Atlas');
+    expect(identities[0]?.parentElement?.textContent).toBe('Agentenlauf · Agentenlauf · Atlas · Agentenlauf');
+  });
+
   it('renders real states and links to a separate usage view without repeated unknown metrics', () => {
     const html = renderToStaticMarkup(createElement(ActivityView, { snapshot, onOpenCard: () => undefined, onOpenWorkflow: () => undefined }));
     expect(html).toContain('Fehlgeschlagen');

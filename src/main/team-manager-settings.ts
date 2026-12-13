@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { ColumnEffort } from '../shared/types';
+import type { AgentPreset, ColumnEffort } from '../shared/types';
 import type { StudioStore } from './store';
 import { authenticateTeamMember } from './team-workspace';
 
@@ -8,6 +8,7 @@ export interface TeamManagerSettings {
   workspaceId: string;
   agentId: string | null;
   agentName: string | null;
+  agentKind?: AgentPreset['kind'];
   model: string | null;
   effort: ColumnEffort | null;
   initiative: TeamManagerInitiative;
@@ -40,6 +41,7 @@ function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
     .get(workspaceId) as Row | undefined;
   const agent = row?.agent_id ? store.agents().find((item) => item.id === row.agent_id) : null;
   return { workspaceId, agentId: row?.agent_id ?? null, agentName: agent?.name ?? null,
+    ...(agent ? { agentKind: agent.kind } : {}),
     model: row?.agent_id ? row.model : null, effort: row?.agent_id ? row.effort : null,
     initiative: row?.initiative ?? 'attentive', memberQuestionsEnabled: row?.member_questions_enabled === 1,
     revision: row?.revision ?? 0,

@@ -3606,26 +3606,40 @@ function createWindow(): void {
                 for (let attempt = 0; attempt < 100 && (document.querySelector('.activity-transcript-dialog') || document.activeElement !== openTranscript); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
                 if (document.querySelector('.activity-transcript-dialog') || document.activeElement !== openTranscript) throw new Error('Escape gab den Fokus nicht an den Agentenverlauf-Auslöser zurück.');
                 openTranscript.click();
+                // A fresh xterm instance reconstructs the screen asynchronously after every open.
+                // Clicking its disabled Memory action is a no-op, even when the dialog already has focus.
                 let saveNote;
                 for (let attempt = 0; attempt < 300; attempt++) {
-                  saveNote = [...document.querySelectorAll('.activity-transcript-dialog button')].find((item) => item.textContent?.includes('In Memory speichern'));
+                  saveNote = [...document.querySelectorAll('.activity-transcript-dialog button:enabled')]
+                    .find((item) => item.checkVisibility() && item.textContent?.includes('In Memory speichern'));
                   if (saveNote) break;
                   await new Promise((resolve) => setTimeout(resolve, 50));
                 }
-                if (!saveNote) throw new Error('Memory-Übernahme fehlt im Agentenverlauf.');
+                if (!saveNote) throw new Error('Memory-Übernahme im Agentenverlauf ist nicht bereit: ' + JSON.stringify({
+                  terminal: Boolean(document.querySelector('.activity-terminal-output .xterm-screen')),
+                  disabled: [...document.querySelectorAll('.activity-transcript-dialog button:disabled')]
+                    .some((item) => item.textContent?.includes('In Memory speichern')),
+                }));
+                const sourceSession = workflowSnapshot.sessions.find((item) => item.cardId === workflowCard.id &&
+                  item.state === 'exited' && item.output.includes('JARVIS_STUDIO_AGENT_OK'));
+                if (!sourceSession) throw new Error('Der beendete Smoke-Lauf fehlt im Projekt.');
                 saveNote.click();
                 let savedNote = false;
                 for (let attempt = 0; attempt < 300; attempt++) {
-                  const project = (await window.studio.projects())[0];
-                  const current = await window.studio.snapshot(project.id);
-                  savedNote = current.notes.some((note) => note.title === 'Agentenlauf: Smoke-Karte' && note.tags.includes('agentenlauf') && note.body.includes('JARVIS_STUDIO_AGENT_OK'));
+                  const current = await window.studio.snapshot(workflowProject.id);
+                  savedNote = current.notes.some((note) => note.title === 'Agentenlauf: Smoke-Karte' && note.tags.includes('agentenlauf') &&
+                    note.body.includes('Sitzung: ' + sourceSession.id + '\\n') && note.body.includes('JARVIS_STUDIO_AGENT_OK'));
                   if (savedNote && document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent === 'Memory'
                     && [...document.querySelectorAll('.memory-item')].some((item) => item.textContent?.includes('Agentenlauf: Smoke-Karte'))) break;
                   await new Promise((resolve) => setTimeout(resolve, 50));
                 }
                 if (!savedNote || document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent !== 'Memory'
                   || ![...document.querySelectorAll('.memory-item')].some((item) => item.textContent?.includes('Agentenlauf: Smoke-Karte')))
-                  throw new Error('Agentenlauf wurde nicht sichtbar als lokale Memory-Notiz gespeichert.');
+                  throw new Error('Agentenlauf wurde nicht sichtbar als lokale Memory-Notiz gespeichert: ' + JSON.stringify({
+                    savedNote, activeView: document.querySelector('.side-nav [aria-current="page"] .nav-label')?.textContent,
+                    transcriptOpen: Boolean(document.querySelector('.activity-transcript-dialog')),
+                    visibleNoteCount: document.querySelectorAll('.memory-item').length,
+                  }));
                 [...document.querySelectorAll('.knowledge-index-view-tabs button')].find((item) => item.textContent?.includes('Beziehungen'))?.click();
                 for (let attempt = 0; attempt < 100 && !document.querySelector('.knowledge-map-view'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
                 let linkedFileVisible = false;
@@ -3987,7 +4001,18 @@ function createWindow(): void {
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
               if (!setter) throw new Error('Changelog-Quellwahl ist nicht bedienbar.');
               setter.call(source, 'saved-worktrees'); source.dispatchEvent(new Event('change', { bubbles: true }));
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.changelog-worktree-summary'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              for (let attempt = 0; attempt < 300 && !document.querySelector('.changelog-worktree-summary'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const commitRow = document.querySelector('.changelog-commits-row');
+              if (!commitRow?.checkVisibility() || !commitRow.textContent?.includes('Synthetic smoke theme'))
+                throw new Error('Der geprüfte Commit fehlt in der sichtbaren Commitliste.');
+              // Git timestamps have second precision. Same-second session events can precede
+              // this commit in the seven-row feed, even though Git already lists it first.
+              const inTimeline = () => document.querySelector('.changelog-timeline')?.textContent?.includes('Synthetic smoke theme');
+              const more = document.querySelector('.cl-feed .cl-more');
+              if (!inTimeline() && more?.checkVisibility()) {
+                more.click();
+                for (let attempt = 0; attempt < 100 && !inTimeline(); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              }
               if (!document.querySelector('.changelog-worktree-summary')?.textContent?.includes('0 gespeicherte') || !document.querySelector('.changelog-groups')?.textContent?.includes('Synthetic smoke theme') || !document.querySelector('.changelog-timeline')?.textContent?.includes('Synthetic smoke theme')) throw new Error('Changelog-Worktree-Ansicht zeigte den geprüften Commit nicht im zeitlichen Überblick.');
               return true;
             })().catch((error) => ({ smokeError: error instanceof Error ? error.message : String(error) }))`);

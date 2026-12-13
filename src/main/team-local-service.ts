@@ -203,17 +203,16 @@ export class TeamLocalService {
   }
 
   async memberRunForCard(projectId: string, cardId: string): Promise<TeamMemberRunSummary | null> {
-    const hosted = await this.hostedProject(projectId);
-    if (!hosted) return null;
-    const owner = await this.ownerConnection(hosted.workspaceId);
-    return teamMemberRunForCard(this.store.db, owner.credential, projectId, cardId);
+    // The local card drawer polls these reads even with the coordinator deliberately stopped.
+    const owned = await this.ownedProject(projectId);
+    if (!owned) return null;
+    return teamMemberRunForCard(this.store.db, owned.connection.credential, projectId, cardId);
   }
 
   async memberRunCollisions(projectId: string, runId: string): Promise<TeamMemberCollisionAssessment> {
-    const hosted = await this.hostedProject(projectId);
-    if (!hosted) throw new Error('This project has no team workspace.');
-    const owner = await this.ownerConnection(hosted.workspaceId);
-    return assessTeamMemberRunCollisions(this.store.db, { credential: owner.credential, projectId, runId });
+    const owned = await this.ownedProject(projectId);
+    if (!owned) throw new Error('This project has no team workspace.');
+    return assessTeamMemberRunCollisions(this.store.db, { credential: owned.connection.credential, projectId, runId });
   }
 
   async resolveMemberRun(projectId: string, runId: string, reason: string): Promise<TeamMemberRunSummary> {
@@ -290,7 +289,7 @@ export class TeamLocalService {
     const verifiedLanOrigin = transport === 'lan'
       ? await this.verifyLan(lanOrigin ?? '', hosted.coordinatorUrl) : null;
     const owner = await this.ownerConnection(hosted.workspaceId);
-    const invitation = createTeamMemberInvite(this.store.db, owner.credential, hosted.workspaceId, role);
+    const invitation = createTeamMemberInvite(this.store.db, owner.credential, hosted.workspaceId, role, projectId);
     return { inviteId: invitation.inviteId, inviteSecret: invitation.secret,
       coordinatorUrl: transport === 'tailnet' ? this.tailnetUrl! : verifiedLanOrigin ?? hosted.coordinatorUrl,
       expiresAt: invitation.expiresAt };

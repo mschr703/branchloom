@@ -80,16 +80,15 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
         element.dispatchEvent(new Event('change', { bubbles: true }));
       };
       selectValue(await wait(() => document.querySelector('#project-select'), 'project selector'), ${JSON.stringify(project.id)});
-      const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-        .find((button) => button.getAttribute('aria-label') === 'Team'), 'team navigation');
-      team.click();
-      await wait(() => document.querySelector('.team-workspace-switches select'), 'team workspace switch');
-      selectValue(document.querySelector('.team-workspace-switches select'), ${JSON.stringify(workspaceId)});
-      const projectSelect = await wait(() => [...document.querySelectorAll('.team-workspace-switches select')]
-        .find((select) => [...select.options].some((option) => option.value === ${JSON.stringify(project.id)})), 'team project switch');
-      selectValue(projectSelect, ${JSON.stringify(project.id)});
-      const inbox = await wait(() => document.querySelector('.team-member-review-inbox')?.textContent
-        ?.includes('Review a teammate result') && document.querySelector('.team-member-review-inbox'), 'received owner inbox');
+      const reviews = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+        .find((button) => button.querySelector('.nav-label')?.textContent === 'Entscheidungen'), 'project decisions');
+      if (!reviews.checkVisibility()) throw new Error('Decisions navigation is hidden.');
+      reviews.click();
+      const inbox = await wait(() => {
+        const panel = document.querySelector('.team-member-review-inbox');
+        return reviews.getAttribute('aria-current') === 'page' && panel?.checkVisibility() &&
+          panel.textContent.includes('Review a teammate result') && panel;
+      }, 'received owner inbox');
       const action = (name) => [...inbox.querySelectorAll('button')].find((button) => button.textContent?.trim() === name);
       action('Isoliert prüfen')?.click();
       await wait(() => inbox.querySelector('.team-member-review-diff-file') && action('Zur Übernahme vormerken'), 'imported diff', 1200)

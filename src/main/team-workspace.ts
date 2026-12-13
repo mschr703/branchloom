@@ -102,6 +102,7 @@ type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 
   revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null };
 export interface ActiveTeamInvitation {
   id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; createdAt: string; expiresAt: string;
+  projectId?: string;
 }
 
 const secret = (): string => randomBytes(32).toString('base64url');
@@ -154,6 +155,10 @@ export function installTeamWorkspaces(db: Database.Database): void {
     role TEXT NOT NULL CHECK(role IN ('admin','editor','developer','viewer')), secret_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT,
     accepted_member_id TEXT REFERENCES team_members(id), accepted_request_id TEXT
+  );
+  CREATE TABLE IF NOT EXISTS team_invite_targets (
+    invite_id TEXT PRIMARY KEY REFERENCES team_member_invites(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS team_card_commands (
     workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
@@ -1333,6 +1338,10 @@ export function addTeamProject(db: Database.Database, actorCredential: string, p
       .run(projectId, actor.workspaceId, new Date().toISOString());
     if (privateByDefault) db.prepare('INSERT INTO team_project_defaults (project_id, access) VALUES (?, ?)')
       .run(projectId, 'none');
+    // A previous single-project invitation must not silently expand when a project is linked later.
+    if (!privateByDefault) db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access)
+      SELECT ?, i.accepted_member_id, 'none' FROM team_member_invites i JOIN team_invite_targets t ON t.invite_id = i.id
+      WHERE i.workspace_id = ? AND i.accepted_member_id IS NOT NULL`).run(projectId, actor.workspaceId);
   }).immediate();
 }
 
@@ -1358,7 +1367,7 @@ export function setTeamProjectAccess(db: Database.Database, actorCredential: str
 }
 
 export function createTeamMemberInvite(db: Database.Database, actorCredential: string, workspaceId: string,
-  role: 'admin' | 'editor' | 'developer' | 'viewer'): { inviteId: string; secret: string; expiresAt: string } {
+  role: 'admin' | 'editor' | 'developer' | 'viewer', projectId?: string): { inviteId: string; secret: string; expiresAt: string } {
   if (!['admin', 'editor', 'developer', 'viewer'].includes(role)) throw new Error('Invalid invited team role.');
   const actor = authenticateTeamMember(db, actorCredential);
   if (actor.workspaceId !== workspaceId || !allowed(actor.role, 'manage_members')) throw new Error('Team member cannot invite others.');
@@ -1371,8 +1380,14 @@ export function createTeamMemberInvite(db: Database.Database, actorCredential: s
       WHERE workspace_id = ? AND revoked_at IS NULL AND accepted_member_id IS NULL AND expires_at > ?`)
       .get(workspaceId, createdAt) as { count: number };
     if (active.count >= 20) throw new Error('Revoke an invitation before creating another.');
+    if (projectId !== undefined && (typeof projectId !== 'string' || !projectId ||
+      !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?').get(projectId, workspaceId)))
+      throw new Error('Project is unavailable for this invitation.');
+    // Older coordinators must never redeem a project-only code as a workspace-wide invitation.
+    const digest = projectId ? hash('project:' + inviteSecret) : hash(inviteSecret);
     db.prepare('INSERT INTO team_member_invites (id, workspace_id, role, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(inviteId, workspaceId, role, hash(inviteSecret), createdAt, expiresAt);
+      .run(inviteId, workspaceId, role, digest, createdAt, expiresAt);
+    if (projectId) db.prepare('INSERT INTO team_invite_targets (invite_id, project_id) VALUES (?, ?)').run(inviteId, projectId);
   }).immediate();
   return { inviteId, secret: inviteSecret, expiresAt };
 }
@@ -1390,10 +1405,11 @@ export function revokeTeamMemberInvite(db: Database.Database, actorCredential: s
 export function listActiveTeamMemberInvites(db: Database.Database, actorCredential: string): ActiveTeamInvitation[] {
   const actor = authenticateTeamMember(db, actorCredential);
   if (!allowed(actor.role, 'manage_members')) throw new Error('Team invitation listing is not permitted.');
-  return (db.prepare(`SELECT id, role, created_at AS createdAt, expires_at AS expiresAt
-    FROM team_member_invites WHERE workspace_id = ? AND revoked_at IS NULL
-      AND accepted_member_id IS NULL AND expires_at > ?
-    ORDER BY created_at DESC, id DESC LIMIT 20`).all(actor.workspaceId, new Date().toISOString()) as ActiveTeamInvitation[]);
+  const invitations = db.prepare(`SELECT id, role, created_at AS createdAt, expires_at AS expiresAt, target.project_id AS projectId
+    FROM team_member_invites LEFT JOIN team_invite_targets target ON target.invite_id = team_member_invites.id
+    WHERE workspace_id = ? AND revoked_at IS NULL AND accepted_member_id IS NULL AND expires_at > ?
+    ORDER BY created_at DESC, id DESC LIMIT 20`).all(actor.workspaceId, new Date().toISOString()) as ActiveTeamInvitation[];
+  return invitations.map(({ projectId, ...item }) => projectId ? { ...item, projectId } : item);
 }
 
 export function acceptTeamMemberInvite(db: Database.Database, inviteSecret: string, displayName: string): {
@@ -1402,6 +1418,26 @@ export function acceptTeamMemberInvite(db: Database.Database, inviteSecret: stri
   const credential = secret();
   const member = claimTeamMemberInvite(db, { inviteSecret, displayName, credential, requestId: randomUUID() });
   return { member, credential };
+}
+
+function findTeamInvite(db: Database.Database, secret: unknown, now: string): InviteRow & { target: string | null } {
+  if (!validSecret(secret)) throw new Error('Team invitation is unavailable.');
+  const invite = db.prepare(`SELECT i.*, t.project_id AS target FROM team_member_invites i
+    LEFT JOIN team_invite_targets t ON t.invite_id = i.id
+    WHERE (t.project_id IS NOT NULL AND i.secret_hash = ?) OR (t.project_id IS NULL AND i.secret_hash = ?)`)
+    .get(hash('project:' + secret), hash(secret)) as (InviteRow & { target: string | null }) | undefined;
+  if (!invite || invite.revoked_at || invite.expires_at <= now) throw new Error('Team invitation is unavailable.');
+  if (!invite.accepted_member_id && invite.target !== null && !db.prepare(
+    'SELECT 1 FROM team_projects WHERE workspace_id = ? AND project_id = ?').get(invite.workspace_id, invite.target))
+    throw new Error('Team invitation is unavailable.');
+  return invite;
+}
+
+/** A valid unused code identifies its own workspace without claiming a membership. */
+export function teamInviteWorkspaceId(db: Database.Database, secret: unknown): string {
+  const invite = findTeamInvite(db, secret, new Date().toISOString());
+  if (invite.accepted_member_id) throw new Error('Team invitation is unavailable.');
+  return invite.workspace_id;
 }
 
 /** The client chooses and retains its credential before the network request, so an uncertain reply is retryable. */
@@ -1415,9 +1451,7 @@ export function claimTeamMemberInvite(db: Database.Database, input: {
   const checkedName = name(input.displayName);
   const joinedAt = new Date().toISOString();
   return db.transaction(() => {
-    const invite = db.prepare('SELECT * FROM team_member_invites WHERE secret_hash = ?')
-      .get(hash(input.inviteSecret)) as InviteRow | undefined;
-    if (!invite || invite.revoked_at || invite.expires_at <= joinedAt) throw new Error('Team invitation is unavailable.');
+    const invite = findTeamInvite(db, input.inviteSecret, joinedAt);
     if (invite.accepted_member_id) {
       const existing = db.prepare('SELECT id, workspace_id, display_name, role, revoked_at, credential_hash FROM team_members WHERE id = ?')
         .get(invite.accepted_member_id) as (MemberRow & { credential_hash: string }) | undefined;
@@ -1430,6 +1464,12 @@ export function claimTeamMemberInvite(db: Database.Database, input: {
     const memberId = randomUUID();
     db.prepare('INSERT INTO team_members (id, workspace_id, display_name, role, credential_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(memberId, invite.workspace_id, checkedName, invite.role, hash(input.credential), joinedAt);
+    if (invite.target !== null) {
+      db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access)
+        SELECT project_id, ?, CASE WHEN project_id = ? THEN ? ELSE 'none' END
+        FROM team_projects WHERE workspace_id = ?`)
+        .run(memberId, invite.target, invite.role === 'viewer' ? 'read' : 'edit', invite.workspace_id);
+    }
     db.prepare(`UPDATE team_member_invites SET accepted_member_id = ?, accepted_request_id = ?
       WHERE id = ? AND accepted_member_id IS NULL`).run(memberId, input.requestId, invite.id);
     return { id: memberId, workspaceId: invite.workspace_id, displayName: checkedName, role: invite.role, revokedAt: null };

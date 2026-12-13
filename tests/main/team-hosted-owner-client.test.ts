@@ -52,10 +52,11 @@ it('enrolls a hosted owner and manages an invited member through the remote clie
     expect(owner).toMatchObject({ workspaceId: bootstrap.workspaceId, role: 'owner', displayName: 'Ada' });
     expect(JSON.stringify(owner)).not.toContain(credential);
     expect((await client.workspace(owner.workspaceId)).projects[0]?.id).toBe(bootstrap.projectId);
-    const invitation = await client.inviteHostedMember({ workspaceId: owner.workspaceId, role: 'editor' });
+    const invitation = await client.inviteHostedMember({ workspaceId: owner.workspaceId, projectId: bootstrap.projectId, role: 'editor' });
     expect(invitation.coordinatorUrl).toBe(coordinatorUrl);
     expect(invitation.inviteSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect((await client.teamInvitations(owner.workspaceId))[0]?.id).toBe(invitation.inviteId);
+    expect((await client.teamInvitations(owner.workspaceId))[0]).toMatchObject({ id: invitation.inviteId, projectId: bootstrap.projectId });
+    await expect(client.inviteHostedMember({ workspaceId: owner.workspaceId, projectId: randomUUID(), role: 'editor' })).rejects.toThrow();
     const unused = await client.inviteHostedMember({ workspaceId: owner.workspaceId, role: 'viewer' });
     await client.revokeTeamInvitation({ workspaceId: owner.workspaceId, inviteId: unused.inviteId });
     expect(await client.teamInvitations(owner.workspaceId))

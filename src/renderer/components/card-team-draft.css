@@ -1,0 +1,24 @@
+.card-team-draft .card-team-draft-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+/* The surrounding drawer already names the card and describes the draft. */
+.card-team-draft .team-card-draft-heading > div { display: none; }
+.card-team-draft .team-card-draft-heading { margin-bottom: 6px; }
+.card-team-draft .team-card-draft textarea { min-height: 136px; }
+.card-team-draft .team-card-presence { overflow-wrap: anywhere; }
+.card-team-draft .team-planning-requests { min-width: 0; font-size: 13px; }
+.card-team-draft .team-card-planning-heading,
+.card-team-draft .team-planning-request > div:first-child {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.card-team-draft .team-planning-request-actions input { min-width: 0; }
+.card-team-draft .team-planning-request[data-focused="true"] { scroll-margin-block: 16px; }
+.card-drawer .card-metadata-group .team-card-priority { margin: 0; padding: 0; border: 0; }
+.card-drawer .card-metadata-group .team-card-priority label { flex: 1 1 160px; min-width: 0; }
+.card-drawer .card-metadata-group .team-card-priority select { min-width: 0; }
+.card-drawer .card-metadata-group[data-team-revision] .card-metadata-fields { grid-template-columns: minmax(0, 1fr); }

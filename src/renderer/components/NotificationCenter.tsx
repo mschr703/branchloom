@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
@@ -513,7 +514,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       {settingsOpen ? <fieldset className="notification-preferences"><legend>{language === 'en' ? 'Show notifications for' : 'Hinweise anzeigen für'}</legend>{preferenceOptions.map((option) => <label key={option.key}><input type="checkbox" checked={preferences[option.key]} onChange={(event) => changePreference(option.key, event.target.checked)} /><span>{language === 'en' ? option.en : option.de}</span></label>)}
         {agents.length || agentsError ? <div className="notification-agent-settings"><strong>{language === 'en' ? 'Agent run notices' : 'Hinweise nach Agent'}</strong>
           {agentsError ? <p role="status">{language === 'en' ? 'Agent list unavailable.' : 'Agentenliste nicht verfügbar.'}</p> : agents.map((agent) =>
-            <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><span>{agent.name}</span></label>)}
+            <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><AgentIdentity agent={agent} /></label>)}
           <p>{language === 'en' ? 'Only interrupted runs with a recorded agent ID are filtered here. Reviews and QA without one remain visible.' : 'Hier werden nur unterbrochene Läufe mit gespeicherter Agenten-ID gefiltert. Reviews und QA ohne eindeutige Zuordnung bleiben sichtbar.'}</p></div> : null}
         <div className="notification-calendar-settings"><strong>{language === 'en' ? 'Team calendar reminders' : 'Teamkalender-Erinnerungen'}</strong>
           <label><input type="checkbox" checked={reminderPreferences.enabled} onChange={(event) =>

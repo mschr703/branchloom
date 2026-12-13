@@ -1,3 +1,4 @@
+import { agentCaption, type AgentCaption } from './agent-caption';
 import type { AgentPreset, Card, Session } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
 
@@ -10,6 +11,7 @@ export interface CalendarAgendaEvent {
   time: string | null;
   kind: 'planned' | 'completed' | 'run-started' | 'run-ended';
   detail: string;
+  agentCaption?: AgentCaption;
 }
 
 export function localDateKey(value: Date): string {
@@ -43,11 +45,15 @@ export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: 
   for (const session of sessions) {
     const started = new Date(session.startedAt);
     const card = cardsById.get(session.cardId);
-    const agentName = agentsById.get(session.agentId)?.name ?? 'Agent';
+    const agent = agentsById.get(session.agentId);
+    const runDetail = (after: string) => {
+      const caption = agent ? agentCaption(agent, '', after) : undefined;
+      return { detail: caption?.text ?? 'Agent' + after, agentCaption: caption };
+    };
     const title = card?.title ?? 'Karte nicht mehr vorhanden';
     const cardId = card ? card.id : null;
     if (Number.isFinite(started.getTime())) entries.push({ id: `${session.id}:started`, cardId, title, date: localDateKey(started),
-      time: started.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), kind: 'run-started', detail: `${agentName} gestartet` });
+      time: started.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), kind: 'run-started', ...runDetail(' gestartet') });
     if (!session.endedAt) continue;
     const ended = new Date(session.endedAt);
     if (!Number.isFinite(ended.getTime())) continue;
@@ -56,7 +62,7 @@ export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: 
         : session.state === 'exited' && session.exitCode === 0 ? 'beendet' : 'Ergebnis unbekannt';
     entries.push({ id: `${session.id}:ended`, cardId, title, date: localDateKey(ended),
       time: ended.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), kind: 'run-ended',
-      detail: outcome === 'Ergebnis unbekannt' ? `${agentName} · Ergebnis unbekannt` : `${agentName} · Lauf ${outcome}` });
+      ...runDetail(outcome === 'Ergebnis unbekannt' ? ' · Ergebnis unbekannt' : ` · Lauf ${outcome}`) });
   }
   return entries.sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
 }

@@ -217,6 +217,15 @@ describe('board filters and archive visibility', () => {
       await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .secondary-button')!.click(); });
       expect(document.querySelector('.card-move-form')).toBeNull();
       expect(host.querySelector('.card-quick-trigger')?.getAttribute('aria-expanded')).toBe('false');
+      const moveTeamCard = vi.fn().mockResolvedValue({ cardId: 'active', columnId: 'done', revision: 5, agentLaunch: null });
+      Object.assign(window.studio, { moveTeamCard });
+      await act(async () => { root.render(createElement(BoardView, { snapshot: { ...snapshot,
+        team: { workspaceId: 'workspace', revisions: { active: 4 } } }, mutate: async <T,>(action: () => Promise<T>) => action(), onNavigate })); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click(); });
+      await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find((button) => button.textContent?.includes('Verschieben'))!.click(); });
+      await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .primary-button')!.click(); });
+      expect(moveTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'p', cardId: 'active',
+        columnId: 'done', expectedRevision: 4, mutationId: expect.any(String) });
     } finally {
       await act(async () => { root.unmount(); });
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
@@ -309,31 +318,37 @@ describe('board filters and archive visibility', () => {
       cards: [cards[0]!],
       agents: [
         { id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
-        { id: 'gemini', name: 'Gemini', kind: 'gemini', command: 'gemini', args: [], model: null, enabled: true },
+        { id: 'gemini', name: 'Gemini', kind: 'gemini', role: 'testing', command: 'gemini', args: [], model: null, enabled: true },
       ],
       sessions: [], workflows: [], notes: [],
       queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
     };
     const ready = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(ready).toContain('Codex · Start beim Verschieben');
+    const board = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+    expect(board(ready).querySelector('.task-card-agent-state')?.textContent).toBe('Codex · Start beim Verschieben');
     expect(ready).not.toContain('Noch kein Lauf');
 
     snapshot.sessions = [{ id: 'run', projectId: 'p', cardId: 'active', agentId: 'gemini', state: 'running', startedAt: stamp, endedAt: null, exitCode: null, output: '', codexThreadId: null, worktreePath: null }];
     const running = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(running).toContain('Gemini arbeitet');
-    expect(running).toContain('1 Agent aktiv');
-    expect(running).toContain('Gemini <span aria-hidden="true">→</span> Aktive Suche');
-    expect(running).not.toContain('Codex arbeitet');
+    const live = board(running);
+    expect(live.querySelector('.task-card-agent-state')?.textContent).toBe('Gemini arbeitet');
+    expect(live.querySelector('.task-card')?.getAttribute('aria-describedby')?.split(' ')).toContain('board-card-agent-active');
+    expect(live.querySelector('.board-live-strip')?.textContent).toContain('1 Agent aktiv');
+    expect(live.querySelector('.board-live-strip button')?.textContent).toBe('Gemini → Aktive Suche');
+    expect(live.querySelectorAll('.task-card-agent-state .agent-identity[data-kind="gemini"][data-role="testing"], .board-live-strip .agent-identity[data-kind="gemini"][data-role="testing"]')).toHaveLength(2);
+    expect(live.body.textContent).not.toContain('Codex arbeitet');
 
     snapshot.sessions = [{ ...snapshot.sessions[0]!, state: 'failed', endedAt: stamp, exitCode: 1 }];
     const failed = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(failed).toContain('Gemini · Lauf fehlgeschlagen');
+    const failedState = board(failed).querySelector('.task-card-agent-state');
+    expect(failedState?.textContent).toBe('Gemini · Lauf fehlgeschlagen');
+    expect(failedState?.querySelector('.agent-identity')?.getAttribute('data-kind')).toBe('gemini');
     expect(failed).toContain('data-run-state="failed"');
-    expect(failed).not.toContain('Gemini arbeitet');
+    expect(failedState?.textContent).not.toContain('Gemini arbeitet');
 
     snapshot.sessions = [{ ...snapshot.sessions[0]!, state: 'stopped', exitCode: null }];
     const stopped = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(stopped).toContain('Gemini · Lauf gestoppt');
+    expect(board(stopped).querySelector('.task-card-agent-state')?.textContent).toBe('Gemini · Lauf gestoppt');
   });
 
   it('keeps session controls in the card drawer instead of claiming a universal resume action', () => {
