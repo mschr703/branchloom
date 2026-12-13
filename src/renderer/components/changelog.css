@@ -20,6 +20,13 @@
 .changelog-current > p { min-height: 64px; margin: 0; max-width: 62ch; line-height: 1.5; }
 .changelog-current > p strong { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .changelog-current > p span { display: block; color: var(--muted); font-size: 12px; margin-top: 5px; }
+.changelog-result-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
+.changelog-result-row { min-width: 0; }
+.changelog-result-row > span { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.changelog-result-row strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.changelog-result-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.changelog-result-row p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.changelog-result-row .changelog-event-source { margin-top: 4px; }
 .changelog-current-foot { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: auto; padding-top: 17px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); }
 .changelog-activity-chart { min-width: 0; }
 .changelog-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -194,6 +201,7 @@
   .changelog-dashboard { padding-top: 22px; }
   .changelog-activity-chart { padding-top: 18px; }
   .changelog-current > p { min-height: 0; margin-bottom: 14px; }
+  .changelog-result-rows { grid-template-columns: minmax(0, 1fr); gap: 13px; }
   .changelog-commit-rail { border-top: 1px solid var(--border); padding-top: 20px; }
   .changelog-controls-primary > button { margin-left: 0; }
   .changelog-card-stories > ol > li { grid-template-columns: minmax(0, 1fr); }

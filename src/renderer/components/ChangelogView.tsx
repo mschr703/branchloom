@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Clipboard, RefreshCw } from 'lucide-react';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
+import type { IntegrationItem } from '../../shared/integration-queue';
 import { changelogDigest, type ChangelogEventFilter, type DigestEntry } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
 import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
@@ -255,7 +256,8 @@ function CommitRail({ result, commits }: { result: ProjectChangelog; commits: Ch
   </section>;
 }
 
-export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSession, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+export function ChangelogReport({ result, integrationItems = null, integrationError = '', cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+  integrationItems?: IntegrationItem[] | null; integrationError?: string; cardTitles?: Array<{ id: string; title: string }>;
   onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void;
   eventFilter?: ChangelogEventFilter; gitAuthor?: string; agentName?: string }) {
   const [selectedBucket, setSelectedBucket] = useState<number | null>(null);
@@ -273,6 +275,11 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSess
   const timeline = groupByLocalDay(selected.slice(0, 18));
   const hidden = Math.max(0, selected.length - 18);
   const latestHead = [...overview.head].sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt))[0];
+  const latestIntegration = [...result.integrationReceipts].sort((a, b) => Date.parse(b.integratedAt) - Date.parse(a.integratedAt))[0];
+  const openIntegrations = integrationItems?.filter((item) => item.state !== 'integrated') ?? [];
+  const nextIntegration = openIntegrations[0];
+  const worktreeDraft = result.scope === 'saved-worktrees' ? stories.find((story) => story.worktreeCommits.length > 0 && story.integration?.headPresence !== 'present') : undefined;
+  const nextTitle = nextIntegration ? cardTitles.find((card) => card.id === nextIntegration.cardId)?.title ?? `Karte #${nextIntegration.cardId.slice(0, 8)}` : worktreeDraft?.title;
   const recentCommits = [...result.commits].sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt)).slice(0, 5);
   const runningRuns = result.agentRuns.filter((run) => run.state === 'running');
   const headCount = overview.head.length;
@@ -280,10 +287,18 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSess
     <div className="changelog-source"><span>Erfasst: <time dateTime={result.checkedAt}>{displayTime(result.checkedAt)}</time></span><span>Git HEAD: <code>{result.head?.slice(0, 12) ?? 'nicht vorhanden'}</code></span>{result.moreAvailable ? <span>Git-Historie begrenzt</span> : null}</div>
     {result.issues.length ? <div className="changelog-issues" role="status"><strong>Quellen nur teilweise verfügbar</strong><ul>{result.issues.map((issue, index) => <li key={`${issue.cardId ?? 'all'}:${index}`}><span>{issue.cardTitle || issue.cardId || 'Weitere Karten-Worktrees'}:</span> {issue.reason}</li>)}</ul></div> : null}
     <div className="changelog-dashboard">
-      <section className="changelog-current" aria-label="Aktueller Git-Stand"><span className="changelog-kicker">Gemeinsamer Git-Stand</span>
+      <section className="changelog-current" aria-label="Aktueller Projektstand"><span className="changelog-kicker">Gemeinsamer Projektstand</span>
         <h3>{result.head ? <code title={result.head}>{result.head.slice(0, 12)}</code> : 'Noch kein Git-Commit'}</h3>
         <p>{latestHead ? <><strong>{latestHead.subject}</strong><span>Letzter sichtbarer Commit im Projekt-HEAD · <time dateTime={latestHead.committedAt}>{displayTime(latestHead.committedAt)}</time></span></> : result.head ? 'Im gewählten Zeitraum liegt kein neuer Commit im Projekt-HEAD.' : result.state === 'no-repository' ? 'Der Projektordner ist kein Git-Repository.' : 'Noch kein gemeinsamer Git-Stand vorhanden.'}</p>
-        <div className="changelog-current-foot"><span>{headCount} {headCount === 1 ? 'Commit' : 'Commits'} im Projekt-HEAD im Zeitraum</span><span>{result.integrationReceipts.filter((receipt) => receipt.headPresence === 'present').length} sichtbare {result.integrationReceipts.filter((receipt) => receipt.headPresence === 'present').length === 1 ? 'Kartenübernahme' : 'Kartenübernahmen'} im aktuellen HEAD</span></div>
+        <div className="changelog-result-rows">
+          <div className="changelog-result-row"><span>Jüngste Übernahme im Zeitraum</span>{latestIntegration ? <div><strong>{latestIntegration.cardTitle}</strong><small>{integrationStatus(latestIntegration)} · <time dateTime={latestIntegration.integratedAt}>{displayTime(latestIntegration.integratedAt)}</time></small>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(latestIntegration.cardId)}>Karte ansehen <ArrowUpRight size={13} aria-hidden="true" /></button> : null}</div> : <p>Keine gespeicherte Übernahme im gewählten Zeitraum.</p>}</div>
+          <div className="changelog-result-row"><span>Nächste Prüfung</span>{nextIntegration ? <div><strong>{nextTitle}</strong><small>{nextIntegration.state === 'ready' ? 'Integrations-Diff und Freigabe prüfen' : nextIntegration.state === 'blocked' ? nextIntegration.reason || 'Integration blockiert' : nextIntegration.state === 'integrating' ? 'Git-Ausgang wird geprüft' : 'Für Integration vorgemerkt'} · {openIntegrations.length} {openIntegrations.length === 1 ? 'offener Integrationsschritt' : 'offene Integrationsschritte'}</small>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(nextIntegration.cardId)}>Karte prüfen <ArrowUpRight size={13} aria-hidden="true" /></button> : null}</div>
+            : worktreeDraft ? <div><strong>{nextTitle}</strong><small>{worktreeDraft.worktreeCommits.length} {worktreeDraft.worktreeCommits.length === 1 ? 'Commit' : 'Commits'} nur im geprüften Karten-Worktree; keine Übernahme in den Projekt-HEAD belegt.</small>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(worktreeDraft.cardId)}>Karte prüfen <ArrowUpRight size={13} aria-hidden="true" /></button> : null}</div>
+              : integrationError ? <p role="status">Integrationsstand nicht abrufbar: {integrationError}</p>
+                : integrationItems === null ? <p>Integrationsstand wird gelesen…</p>
+                  : <p>Keine offene Integration vorgemerkt{result.scope === 'head' ? '; Karten-Worktrees lassen sich oben unter „Quellen“ einblenden.' : '.'}</p>}</div>
+        </div>
+        <p className="changelog-current-foot">{headCount} {headCount === 1 ? 'Commit' : 'Commits'} im Projekt-HEAD im gewählten Zeitraum · Übernahmen und offene Integrationen stammen aus getrennten gespeicherten Belegen.</p>
       </section>
       <section className="changelog-activity-chart" aria-label="Geladene belegte Ereignisse im Zeitraum"><div className="changelog-chart-head"><h3>Geladene Aktivität</h3><small>{result.period === 'day' ? 'je 3 Stunden' : 'je 24 Stunden'} · kein Fortschrittswert</small></div>
         {buckets.length ? <div className="changelog-bars" role="group" aria-label="Zeitabschnitt für Verlauf wählen">{buckets.map((bucket, index) => {
@@ -349,7 +364,8 @@ export function ChangelogReport({ result, onOpenCard, onOpenQaReport, onOpenSess
   </div>;
 }
 
-export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
+export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
+  cardTitles?: Array<{ id: string; title: string }>;
   onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const [period, setPeriod] = useState<ChangelogPeriod>('week');
   const [scope, setScope] = useState<ChangelogScope>('head');
@@ -358,10 +374,12 @@ export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSes
   const [agentName, setAgentName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<ProjectChangelog | null>(null);
+  const [integration, setIntegration] = useState<{ projectId: string; items: IntegrationItem[] | null; error: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const currentResult = result?.projectId === projectId ? result : null;
+  const currentIntegration = integration?.projectId === projectId ? integration : null;
   const gitAuthors = [...new Set(currentResult?.commits.map((commit) => commit.authorName).filter((name): name is string => Boolean(name)) ?? [])].sort((a, b) => a.localeCompare(b));
   const agentNames = [...new Set([...(currentResult?.agentRuns.map((run) => run.agentName) ?? []), ...(currentResult?.codexEvents?.map((event) => event.agentName) ?? [])])].sort((a, b) => a.localeCompare(b));
   const effectiveAuthor = gitAuthors.includes(gitAuthor) ? gitAuthor : '';
@@ -406,6 +424,14 @@ export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSes
     return () => { live = false; };
   }, [projectId, period, scope, refresh]);
 
+  useEffect(() => {
+    let live = true;
+    void window.studio.integrationQueue(projectId)
+      .then((items) => { if (live) setIntegration({ projectId, items, error: '' }); })
+      .catch((reason: unknown) => { if (live) setIntegration({ projectId, items: null, error: reason instanceof Error ? reason.message : String(reason) }); });
+    return () => { live = false; };
+  }, [projectId, refresh]);
+
   async function copy() {
     if (!currentResult || loading) return;
     try { await navigator.clipboard.writeText(changelogMarkdown(currentResult)); setCopied(true); setError(''); }
@@ -430,6 +456,6 @@ export function ChangelogView({ projectId, onOpenCard, onOpenQaReport, onOpenSes
     </div>
     {error ? <p className="changelog-error" role="alert">{error}{currentResult ? ' Der letzte geprüfte Stand bleibt sichtbar.' : ''}</p> : null}
     <ProjectStaticPreviewPanel key={projectId} projectId={projectId} head={currentResult?.projectId === projectId ? currentResult.head : null} />
-    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport result={currentResult} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">Projektverlauf wird gelesen…</p> : null}
+    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">Projektverlauf wird gelesen…</p> : null}
   </section>;
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ChangelogReport, ChangelogView, changelogActivityBuckets, changelogMarkdown, changelogOverview } from '../../src/renderer/components/ChangelogView';
 import { changelogDigest } from '../../src/renderer/changelog-digest';
 import type { ProjectChangelog } from '../../src/shared/changelog';
+import type { IntegrationItem } from '../../src/shared/integration-queue';
 
 const result: ProjectChangelog = {
   projectId: 'synthetic', period: 'day', since: '2026-01-02T12:00:00.000Z', until: '2026-01-03T12:00:00.000Z',
@@ -14,6 +15,30 @@ const result: ProjectChangelog = {
 };
 
 describe('changelog presentation', () => {
+  it('joins a delivered card and an open second card at project level without treating a finished run as delivery', () => {
+    const deliveredHead = 'b'.repeat(40);
+    const pending: IntegrationItem = { id: 2, projectId: 'synthetic', cardId: 'card-2', sourceKind: 'local-run', transferId: null,
+      manifestSha256: null, previewToken: null, targetBranch: 'main', sourceHead: 'c'.repeat(40), targetHead: deliveredHead,
+      cardFingerprint: 'fingerprint', state: 'blocked', reason: 'Integrationstest fehlt', createdAt: '2026-01-03T10:00:00Z',
+      updatedAt: '2026-01-03T11:00:00Z', integratedHead: null, approvalMode: null };
+    const twoCards: ProjectChangelog = { ...result, head: deliveredHead, integrationTotal: 1,
+      integrationReceipts: [{ cardId: 'card-1', cardTitle: 'Login', integratedAt: '2026-01-03T10:30:00Z',
+        integratedHead: deliveredHead, targetBranch: 'main', approvalMode: 'manual', headPresence: 'present',
+        review: { reviewedAt: '2026-01-03T10:00:00Z', matchesSnapshot: true },
+        test: { scriptName: 'test:integration', state: 'passed', exitCode: 0, matchesSnapshot: true } }],
+      agentRunTotal: 1, agentRuns: [{ id: 'run-2', cardId: 'card-2', cardTitle: 'Navigation', agentName: 'Codex',
+        origin: 'direct', state: 'exited', exitCode: 0, startedAt: '2026-01-03T09:00:00Z', endedAt: '2026-01-03T11:00:00Z' }] };
+    const html = renderToStaticMarkup(createElement(ChangelogReport, { result: twoCards, integrationItems: [pending],
+      cardTitles: [{ id: 'card-1', title: 'Login' }, { id: 'card-2', title: 'Navigation' }], onOpenCard: () => {} }));
+    const projectStand = html.split('aria-label="Aktueller Projektstand"')[1]?.split('aria-label="Geladene belegte Ereignisse')[0] ?? '';
+    expect(projectStand).toContain(deliveredHead.slice(0, 12));
+    expect(projectStand).toContain('Login');
+    expect(projectStand).toContain('Im aktuellen Projekt-HEAD nachweisbar');
+    expect(projectStand).toContain('Navigation');
+    expect(projectStand).toContain('Integrationstest fehlt');
+    expect(projectStand).toContain('Karte prüfen');
+    expect(projectStand).not.toContain('Navigation abgeschlossen');
+  });
   it('presents saved run outcomes as session links and keeps a completed process distinct from delivery', () => {
     const report: ProjectChangelog = { ...result, agentRunTotal: 1, agentRuns: [{ id: 'run-1', cardId: 'card-1',
       cardTitle: 'Login flow', agentName: 'Codex', origin: 'workflow', state: 'exited', exitCode: 0,

@@ -36,6 +36,16 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
   const session = store.createSession({ cardId: card.id, agentId: agent.id });
   store.appendOutput(session.id, 'SYNTHETIC_CHANGELOG_RUN');
   store.finishSession(session.id, 'exited', 0);
+  const draftCard = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[4]!.id, title: 'Navigation draft card' });
+  const draftBranch = `cards/smoke-${draftCard.id.slice(0, 8)}`;
+  const draftPath = join(store.worktreeBase, project.id, draftCard.id);
+  mkdirSync(join(store.worktreeBase, project.id), { recursive: true });
+  git(repo, ['worktree', 'add', '-q', '-b', draftBranch, draftPath, landed]);
+  const draftHead = commit(draftPath, 'draft navigation\n');
+  store.saveCardWorktree({ cardId: draftCard.id, projectId: project.id, sourceRoot: repo, path: draftPath, branch: draftBranch });
+  const draftSession = store.createSession({ cardId: draftCard.id, agentId: agent.id, worktreePath: draftPath });
+  store.appendOutput(draftSession.id, 'SYNTHETIC_DRAFT_RUN');
+  store.finishSession(draftSession.id, 'exited', 0);
   const fingerprint = 'f'.repeat(64);
   const now = new Date().toISOString();
   const item = store.db.prepare(`INSERT INTO integration_items
@@ -48,11 +58,20 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     (item_id,card_id,source_head,target_head,card_fingerprint,script_name,script_hash,state,exit_code,output_tail,started_at,ended_at)
     VALUES (?,?,?,?,?,'test:smoke','synthetic-script','passed',0,'synthetic',?,?)`)
     .run(item.lastInsertRowid, card.id, landed, base, fingerprint, now, now);
+  store.db.prepare(`INSERT INTO integration_items
+    (project_id,card_id,repository_key,target_branch,source_head,target_head,card_fingerprint,preview_token,state,reason,created_at,updated_at,integrated_head,approval_mode)
+    VALUES (?,?,?,?,?,?,?,NULL,'blocked',?,?,?,NULL,NULL)`)
+    .run(project.id, draftCard.id, worktreeRepositoryKey(repo), git(repo, ['branch', '--show-current']), draftHead, landed,
+      'd'.repeat(64), 'Synthetischer Review noch offen', now, now);
 
   const first = await projectChangelog(store, project.id, 'week');
   if (first.integrationReceipts[0]?.headPresence !== 'present' || !first.integrationReceipts[0]?.review?.matchesSnapshot
     || !first.integrationReceipts[0]?.test?.matchesSnapshot) throw new Error('Saved receipt was not bound to the current Git HEAD and matching checks.');
-  if (first.agentRunTotal !== 1 || first.agentRuns[0]?.id !== session.id) throw new Error('Saved agent session is missing from the changelog.');
+  if (first.agentRunTotal !== 2 || !first.agentRuns.some((run) => run.id === session.id)
+    || !first.agentRuns.some((run) => run.id === draftSession.id)) throw new Error('Saved card sessions are missing from the changelog.');
+  const includingWorktree = await projectChangelog(store, project.id, 'week', new Date(), 'saved-worktrees');
+  if (!includingWorktree.commits.some((entry) => entry.hash === draftHead && entry.sources?.some((source) => source.kind === 'card-worktree' && source.cardId === draftCard.id)))
+    throw new Error('Draft card commit was not kept separate from project HEAD.');
   if (!first.cardEvents?.some((event) => event.cardId === card.id && event.kind === 'completed')
     || !first.cardEvents.some((event) => event.cardId === card.id && event.kind === 'moved')) {
     throw new Error('Stored card transition evidence is missing from the changelog.');
@@ -100,10 +119,14 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
     runLink.click();
     await wait(() => document.querySelector('.activity-transcript-output')?.textContent?.includes('SYNTHETIC_CHANGELOG_RUN'), 'linked saved session');
     nav.click();
-    const reopened = await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
+    await wait(() => document.querySelector('.changelog-card-stories')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-card-stories') : null, 'reopened Changelog');
-    reopened.querySelector('button.changelog-source-link')?.click();
-    await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Changelog evidence card'), 'linked card');
+    const outcome = await wait(() => document.querySelector('.changelog-current')?.textContent?.includes('Navigation draft card')
+      ? document.querySelector('.changelog-current') : null, 'two-card project outcome');
+    if (!outcome.textContent.includes('Changelog evidence card') || !outcome.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
+      || !outcome.textContent.includes('Synthetischer Review noch offen')) throw new Error('Project outcome mixed delivered and pending card evidence.');
+    outcome.querySelector('.changelog-result-row:nth-child(2) button')?.click();
+    await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Navigation draft card'), 'linked pending card');
     return true;
   })()`);
 

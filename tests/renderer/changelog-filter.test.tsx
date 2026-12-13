@@ -23,6 +23,7 @@ const report: ProjectChangelog = {
   integrationReceipts: [], integrationTotal: 0,
 };
 const previewApi = {
+  integrationQueue: vi.fn().mockResolvedValue([]),
   projectStaticPreviewStatus: vi.fn().mockResolvedValue(null),
   projectStaticPreviewAvailability: vi.fn().mockResolvedValue({ head: report.head, available: false,
     reason: 'Keine index.html im Projektstamm des aktuellen Git-Stands.' }),
@@ -31,6 +32,35 @@ const previewApi = {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe('changelog filters', () => {
+  it('opens the exact pending integration from the project summary after a second card run', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onOpenCard = vi.fn();
+    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(window, 'studio', { configurable: true, value: { ...previewApi,
+      projectChangelog: vi.fn().mockResolvedValue({ ...report, integrationTotal: 1,
+        integrationReceipts: [{ cardId: 'card-1', cardTitle: 'Login', integratedAt: '2026-01-03T10:30:00Z',
+          integratedHead: report.head, targetBranch: 'main', approvalMode: 'manual', headPresence: 'present', review: null, test: null }] }),
+      integrationQueue: vi.fn().mockResolvedValue([{ id: 2, cardId: 'card-2', state: 'ready', targetBranch: 'main' }]),
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<ChangelogView projectId="synthetic" cardTitles={[{ id: 'card-1', title: 'Login' }, { id: 'card-2', title: 'Navigation' }]} onOpenCard={onOpenCard} />); });
+      const summary = host.querySelector('.changelog-current');
+      expect(summary?.textContent).toContain('Login');
+      expect(summary?.textContent).toContain('Navigation');
+      expect(summary?.textContent).toContain('Integrations-Diff und Freigabe prüfen');
+      await act(async () => { summary?.querySelector<HTMLButtonElement>('.changelog-result-row:nth-child(2) button')?.click(); });
+      expect(onOpenCard).toHaveBeenCalledWith('card-2');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('filters the loaded chronology without changing its recorded evidence or refetching', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
