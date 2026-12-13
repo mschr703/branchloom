@@ -57,7 +57,7 @@ export function SharedCardSummary({ card, members, observedAt }: {
     <span className="task-card-footer">
       <span className="task-card-agent-state" data-freshness={run ? memberRunFreshness(run.state, run.updatedAt, observedAt) : undefined}>
         {run ? `${run.actorName} · ${memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)}`
-          : card.runningSince ? 'Hostlauf gemeldet' : card.completedAt ? 'Abgeschlossen' : 'Kein Lauf gemeldet'}
+          : card.runningSince ? 'Hostlauf gemeldet' : card.completedAt ? 'Abgeschlossen' : 'Kein aktiver Lauf gemeldet'}
       </span>
       {card.assigneeMemberId && <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>}
     </span>

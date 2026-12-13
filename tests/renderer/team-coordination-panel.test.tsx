@@ -296,6 +296,7 @@ it('distinguishes an unknown answer receipt from an uncollected or fetched answe
     ] } });
     await tick();
     expect(answer().textContent).toContain(fetchedAt ? 'Vom fragenden Lauf abgerufen' : 'Noch nicht vom fragenden Lauf abgerufen');
+    expect(answer().querySelector('small time')?.getAttribute('datetime') ?? null).toBe(fetchedAt);
     expect(answer().textContent).not.toMatch(/umgesetzt|bestätigt/);
   }
   view.read.mockResolvedValue({ ...answered, group: { ...group, messages: [
@@ -304,6 +305,22 @@ it('distinguishes an unknown answer receipt from an uncollected or fetched answe
   await tick();
   expect(answer().textContent).toContain('Der fragende Lauf ist beendet');
   expect(answer().textContent).toContain('Prüfe das Ergebnis vor der Freigabe');
+});
+
+it('retains the warning and quoted question for an older uncollected reply until fetched', async () => {
+  const reply = { id: 'a', cardId: 'api', runId: 'r', kind: 'answer' as const, replyTo: 'q', text: 'Code', createdAt: stamp };
+  const history = (fetchedAt: string | null) => ({ ...connected, group: { ...group, messages: [
+    { ...group.messages[0]!, askingRunEnded: true }, { ...reply, fetchedAt }, ...notes(8),
+  ] } });
+  const view = await setup(history(null));
+  const answer = () => view.host.querySelector('[data-kind="answer"]');
+  expect(answer()?.querySelector('blockquote')?.textContent).toContain('Welches Feld?');
+  expect(answer()?.textContent).toContain('Prüfe das Ergebnis vor der Freigabe');
+  view.read.mockResolvedValue(history(stamp));
+  await tick();
+  expect(answer()).toBeNull();
+  await view.click(view.button('Alle 10 anzeigen'));
+  expect(answer()?.textContent).toContain('Vom fragenden Lauf abgerufen');
 });
 
 it('distinguishes reserved answer slots from a full history and restarts only after explicit approval', async () => {

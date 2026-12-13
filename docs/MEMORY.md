@@ -12,7 +12,7 @@ Die Agenten können den Verlauf lesen und Nachrichten hinterlassen. Eine Frage k
 
 ### Wer wartet gerade auf wen?
 
-In Kanban und Tabelle steht **Antwort ausstehend** auf der fragenden Karte. **Antwort möglich** bedeutet, dass ein Lauf dieser Karte eine fremde Frage beantworten kann. Öffne eine beteiligte Karte, um die offenen Fragen zu sehen. Auch ältere offene Fragen bleiben sichtbar.
+In Kanban und Tabelle steht **Antwort ausstehend** auf der fragenden Karte. **Antwort möglich** bedeutet, dass ein Lauf dieser Karte eine fremde Frage beantworten kann. Gehen Fragen in beide Richtungen, zeigt die Karte die beiden Anzahlen getrennt. Öffne eine beteiligte Karte, um den Verlauf zu sehen. Offene Fragen und nachweislich noch nicht abgerufene Antworten bleiben auch nach sechs neueren Meldungen sichtbar.
 
 Bei einer Antwort unterscheidet Branchloom zwischen dem Speichern der Nachricht und dem Abruf durch den fragenden Lauf. Nur ein erfolgreicher Lesezugriff dieses Laufs auf den gemeinsamen Verlauf zählt als Abruf. Wenn du selbst die Karte öffnest, bleibt der Abrufstatus unverändert. Der Zeitstempel sagt nichts darüber aus, ob der Agent die Antwort richtig verstanden und umgesetzt hat.
 
@@ -24,7 +24,6 @@ Endet der fragende Lauf vor dem Abruf, prüfe die Antwort und das Ergebnis zusam
 - Live-Abfragen erfolgen durch den Agenten. Die Oberfläche lädt den ausgewählten Verlauf regelmäßig nach. Eine CLI ohne Werkzeugzugriff oder ein Modell, das keine Rückfrage stellt, kann keine Abstimmung garantieren. Ein Startbeleg zeigt die mitgegebene Quelle. Erst gespeicherte Meldungen belegen den Austausch.
 - Offene Fragen sperren automatische Workflow-Abschlüsse, automatische Folgefreigaben und automatische Git-Integration. Ein Wechsel in die Spalte Review kann weiterhin auf einen zu prüfenden Einzelabschluss hinweisen. Nach einer Pause prüfe die Antworten und den Arbeitsstand vor dem bewussten Fortsetzen.
 - Änderungen an Titel, Beschreibung, Planungsbereich oder nächstem Schritt sowie entfernte Karten machen eine Absprache überprüfungsbedürftig. Während aktiver Läufe ist die Gruppe gesperrt. Eine neue Bestätigung beginnt einen neuen Nachrichtenverlauf. **Gruppe trennen** löscht die Absprache und ihre Nachrichten für alle beteiligten Karten. Die Versionsbindung früherer lokaler Läufe bleibt erhalten.
-
 - Ändert sich eine ausgewählte Karte oder kommt während der Bearbeitung eine Meldung hinzu, prüfe vor dem Speichern oder Trennen den aktuellen Stand. Die App bewahrt deinen Entwurf bei einem Versionskonflikt. Ein neuer Verlauf ersetzt die bisherigen Nachrichten der Gruppe.
 
 ### Freigabe und Grenzen

@@ -99,19 +99,22 @@ it.each(['host', 'member'] as const)('shows which card can answer in both %s lay
   for (const layout of ['kanban', 'table'] as const) {
     if (layout === 'table') await switchTo('Tabelle');
     expect(hint(layout, 'requester')).toBe('1 offene Frage · Antwort ausstehend');
+    if (role === 'member' && layout === 'kanban') {
+      expect(host.querySelector('[data-card-id="requester"]')?.textContent).toContain('Kein aktiver Lauf gemeldet');
+    }
     expect(hint(layout, 'peer')).toBe('1 offene Frage · Antwort möglich');
     expect(hint(layout, 'independent')).toBeNull();
   }
   api.setLinks({ requester: { id: 'group', openQuestions: 2, askedHere: 1 },
     peer: { id: 'group', openQuestions: 2, askedHere: 1 } });
   await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
-  expect(hint('table', 'requester')).toBe('2 offene Fragen · Antwort möglich');
-  expect(hint('table', 'peer')).toBe('2 offene Fragen · Antwort möglich');
+  expect(hint('table', 'requester')).toBe('2 offene Fragen · 1 selbst gestellt · 1 beantwortbar');
+  expect(hint('table', 'peer')).toBe('2 offene Fragen · 1 selbst gestellt · 1 beantwortbar');
   expect(hint('table', 'independent')).toBeNull();
   api.setLinks({ requester: { id: 'group', openQuestions: 0, askedHere: 0 },
     peer: { id: 'group', openQuestions: 0, askedHere: 0 } });
   await act(async () => { await vi.advanceTimersByTimeAsync(2_999); });
-  expect(hint('table', 'peer')).toContain('Antwort möglich');
+  expect(hint('table', 'peer')).toContain('1 beantwortbar');
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(read).toHaveBeenCalledTimes(3);
   expect(hint('table', 'peer')).toBeNull();

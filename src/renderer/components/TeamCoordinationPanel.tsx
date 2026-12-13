@@ -71,7 +71,9 @@ function CoordinationHistory({ group, board, pending, ready }: {
 }) {
   const [all, setAll] = useState(false);
   const entries = [...group.messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const recent = entries.filter((entry, index) => index >= entries.length - 6 || pending.has(entry.id));
+  // Keep the reply and its quoted question visible until the asking run has fetched it.
+  const recent = entries.filter((entry, index) => index >= entries.length - 6 || pending.has(entry.id)
+    || (entry.kind === 'answer' && entry.fetchedAt === null));
   const shown = all ? entries : recent;
   return <section className="team-coordination-history" aria-label="Agentenabstimmung">
     <div className="team-coordination-line">
@@ -98,7 +100,7 @@ function CoordinationHistory({ group, board, pending, ready }: {
           </blockquote>}
           <p>{entry.text}</p>
           {entry.kind === 'answer' && entry.fetchedAt !== undefined && <small>
-            {entry.fetchedAt ? 'Vom fragenden Lauf abgerufen' : question?.askingRunEnded
+            {entry.fetchedAt ? <>Vom fragenden Lauf abgerufen · <time dateTime={entry.fetchedAt}>{displayTime(entry.fetchedAt)}</time></> : question?.askingRunEnded
               ? 'Der fragende Lauf ist beendet und hat die Antwort nicht abgerufen. Prüfe das Ergebnis vor der Freigabe.'
               : 'Noch nicht vom fragenden Lauf abgerufen'}
           </small>}
