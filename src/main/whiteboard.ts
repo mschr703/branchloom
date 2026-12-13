@@ -27,6 +27,11 @@ const node = (row: NodeRow): WhiteboardNode => {
   planState: row.plan_state === 'draft' ? 'draft' : 'accepted', sectionId: row.section_id ?? null,
   createdAt: row.created_at, updatedAt: row.updated_at };
 };
+
+function preserveDraftNoteOnCardLink(noteTitle: string, cardTitle: string, description: string): string {
+  if (noteTitle === cardTitle) return description;
+  return label([noteTitle, description].filter(Boolean).join('\n\n'), 'Beschreibung', 2000, true);
+}
 const section = (row: SectionRow): WhiteboardSection => ({ id: row.id, projectId: row.project_id, title: row.title,
   x: row.x, y: row.y, width: row.width, height: row.height, createdAt: row.created_at, updatedAt: row.updated_at });
 const edge = (row: EdgeRow): WhiteboardEdge => ({ id: row.id, projectId: row.project_id, sourceId: row.source_id, targetId: row.target_id, label: row.label,
@@ -391,13 +396,15 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   const effectiveReference: WhiteboardReference | null = reference?.kind === 'idea' && sourceCard?.card_id
     ? { kind: 'card', cardId: sourceCard.card_id } : reference;
   const canonicalTitle = effectiveReference?.kind === 'card' ? store.card(effectiveReference.cardId).title : title;
+  const keptDescription = effectiveReference?.kind === 'card' && input.shape === 'note' && planState === 'draft'
+    ? preserveDraftNoteOnCardLink(title, canonicalTitle, description) : description;
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_NODES) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
   const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
   store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, input.projectId, canonicalTitle, description, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
+    .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
   return requiredNode(store, id);
 }
 
@@ -426,7 +433,12 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   if (existing.reference?.kind === 'card' && requestedTitle !== existing.title)
     throw new Error('Edit the linked task title on the Board.');
   const title = reference?.kind === 'card' ? store.card(reference.cardId).title : requestedTitle;
-  const description = input.description === undefined ? existing.description : label(input.description, 'Beschreibung', 2000, true);
+  const requestedDescription = input.description === undefined ? existing.description : label(input.description, 'Beschreibung', 2000, true);
+  // Binding a draft note replaces its displayed title with the task's canonical title.
+  // Keep the note's own words in the planning description instead of discarding them.
+  const description = reference?.kind === 'card' && existing.reference?.kind !== 'card' && existing.shape === 'note' && existing.planState === 'draft'
+    ? preserveDraftNoteOnCardLink(requestedTitle, title, requestedDescription)
+    : requestedDescription;
   const contentChanged = title !== existing.title || description !== existing.description || shape !== existing.shape
     || contentKind !== existing.contentKind || JSON.stringify(checklistItems) !== JSON.stringify(existing.checklistItems ?? [])
     || JSON.stringify(reference) !== JSON.stringify(existing.reference) || materialUrl !== (existing.materialUrl ?? null);

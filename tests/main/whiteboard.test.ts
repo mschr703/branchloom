@@ -25,6 +25,25 @@ function fixture() {
 }
 
 describe('project whiteboard', () => {
+  it('keeps a draft note when it is linked to an existing card', () => {
+    const { store, file, project, card } = fixture();
+    const note = createWhiteboardNode(store, { projectId: project.id, title: 'Quiet welcome screen',
+      description: 'Use plain language.', x: 10, y: 20, shape: 'note', planState: 'draft' });
+    const linked = updateWhiteboardNode(store, { projectId: project.id, id: note.id,
+      title: 'Quiet welcome screen with one action', reference: { kind: 'card', cardId: card.id }, expectedUpdatedAt: note.updatedAt });
+    expect(linked).toMatchObject({ title: card.title, description: 'Quiet welcome screen with one action\n\nUse plain language.',
+      reference: { kind: 'card', cardId: card.id }, planState: 'draft' });
+    expect(savedWhiteboardProjectContext(store, project.id)).toBe('');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, project.id).nodes.find((item) => item.id === note.id)?.description)
+      .toBe('Quiet welcome screen with one action\n\nUse plain language.');
+    const newLinked = createWhiteboardNode(reopened, { projectId: project.id, title: 'Another thought',
+      x: 30, y: 40, shape: 'note', planState: 'draft', reference: { kind: 'card', cardId: card.id } });
+    expect(newLinked).toMatchObject({ title: card.title, description: 'Another thought', planState: 'draft' });
+    reopened.close();
+  });
+
   it('keeps a bounded checklist as a local draft through edits, approval, and restart', () => {
     const { store, file, project } = fixture();
     const initialCards = store.snapshot(project.id).cards.length;

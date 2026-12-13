@@ -53,6 +53,45 @@ const setText = (element: HTMLTextAreaElement | HTMLInputElement, value: string)
 const settleAutosave = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 720)); }); };
 
 describe('Whiteboard planning surface', () => {
+  it('settles autosave after linking a draft note to a canonical card title', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const card = { id: 'card-1', title: 'Board task', columnId: 'todo', projectId: 'p' };
+    const linkedSnapshot = { ...snapshot, cards: [card] } as ProjectSnapshot;
+    let saved = makeNode({ title: 'Quiet welcome screen', description: '' });
+    const updateWhiteboardNode = vi.fn(async () => {
+      saved = { ...saved, title: card.title, description: 'Quiet welcome screen',
+        reference: { kind: 'card', cardId: card.id }, updatedAt: '2026-01-01T00:00:01.000Z' };
+      return saved;
+    });
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: vi.fn(async () => ({ nodes: [saved], edges: [], sections: [] })),
+      whiteboardFreeLines: vi.fn(async () => []), updateWhiteboardNode,
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={linkedSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click(); });
+      const select = (name: string) => [...host.querySelectorAll<HTMLLabelElement>('.wb-inspector label')]
+        .find((item) => item.textContent?.startsWith(name))!.querySelector('select')!;
+      await act(async () => { const field = select('Verknüpfung'); field.value = 'card'; field.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { const field = select('Karte'); field.value = card.id; field.dispatchEvent(new Event('change', { bubbles: true })); });
+      await settleAutosave();
+      expect(updateWhiteboardNode).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('.wb-inspector')?.textContent).toContain('Alle Änderungen gespeichert');
+      expect(host.querySelector('.wb-linked-task')?.textContent).toContain('Quiet welcome screen');
+      await settleAutosave();
+      expect(updateWhiteboardNode).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('rejects invalid direct-resize geometry without showing an unsavable draft', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

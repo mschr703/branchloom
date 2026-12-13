@@ -201,6 +201,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const completedCardNavigation = useRef<'impact' | 'edge' | 'promotion' | null>(null);
   useEffect(() => { promotionRequest.current++; setPromotionPreview(null); setPromotionError(''); }, [promotionQueueState]);
   const [draft, setDraft] = useState<EditDraft>(emptyDraft);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const inspectorRef = useRef<HTMLElement | null>(null);
   const connectionIndexFocus = useRef(false);
   const [newNodeDraft, setNewNodeDraft] = useState<NewNodeDraft | null>(null);
@@ -1066,6 +1068,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         expectedUpdatedAt: current.updatedAt });
       if (latestProjectId.current !== pendingProjectId) return;
       boardRef.current = { ...boardRef.current, nodes: boardRef.current.nodes.map((item) => item.id === saved.id ? saved : item) };
+      // A new card link gives this box the card's canonical title. Rebase only the
+      // draft we just saved; leave newer typing or another selection untouched.
+      if (selectedRef.current === node.id) setDraft((current) => JSON.stringify(current) === JSON.stringify(value) ? draftOf(saved) : current);
       setBoard(boardRef.current);
     }).catch((reason: unknown) => {
       if (latestProjectId.current !== pendingProjectId) return;
@@ -1388,6 +1393,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {(board.sections?.length ?? 0) > 0 ? <label>Bereich<select value={newNodeDraft.sectionId ?? ''} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, sectionId: event.target.value || null })}><option value="">Freie Fläche</option>{board.sections?.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label> : null}
           <label>Verknüpfung<select value={newNodeDraft.referenceKind} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, referenceKind: event.target.value as EditDraft['referenceKind'] })}><option value="none">Keine</option><option value="card">Karte</option><option value="folder">Projektordner</option><option value="file">Projektdatei</option></select></label>
           {newNodeDraft.referenceKind === 'card' ? <label>Karte<select value={newNodeDraft.cardId} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
+          {newNodeDraft.referenceKind === 'card' && newNodeDraft.shape === 'note' ? <small>Die Box zeigt danach den Kartentitel. Dein Notiztext bleibt als Planbeschreibung erhalten.</small> : null}
           {newNodeDraft.referenceKind === 'folder' || newNodeDraft.referenceKind === 'file' ? <label>Relativer Projektpfad<input value={newNodeDraft.folderPath} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, folderPath: event.target.value })} /></label> : null}
           {discussionPanel({ kind: 'node', title: newNodeDraft.title, description: newNodeDraft.description })}
           <p className="wb-draft-status" role="status">{newNodeDraft.requiresReview ? 'AI-Vorschlag prüfen und bewusst als Entwurf speichern.' : autoSaving ? 'Speichert…' : newNodeDraft.title.trim() ? 'Speichert automatisch…' : 'Noch leer · verschwindet beim Wegklicken'}</p>
@@ -1420,6 +1426,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {sourceIdeaId && onOpenIdea ? <button className="text-button wb-open-material" type="button" onClick={() => onOpenIdea(sourceIdeaId)}><ExternalLink size={14} aria-hidden="true" /> Ursprung im Ideenraum öffnen</button> : null}
           {sourceIdeaId ? <IdeaLineage key={`${projectId}:${sourceIdeaId}`} projectId={projectId} sourceIdeaId={sourceIdeaId} onOpenIdea={onOpenIdea} /> : null}
           {draft.referenceKind === 'card' && !sourceIdeaId ? <label>Karte<select value={draft.cardId} onChange={(event) => setDraft({ ...draft, cardId: event.target.value })}><option value="">Karte auswählen</option>{snapshot.cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label> : null}
+          {draft.referenceKind === 'card' && selectedNode.reference?.kind !== 'card' && selectedNode.shape === 'note' && selectedNode.planState === 'draft' ? <small>Die Box zeigt danach den Kartentitel. Dein Notiztext bleibt als Planbeschreibung erhalten.</small> : null}
           {draft.referenceKind === 'folder' || draft.referenceKind === 'file' ? <label>Relativer {draft.referenceKind === 'file' ? 'Datei' : 'Ordner'}pfad<input value={draft.folderPath} onChange={(event) => setDraft({ ...draft, folderPath: event.target.value })} placeholder={draft.referenceKind === 'file' ? 'src/renderer/App.tsx' : 'src/renderer'} /></label> : null}
           <p className="wb-draft-status" role="status">{revisionNotice ? 'AI-Vorschlag wartet auf deine Prüfung.' : autoSaving ? 'Speichert…' : contentDirty ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p>
           <div className="wb-actions">{revisionNotice ? <button className="primary-button" type="button" disabled={busy || !draft.title.trim() || !validMaterialUrl(draft.materialUrl)} onClick={saveNode}>Vorschlag speichern</button> : null}
