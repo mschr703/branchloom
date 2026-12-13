@@ -31,7 +31,7 @@ it('advertises only the two narrow tools and passes no client metadata to team_r
   const tools = listing.result.tools;
   expect(tools.map((tool) => tool.name)).toEqual(['team_read', 'team_post']);
   expect(tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
-  expect(Object.keys(tools[0]!.inputSchema.properties)).toEqual([]);
+  expect(tools[0]!.inputSchema.properties).toEqual({ after: expect.objectContaining({ type: 'integer', minimum: 0, maximum: 20 }) });
   expect(Object.keys(tools[1]!.inputSchema.properties).sort()).toEqual(['kind', 'mutationId', 'replyTo', 'text']);
   expect(tools[1]!.inputSchema.properties.text).toMatchObject({ maxLength: 480 });
   expect(exchange).not.toHaveBeenCalled();
@@ -39,6 +39,24 @@ it('advertises only the two narrow tools and passes no client metadata to team_r
   expect(result).toEqual(success(view));
   expect(await teamAgentRpc(call('team_read', {}), exchange)).toEqual(success(view));
   expect(exchange.mock.calls).toEqual([[], []]);
+});
+
+it('allows an explicit message offset only on a read, with full history still available', async () => {
+  const exchange = vi.fn(async (_input?: unknown, _after?: number) => view);
+  for (const after of [-1, 21, 0.1, null, false, undefined, '1', {}, []]) {
+    expect(await teamAgentRpc(call('team_read', { after }), exchange)).toMatchObject({ error: { code: -32602 } });
+  }
+  for (const args of [call('team_post', { kind: 'note', text: 'Ready', after: 0 }),
+    call('team_read', { after: 1, runId: randomUUID() })]) {
+    expect(await teamAgentRpc(args, exchange)).toMatchObject({ error: { code: -32602 } });
+  }
+  expect(exchange).not.toHaveBeenCalled();
+  for (const after of [0, 7, 20]) {
+    expect(await teamAgentRpc(call('team_read', { after }), exchange)).toEqual(success(view));
+    expect(exchange).toHaveBeenLastCalledWith(undefined, after);
+  }
+  expect(await teamAgentRpc(call('team_read', {}), exchange)).toEqual(success(view));
+  expect(exchange).toHaveBeenLastCalledWith();
 });
 
 it('generates fresh mutation IDs, preserves a supplied retry ID and projects only validated message fields', async () => {

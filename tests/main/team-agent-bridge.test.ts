@@ -47,6 +47,187 @@ function toolPost(access: Access, args: Partial<Post>) {
     { jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_post', arguments: args } });
 }
 
+function toolRead(access: Access, after: number, signal = AbortSignal.timeout(3_500)) {
+  return call({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' }, {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
+      params: { name: 'team_read', arguments: { after } } }),
+  });
+}
+
+async function toolResult(response: Promise<Response>) {
+  const received = await response;
+  expect(received.status).toBe(200);
+  const { result } = await received.json();
+  expect(result.isError).toBe(false);
+  return JSON.parse(result.content[0].text);
+}
+
+function pairedGrants() {
+  const first = fixture();
+  const { group } = first;
+  const peer = group.messages.pop()!;
+  const read = vi.fn(async () => group);
+  const access = bridge.authorize({ runId: peer.runId, cardId: peer.cardId, group, read,
+    post: async (message) => {
+      group.messages.push({ ...peer, id: randomUUID(), kind: message.kind, text: message.text,
+        replyTo: message.replyTo ?? null, createdAt: new Date().toISOString() });
+      return group;
+    } });
+  return { ...first, peer: { access, read, cardId: peer.cardId } };
+}
+
+it('reads from zero and follows next without replaying old notes, keeping open peer questions and complete replies', async () => {
+  const { group, access, grant } = fixture();
+  const question = group.messages[0]!;
+  const old = 'Earlier decision'.padEnd(480, '.');
+  group.messages.push({ ...question, id: randomUUID(), kind: 'note', text: old });
+  const first = await toolResult(toolRead(access, 0));
+  expect(first.next).toBe(2);
+  expect(first.messages).toEqual([
+    { kind: 'question', id: question.id, cardId: question.cardId, text: question.text },
+    { kind: 'note', cardId: question.cardId, text: old },
+  ]);
+  expect(JSON.stringify(first)).not.toMatch(/createdAt|runId|agreement|yourCard/);
+  await toolResult(toolPost(access, { kind: 'note', text: 'My own note' }));
+  const mine = await toolResult(toolPost(access, { kind: 'question', text: 'Quantity field?' }));
+  const reply = 'stock_count'.padStart(480, 'x');
+  group.messages.push({ ...question, id: randomUUID(), kind: 'answer', replyTo: mine.message.id, text: reply });
+  const second = await toolResult(toolRead(access, first.next));
+  expect(second.next).toBe(5);
+  expect(second.messages).toEqual([first.messages[0],
+    { kind: 'answer', cardId: question.cardId, replyTo: mine.message.id, text: reply }]);
+  // Retrying the same cursor after a lost response must not silently skip a message.
+  expect(await toolResult(toolRead(access, first.next))).toEqual(second);
+  await toolResult(toolPost(access, { kind: 'answer', replyTo: question.id, text: 'Use qty.' }));
+  expect(await toolResult(toolRead(access, second.next))).toMatchObject({ next: 6, messages: [] });
+  expect(grant.read).toHaveBeenCalledTimes(4);
+});
+
+it('retains the full path for omitted or clipped context and can continue from a complete read', async () => {
+  const { group, access, grant } = fixture();
+  const prompt = () => teamAgentContext(group, grant.cardId, false, true);
+  expect(prompt()).toContain('without a startup read');
+  const text = 'Contract'.padEnd(460, '.') + ' last detail';
+  const peer = group.messages[0]!;
+  group.messages.push({ ...peer, id: randomUUID(), kind: 'note', text });
+  expect(prompt()).toContain('Excerpt only');
+  expect(prompt()).not.toContain('last detail');
+  const full = await toolResult(call({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' }, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_read' } }),
+  }));
+  expect(full.messages.at(-1).text).toBe(text);
+  const updates = await toolResult(toolRead(access, full.next));
+  expect(updates.messages).toEqual([{ cardId: peer.cardId, kind: 'question', id: peer.id, text: peer.text }]);
+  expect(JSON.stringify(updates).length).toBeLessThan(JSON.stringify(full).length / 2);
+  await toolResult(toolPost(access, { kind: 'answer', replyTo: peer.id, text: 'Use qty.' }));
+  expect((await toolResult(toolRead(access, 0))).messages[0]).toMatchObject({ id: peer.id, answered: true });
+  expect((await toolResult(toolRead(access, full.next))).messages).toEqual([]);
+});
+
+it('falls back to the full view for unknown, cross-grant, rotated and replaced history cursors', async () => {
+  const { group, access, grant } = fixture();
+  const other = fixture('Different workspace.');
+  const { next } = await toolResult(toolRead(access, 0));
+  expect(await toolResult(toolRead(other.access, next))).toMatchObject({ agreement: other.group.agreement,
+    yourCard: other.grant.cardId, messages: [{ id: other.group.messages[0]!.id }] });
+  expect(await toolResult(toolRead(access, next + 1))).toMatchObject({ agreement: group.agreement, yourCard: grant.cardId });
+  group.messages[0]!.id = randomUUID();
+  expect(await toolResult(toolRead(access, next))).toMatchObject({ agreement: group.agreement,
+    messages: [{ id: group.messages[0]!.id }] });
+  const renewed = await toolResult(toolRead(access, 0));
+  const replacement = bridge.authorize(grant);
+  expect(await toolResult(toolRead(replacement, renewed.next))).toMatchObject({ agreement: group.agreement, cards: group.cards.map(({ id }) => ({ id })) });
+  expect((await toolRead(access, next)).status).toBe(401);
+});
+
+it('unblocks both agents immediately when their own and the peer’s questions cross', async () => {
+  const { access, peer, grant } = pairedGrants();
+  const [ours, theirs] = await Promise.all([
+    toolResult(toolPost(access, { kind: 'question', text: 'Stock field?' })),
+    toolResult(toolPost(peer.access, { kind: 'question', text: 'Currency?' })),
+  ]);
+  const [forUs, forPeer] = await Promise.all([toolResult(toolRead(access, 0)), toolResult(toolRead(peer.access, 0))]);
+  expect(forUs).toMatchObject({ next: 2, pending: true, messages: [{ id: theirs.message.id, text: 'Currency?' }] });
+  expect(forPeer).toMatchObject({ next: 2, pending: true, messages: [{ id: ours.message.id, text: 'Stock field?' }] });
+  expect(grant.read).toHaveBeenCalledOnce();
+  expect(peer.read).toHaveBeenCalledOnce();
+  await Promise.all([
+    toolResult(toolPost(access, { kind: 'answer', replyTo: theirs.message.id, text: 'EUR' })),
+    toolResult(toolPost(peer.access, { kind: 'answer', replyTo: ours.message.id, text: 'qty' })),
+  ]);
+  const [answered, peerAnswered] = await Promise.all([
+    toolResult(toolRead(access, forUs.next)), toolResult(toolRead(peer.access, forPeer.next)),
+  ]);
+  expect(answered.messages).toEqual([{ cardId: peer.cardId, kind: 'answer', replyTo: ours.message.id, text: 'qty' }]);
+  expect(peerAnswered.messages).toEqual([{ cardId: grant.cardId, kind: 'answer', replyTo: theirs.message.id, text: 'EUR' }]);
+});
+
+it('waits inside one HTTP call and returns both complete answers arriving after its initial read', async () => {
+  const { access, peer, grant } = pairedGrants();
+  const first = await toolResult(toolPost(access, { kind: 'question', text: 'Stock field?' }));
+  const second = await toolResult(toolPost(access, { kind: 'question', text: 'Type?' }));
+  const waiting = toolResult(toolRead(access, 0));
+  await vi.waitFor(() => expect(grant.read).toHaveBeenCalledOnce(), { interval: 10 });
+  const long = 'integer'.padStart(480, 'x');
+  await toolResult(toolPost(peer.access, { kind: 'answer', replyTo: first.message.id, text: 'qty' }));
+  await toolResult(toolPost(peer.access, { kind: 'answer', replyTo: second.message.id, text: long }));
+  const result = await waiting;
+  expect(result.next).toBe(4);
+  expect(result.pending).not.toBe(true);
+  expect(result.messages).toEqual([
+    { cardId: peer.cardId, kind: 'answer', replyTo: first.message.id, text: 'qty' },
+    { cardId: peer.cardId, kind: 'answer', replyTo: second.message.id, text: long },
+  ]);
+  expect(grant.read).toHaveBeenCalledTimes(2);
+  expect(grant.post).toHaveBeenCalledTimes(2);
+});
+
+it('permits one waiter per grant and cancels it immediately on revocation', async () => {
+  const { access, grant } = pairedGrants();
+  await toolResult(toolPost(access, { kind: 'question', text: 'Stock field?' }));
+  const waiting = toolRead(access, 0);
+  await vi.waitFor(() => expect(grant.read).toHaveBeenCalledOnce(), { interval: 10 });
+  expect(await toolResult(toolRead(access, 0))).toMatchObject({ next: 1, pending: true, messages: [] });
+  bridge.revoke(grant.runId);
+  expect((await waiting).status).toBe(401);
+  expect((await toolRead(access, 0)).status).toBe(401);
+  expect(grant.read).toHaveBeenCalledTimes(2);
+});
+
+it('stops probing a disconnected client and rejects a revision changed mid-wait', async () => {
+  const disconnected = pairedGrants(), stale = pairedGrants();
+  await Promise.all([disconnected, stale].map(({ access }) => toolResult(toolPost(access, { kind: 'question', text: 'UTC?' }))));
+  const controller = new AbortController();
+  const cancelled = toolRead(disconnected.access, 0, controller.signal);
+  const waiting = toolRead(stale.access, 0);
+  await vi.waitFor(() => {
+    expect(disconnected.grant.read).toHaveBeenCalledOnce();
+    expect(stale.grant.read).toHaveBeenCalledOnce();
+  }, { interval: 10 });
+  controller.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  stale.group.revision++;
+  stale.group.agreement = 'PRIVATE_NEW_REVISION';
+  const response = await (await waiting).json();
+  expect(response.result.isError).toBe(true);
+  expect(JSON.stringify(response)).not.toContain('PRIVATE_NEW_REVISION');
+  expect(stale.grant.read).toHaveBeenCalledTimes(2);
+  expect(disconnected.grant.read).toHaveBeenCalledOnce();
+});
+
+it('ends an unanswered wait at the shared request budget with capacity for a final check', async () => {
+  const { access, peer, grant } = pairedGrants();
+  const asked = await toolResult(toolPost(access, { kind: 'question', text: 'Field?' }));
+  for (let i = 0; i < 32; i++) await (await call(access)).json();
+  const pending = await toolResult(toolRead(access, 0));
+  expect(pending).toMatchObject({ next: 1, pending: true, messages: [] });
+  expect(grant.read).toHaveBeenCalledTimes(34);
+  await toolResult(toolPost(peer.access, { kind: 'answer', replyTo: asked.message.id, text: 'quantity' }));
+  expect(await toolResult(toolRead(access, pending.next))).toMatchObject({ next: 2, messages: [{ text: 'quantity' }] });
+});
+
 it('serves only scoped team tools to Codex via inline configuration without changing permissions or exposing a token in argv', async () => {
   const { access, group, grant } = fixture();
   const rpc = { ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' };

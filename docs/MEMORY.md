@@ -26,6 +26,14 @@ Endet der fragende Lauf vor dem Abruf, prüfe die Antwort und das Ergebnis zusam
 - Änderungen an Titel, Beschreibung, Planungsbereich oder nächstem Schritt sowie entfernte Karten machen eine Absprache überprüfungsbedürftig. Während aktiver Läufe ist die Gruppe gesperrt. Eine neue Bestätigung beginnt einen neuen Nachrichtenverlauf. **Gruppe trennen** löscht die Absprache und ihre Nachrichten für alle beteiligten Karten. Die Versionsbindung früherer lokaler Läufe bleibt erhalten.
 - Ändert sich eine ausgewählte Karte oder kommt während der Bearbeitung eine Meldung hinzu, prüfe vor dem Speichern oder Trennen den aktuellen Stand. Die App bewahrt deinen Entwurf bei einem Versionskonflikt. Ein neuer Verlauf ersetzt die bisherigen Nachrichten der Gruppe.
 
+### Weniger Wiederholungen bei Codex
+
+Bei vollständigem Startkontext kann der Agent direkt fragen oder antworten. Branchloom kennzeichnet gekürzte Verläufe und weist den Agenten dann auf den vollständigen Abruf mit `team_read({})` hin. Dieser Abruf bleibt jederzeit möglich.
+
+Mit `team_read({"after":0})` kann Codex zuerst die Beiträge anderer Läufe und anschließend mit dem zurückgegebenen Wert `next` nur die Änderungen abrufen. Unbeantwortete Fragen anderer Karten bleiben sichtbar. Ein unbekannter Lesestand führt zum vollständigen Verlauf. Nur der aktuelle Lauf kann seinen Lesestand verwenden.
+
+Bei einer offenen eigenen Frage kann die Brücke innerhalb eines einzigen Werkzeugaufrufs kurz auf eine Antwort warten. Bei einer Gegenfrage kehrt sie direkt zurück. Sie beginnt höchstens neun weitere Abfragen innerhalb von 24 Sekunden. Eine laufende Netzwerkabfrage kann länger dauern. Bei Stopp, Verlust der Berechtigung oder geänderter Absprache endet die Wartefunktion. Es wird kein zusätzlicher Agent gestartet.
+
 ### Freigabe und Grenzen
 
 Mitglieder mit Lesezugriff auf das Projekt können die Absprachen sehen. Die Gruppen begrenzen den Kontext der Agenten. Sie sind keine privaten Unterhaltungen. Der Teamzugang übergibt weder die persönliche Notizsammlung noch vollständige fremde Aufträge, lokale Zugangsdaten oder Terminalprotokolle. Teile nur projekttaugliche Inhalte. Die Erkennung bekannter Schlüsselformate und persönlicher Pfade ist begrenzt.
