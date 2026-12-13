@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamCoordinationGroup, TeamCoordinationSnapshot } from '../../src/shared/team-coordination';
-import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT } from '../../src/shared/team-coordination';
+import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT } from '../../src/shared/team-coordination';
 import { TeamCoordinationPanel } from '../../src/renderer/components/TeamCoordinationPanel';
 
 type Props = ComponentProps<typeof TeamCoordinationPanel>;
@@ -24,6 +24,10 @@ const group: TeamCoordinationGroup = {
 };
 const empty: TeamCoordinationSnapshot = { ...target, canManage: true, group: null };
 const connected: TeamCoordinationSnapshot = { ...empty, group };
+const notes = (count: number): TeamCoordinationGroup['messages'] => Array.from({ length: count }, (_, index) => ({
+  id: 'm' + index, kind: 'note', cardId: 'api', runId: 'run-api', text: 'Eintrag ' + (index + 1),
+  replyTo: null, createdAt: new Date(Date.parse(stamp) + (index + 1) * 1000).toISOString(),
+}));
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 function deferred() {
   let resolve!: (value: TeamCoordinationSnapshot) => void;
@@ -149,7 +153,7 @@ it('allows reapproval of a changed plan, but never silently drops a removed grou
   await view.click(view.choices().find((item) => item.checked)!);
   await view.click(view.choices()[0]!);
   await view.click(view.button('Absprache bestätigen'));
-  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3,
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3, expectedMessages: 1,
     cardIds: ['api', 'else'], agreement: group.agreement });
 });
 
@@ -162,7 +166,7 @@ it('blocks changes while a known run is active and only removes after a second, 
   expect(view.save).not.toHaveBeenCalled();
   view.save.mockResolvedValue(empty);
   await view.click(view.button('Trennung bestätigen'));
-  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3,
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3, expectedMessages: 1,
     cardIds: [], agreement: '', remove: true });
   expect(view.host.textContent).not.toContain(group.agreement);
 });
@@ -258,4 +262,190 @@ it('never replaces a confirmed write with an older in-flight read', async () => 
 it('leaves card views usable with older clients', async () => {
   const view = await setup(null);
   expect(view.host.childElementCount).toBe(0);
+});
+
+it('keeps older unanswered questions visible alongside the last six messages and identifies the answering card', async () => {
+  const many = { ...group, messages: [...group.messages, ...notes(8)] };
+  const view = await setup({ ...connected, group: many, canManage: false });
+  const history = view.host.querySelector('.team-coordination-history')!;
+  expect(history.querySelectorAll('li')).toHaveLength(7);
+  expect(history.querySelector('[data-open]')?.textContent).toContain('Welches Feld?');
+  expect(history.textContent).toContain('„Vertrag definieren“');
+  expect(history.textContent).toContain('beim nächsten Start');
+  expect(history.textContent).not.toContain('Eintrag 1');
+  await view.click(view.button('Alle 9 anzeigen'));
+  expect(history.querySelectorAll('li')).toHaveLength(9);
+  await view.click(view.button('Weniger anzeigen'));
+  await view.render({ cards: cards.map(card => card.id === 'api' ? { ...card, runningSince: stamp } : card) });
+  expect(history.textContent).toContain('im laufenden Auftrag');
+  await view.render({ offline: true });
+  expect(history.textContent).not.toContain('im laufenden Auftrag');
+  expect(view.post).not.toHaveBeenCalled();
+});
+
+it('distinguishes an unknown answer receipt from an uncollected or fetched answer without implying acceptance', async () => {
+  const answered = { ...connected, group: { ...group, messages: [...group.messages, {
+    id: 'a', cardId: 'api', runId: 'r', kind: 'answer' as const, replyTo: 'q', text: 'Code', createdAt: stamp,
+  }] } };
+  const view = await setup(answered);
+  const answer = () => view.host.querySelector('[data-kind="answer"]')!;
+  expect(answer().textContent).not.toContain('abgerufen');
+  for (const fetchedAt of [null, stamp]) {
+    view.read.mockResolvedValue({ ...answered, group: { ...group, messages: [
+      ...group.messages, { ...answered.group.messages[1], fetchedAt },
+    ] } });
+    await tick();
+    expect(answer().textContent).toContain(fetchedAt ? 'Vom fragenden Lauf abgerufen' : 'Noch nicht vom fragenden Lauf abgerufen');
+    expect(answer().textContent).not.toMatch(/umgesetzt|bestätigt/);
+  }
+  view.read.mockResolvedValue({ ...answered, group: { ...group, messages: [
+    { ...group.messages[0], askingRunEnded: true }, { ...answered.group.messages[1], fetchedAt: null },
+  ] } });
+  await tick();
+  expect(answer().textContent).toContain('Der fragende Lauf ist beendet');
+  expect(answer().textContent).toContain('Prüfe das Ergebnis vor der Freigabe');
+});
+
+it('distinguishes reserved answer slots from a full history and restarts only after explicit approval', async () => {
+  const reserved = { ...group, messages: [...group.messages, ...notes(TEAM_HISTORY_LIMIT - 2)] };
+  const view = await setup({ ...connected, group: reserved });
+  expect(view.host.textContent).toContain('nur noch Platz für Antworten');
+  expect(view.summary().textContent).toContain('offene Frage');
+  await view.click(view.button('Absprache bearbeiten'));
+  expect(view.button('Absprache bestätigen').disabled).toBe(true);
+  await view.click(view.button('Abbrechen'));
+  const full = { ...group, messages: [...reserved.messages, { id: 'reply', cardId: 'api', runId: 'r', kind: 'answer',
+    text: 'Code', replyTo: 'q', createdAt: '2026-04-04T10:01:00Z' }] };
+  view.read.mockResolvedValue({ ...connected, group: full });
+  await tick();
+  expect(view.summary().textContent).toContain('Verlauf voll');
+  await view.click(view.button('Absprache bearbeiten'));
+  expect(view.host.textContent).toContain('werden nicht übernommen');
+  expect(view.save).not.toHaveBeenCalled();
+  view.save.mockResolvedValue({ ...connected, group: { ...group, revision: 4, messages: [] } });
+  await view.click(view.button('Neuen Verlauf beginnen'));
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3,
+    cardIds: ['api', 'ui'], expectedMessages: TEAM_HISTORY_LIMIT, agreement: group.agreement });
+  expect(view.host.textContent).not.toContain('Verlauf voll');
+  expect(view.host.querySelector('.team-coordination-history li')).toBeNull();
+});
+
+it('tracks versions at selection time, prevents a double link and requires review when a chosen card changes', async () => {
+  const board = cards.map(card => ({ ...card, revision: 0, coordination: card.id === 'else' ? { id: 'another' } : undefined }));
+  const view = await setup(empty, { cards: board });
+  await view.click(view.button('Karten verbinden'));
+  expect(view.choices()[1]?.disabled).toBe(true);
+  expect(view.choices()[1]?.parentElement?.textContent).toContain('Andere Absprache');
+  await view.click(view.choices()[0]!);
+  await view.input('Zuständigkeiten');
+  await view.render({ cards: board.map(card => card.id === 'ui' ? { ...card, revision: 1 } : card) });
+  expect(view.button('Absprache bestätigen').disabled).toBe(true);
+  expect(view.host.textContent).toContain('„Maske bauen“ wurde geändert');
+  await view.click(view.button('Entwurf fortsetzen'));
+  expect(view.save).not.toHaveBeenCalled();
+  expect(view.editor().value).toBe('Zuständigkeiten');
+  await view.click(view.button('Absprache bestätigen'));
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: null, expectedRevision: 0,
+    expectedCards: { api: 0, ui: 1 }, cardIds: ['api', 'ui'], agreement: 'Zuständigkeiten' });
+});
+
+it('checks new messages even during removal and binds an explicitly continued draft to the reviewed card versions', async () => {
+  const current = { ...group, cards: group.cards.map(card => ({ ...card, revision: 1 })) };
+  const view = await setup({ ...connected, group: current });
+  await view.click(view.button('Gruppe trennen'));
+  const more = { ...current, messages: [...group.messages, ...notes(1)] };
+  view.read.mockResolvedValue({ ...connected, group: more });
+  await tick();
+  expect(view.button('Trennung bestätigen').disabled).toBe(true);
+  await view.click(view.button('Entwurf verwerfen'));
+  await view.click(view.button('Absprache bearbeiten'));
+  await view.input('Mein Text');
+  const changed = { ...more, cards: more.cards.map(card => ({ ...card, revision: 2 })) };
+  view.read.mockResolvedValue({ ...connected, group: changed });
+  await tick();
+  expect(view.button('Absprache bestätigen').disabled).toBe(true);
+  await view.click(view.button('Entwurf fortsetzen'));
+  view.read.mockResolvedValue({ ...connected, group: { ...changed, messages: [...group.messages, ...notes(2)] } });
+  await tick();
+  expect(view.host.textContent).toContain('neue Meldungen');
+  expect(view.button('Absprache bestätigen').disabled).toBe(true);
+  await view.click(view.button('Entwurf fortsetzen'));
+  expect(view.save).not.toHaveBeenCalled();
+  await view.click(view.button('Absprache bestätigen'));
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 3,
+    expectedMessages: 3, expectedCards: { api: 2, ui: 2 }, cardIds: ['api', 'ui'], agreement: 'Mein Text' });
+});
+
+it('keeps the edited text but uses the reviewed current membership when explicitly continuing across a newer agreement', async () => {
+  const view = await setup(connected);
+  await view.click(view.button('Absprache bearbeiten'));
+  await view.input('Mein Text');
+  view.read.mockResolvedValue({ ...connected, group: { ...group, revision: 4, agreement: 'Neuer Stand',
+    messages: [], cards: [group.cards[0], { id: 'else', title: 'Ablage', active: true, changed: false }] } });
+  await tick();
+  expect(view.host.textContent).toContain('aktuelle Kartenauswahl');
+  await view.click(view.button('Entwurf fortsetzen'));
+  expect(view.editor().value).toBe('Mein Text');
+  expect(view.choices().find(node => node.checked)?.parentElement?.textContent).toContain('Ablage');
+  expect(view.save).not.toHaveBeenCalled();
+  await view.click(view.button('Absprache bestätigen'));
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 4,
+    expectedMessages: 0, cardIds: ['api', 'else'], agreement: 'Mein Text' });
+});
+
+it('keeps text editable through a temporary outage and prevents a duplicate save after a lost response', async () => {
+  const view = await setup(connected);
+  await view.click(view.button('Absprache bearbeiten'));
+  view.read.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 502).'));
+  await tick();
+  expect(view.summary().textContent).toContain('Offline');
+  expect(view.editor().matches(':disabled')).toBe(false);
+  await view.input('Auch offline');
+  expect(view.button('Absprache bestätigen').disabled).toBe(true);
+  await view.click(view.button('Erneut versuchen'));
+  view.save.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await view.click(view.button('Absprache bestätigen'));
+  expect(view.editor().value).toBe('Auch offline');
+  view.read.mockResolvedValue({ ...connected, group: { ...group, revision: 4, agreement: 'Auch offline', messages: [] } });
+  await tick();
+  expect(view.host.textContent).toContain('entspricht bereits deiner Änderung');
+  await view.click(view.button('Zum aktuellen Stand'));
+  expect(view.save).toHaveBeenCalledOnce();
+  expect(view.host.querySelector('textarea')).toBeNull();
+});
+
+it('retains a local card selection when only the shared text changes and omits partial version maps for older boards', async () => {
+  const view = await setup(connected, { cards: cards.map(card => card.id === 'api' ? { ...card, revision: 1 } : card) });
+  await view.click(view.button('Absprache bearbeiten'));
+  await view.click(view.choices().find(node => !node.checked)!);
+  view.read.mockResolvedValue({ ...connected, group: { ...group, revision: 4, agreement: 'Neue Absprache', messages: [] } });
+  await tick();
+  await view.click(view.button('Entwurf fortsetzen'));
+  expect(view.editor().value).toBe('Neue Absprache');
+  expect(view.choices().filter(node => node.checked)).toHaveLength(2);
+  await view.click(view.button('Absprache bestätigen'));
+  expect(view.save).toHaveBeenCalledExactlyOnceWith({ ...target, groupId: group.id, expectedRevision: 4,
+    expectedMessages: 0, cardIds: ['api', 'ui', 'else'], agreement: 'Neue Absprache' });
+});
+
+it('links only to active peer cards while online and outside a draft, including for readers', async () => {
+  const onOpenCard = vi.fn();
+  const view = await setup({ ...connected, canManage: false }, { onOpenCard });
+  const links = () => [...view.host.querySelectorAll<HTMLButtonElement>('.team-coordination-members button')];
+  expect(links()).toHaveLength(1);
+  expect(links()[0]!.getAttribute('aria-label')).toContain('Karte „Maske bauen“ öffnen');
+  await view.click(links()[0]!);
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('ui');
+  await view.render({ offline: true });
+  expect(links()).toHaveLength(0);
+  view.read.mockResolvedValue(connected);
+  await view.render({ offline: false });
+  await view.click(view.button('Absprache bearbeiten'));
+  expect(links()).toHaveLength(0);
+  await view.click(view.button('Abbrechen'));
+  expect(links()).toHaveLength(1);
+  view.read.mockResolvedValue({ ...connected, group: { ...group, stale: true,
+    cards: [group.cards[0], { ...group.cards[1], active: false, changed: true }] } });
+  await tick();
+  expect(links()).toHaveLength(0);
 });

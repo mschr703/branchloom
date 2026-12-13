@@ -99,15 +99,20 @@ it('binds worker reads, questions and replies to the live member, device, card, 
     await expect(f.host.saveTeamCoordination({ ...f.create, groupId, expectedRevision: revision })).rejects.toThrow('Laufende');
     const asked = (await f.guest.postTeamCoordination(question)).group!;
     const board = await f.guest.board(f.target);
-    expect(board.cards.map((card) => card.coordination)).toEqual([{ id: groupId, openQuestions: 1 }, { id: groupId, openQuestions: 1 }]);
+    expect(board.cards.find((card) => card.id === f.a.id)?.coordination).toEqual({ id: groupId, openQuestions: 1, askedHere: 1 });
+    expect(board.cards.find((card) => card.id === f.b.id)?.coordination).toEqual({ id: groupId, openQuestions: 1, askedHere: 0 });
     expect(JSON.stringify(board)).not.toContain('Which field?');
     expect(asked.messages).toMatchObject([{ kind: 'question', cardId: f.a.id, runId: worker.runId }]);
     expect((await f.guest.postTeamCoordination(question)).group).toEqual(asked);
     const answer = { ...peer, mutationId: randomUUID(), kind: 'answer' as const, replyTo: asked.messages[0]!.id, text: 'Use id.' };
     await f.host.postTeamCoordination(answer);
     expect((await f.guest.board(f.target)).cards.every((card) => card.coordination?.openQuestions === 0)).toBe(true);
+    expect((await f.host.readTeamRunCoordination(peer)).group!.messages[1]?.fetchedAt).toBeNull();
     await f.guest.postTeamCoordination({ ...worker, mutationId: randomUUID(), kind: 'note', text: 'Client ready.' });
+    expect((await f.guest.teamCoordination(f.target)).group!.messages[1]?.fetchedAt).toBeNull();
     const shared = (await f.guest.readTeamRunCoordination(worker)).group!;
+    expect(shared.messages[1]?.fetchedAt).toEqual(expect.any(String));
+    expect((await f.host.teamCoordination(f.target)).group!.messages[1]?.fetchedAt).toEqual(shared.messages[1]?.fetchedAt);
     expect(shared.messages.map((message) => message.kind)).toEqual(['question', 'answer', 'note']);
     expect(shared.messages[1]).toMatchObject({ cardId: f.b.id, runId: peer.runId, replyTo: asked.messages[0]!.id });
     expect(JSON.stringify(shared)).not.toMatch(/PRIVATE_|deviceId|actorId|mutationId/);
@@ -121,11 +126,32 @@ it('binds worker reads, questions and replies to the live member, device, card, 
   } finally { await f.close(); }
 });
 
+it('preserves the reviewed participant versions across HTTP and prevents removal after a new question', async () => {
+  const f = await fixture();
+  try {
+    const expectedCards = { [f.a.id]: 0, [f.b.id]: 0 };
+    const create = { ...f.create, expectedCards };
+    f.store.updateCard({ id: f.b.id, nextStep: 'Check the title' });
+    await expect(f.host.saveTeamCoordination(create)).rejects.toThrow('geändert');
+    const group = (await f.host.saveTeamCoordination({ ...create, expectedCards: { ...expectedCards, [f.b.id]: 1 } })).group!;
+    expect(group.cards.map((c) => c.revision)).toEqual([0, 1]);
+    const worker = { ...f.start(f.a.id, f.member.member.id, 'running'), groupId: group.id, revision: group.revision };
+    await f.guest.postTeamCoordination({ ...worker, mutationId: randomUUID(), kind: 'question', text: 'Another choice?' });
+    f.store.db.prepare("UPDATE team_member_runs SET state = 'succeeded' WHERE id = ?").run(worker.runId);
+    const remove = { ...f.target, groupId: group.id, expectedRevision: group.revision, remove: true, cardIds: [], agreement: '' };
+    await expect(f.host.saveTeamCoordination({ ...remove, expectedMessages: 0 })).rejects.toThrow('geändert');
+    expect((await f.host.teamCoordination(f.target)).group?.messages).toHaveLength(1);
+    expect((await f.host.saveTeamCoordination({ ...remove, expectedMessages: 1 })).group).toBeNull();
+  } finally { await f.close(); }
+});
+
 it('rejects spoofed identity, unbounded commands and private text even when the desktop checks are bypassed', async () => {
   const f = await fixture();
   try {
     const body = { groupId: null, expectedRevision: 0, agreement: 'New agreement', cardIds: [f.a.id, f.b.id] };
     for (const invalid of [{ memberId: f.member.member.id }, { agreement: privatePathFixture },
+      { expectedCards: [] }, { expectedCards: { [f.a.id]: 0 } }, { expectedCards: { [f.a.id]: 0, [f.b.id]: -1 } },
+      { expectedMessages: '1' }, { expectedMessages: 21 },
       { agreement: 'x'.repeat(1_201) }, { agreement: 'x'.repeat(8_193) }, { cardIds: [f.a.id] },
       { cardIds: [f.a.id, f.a.id] }, { cardIds: Array.from({ length: 9 }, () => randomUUID()) }]) {
       expect((await f.raw('', { ...body, ...invalid }, f.owner.credential)).status).toBe(400);
@@ -170,6 +196,8 @@ it('fails closed on old servers and invalid replies, and projects only allowed f
     for (const invalid of [{ locked: 'false' }, { workspaceId: randomUUID() }, { projectId: randomUUID() }, { cardId: randomUUID() },
       { group: { ...group, cards: [group.cards[0], group.cards[0]] } }, { group: { ...group, revision: 1.5 } },
       { group: { ...group, messages: [{ ...note, cardId: randomUUID() }] } },
+      { group: { ...group, messages: [{ ...note, fetchedAt: group.updatedAt }] } },
+      { group: { ...group, cards: group.cards.map((card) => ({ ...card, revision: -1 })) } },
       { group: { ...group, messages: [{ ...note, kind: 'answer', replyTo: randomUUID() }] } },
       { group: { ...group, messages: [{ ...note, text: privatePathFixture }] } },
       { group: { ...group, messages: Array.from({ length: 21 }, () => ({ ...note, id: randomUUID() })) } }]) {

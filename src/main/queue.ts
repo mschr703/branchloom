@@ -6,6 +6,7 @@ import { detectQueueFailureLoop } from './loop-guard';
 import { AgentSpawnError } from './cli';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
+import { cardRunGate } from './parallel-runs';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
@@ -51,7 +52,7 @@ const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
 
 function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'approval') return 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.';
-  if (workflow.pauseReason === 'manual') return 'Workflow wartet auf Bestätigung eines manuellen Schritts.';
+  if (workflow.pauseReason === 'manual') return workflow.startError?.message ?? 'Workflow wartet auf Bestätigung eines manuellen Schritts.';
   if (workflow.pauseReason === 'review') return workflow.startError?.message ?? 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.';
   if (workflow.pauseReason === 'wireframe') return 'Wireframe zur aktiven Karte im Designbereich speichern und aktuell freigeben. Danach Workflow und Queue bewusst fortsetzen.';
   return 'Aktiven Workflow prüfen und ausdrücklich fortsetzen.';
@@ -452,6 +453,11 @@ export class ProjectQueueEngine {
         if (this.store.activeSessionForProject(projectId)) return;
         const next = this.store.nextQueueCard(projectId);
         if (!next) return; // Running but idle: newly created To-Do cards can be picked up.
+        const gate = cardRunGate(this.store, next.id);
+        if (gate.dependencies.some((item) => item.status === 'blocked')) {
+          this.pause(projectId, gate.blockers.join(' '));
+          return;
+        }
         const gitBlockers = queueUnintegratedDependencies(this.store, next.id);
         if (gitBlockers.length) {
           if (queueCanWaitForAutomaticIntegration(this.store, projectId, next.id)) {

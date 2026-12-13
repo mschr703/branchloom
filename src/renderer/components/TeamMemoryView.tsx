@@ -11,6 +11,13 @@ type Props = {
 };
 type Item = CollaborativeTeamBoard['cards'][number];
 
+function withQuestions(board: CollaborativeTeamBoard, groupId: string, openQuestions: number): CollaborativeTeamBoard {
+  if (!board.cards.some((card) => card.coordination?.id === groupId &&
+    card.coordination.openQuestions !== openQuestions)) return board;
+  return { ...board, cards: board.cards.map((card) => card.coordination?.id === groupId
+    ? { ...card, coordination: { ...card.coordination, openQuestions } } : card) };
+}
+
 export function TeamMemoryView(props: Props) {
   return <TeamMemoryProject key={props.workspaceId + '/' + props.projectId} {...props} />;
 }
@@ -25,17 +32,18 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const [refresh, setRefresh] = useState(0);
   const [offline, setOffline] = useState(false);
   const [failed, setFailed] = useState(false);
-  const reload = () => setRefresh((value) => value + 1);
-  // The selected conversation refreshes more often than the index. Apply its count to all linked rows together.
+  // Only reconcile detail updates received while this particular index request was in flight.
+  const pendingIndex = useRef<Map<string, number> | null>(null);
+  const reload = () => { pendingIndex.current = null; setRefresh((value) => value + 1); };
   const syncQuestions = useCallback((groupId: string, openQuestions: number) => {
-    setBoard((current) => {
-      if (!current?.cards.some((card) => card.coordination?.id === groupId &&
-        card.coordination.openQuestions !== openQuestions)) return current;
-      return { ...current, cards: current.cards.map((card) => card.coordination?.id === groupId
-        ? { ...card, coordination: { id: groupId, openQuestions } } : card) };
-    });
+    pendingIndex.current?.set(groupId, openQuestions);
+    setBoard((current) => current && withQuestions(current, groupId, openQuestions));
   }, []);
-  const clearDenied = useCallback(() => { setBoard(null); setFailed(true); }, []);
+  const clearDenied = useCallback(() => {
+    pendingIndex.current = null;
+    pinned.current = undefined;
+    setBoard(null); setOffline(false); setFailed(true);
+  }, []);
   useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')),
     [registerLeaveGuard, editing]);
 
@@ -50,16 +58,22 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
     async function read() {
       if (pending || !active) return;
       pending = true;
+      const updates = new Map<string, number>();
+      pendingIndex.current = updates;
       try {
         const focusCardId = pinned.current?.id;
-        const next = await window.studio.teamBoard({ workspaceId, projectId, ...(focusCardId ? { focusCardId } : {}) });
-        if (!active) return;
+        let next = await window.studio.teamBoard({ workspaceId, projectId, ...(focusCardId ? { focusCardId } : {}) });
+        if (!active || pendingIndex.current !== updates) return;
+        for (const [groupId, count] of updates) next = withQuestions(next, groupId, count);
         setBoard(next); setOffline(false); setFailed(false);
       } catch (reason) {
-        if (!active) return;
+        if (!active || pendingIndex.current !== updates) return;
         if (String(reason).includes('Coordinator is unavailable')) setOffline(true);
         else { setBoard(null); setFailed(true); }
-      } finally { pending = false; }
+      } finally {
+        if (pendingIndex.current === updates) pendingIndex.current = null;
+        pending = false;
+      }
     }
     void read();
     const update = () => { if (!document.hidden) void read(); };
@@ -96,7 +110,9 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   }
   return <section className="team-memory" aria-label="Gemeinsame Absprachen">
     <div className="team-memory-intro">
-      <p>Verbundene Karten teilen ihre Absprache und die Rückfragen der Agenten. Persönliche Notizen bleiben lokal.</p>
+      <p>{cards.length === 1 && !board?.truncated && !active?.coordination
+        ? 'Lege im Board eine zweite Karte an, um beide über eine Absprache zu verbinden.'
+        : 'Verbundene Karten teilen ihre Absprache und die Rückfragen der Agenten.'} Persönliche Notizen bleiben lokal.</p>
       <button type="button" className="icon-button" aria-label="Team-Memory aktualisieren" onClick={reload}>
         <RefreshCw size={15} aria-hidden="true" />
       </button>
@@ -122,7 +138,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
               onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
-            offline={offline} initiallyOpen onEditing={setEditing} onSaved={reload}
+            offline={offline} initiallyOpen onEditing={setEditing} onSaved={reload} onOpenCard={onOpenCard}
             onQuestions={syncQuestions} onAccessDenied={clearDenied} />
         </div>
       </div>}

@@ -51,6 +51,7 @@ export interface TeamMemberWorkerInput {
 export interface TeamMemberWorkerResult {
   runId: string; state: 'succeeded' | 'failed'; exitCode: number | null;
   worktreePath: string; changedPaths: string[]; reportConfirmed: boolean;
+  startError?: string;
 }
 
 function git(cwd: string, args: string[]): string {
@@ -212,21 +213,21 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         snapshot.cardId !== run.cardId) throw new Error('Invalid coordination scope.');
       return requireCurrentGroup(snapshot.group, run.cardId, binding);
     };
-    let shared = '';
+    let agreement: string | undefined;
     if (binding) {
       if (!canCoordinate) throw new Error('Update Branchloom to use this team agreement.');
       const current = verify(await input.remote.teamCoordination!({ workspaceId: run.workspaceId,
         projectId: run.projectId, cardId: run.cardId }));
-      shared = teamAgentContext(current, run.cardId, false, input.agent.kind === 'codex');
+      agreement = current.agreement;
       bridge = new TeamAgentBridge();
       await bridge.start();
     }
     assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
       { field: 'Team card brief', text: run.cardBrief },
       ...(planningContext ? [{ field: 'Saved team card planning', text: planningContext }] : [])]);
-    const prompt = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}` +
-      (planningContext ? `\n\n${planningContext}` : '') + (shared ? `\n\n${shared}` : '');
-    if (prompt.length > 30_000) throw new Error('Member task prompt is too long.');
+    const task = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}` +
+      (planningContext ? `\n\n${planningContext}` : '');
+    if (task.length > 30_000) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     mkdirSync(input.worktreeBase, { recursive: true });
     const base = realpathSync.native(input.worktreeBase);
@@ -240,8 +241,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     git(root, ['worktree', 'add', '-b', branch, path, run.baseCommit]);
     if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, input.agent),
+    const launchArgs = (prompt: string) => [...launcher.prefixArgs, ...codexPackagedArgs(launcher, input.agent),
       ...buildAgentArgs(input.agent, prompt, 'one-shot', undefined, undefined, 'workspace')];
+    const unlinkedArgs = binding ? null : launchArgs(task);
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
     const response = await input.remote.claimMemberRun(binding ? { ...target, coordination: binding } : target);
     confirmedRun(response.run, input);
@@ -254,9 +256,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;
-    emit('state', response.run.stopRequestedAt
-      ? 'Coordinator requested a stop before the local agent started.'
-      : 'Local agent starting in an isolated worktree.');
+    let startError: string | undefined;
     let processResult: number | null;
     let runningReport: Promise<void> | null = null;
     let heartbeat: NodeJS.Timeout | null = null;
@@ -299,15 +299,31 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const revoke = () => bridge?.revoke(run.id);
     try {
       let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
-      if (binding && bridge) {
+      let args = unlinkedArgs;
+      if (response.run.stopRequestedAt || localSignal.aborted) {
+        startError = 'Agent nicht gestartet. Der Lauf wurde vor dem Start gestoppt.';
+      } else if (binding && bridge) {
+        // Worktree preparation can take time. Only the run-bound read after the claim may supply launch messages.
         const scope = { ...target, cardId: run.cardId, groupId: binding.id, revision: binding.revision };
-        teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding,
-          read: async () => verify(await input.remote.readTeamRunCoordination!(scope)),
+        const read = async () => verify(await input.remote.readTeamRunCoordination!(scope));
+        startError = 'Agent nicht gestartet. Die Team-Absprache konnte nicht bestätigt werden. Prüfe Verbindung und Freigabe.';
+        const current = await read();
+        if (current.agreement !== agreement) throw new Error('Team agreement changed.');
+        const prompt = task + '\n\n' + teamAgentContext(current, run.cardId, false, input.agent.kind === 'codex');
+        if (prompt.length > 30_000) {
+          startError = 'Agent nicht gestartet. Auftrag und Team-Absprache überschreiten zusammen 30.000 Zeichen.';
+          throw new Error(startError);
+        }
+        localSignal.throwIfAborted();
+        args = launchArgs(prompt);
+        teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding, read,
           post: async (message) => verify(await input.remote.postTeamCoordination!({ ...scope, ...message })) });
         if (input.agent.kind === 'codex') args.splice(launcher.prefixArgs.length, 0, ...teamCodexArgs(teamEnvironment));
         localSignal.addEventListener('abort', revoke, { once: true });
+        startError = undefined;
       }
-      processResult = response.run.stopRequestedAt ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
+      if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
+      processResult = !args || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
         codexJson: input.agent.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal, onSpawn: () => {
           childAlive = true;
           sendRunningReport();
@@ -316,6 +332,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         } });
     } catch (error) {
       if (error instanceof ProcessStopUnconfirmedError) throw error;
+      if (localSignal.aborted) startError = 'Agent nicht gestartet. Der Lauf wurde vor dem Start gestoppt.';
+      else if (error instanceof TeamRemoteAccessDeniedError)
+        startError = 'Agent nicht gestartet. Prüfe, ob der Lauf gestoppt oder dein Teamzugriff entzogen wurde.';
       processResult = null;
     } finally {
       revoke();
@@ -331,12 +350,19 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
       deviceId: run.deviceId, state, exitCode: processResult, changedPaths: paths };
+    const result = (reportConfirmed: boolean): TeamMemberWorkerResult => {
+      if (startError) {
+        if (!reportConfirmed) startError += ' Die Bestätigung des Teamservers steht aus.';
+        emit('state', startError);
+      }
+      return { runId: run.id, state, exitCode: processResult, worktreePath: path, changedPaths: paths,
+        reportConfirmed, ...(startError ? { startError } : {}) };
+    };
     if (input.reportOutbox) {
       try { await input.reportOutbox.enqueue(terminalReport); }
       catch {
         emit('state', 'Final report could not be stored locally. The coordinator run remains uncertain.');
-        return { runId: run.id, state, exitCode: processResult, worktreePath: path,
-          changedPaths: paths, reportConfirmed: false };
+        return result(false);
       }
     }
     let reportConfirmed = false;
@@ -354,9 +380,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       catch { emit('state', 'Coordinator confirmed the result, but the local retry record remains pending.'); }
     }
     if (!reportConfirmed) emit('state', 'Final result is local; coordinator confirmation is unavailable.');
-    emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
-    return { runId: run.id, state, exitCode: processResult, worktreePath: path,
-      changedPaths: paths, reportConfirmed };
+    if (!startError) emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
+    return result(reportConfirmed);
   } catch (error) {
     if (!claimed && run.state === 'reserved') {
       try { await input.remote.cancelMemberRun(target); }

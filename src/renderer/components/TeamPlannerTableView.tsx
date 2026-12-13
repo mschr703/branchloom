@@ -1,3 +1,4 @@
+import { TeamQuestionHint } from './TeamQuestionHint';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { CardPriority } from '../../shared/types';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
@@ -108,7 +109,9 @@ export function TeamPlannerTableView({ board, members, groupBy, sortBy = 'board'
               const owner = memberLabel(card, members, en);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
-                <td className="team-planner-table-task"><button type="button" onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong></button></td>
+                <td className="team-planner-table-task"><button type="button" aria-describedby={card.coordination?.openQuestions ? `team-question-${card.id}` : undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                  <TeamQuestionHint cardId={card.id} link={card.coordination} english={en} />
+                </button></td>
                 <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={en ? 'Next step' : 'Nächster Schritt'} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (en ? 'Not set' : 'Nicht festgelegt')}</td>
                 <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>

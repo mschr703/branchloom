@@ -130,6 +130,8 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
     expect(secondRun).toMatchObject({ id: b.runId, actorId: inventory.member.id, state: 'succeeded' });
     expect(overview.locked).toBe(false);
     const messages = overview.group!.messages;
+    expect(messages[0]?.askingRunEnded).toBe(true);
+    expect(messages[1]?.fetchedAt).toEqual(expect.any(String));
     expect(messages).toMatchObject([
       { kind: 'question', cardId: shop.target.cardId, runId: a.runId, text: 'Which stock field?' },
       { kind: 'answer', cardId: inventory.target.cardId, runId: b.runId, replyTo: messages[0]!.id, text: stockField },

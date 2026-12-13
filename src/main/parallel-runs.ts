@@ -90,11 +90,10 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
       AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done')
-    LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision))
-    && !teamCoordinationBlocker(store, prerequisiteCardId, latestSessionId);
+    LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
 }
 
-function dependencies(store: StudioStore, cardId: string): RunDependency[] {
+function dependencies(store: StudioStore, cardId: string) {
   const rows = store.db.prepare(`SELECT split.depends_on_card_id AS prerequisite_id, prerequisite.title,
       prerequisite.content_revision, prerequisite.project_id, 'split' AS source
     FROM card_splits split JOIN cards prerequisite ON prerequisite.id = split.depends_on_card_id
@@ -119,14 +118,18 @@ function dependencies(store: StudioStore, cardId: string): RunDependency[] {
       prerequisite_id: string; title: string; content_revision: number; project_id: string; source: 'split' | 'manual' | 'whiteboard';
     }>;
   const card = store.card(cardId);
-  return rows.map((row) => {
+  const coordination = new Map<string, string>();
+  const items = rows.map((row): RunDependency => {
     if (row.project_id !== card.projectId) throw new Error('Vorgänger gehört nicht zum Projekt der Karte.');
     const active = store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(row.prerequisite_id);
     const latest = store.latestSession(row.prerequisite_id);
+    // Both a completed workflow and an older manual QA approval can release a dependent card.
+    const reason = active ? null : teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
+    if (reason) coordination.set(row.prerequisite_id, reason);
     const reports = store.db.prepare(`SELECT id, ended_at FROM card_qa_reports
       WHERE card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?
       ORDER BY ended_at DESC, id DESC LIMIT 10`).all(row.prerequisite_id, row.content_revision, latest?.endedAt ?? '9999') as Array<{ id: string; ended_at: string }>;
-    const eligible = latest && latest.state !== 'running' && latest.endedAt ? reports : [];
+    const eligible = !reason && latest && latest.state !== 'running' && latest.endedAt ? reports : [];
     const approval = (store.db.prepare(`SELECT approval.qa_report_id, approval.note FROM card_dependency_approvals_v2 approval
       WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ?`).get(cardId, row.prerequisite_id)
       || (row.source === 'split' ? store.db.prepare(`SELECT approval.qa_report_id, approval.note FROM card_dependency_approvals approval
@@ -135,12 +138,13 @@ function dependencies(store: StudioStore, cardId: string): RunDependency[] {
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
       WHERE id = ? AND card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?`)
       .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, latest.endedAt);
-    const status: RunDependency['status'] = active ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
+    const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
       ? 'workflow' : approvedReport ? 'approved' : 'blocked';
     return { prerequisiteCardId: row.prerequisite_id, prerequisiteTitle: row.title, source: row.source, status,
       approvalNote: status === 'approved' ? approval!.note : null,
       reports: eligible.map((report) => ({ id: report.id, endedAt: report.ended_at })) };
   });
+  return { items, coordination };
 }
 
 function dependencyIds(store: StudioStore, cardId: string): string[] {
@@ -181,7 +185,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
     session_id: string; card_id: string; title: string; worktree_path: string | null;
   }>;
   const capacity = projectRunCapacity(store, card.projectId);
-  const depends = dependencies(store, cardId);
+  const { items: depends, coordination } = dependencies(store, cardId);
   const blockers: string[] = [];
   if (projectPauseRequested(store, card.projectId)) blockers.push('Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.');
   if (card.archivedAt) blockers.push('Archivierte Karte zuerst wiederherstellen.');
@@ -189,7 +193,11 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Agenten laufen.`);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
-  for (const item of depends) if (item.status === 'blocked') blockers.push(`Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
+  for (const item of depends) if (item.status === 'blocked') {
+    const reason = coordination.get(item.prerequisiteCardId);
+    blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
+      : `Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
+  }
   return { cardId, projectId: card.projectId, capacity, runningCount: running.length,
     running: running.map((row) => ({ cardId: row.card_id, title: row.title, sessionId: row.session_id, worktreePath: row.worktree_path })),
     dependency: depends[0] ?? null, dependencies: depends, blockers, canStart: blockers.length === 0 };
@@ -253,9 +261,11 @@ export function approveCardDependency(store: StudioStore, input: { cardId: strin
   return store.db.transaction(() => {
     const card = store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    const all = dependencies(store, card.id);
+    const { items: all, coordination } = dependencies(store, card.id);
     const before = input.prerequisiteCardId ? all.find((item) => item.prerequisiteCardId === input.prerequisiteCardId) : all.length === 1 ? all[0] : null;
     if (!before) throw new Error(all.length > 1 ? 'Vorgänger für die Freigabe auswählen.' : 'Diese Karte hat keinen Vorgänger.');
+    const reason = coordination.get(before.prerequisiteCardId);
+    if (reason) throw new Error(reason);
     if (before.status === 'workflow') throw new Error('Der Vorgänger hat bereits ein belegtes Workflow-Ergebnis.');
     if (!before.reports.some((report) => report.id === input.qaReportId)) throw new Error('Nur ein aktueller bestandener QA-Bericht des Vorgängers kann die Freigabe belegen.');
     if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(before.prerequisiteCardId)) throw new Error('Der Vorgänger läuft noch.');

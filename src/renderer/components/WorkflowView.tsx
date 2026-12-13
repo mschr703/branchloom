@@ -28,6 +28,10 @@ export function workflowPauseCopy(reason: Workflow['pauseReason']): { descriptio
 }
 
 export function workflowPauseDescription(workflow: Workflow): string {
+  if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
+    return workflow.startError.message + ' Öffne die betroffene Karte und prüfe das Team-Memory.';
+  if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
+    return workflow.startError.message;
   return workflow.startError
     ? `Start vor Agentenlauf fehlgeschlagen: ${workflow.startError.message}. Prüfe Git und Agentenkonfiguration vor einer bewussten Fortsetzung.`
     : workflowPauseCopy(workflow.pauseReason).description;

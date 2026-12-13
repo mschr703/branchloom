@@ -42,6 +42,15 @@ describe('paused multi-step workflow view', () => {
     expect(done).not.toContain('aria-current="step"');
   });
 
+  it.each(['manual', 'review', 'user'] as const)('guides a %s pause to the unresolved conversation without blaming Git', (pauseReason) => {
+    const paused = { ...workflow, pauseReason, startError: { message: 'In der Team-Absprache sind noch Fragen offen.', at } };
+    const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [paused] }, mutate }));
+    expect(html).toContain('Fragen offen');
+    expect(html).toContain('Team-Memory');
+    expect(html).not.toContain('Start vor Agentenlauf fehlgeschlagen');
+    expect(html).not.toContain('Prüfe Git');
+  });
+
   it('shows a persisted prelaunch error on the paused workflow', () => {
     const failed = { ...workflow, pauseReason: 'user' as const, startError: { message: 'Kein Git-Repository gefunden', at } };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [failed] }, mutate }));

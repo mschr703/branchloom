@@ -77,6 +77,7 @@ export class WorkflowEngine {
         this.store.approveStep(old.id, old.currentStep);
       } else if (old.state === 'paused' && progress.some((row) => row.state === 'manual_wait')) {
         this.store.confirmManualWait(old.id, old.currentStep);
+        this.store.clearWorkflowStartError(old.id);
       } else if (old.state === 'paused') {
         // A manual Resume is the only path that re-runs a failed or interrupted
         // card. This can repeat an external action, so the UI must show history.
@@ -102,7 +103,9 @@ export class WorkflowEngine {
 
   onSessionFinished(session: Session, finalMessage: string | null = null): void {
     const linked = this.store.workflowForSession(session.id);
-    if (linked) {
+    // A duplicate exit must not disturb another card that is still finishing in this step.
+    if (linked && this.store.workflowProgress(linked.id, linked.stepIndex)
+      .some((row) => row.sessionId === session.id && row.state === 'running')) {
       const current = this.store.workflow(linked.id);
       const agent = this.store.agent(session.agentId);
       // Codex exec writes its actual final message to a separate file. Its PTY
@@ -171,16 +174,19 @@ export class WorkflowEngine {
         const pending = progress.filter((row) => row.state === 'pending');
         if (!pending.length) {
           if (running) return;
-          // A peer may have asked a new question after an earlier card in this step finished.
+          // A peer can ask a question after another card finished or while a manual confirmation is pending.
           this.store.db.transaction(() => {
+            let blocked: string | null = null;
             for (const row of this.store.workflowProgress(id, workflow.currentStep)) {
-              if (!row.sessionId) continue;
-              const reason = teamCoordinationBlocker(this.store, row.cardId, row.sessionId);
+              const reason = teamCoordinationBlocker(this.store, row.cardId, row.sessionId ?? undefined);
               if (!reason) continue;
-              this.store.db.prepare(`UPDATE workflow_progress SET state = 'needs_review' WHERE workflow_id = ?
-                AND step_index = ? AND card_id = ? AND session_id = ? AND state = 'complete'`)
-                .run(id, workflow.currentStep, row.cardId, row.sessionId);
-              this.store.saveWorkflowStartError(id, new Error(reason));
+              blocked ??= reason;
+              this.store.db.prepare(`UPDATE workflow_progress SET state = ? WHERE workflow_id = ?
+                AND step_index = ? AND card_id = ? AND session_id IS ? AND state = 'complete'`)
+                .run(row.sessionId ? 'needs_review' : 'manual_wait', id, workflow.currentStep, row.cardId, row.sessionId);
+            }
+            if (blocked) {
+              this.store.saveWorkflowStartError(id, new Error(blocked));
               this.store.setWorkflowState(id, 'paused');
               return;
             }

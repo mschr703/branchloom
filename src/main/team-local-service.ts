@@ -1,4 +1,6 @@
 import type { StudioStore } from './store';
+import { projectCoordinationLinks } from './team-coordination';
+import type { TeamCoordinationLink } from '../shared/team-coordination';
 import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection,
   type TeamConnectionSecret } from './team-connection-store';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
@@ -37,6 +39,7 @@ export interface OwnedTeamWorkspace {
 export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | null; reconnecting: boolean }
 
 export interface HostedTeamMemberActivity {
+  coordinationByCard?: Record<string, TeamCoordinationLink>;
   ownerMemberId: string;
   observedAt: string;
   truncated: boolean;
@@ -170,6 +173,7 @@ export class TeamLocalService {
       ORDER BY run.updated_at DESC, run.id DESC LIMIT 5`)
       .all(owned.row.id, projectId) as HostedTeamMemberActivity['recent'];
     return { ownerMemberId: owned.connection.memberId, observedAt,
+      coordinationByCard: projectCoordinationLinks(this.store.db, projectId),
       runs: rows.slice(0, 200), recent, truncated: rows.length > 200 };
   }
 

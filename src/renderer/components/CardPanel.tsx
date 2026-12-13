@@ -56,6 +56,7 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 
 interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
+  coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
   card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null
 }
@@ -70,7 +71,7 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -83,9 +84,16 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
     const running = new Map(snapshot.sessions.filter((session) => session.state === 'running')
       .map((session) => [session.cardId, session]));
     return snapshot.cards.filter((item) => item.projectId === card.projectId && !item.archivedAt)
-      .map(({ id, title, planningArea }) => ({ id, title, planningArea, runningSince: running.get(id)?.startedAt,
+      .map(({ id, title, planningArea }) => ({ id, title, planningArea, revision: snapshot.team?.revisions[id], coordination: coordinationByCard?.[id],
+        runningSince: running.get(id)?.startedAt,
         localAgentId: running.get(id)?.agentId }));
-  }, [workspaceId, revision, card.archivedAt, card.projectId, snapshot.cards, snapshot.sessions]);
+  }, [workspaceId, revision, card.archivedAt, card.projectId, snapshot.cards, snapshot.sessions, snapshot.team, coordinationByCard]);
+  const [teamEditing, setTeamEditing] = useState(false);
+  function closePanel() {
+    if (teamEditing && !window.confirm('Ungespeicherte Team-Absprache verwerfen?')) return false;
+    onClose();
+    return true;
+  }
   const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: string } | null>(null);
   const refreshTeamCard = async () => { await onTeamCardChanged?.(); };
   const [description, setDescription] = useState(card.description);
@@ -405,9 +413,9 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
     }
   }
 
-  return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
     <aside ref={drawerRef} className="card-drawer" role="dialog" aria-modal="true" aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
-      if (event.key === 'Escape') { event.stopPropagation(); onClose(); return; }
+      if (event.key === 'Escape') { event.stopPropagation(); closePanel(); return; }
       if (event.key !== 'Tab') return;
       const controls = [...(drawerRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])') ?? [])].filter((item) => item.getClientRects().length > 0);
       const first = controls[0];
@@ -415,7 +423,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
       if (!first || !last) return;
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={onClose}><X size={19} /></button></header>
+    }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
@@ -428,7 +436,11 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
           updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={teamReviewFocus} onTeamCardChanged={onTeamCardChanged} />
           : teamReviewFocus?.cardId === card.id ? <p role="status">Die Karte ist archiviert. Stelle sie wieder her, um den Vorschlag zu prüfen.</p> : null}
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCoordinationPanel
-          workspaceId={workspaceId} projectId={card.projectId} cardId={card.id} cards={teamCards} /> : null}
+          workspaceId={workspaceId} projectId={card.projectId} cardId={card.id} cards={teamCards}
+          initiallyOpen={Boolean(coordinationByCard?.[card.id]?.openQuestions)} onEditing={setTeamEditing}
+          onOpenCard={(id) => {
+            if (description === card.description || window.confirm('Ungespeicherte Kartenbeschreibung verwerfen?')) onOpenCard(id);
+          }} /> : null}
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}`}
           workspaceId={workspaceId} projectId={card.projectId} card={{ id: card.id, title: card.title, revision }}
@@ -468,7 +480,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         <CardSchedulePanel card={card} mutate={mutate} />
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> Wireframe vor Agentenstart prüfen</span></label>
         <p className="field-help">Wenn aktiviert, starten Karten-Agenten und Workflow-Schritte erst mit einem gespeicherten, aktuell freigegebenen Entwurf. Die Freigabe startet keinen Agenten.</p>
-        {onOpenDesign ? <button type="button" className="secondary-button" onClick={() => { onClose(); onOpenDesign(card.id); }}>Wireframe in Design öffnen</button> : null}
+        {onOpenDesign ? <button type="button" className="secondary-button" onClick={() => { if (closePanel()) onOpenDesign(card.id); }}>Wireframe in Design öffnen</button> : null}
         <div className="drawer-divider" />
         <CardAttachments key={`attachments-${card.id}`} card={card} onPrepareContext={(attachmentId) => setContextAttachmentRequest((previous) => ({ cardId: card.id, attachmentId, token: (previous?.token ?? 0) + 1 }))} />
         <div className="drawer-divider" />
@@ -530,7 +542,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
           {session.state !== 'running' ? <OutputErrorPanel key={session.id} projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
         </> : <div className="terminal-empty">Noch kein Agentenlauf für diese Karte.</div>}
         <div className="drawer-divider" />
-        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { onClose(); onOpenBrowser?.(); }} />
+        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
         <div className="drawer-divider" />
         <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview} focusReport={criterionQaFocus ?? focusQaReport} />

@@ -402,7 +402,8 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
     workflowId: claimed.workflowId, activationId: activation.id, sourceHead: row.source_head,
     targetHead: row.target_head })) return false;
   const reviewer = store.workflowProgress(claimed.workflowId, claimed.stepCount - 1).find((step) => step.cardId === row.card_id);
-  if (teamCoordinationBlocker(store, row.card_id, reviewer?.sessionId ?? null)) return false;
+  if (!reviewer?.sessionId || latestIntegrationRun(store, row.card_id)?.id !== reviewer.sessionId ||
+    teamCoordinationBlocker(store, row.card_id, reviewer.sessionId)) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }

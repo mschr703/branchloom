@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_MESSAGE_LIMIT, type TeamCoordinationGroup,
-  type TeamCoordinationMessage, type TeamCoordinationPost, type TeamCoordinationRef, type TeamCoordinationSave,
+import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT, type TeamCoordinationGroup,
+  type TeamCoordinationLink, type TeamCoordinationMessage, type TeamCoordinationPost, type TeamCoordinationRef, type TeamCoordinationSave,
   type TeamCoordinationSnapshot, type TeamCoordinationTarget, type TeamRunCoordinationTarget } from '../shared/team-coordination';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -11,7 +11,6 @@ import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './
 type Auth = { credential: string };
 type LocalPost = Omit<TeamCoordinationPost, 'deviceId'>;
 type Planning = { title: string; description: string; planning_area: string | null; next_step: string | null };
-const MAX_MESSAGES = 20;
 const INVALID = 'Invalid team coordination request.';
 const DENIED = 'Team coordination is not permitted.';
 const CHANGED = 'Team coordination changed. Reload before retrying.';
@@ -44,14 +43,21 @@ export function installTeamCoordination(db: Database.Database): void {
     kind TEXT NOT NULL CHECK(kind IN ('note','question','answer')), reply_to TEXT UNIQUE,
     text TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(group_id, mutation_id)
   );
-  CREATE INDEX IF NOT EXISTS idx_coordination_messages ON team_coordination_messages(group_id, revision);`);
+  CREATE INDEX IF NOT EXISTS idx_coordination_messages ON team_coordination_messages(group_id, revision);
+  CREATE TABLE IF NOT EXISTS team_coordination_fetches (
+    answer_id TEXT PRIMARY KEY REFERENCES team_coordination_messages(id) ON DELETE CASCADE,
+    fetched_at TEXT NOT NULL
+  );`);
 }
 
 function sensitive(text: string): boolean {
   return scanModelContext([{ field: 'Team', text }]).length > 0 || containsKnownCredential(text)
     || /(?:passw(?:ord|ort|d)|kennwort|\bpwd|api[_-]?key|token|secret)["']?\s*(?:[:=]|ist\b|is\b)\s*\S|\bbearer\s+\S/i.test(text)
     || /(?:^|[^a-z0-9_-])[a-z0-9_-]{43}(?![a-z0-9_-])/i.test(text)
-    || /\b[a-z][a-z0-9+.-]*:\/\/[^\s/]+:[^\s/]+@/i.test(text);
+    || /\b[a-z][a-z0-9+.-]*:\/\/[^\s/]+:[^\s/]+@/i.test(text)
+    || /\b(?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?basic\s+\S+/i.test(text)
+    || /\b(?:set-)?cookie["']?\s*[:=]\s*["']?[^=\s;]+=[^\s;]+/i.test(text)
+    || /\b(?:x-amz-signature|x-goog-signature|access_token|id_token|refresh_token|client_secret)=[^\s&#]+/i.test(text);
 }
 
 export function checkedCoordinationText(value: unknown, limit: number): string {
@@ -69,6 +75,22 @@ function target(input: TeamCoordinationTarget): TeamCoordinationTarget {
   return { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId };
 }
 
+/** Counts for an already authenticated project. No message bodies or private card details in board refreshes. */
+export function projectCoordinationLinks(db: Database.Database, projectId: string,
+  visible?: string[]): Record<string, TeamCoordinationLink> {
+  if (visible && !visible.length) return {};
+  const filter = visible ? `AND l.card_id IN (${visible.map(() => '?').join(',')})` : '';
+  const rows = db.prepare(`SELECT l.card_id AS cardId, g.id, COUNT(m.id) AS openQuestions,
+      COUNT(CASE WHEN m.card_id = l.card_id THEN 1 END) AS askedHere
+    FROM team_coordination_groups g JOIN team_coordination_cards l ON l.group_id = g.id
+    JOIN cards c ON c.id = l.card_id AND c.project_id = g.project_id AND c.archived_at IS NULL
+    LEFT JOIN team_coordination_messages m ON m.group_id = g.id AND m.revision = g.revision
+      AND m.kind = 'question' AND NOT EXISTS (SELECT 1 FROM team_coordination_messages a WHERE a.reply_to = m.id)
+    WHERE g.project_id = ? ${filter} GROUP BY g.id, l.card_id`)
+    .all(projectId, ...(visible ?? [])) as Array<{ cardId: string } & TeamCoordinationLink>;
+  return Object.fromEntries(rows.map(({ cardId, ...link }) => [cardId, link]));
+}
+
 /** Host-only lookup. Only the title projection crosses the project boundary, never a peer's brief. */
 export function coordinationForCard(store: StudioStore, cardId: string): TeamCoordinationGroup | null {
   const group = store.db.prepare(`SELECT g.id, g.revision, g.agreement, g.updated_at AS updatedAt, g.project_id
@@ -77,19 +99,28 @@ export function coordinationForCard(store: StudioStore, cardId: string): TeamCoo
     JOIN cards c ON c.id = link.card_id AND c.project_id = g.project_id WHERE link.card_id = ?`)
     .get(cardId) as Pick<TeamCoordinationGroup, 'id' | 'revision' | 'agreement' | 'updatedAt'> & { project_id: string } | undefined;
   if (!group) return null;
-  const rows = store.db.prepare(`SELECT link.card_id, link.plan_hash, c.title, c.description, c.planning_area, c.next_step, c.archived_at
+  const rows = store.db.prepare(`SELECT link.card_id, link.plan_hash, c.title, c.description, c.planning_area, c.next_step, c.archived_at, c.content_revision
     FROM team_coordination_cards link LEFT JOIN cards c ON c.id = link.card_id AND c.project_id = ?
     WHERE link.group_id = ? ORDER BY link.position LIMIT ?`).all(group.project_id, group.id, TEAM_CARD_LIMIT) as Array<
-      Planning & { card_id: string; plan_hash: string; archived_at: string | null }>;
+      Planning & { card_id: string; plan_hash: string; archived_at: string | null; content_revision: number | null }>;
   const cards = rows.map((row) => {
     const active = row.title !== null && row.archived_at === null;
     const title = !active ? 'Karte entfernt' : forbiddenControls.test(row.title) || sensitive(row.title)
       ? '[Sensitive title hidden]' : sharedTeamTitle(row.title);
-    return { id: row.card_id, title, active, changed: !active || planHash(row) !== row.plan_hash };
+    return { id: row.card_id, title, active, changed: !active || planHash(row) !== row.plan_hash,
+      ...(active && row.content_revision !== null ? { revision: row.content_revision } : {}) };
   });
-  const messages = store.db.prepare(`SELECT id, card_id AS cardId, run_id AS runId, kind, reply_to AS replyTo, text, created_at AS createdAt
-    FROM team_coordination_messages WHERE group_id = ? AND revision = ? ORDER BY rowid LIMIT ?`)
-    .all(group.id, group.revision, MAX_MESSAGES) as TeamCoordinationMessage[];
+  const rowsWithFetch = store.db.prepare(`SELECT m.id, m.card_id AS cardId, m.run_id AS runId, m.kind, m.reply_to AS replyTo,
+    m.text, m.created_at AS createdAt, f.fetched_at AS fetchedAt,
+    CASE WHEN m.kind = 'question' AND (s.ended_at IS NOT NULL OR r.state IN ('succeeded','failed','cancelled','expired'))
+      THEN 1 ELSE 0 END AS ended FROM team_coordination_messages m
+    LEFT JOIN team_coordination_fetches f ON f.answer_id = m.id
+    LEFT JOIN sessions s ON m.origin = 'local' AND s.id = m.run_id AND s.card_id = m.card_id
+    LEFT JOIN team_member_runs r ON m.origin = 'member' AND r.id = m.run_id AND r.card_id = m.card_id
+    WHERE m.group_id = ? AND m.revision = ? ORDER BY m.rowid LIMIT ?`)
+    .all(group.id, group.revision, TEAM_HISTORY_LIMIT) as Array<TeamCoordinationMessage & { ended: number; fetchedAt: string | null }>;
+  const messages: TeamCoordinationMessage[] = rowsWithFetch.map(({ fetchedAt, ended, ...message }) =>
+    message.kind === 'answer' ? { ...message, fetchedAt } : ended ? { ...message, askingRunEnded: true } : message);
   let stale = cards.length < 2 || cards.some((card) => card.changed);
   // An older backup may predate a sensitivity check. Permit review and removal, never send it to a run.
   const projectText = (text: string, limit: number) => {
@@ -136,7 +167,14 @@ export function teamCoordinationBlocker(store: StudioStore, cardId: string, sess
       if (launch && group && (launch.group_id !== group.id || launch.revision !== group.revision))
         return 'Die Team-Absprache hat sich seit dem Start dieses Laufs geändert. Bitte das Ergebnis prüfen.';
     }
-    return group && openQuestions(group.messages).length ? 'In der Team-Absprache sind noch Fragen offen.' : null;
+    if (!group) return null;
+    if (openQuestions(group.messages).length) return 'In der Team-Absprache sind noch Fragen offen.';
+    if (sessionId) {
+      const asked = questionsFromRun(group, sessionId, cardId);
+      if (group.messages.some((m) => m.replyTo && asked.has(m.replyTo) && !m.fetchedAt))
+        return 'Der fragende Lauf hat eine Antwort im Team-Memory nicht abgerufen. Prüfe das Ergebnis vor der Freigabe.';
+    }
+    return null;
   })();
 }
 
@@ -163,11 +201,22 @@ function busyCards(db: Database.Database, ids: Set<string>): boolean {
   return false;
 }
 
+/** Older desktops only send the group revision. Validate the entire selection if a newer editor pins the preview. */
+export function validCoordinationExpectations(input: TeamCoordinationSave): boolean {
+  const { cardIds, expectedCards, expectedMessages } = input;
+  if (expectedMessages !== undefined && (!Number.isSafeInteger(expectedMessages)
+    || expectedMessages < 0 || expectedMessages > TEAM_HISTORY_LIMIT)) return false;
+  if (expectedCards === undefined) return true;
+  return Boolean(!input.remove && expectedCards && typeof expectedCards === 'object' && !Array.isArray(expectedCards)
+    && Object.keys(expectedCards).length === cardIds.length && cardIds.every((id) =>
+      Object.hasOwn(expectedCards, id) && Number.isSafeInteger(expectedCards[id]) && expectedCards[id]! >= 0));
+}
+
 export function saveTeamCoordination(store: StudioStore, input: TeamCoordinationSave & Auth): TeamCoordinationSnapshot {
   const scope = target(input);
   const { cardIds, groupId, expectedRevision, remove = false } = input;
   if (typeof remove !== 'boolean' || !Array.isArray(cardIds) || cardIds.length > TEAM_CARD_LIMIT ||
-    !Array.from(cardIds).every(uuid) || new Set(cardIds).size !== cardIds.length ||
+    !Array.from(cardIds).every(uuid) || new Set(cardIds).size !== cardIds.length || !validCoordinationExpectations(input) ||
     !Number.isSafeInteger(expectedRevision) || (groupId === null ? expectedRevision !== 0 : !uuid(groupId) || expectedRevision < 1) ||
     (remove ? !groupId || cardIds.length !== 0 || input.agreement !== '' : cardIds.length < 2 || !cardIds.includes(scope.cardId)))
     throw new Error(INVALID);
@@ -178,17 +227,20 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
     const before = teamCoordination(store, input);
     if (!before.canManage) throw new Error(DENIED);
     if ((before.group?.id ?? null) !== groupId || (before.group?.revision ?? 0) !== expectedRevision) throw new Error(CHANGED);
+    if (input.expectedMessages !== undefined && (before.group?.messages.length ?? 0) !== input.expectedMessages)
+      throw new Error(CHANGED);
     if (before.locked || busyCards(db, new Set(cardIds))) throw new Error(LOCKED);
     if (remove) {
       db.prepare('DELETE FROM team_coordination_groups WHERE id = ?').run(groupId);
       return { ...before, group: null };
     }
-    const lookup = db.prepare(`SELECT c.title, c.description, c.planning_area, c.next_step, link.group_id
+    const lookup = db.prepare(`SELECT c.title, c.description, c.planning_area, c.next_step, c.content_revision, link.group_id
       FROM cards c LEFT JOIN team_coordination_cards link ON link.card_id = c.id
       WHERE c.project_id = ? AND c.id = ? AND c.archived_at IS NULL`);
     const hashes = cardIds.map((id) => {
-      const card = lookup.get(scope.projectId, id) as (Planning & { group_id: string | null }) | undefined;
-      if (!card || (card.group_id !== null && card.group_id !== groupId)) throw new Error(CHANGED);
+      const card = lookup.get(scope.projectId, id) as (Planning & { group_id: string | null; content_revision: number }) | undefined;
+      if (!card || (card.group_id !== null && card.group_id !== groupId)
+        || (input.expectedCards && input.expectedCards[id] !== card.content_revision)) throw new Error(CHANGED);
       return planHash(card);
     });
     const id = groupId ?? randomUUID();
@@ -223,10 +275,10 @@ function append(store: StudioStore, input: LocalPost, origin: 'member' | 'local'
   if (kind === 'answer' && !open.some((question) => question.id === replyTo && question.cardId !== input.cardId))
     throw new Error(CHANGED);
   // Every open question keeps one seat for its answer, even as unrelated notes arrive.
-  if (group.messages.length + open.length + (kind === 'question' ? 2 : kind === 'note' ? 1 : 0) > MAX_MESSAGES)
+  if (group.messages.length + open.length + (kind === 'question' ? 2 : kind === 'note' ? 1 : 0) > TEAM_HISTORY_LIMIT)
     throw new Error('Team coordination message limit reached.');
   const message: TeamCoordinationMessage = { id: randomUUID(), cardId: input.cardId, runId, kind, replyTo: replyTo ?? null,
-    text, createdAt: new Date().toISOString() };
+    text, createdAt: new Date().toISOString(), ...(kind === 'answer' ? { fetchedAt: null } : {}) };
   store.db.prepare(`INSERT INTO team_coordination_messages
     (id, group_id, revision, mutation_id, card_id, run_id, origin, kind, reply_to, text, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(message.id, groupId, revision, mutationId, input.cardId, runId,
@@ -234,39 +286,77 @@ function append(store: StudioStore, input: LocalPost, origin: 'member' | 'local'
   return { ...group, messages: [...group.messages, message] };
 }
 
-export function readTeamRunCoordination(store: StudioStore, input: TeamRunCoordinationTarget & Auth): TeamCoordinationSnapshot {
+function questionsFromRun(group: TeamCoordinationGroup, runId: string, cardId: string): Set<string> {
+  return new Set(group.messages.filter((m) => m.kind === 'question' && m.runId === runId && m.cardId === cardId)
+    .map((m) => m.id));
+}
+
+/** A refresh by a teammate or the human viewer is never evidence that the asking run fetched a reply. */
+function recordAnswerFetch(db: Database.Database, group: TeamCoordinationGroup, runId: string, cardId: string) {
+  const questions = questionsFromRun(group, runId, cardId);
+  if (!questions.size) return;
+  for (const answer of group.messages) {
+    if (answer.kind !== 'answer' || answer.fetchedAt || !answer.replyTo || !questions.has(answer.replyTo)) continue;
+    answer.fetchedAt = new Date().toISOString();
+    db.prepare('INSERT INTO team_coordination_fetches (answer_id, fetched_at) VALUES (?, ?)').run(answer.id, answer.fetchedAt);
+  }
+}
+
+function memberSnapshot(store: StudioStore, input: TeamRunCoordinationTarget & Auth): TeamCoordinationSnapshot & { group: TeamCoordinationGroup } {
   const scope = target(input);
   if (![input.deviceId, input.runId, input.groupId].every(uuid) || !Number.isSafeInteger(input.revision) || input.revision < 1)
     throw new Error(INVALID);
+  const actor = requireTeamProjectCapability(store.db, input.credential, scope.projectId, 'start_agent');
+  if (actor.workspaceId !== scope.workspaceId || !store.db.prepare(`SELECT 1 FROM team_member_runs
+    WHERE id = ? AND workspace_id = ? AND project_id = ? AND card_id = ? AND actor_id = ? AND device_id = ?
+    AND state IN ('dispatching','running') AND stop_requested_at IS NULL`)
+    .get(input.runId, scope.workspaceId, scope.projectId, scope.cardId, actor.id, input.deviceId)) throw new Error(DENIED);
+  const snapshot = teamCoordination(store, input);
+  if (!snapshot.group || snapshot.group.id !== input.groupId || snapshot.group.revision !== input.revision || snapshot.group.stale)
+    throw new Error(CHANGED);
+  return { ...snapshot, group: snapshot.group };
+}
+
+export function readTeamRunCoordination(store: StudioStore, input: TeamRunCoordinationTarget & Auth): TeamCoordinationSnapshot {
   return store.db.transaction(() => {
-    const actor = requireTeamProjectCapability(store.db, input.credential, scope.projectId, 'start_agent');
-    if (actor.workspaceId !== scope.workspaceId || !store.db.prepare(`SELECT 1 FROM team_member_runs
-      WHERE id = ? AND workspace_id = ? AND project_id = ? AND card_id = ? AND actor_id = ? AND device_id = ?
-      AND state IN ('dispatching','running') AND stop_requested_at IS NULL`)
-      .get(input.runId, scope.workspaceId, scope.projectId, scope.cardId, actor.id, input.deviceId)) throw new Error(DENIED);
-    const snapshot = teamCoordination(store, input);
-    if (!snapshot.group || snapshot.group.id !== input.groupId || snapshot.group.revision !== input.revision || snapshot.group.stale)
-      throw new Error(CHANGED);
+    const snapshot = memberSnapshot(store, input);
+    recordAnswerFetch(store.db, snapshot.group, input.runId, input.cardId);
     return snapshot;
-  })();
+  }).immediate();
 }
 
 export function postTeamCoordination(store: StudioStore, input: TeamCoordinationPost & Auth): TeamCoordinationSnapshot {
   return store.db.transaction(() => {
-    const before = readTeamRunCoordination(store, input);
+    const before = memberSnapshot(store, input);
     return { ...before, group: append(store, input, 'member', before.group) };
   }).immediate();
 }
 
-/** Local bridge only. A member must never select this path through IPC or HTTP. */
-export function postLocalCoordination(store: StudioStore, input: LocalPost): TeamCoordinationGroup {
-  const scope = target(input);
-  if (!uuid(input.runId)) throw new Error(INVALID);
+type LocalTarget = Omit<TeamRunCoordinationTarget, 'deviceId' | 'workspaceId'> & { workspaceId?: string };
+
+function localGroup(store: StudioStore, input: LocalTarget): TeamCoordinationGroup {
+  if (!store.db.prepare(`SELECT 1 FROM sessions s JOIN team_projects p ON p.project_id = s.project_id
+    JOIN team_coordination_launches l ON l.session_id = s.id
+    WHERE s.id = ? AND s.project_id = ? AND s.card_id = ? AND (? IS NULL OR p.workspace_id = ?)
+    AND l.group_id = ? AND l.revision = ? AND s.state = 'running' AND s.ended_at IS NULL`)
+    .get(input.runId, input.projectId, input.cardId, input.workspaceId ?? null, input.workspaceId ?? null,
+      input.groupId, input.revision)) throw new Error(DENIED);
+  const group = coordinationForCard(store, input.cardId);
+  if (!group || group.id !== input.groupId || group.revision !== input.revision || group.stale) throw new Error(CHANGED);
+  return group;
+}
+
+/** Both local operations are private to the host bridge. They have no renderer IPC or member HTTP route. */
+export function readLocalCoordination(store: StudioStore, input: LocalTarget): TeamCoordinationGroup {
   return store.db.transaction(() => {
-    if (!store.db.prepare(`SELECT 1 FROM sessions s JOIN team_projects p ON p.project_id = s.project_id
-      WHERE s.id = ? AND s.project_id = ? AND s.card_id = ? AND p.workspace_id = ?
-      AND s.state = 'running' AND s.ended_at IS NULL`).get(input.runId, scope.projectId, scope.cardId, scope.workspaceId))
-      throw new Error(DENIED);
-    return append(store, input, 'local', coordinationForCard(store, scope.cardId));
+    const group = localGroup(store, input);
+    recordAnswerFetch(store.db, group, input.runId, input.cardId);
+    return group;
   }).immediate();
+}
+
+export function postLocalCoordination(store: StudioStore, input: LocalPost): TeamCoordinationGroup {
+  target(input);
+  if (!uuid(input.runId)) throw new Error(INVALID);
+  return store.db.transaction(() => append(store, input, 'local', localGroup(store, input))).immediate();
 }

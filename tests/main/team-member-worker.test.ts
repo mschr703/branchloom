@@ -3,8 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
 import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
@@ -47,6 +48,86 @@ function fixture() {
   };
   return { root, input, run, calls, remote };
 }
+
+function coordinatedFixture() {
+  const f = fixture();
+  const { workspaceId, projectId, cardId, deviceId } = f.input;
+  const group: TeamCoordinationGroup = { id: randomUUID(), revision: 3, stale: false,
+    agreement: 'Use JSON everywhere.', updatedAt: new Date().toISOString(), messages: [],
+    cards: [cardId, randomUUID()].map((id, i) => ({ id, active: true, changed: false, title: 'Card ' + i })) };
+  const snapshot = { workspaceId, projectId, cardId, canManage: false, group };
+  const coordination = { id: group.id, revision: group.revision };
+  const scope = { workspaceId, projectId, cardId, deviceId, groupId: group.id, revision: group.revision, runId: f.run.id };
+  const read = vi.fn(async (_input: TeamRunCoordinationTarget) => snapshot);
+  const remote: TeamMemberRunRemote = {
+    ...f.remote,
+    async reserveMemberRun(input) { return { ...await f.remote.reserveMemberRun(input), coordination }; },
+    async teamCoordination() { f.calls.push('preview'); return snapshot; },
+    async readTeamRunCoordination(input) { f.calls.push('refresh'); return read(input); },
+    async postTeamCoordination() { throw new Error('Unexpected post'); },
+  };
+  return { ...f, remote, group, scope, snapshot, read };
+}
+
+it('refreshes the run-bound agreement after claim and passes late questions to the local CLI exactly once', async () => {
+  const f = coordinatedFixture();
+  const question = { id: randomUUID(), runId: randomUUID(), kind: 'question' as const, replyTo: null,
+    text: 'Which stock field?', cardId: f.group.cards[1]!.id, createdAt: new Date().toISOString() };
+  f.read.mockResolvedValueOnce({ ...f.snapshot, group: { ...f.group, messages: [question] } });
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync('prompt.txt', process.argv[2]);`);
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote });
+  expect(result).toMatchObject({ state: 'succeeded', exitCode: 0, reportConfirmed: true });
+  expect(f.calls).toEqual(['reserve', 'preview', 'claim', 'refresh', 'running', 'succeeded']);
+  expect(f.read).toHaveBeenCalledWith(f.scope);
+  const prompt = readFileSync(join(result.worktreePath, 'prompt.txt'), 'utf8');
+  for (const value of [f.run.cardBrief, f.group.agreement, question.text, question.id]) expect(prompt.split(value)).toHaveLength(2);
+}, 30_000);
+
+it.each(['revision', 'scope', 'aborted', 'offline'])('does not spawn after a failed post-claim check (%s)', async (mode) => {
+  const f = coordinatedFixture();
+  const controller = new AbortController();
+  f.read.mockImplementationOnce(async () => {
+    if (mode === 'offline') throw new Error('PRIVATE_TRANSPORT_DETAIL');
+    if (mode === 'scope') return { ...f.snapshot, cardId: randomUUID() };
+    if (mode === 'revision') return { ...f.snapshot, group: { ...f.group, revision: f.group.revision + 1 } };
+    controller.abort();
+    return f.snapshot;
+  });
+  const events: string[] = [];
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, signal: controller.signal,
+    onEvent: ({ data }) => events.push(data) });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: true, changedPaths: [], exitCode: null,
+    startError: expect.stringContaining(mode === 'aborted' ? 'gestoppt' : 'Team-Absprache') });
+  expect(events.at(-1)).toBe(result.startError);
+  expect(events.join(' ')).not.toMatch(/PRIVATE_TRANSPORT_DETAIL|Local agent starting/);
+  expect(f.calls).toEqual(['reserve', 'preview', 'claim', 'refresh', 'failed']);
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(false);
+}, 30_000);
+
+it('retains the failed terminal report without retrying the start when access is revoked after claim', async () => {
+  const f = coordinatedFixture();
+  f.read.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
+  const reportOutbox = { enqueue: vi.fn(async () => {}), acknowledge: vi.fn(async () => {}) };
+  const reportMemberRun = vi.fn(async () => { throw new TeamRemoteAccessDeniedError(403); });
+  const result = await runTeamMemberWorker({ ...f.input, remote: { ...f.remote, reportMemberRun }, reportOutbox });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: false, exitCode: null,
+    startError: expect.stringContaining('Teamzugriff') });
+  expect(reportMemberRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', runId: f.run.id }));
+  expect(reportOutbox.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', runId: f.run.id }));
+  expect(reportOutbox.acknowledge).not.toHaveBeenCalled();
+  expect(f.calls).toEqual(['reserve', 'preview', 'claim', 'refresh']);
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(false);
+}, 30_000);
+
+it('skips all coordination reads for an unlinked card on a capable coordinator', async () => {
+  const f = fixture();
+  const read = vi.fn(async () => { throw new Error('Unlinked card'); });
+  const result = await runTeamMemberWorker({ ...f.input, remote: { ...f.remote, teamCoordination: read,
+    readTeamRunCoordination: read, postTeamCoordination: read } });
+  expect(result.state).toBe('succeeded');
+  expect(read).not.toHaveBeenCalled();
+  expect(f.calls).toEqual(['reserve', 'claim', 'running', 'succeeded']);
+}, 30_000);
 
 it('renders Codex JSONL for the local dock while retaining raw events only on the executing client', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-output-')); roots.push(root);

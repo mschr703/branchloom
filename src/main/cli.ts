@@ -32,7 +32,7 @@ import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
 import { NO_TEAM_AGENT_ACCESS, teamAgentContext, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
-import { coordinationForCard, postLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
+import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
 const DONE_MARKER = '[JARVIS_STEP_DONE]';
 export { DONE_MARKER };
@@ -396,11 +396,7 @@ export class SessionRunner {
         const scope = { workspaceId: link.workspaceId, projectId: card.projectId, cardId: card.id,
           runId: row.id, groupId: shared.id, revision: shared.revision };
         teamEnv = this.teamBridge.authorize({ runId: row.id, cardId: card.id, group: shared,
-          read: async () => {
-            const current = this.store.session(row.id);
-            return current.state === 'running' && current.cardId === card.id && current.projectId === card.projectId
-              ? coordinationForCard(this.store, card.id) : null;
-          },
+          read: async () => readLocalCoordination(this.store, scope),
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
       metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id) ?? {};

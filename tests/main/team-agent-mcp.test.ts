@@ -107,3 +107,61 @@ it('keeps valid multilingual replies, bounds encoded size, and never returns exc
   expect(JSON.stringify(failed)).not.toContain('private-details');
   expect(exchange).toHaveBeenCalledTimes(1);
 });
+
+it('gives a stable retry ID after an uncertain post and never treats uncertainty as proof of publication', async () => {
+  const exchange = vi.fn(async (_message?: unknown) => { throw new Error('PRIVATE_EXCEPTION'); });
+  const args = { kind: 'note', text: 'Schema updated.' };
+  const failed = await teamAgentRpc(call('team_post', args), exchange);
+  const sent = exchange.mock.calls[0]![0] as { mutationId: string };
+  expect(failed).toMatchObject({ result: { isError: true } });
+  const serialized = JSON.stringify(failed);
+  expect(serialized).toContain(sent.mutationId);
+  expect(serialized).toMatch(/team_read.*mutationId/);
+  expect(serialized).not.toContain('PRIVATE_EXCEPTION');
+  await teamAgentRpc(call('team_post', { ...args, mutationId: sent.mutationId }), exchange);
+  expect(exchange.mock.calls[1]).toEqual(exchange.mock.calls[0]);
+  expect(exchange).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes known capacity errors from uncertain posts without exposing an arbitrary exception', async () => {
+  for (const reason of ['Team coordination message limit reached.', 'Für diese Absprache sind bereits 20 Nachrichten gespeichert.']) {
+    const result = await teamAgentRpc(call('team_post', { kind: 'question', text: 'Name?' }),
+      async () => { throw new Error(reason); });
+    expect(result).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(result)).toMatch(/limit.*team_read/i);
+    expect(JSON.stringify(result)).not.toContain('mutationId');
+  }
+});
+
+it('does not suggest replaying a post rejected for changed team state', async () => {
+  const response = await teamAgentRpc(call('team_post', { kind: 'note', text: 'Example' }),
+    async () => { throw new Error('Team coordination changed. Reload before retrying.'); });
+  expect(response).toMatchObject({ result: { isError: true } });
+  expect(JSON.stringify(response)).toContain('team_read');
+  expect(JSON.stringify(response)).not.toContain('mutationId');
+});
+
+it('tells a worker to stop posting when the coordinator denies access, without replay or private details', async () => {
+  for (const reason of [new Error('Team coordination is not permitted.'),
+    Object.assign(new Error('PRIVATE_EXCEPTION'), { name: 'TeamRemoteAccessDeniedError' })]) {
+    const response = await teamAgentRpc(call('team_post', { kind: 'note', text: 'Example' }), async () => { throw reason; });
+    expect(response).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(response)).toMatch(/access denied/i);
+    expect(JSON.stringify(response)).not.toMatch(/mutationId|PRIVATE_EXCEPTION/);
+  }
+});
+
+it('never reflects private credentials passed as JSON-RPC IDs or as technical notes', async () => {
+  const exchange = vi.fn();
+  const token = 'a'.repeat(43);
+  const response = await teamAgentRpc({ ...call('team_read', {}), id: token }, exchange);
+  expect(response).toMatchObject({ id: null, error: { code: -32600 } });
+  expect(JSON.stringify(response)).not.toContain(token);
+  for (const text of ['Authorization: Basic ' + Buffer.from('demo:example').toString('base64'),
+    'Cookie: sid=example', 'https://example.invalid/?X-Amz-Signature=example']) {
+    const denied = await teamAgentRpc(call('team_post', { kind: 'note', text }), exchange);
+    expect(denied).toMatchObject({ error: { code: -32602 } });
+    expect(JSON.stringify(denied)).not.toContain('example');
+  }
+  expect(exchange).not.toHaveBeenCalled();
+});

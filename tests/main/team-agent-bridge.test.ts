@@ -42,6 +42,11 @@ function post(access: Access, data: unknown) {
   return call(access, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 }
 
+function toolPost(access: Access, args: Partial<Post>) {
+  return post({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' },
+    { jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_post', arguments: args } });
+}
+
 it('serves only scoped team tools to Codex via inline configuration without changing permissions or exposing a token in argv', async () => {
   const { access, group, grant } = fixture();
   const rpc = { ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' };
@@ -112,6 +117,174 @@ it('keeps older unanswered peer questions with their reply IDs alongside the thr
   expect(history.messages[5].text).toContain(' END');
   await post(access, { mutationId: randomUUID(), kind: 'answer', replyTo: question.id, text: 'Use id.' });
   expect(teamAgentContext(group, grant.cardId)).not.toContain(question.text);
+});
+
+it('keeps prior answers paired with this card’s questions and keeps pending questions in both launch and review context', () => {
+  const { group, grant } = fixture();
+  const peer = group.messages[0]!;
+  const asked = { ...peer, id: randomUUID(), cardId: grant.cardId, text: 'Which stock field?' };
+  const answer = { ...peer, id: randomUUID(), kind: 'answer' as const, replyTo: asked.id, text: 'Use inventory_count.' };
+  const pending = { ...asked, id: randomUUID(), text: 'Do we accept null?' };
+  group.messages.push(asked, answer, pending);
+  for (let i = 0; i < 5; i++) group.messages.push({ ...peer, id: randomUUID(), kind: 'note', text: 'Other ' + i });
+  for (const review of [false, true]) {
+    const prompt = teamAgentContext(group, grant.cardId, review, true);
+    for (const text of [asked.text, answer.text, pending.text, peer.text, 'Other 4'])
+      expect(prompt.split(text)).toHaveLength(2);
+    expect(prompt).not.toMatch(/Other 0|createdAt|replyTo":null|runId/);
+    if (review) expect(prompt).not.toMatch(/team_read|team_post|BRANCHLOOM_TEAM/);
+    else expect(prompt).toMatch(/after asking.*team_read.*automatic/i);
+  }
+  expect(teamAgentContext(group, grant.cardId)).toMatch(/after asking.*GET.*automatic/i);
+});
+
+it('bounds long conversations without dropping any of the ten own question and answer pairs', () => {
+  const { group, grant } = fixture();
+  const peer = group.messages[0]!;
+  group.messages = [];
+  for (let i = 0; i < 10; i++) {
+    const question = { ...peer, id: randomUUID(), cardId: grant.cardId, text: 'Field ' + i + '? ' + 'x'.repeat(450) };
+    group.messages.push(question, { ...peer, id: randomUUID(), kind: 'answer', replyTo: question.id,
+      text: 'Use property ' + i + '. ' + 'y'.repeat(420) + ' Final field: stock_' + i });
+  }
+  const prompt = teamAgentContext(group, grant.cardId, false, true);
+  for (let i = 0; i < 10; i++) {
+    expect(prompt).toContain('Field ' + i + '?');
+    expect(prompt).toContain('Use property ' + i + '.');
+    expect(prompt).toContain('Final field: stock_' + i);
+  }
+  expect(prompt.length).toBeLessThan(5_500);
+  expect(prompt).toMatch(/limit|full/i);
+  expect(prompt).not.toMatch(/ask once|handoff notes|POST application\/json/i);
+});
+
+it('confirms only the exact issuing run’s message and avoids replaying the full history on every MCP post', async () => {
+  const { group, grant, access } = fixture();
+  const question = { kind: 'question' as const, text: 'Stock type?' };
+  group.messages.push({ ...group.messages[0]!, id: randomUUID(), cardId: grant.cardId, ...question });
+  grant.post.mockResolvedValueOnce(group);
+  const unconfirmed = await (await toolPost(access, question)).json();
+  expect(unconfirmed.result.isError).toBe(true);
+  expect(unconfirmed.result.content[0].text).toContain('team_read');
+  const sent = await (await toolPost(access, question)).json();
+  const receipt = JSON.parse(sent.result.content[0].text);
+  expect(receipt).toMatchObject({ confirmed: true, message: { ...question, id: group.messages.at(-1)!.id } });
+  expect(JSON.stringify(sent)).not.toContain(group.agreement);
+  expect(JSON.stringify(sent)).not.toContain(group.messages[0]!.text);
+  expect(JSON.stringify(sent)).not.toContain(grant.runId);
+  const repeated = await (await toolPost(access, question)).json();
+  const ambiguous = JSON.parse(repeated.result.content[0].text);
+  expect(ambiguous.confirmed).toBe(true);
+  expect(ambiguous.message).toBeUndefined();
+  expect(ambiguous.notice).toContain('team_read');
+  expect(grant.read).not.toHaveBeenCalled();
+});
+
+it('shows reserved answer capacity, distinguishes a full revision and gives safe HTTP retry guidance', async () => {
+  const { group, grant, access } = fixture();
+  const peer = group.messages[0]!;
+  for (let i = 0; i < 18; i++) group.messages.push({ ...peer, id: randomUUID(), kind: 'note', text: 'Note ' + i });
+  const pending = await (await call(access)).json();
+  expect(pending.capacity).toEqual({ free: 0, reservedAnswers: 1 });
+  expect(pending.postingHint).toMatch(/only answers/i);
+  expect(teamAgentContext(group, grant.cardId)).toMatch(/answers only|only answers/i);
+  const sent = await post(access, { kind: 'answer', text: 'Use sku.', replyTo: peer.id, mutationId: randomUUID() });
+  const confirmed = await sent.json();
+  expect(confirmed.capacity).toEqual({ free: 0, reservedAnswers: 0 });
+  expect(confirmed.postingHint).toMatch(/limit|full/i);
+  expect(teamAgentContext(group, grant.cardId)).toMatch(/limit|full/i);
+  grant.post.mockRejectedValueOnce(new Error('Team coordination message limit reached.'));
+  const blocked = await post(access, { kind: 'note', text: 'Done.', mutationId: randomUUID() });
+  expect(blocked.status).toBe(409);
+  expect((await blocked.json()).error).toMatch(/limit/i);
+  grant.post.mockRejectedValueOnce(new Error('PRIVATE_EXCEPTION'));
+  const failed = await post(access, { kind: 'note', text: 'Done.', mutationId: randomUUID() });
+  const failedText = (await failed.json()).error;
+  expect(failedText).toMatch(/GET.*mutationId/);
+  expect(failedText).not.toContain('PRIVATE_EXCEPTION');
+});
+
+it('keeps the full history on demand and a compact confirmation on an identical, idempotent retry', async () => {
+  const { group, access, grant } = fixture();
+  const question = group.messages[0]!;
+  for (let i = 0; i < 18; i++) group.messages.push({ ...question, id: randomUUID(), kind: 'note',
+    text: 'Schema ' + i + ': ' + 'field '.repeat(72) });
+  const args = { mutationId: randomUUID(), kind: 'answer' as const, replyTo: question.id, text: 'Use qty.' };
+  const first = await (await toolPost(access, args)).json();
+  grant.post.mockResolvedValueOnce(group);
+  const retry = await (await toolPost(access, args)).json();
+  expect(first).toEqual(retry);
+  expect(JSON.parse(first.result.content[0].text).postingHint).toMatch(/limit|full/i);
+  expect(grant.read).not.toHaveBeenCalled();
+  const history = await (await call(access)).json();
+  expect(history.messages).toHaveLength(20);
+  const fullBytes = Buffer.byteLength(JSON.stringify(history));
+  expect(Buffer.byteLength(JSON.stringify(first)) * 10).toBeLessThan(fullBytes);
+  expect(Buffer.byteLength(teamAgentContext(group, grant.cardId, false, true)) * 4).toBeLessThan(fullBytes);
+});
+
+it('does not echo an active grant embedded in an RPC identifier or relay it as message text', async () => {
+  const { access, grant, group } = fixture();
+  const peer = fixture();
+  const id = 'client-' + peer.access.BRANCHLOOM_TEAM_TOKEN + '-1';
+  const response = await post({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' },
+    { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'team_read' } });
+  expect((await response.text()).includes(peer.access.BRANCHLOOM_TEAM_TOKEN)).toBe(false);
+  expect((await post(access, { mutationId: randomUUID(), kind: 'note', text: id })).status).toBe(400);
+  expect(grant.read).not.toHaveBeenCalled();
+  expect(grant.post).not.toHaveBeenCalled();
+  grant.read.mockImplementationOnce(async () => {
+    const newPeer = fixture();
+    group.messages[0]!.text = 'client-' + newPeer.access.BRANCHLOOM_TEAM_TOKEN + '-1';
+    return group;
+  });
+  const unsafe = await call(access);
+  expect(unsafe.status).toBe(409);
+  expect((await unsafe.text()).includes(group.messages[0]!.text)).toBe(false);
+});
+
+it('rejects credentials in technical fields but permits ordinary descriptions of headers', async () => {
+  const { access, grant } = fixture();
+  for (const text of ['Authorization: Basic ' + Buffer.from('demo:example').toString('base64'),
+    'Cookie: sid=example', 'Set-Cookie: session=example', 'https://example.invalid/?X-Amz-Signature=example',
+    'https://example.invalid/?X-Goog-Signature=example']) {
+    const response = await post(access, { kind: 'note', mutationId: randomUUID(), text });
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain('example');
+  }
+  expect(grant.post).not.toHaveBeenCalled();
+  expect((await post(access, { kind: 'note', mutationId: randomUUID(), text: 'Check the Authorization header.' })).status).toBe(200);
+});
+
+it('freezes the approved version at authorization and refuses dates that embed arbitrary private comments', async () => {
+  const { group, grant, access } = fixture();
+  grant.group.revision++;
+  group.revision++;
+  expect((await call(access)).status).toBe(409);
+  const other = fixture();
+  other.group.messages[0]!.createdAt = 'Sat, 01 Jan 2000 00:00:00 GMT (PRIVATE_COMMENT)';
+  const result = await call(other.access);
+  expect(result.status).toBe(409);
+  expect(await result.text()).not.toContain('PRIVATE_COMMENT');
+});
+
+it('withholds an in-flight MCP post result on token rotation and never dispatches that token again', async () => {
+  const { grant, access, group } = fixture();
+  let release!: () => void, entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  grant.post.mockImplementationOnce(async () => { entered(); await waiting; return group; });
+  const args = { kind: 'note' as const, text: 'In flight' };
+  const first = toolPost(access, args);
+  await started;
+  const replacement = bridge.authorize(grant);
+  release();
+  const late = await first;
+  expect(late.status).toBe(401);
+  expect(await late.text()).not.toContain(group.agreement);
+  expect((await toolPost(access, args)).status).toBe(401);
+  expect(grant.post).toHaveBeenCalledOnce();
+  expect((await call(replacement)).status).toBe(200);
 });
 
 it('rejects unauthenticated, browser, unsupported and malformed requests before reaching a grant callback', async () => {
@@ -193,7 +366,10 @@ it('returns generic errors when rights, revision or scope change and never echoe
 it('bounds requests independently per run', async () => {
   const first = fixture(), second = fixture();
   for (let i = 0; i < 40; i++) expect((await call(first.access)).status).toBe(200);
-  expect((await call(first.access)).status).toBe(429);
+  const limited = await call(first.access);
+  expect(limited.status).toBe(429);
+  expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+  expect(Number(limited.headers.get('retry-after'))).toBeLessThanOrEqual(60);
   expect(first.grant.read).toHaveBeenCalledTimes(40);
   expect((await call(second.access)).status).toBe(200);
 });

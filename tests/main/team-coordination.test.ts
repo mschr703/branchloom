@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { coordinationForCard, installTeamCoordination, postLocalCoordination, postTeamCoordination,
-  readTeamRunCoordination, recordTeamCoordinationLaunch, saveTeamCoordination, teamCoordination,
+  readLocalCoordination, readTeamRunCoordination, recordTeamCoordinationLaunch, saveTeamCoordination, teamCoordination,
   teamCoordinationBlocker } from '../../src/main/team-coordination';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -102,7 +102,9 @@ it('preserves the approved agreement across column moves and flags changed, arch
   installTeamCoordination(db);
   store.moveCard({ id: b.id, columnId: secondColumn });
   store.updateCard({ id: b.id, priority: 'high' });
-  expect(read()).toEqual(first);
+  const moved = read();
+  expect(moved.cards[1]!.revision).toBeGreaterThan(first.cards[1]!.revision!);
+  expect(moved).toEqual({ ...first, cards: [first.cards[0], { ...first.cards[1], revision: moved.cards[1]!.revision }] });
   for (const change of [{ title: 'New title' }, { description: 'hidden revision' },
     { planningArea: 'hidden area' }, { nextStep: 'hidden next step' }]) {
     const before = read();
@@ -178,6 +180,7 @@ it('accepts a single answer from another participating card, with real run IDs a
   const group = save();
   const worker = member();
   const session = local(b.id);
+  recordTeamCoordinationLaunch(store, b.id, session.id, group);
   store.appendOutput(session.id, 'hidden local output');
   const question = { ...worker, mutationId: randomUUID(), kind: 'question' as const, text: 'UTC?' };
   const ask = postTeamCoordination(store, question).group!.messages[0]!;
@@ -211,6 +214,7 @@ it('reserves an answer slot for every outstanding question within twenty revisio
   const group = save();
   const worker = member();
   const session = local(b.id);
+  recordTeamCoordinationLaunch(store, b.id, session.id, group);
   const post = (kind: 'note' | 'question') => postTeamCoordination(store,
     { ...worker, mutationId: randomUUID(), kind, text: 'UTC' }).group!.messages.at(-1)!;
   for (let i = 0; i < 16; i++) post('note');
@@ -232,6 +236,7 @@ it('blocks live access after a peer edit while keeping the previous agreement vi
   const group = save();
   const worker = member();
   const session = local(b.id);
+  recordTeamCoordinationLaunch(store, b.id, session.id, group);
   store.updateCard({ id: b.id, description: 'hidden revised plan' });
   expect(read()).toMatchObject({ stale: true, id: group.id, agreement: group.agreement });
   expect(() => readTeamRunCoordination(store, worker)).toThrow(/changed/);
@@ -243,7 +248,9 @@ it('blocks live access after a peer edit while keeping the previous agreement vi
 
 it('rejects invalid and sensitive full text and hides a sensitive card title before clipping', () => {
   const { b, create, save, member, read, owner } = fixture();
-  const unsafe = [' ', 'x\x00', 'x\u202e', 'Bearer example', 'password=example', owner.credential, 'sk-' + 'x'.repeat(25)];
+  const unsafe = [' ', 'x\x00', 'x\u202e', 'Bearer example', 'password=example', owner.credential, 'sk-' + 'x'.repeat(25),
+    'Authorization: Basic synthetic', 'Cookie: test=sample', 'Set-Cookie: id=value; Secure', 'https://example.invalid/?X-Amz-Signature=synthetic',
+    'http://example.invalid/?x-goog-signature=synthetic', 'access_token=synthetic'];
   for (const agreement of [...unsafe, 'a'.repeat(1201)]) expect(() => saveTeamCoordination(store,
     { ...create, agreement })).toThrow();
   store.updateCard({ id: b.id, title: 't'.repeat(165) + ' Bearer example' });
@@ -254,7 +261,7 @@ it('rejects invalid and sensitive full text and hides a sensitive card title bef
   expect(read().messages).toHaveLength(0);
 });
 
-it('rechecks open questions after session exit and unblocks the bound run only after a peer answers', () => {
+it('does not release an earlier session if the response arrived after it ended', () => {
   const { a, b, target, save, local } = fixture();
   const group = save();
   const request = local(a.id);
@@ -275,8 +282,61 @@ it('rechecks open questions after session exit and unblocks the bound run only a
   postLocalCoordination(store, { ...scope, cardId: b.id, runId: peer.id, mutationId: randomUUID(),
     kind: 'answer', replyTo: posted.messages[0]!.id, text: 'ISO 8601' });
   store.finishSession(peer.id, 'exited', 0);
-  expect(teamCoordinationBlocker(store, a.id, request.id)).toBeNull();
+  expect(teamCoordinationBlocker(store, a.id, request.id)).toContain('abgerufen');
+  expect(() => readLocalCoordination(store, { ...scope, runId: request.id })).toThrow();
+  const replacement = local(a.id);
+  recordTeamCoordinationLaunch(store, a.id, replacement.id, group);
+  const after = readLocalCoordination(store, { ...scope, runId: replacement.id });
+  expect(after.messages[0]?.askingRunEnded).toBe(true);
+  expect(after.messages.at(-1)?.fetchedAt).toBeNull();
+  expect(teamCoordinationBlocker(store, a.id, request.id)).toContain('abgerufen');
+  expect(teamCoordinationBlocker(store, a.id, replacement.id)).toBeNull();
   expect(teamCoordinationBlocker(store, b.id, peer.id)).toBeNull();
+});
+
+it('only records an agent fetch for answers to questions from that exact live session', () => {
+  const { a, b, target, save, local, read } = fixture();
+  const group = save();
+  const request = local(a.id), peer = local(b.id);
+  const source = { ...target, groupId: group.id, revision: group.revision, runId: request.id };
+  const other = { ...source, cardId: b.id, runId: peer.id };
+  expect(() => readLocalCoordination(store, source)).toThrow();
+  expect(() => postLocalCoordination(store, { ...source, kind: 'note', text: 'Not bound', mutationId: randomUUID() })).toThrow();
+  recordTeamCoordinationLaunch(store, a.id, request.id, group);
+  recordTeamCoordinationLaunch(store, b.id, peer.id, group);
+  const ask = postLocalCoordination(store, { ...source, kind: 'question', mutationId: randomUUID(), text: 'Quantity?' });
+  postLocalCoordination(store, { ...other, kind: 'answer', replyTo: ask.messages[0]!.id,
+    mutationId: randomUUID(), text: 'Integer.' });
+  expect(readLocalCoordination(store, other).messages.at(-1)?.fetchedAt).toBeNull();
+  expect(read().messages.at(-1)?.fetchedAt).toBeNull();
+  expect(() => readLocalCoordination(store, { ...source, revision: 3 })).toThrow();
+  expect(() => readLocalCoordination(store, { ...source, runId: peer.id })).toThrow();
+  expect(teamCoordinationBlocker(store, a.id, request.id)).toContain('abgerufen');
+  const receipt = readLocalCoordination(store, source).messages.at(-1)?.fetchedAt;
+  expect(receipt).toEqual(expect.any(String));
+  expect(readLocalCoordination(store, source).messages.at(-1)?.fetchedAt).toBe(receipt);
+  store.finishSession(request.id, 'exited', 0);
+  expect(teamCoordinationBlocker(store, a.id, request.id)).toBeNull();
+});
+
+it('prevents a changed plan or new messages being silently superseded while the admin is composing', () => {
+  const { a, b, create, local, target, save, read } = fixture();
+  const expectedCards = { [a.id]: 0, [b.id]: 0 };
+  store.updateCard({ id: b.id, description: 'Updated while selecting' });
+  expect(() => saveTeamCoordination(store, { ...create, expectedCards })).toThrow(/changed/);
+  const group = save();
+  const update = { ...create, expectedCards: { ...expectedCards, [b.id]: 1 },
+    groupId: group.id, expectedRevision: group.revision, expectedMessages: 0 };
+  const session = local(b.id);
+  recordTeamCoordinationLaunch(store, b.id, session.id, group);
+  postLocalCoordination(store, { ...target, cardId: b.id, runId: session.id, groupId: group.id,
+    revision: group.revision, mutationId: randomUUID(), text: 'Use UTC?', kind: 'question' });
+  store.finishSession(session.id, 'exited', 0);
+  expect(() => saveTeamCoordination(store, update)).toThrow(/changed/);
+  expect(() => saveTeamCoordination(store, { ...update, expectedCards: undefined, remove: true,
+    agreement: '', cardIds: [] })).toThrow(/changed/);
+  expect(read().messages).toHaveLength(1);
+  expect(saveTeamCoordination(store, { ...update, expectedMessages: 1 }).group?.revision).toBe(2);
 });
 
 it('keeps only the session and group reference after revision changes, detachment and a new agreement', () => {

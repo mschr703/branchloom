@@ -117,6 +117,58 @@ it('clears both question indicators as soon as the answer appears and drops the 
   expect(host.textContent).not.toContain(api.title);
 });
 
+it('does not repopulate the index when an earlier board poll resolves after a detail access denial', async () => {
+  vi.useFakeTimers();
+  const { host, render, list, teamBoard, teamCoordination } = setup();
+  await render();
+  let finish!: (value: CollaborativeTeamBoard) => void;
+  teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(teamBoard).toHaveBeenCalledTimes(2);
+  teamCoordination.mockRejectedValueOnce(new Error('Team action is not permitted for this project.'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(list()).toHaveLength(0);
+  const reads = teamCoordination.mock.calls.length;
+  await act(async () => { finish(board); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Projektzugang');
+  expect(host.textContent).not.toContain(api.title);
+  expect(host.textContent).not.toContain(agreement);
+  expect(teamCoordination).toHaveBeenCalledTimes(reads);
+});
+
+it('keeps newer detail counts for all peers without losing the rest of a delayed index', async () => {
+  vi.useFakeTimers();
+  const { host, render, list, teamBoard, teamCoordination } = setup();
+  await render();
+  let finish!: (value: CollaborativeTeamBoard) => void;
+  teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  const answered = details({ ...scope, cardId: api.id });
+  answered.group!.messages.push({ id: 'a', cardId: api.id, runId: 'response', kind: 'answer', replyTo: 'q',
+    text: 'timestamp', createdAt: stamp });
+  teamCoordination.mockResolvedValue(answered);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(host.textContent).not.toContain('offene Frage');
+  await act(async () => { finish({ ...board, cards: [...board.cards, card('new', 'Neue Aufgabe')] }); });
+  expect(list()).toHaveLength(board.cards.length + 1);
+  expect(host.textContent).toContain('Neue Aufgabe');
+  expect(host.textContent).not.toContain('offene Frage');
+  expect(host.textContent).toContain('timestamp');
+  expect(teamBoard).toHaveBeenCalledTimes(2);
+});
+
+it('explains the next step for one unlinked card while leaving its board link available', async () => {
+  const { host, render, click, button, teamBoard, teamCoordination, onOpenCard } = setup();
+  const only = board.cards[0]!;
+  teamBoard.mockResolvedValue({ ...board, cards: [only] });
+  await render();
+  expect(host.textContent).toContain('zweite Karte');
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: only.id });
+  await click(button('Zur Karte'));
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith(only.id);
+});
+
 it('keeps an active editor bound to its card while the refreshed board is truncated', async () => {
   vi.useFakeTimers();
   const { host, click, render, input, button, teamBoard } = setup();

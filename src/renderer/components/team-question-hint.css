@@ -1,0 +1,13 @@
+.team-question-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-block: 4px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.team-question-hint > svg { flex: 0 0 auto; margin-top: 2px; color: var(--focus); }
+.team-question-hint > span { white-space: normal; }

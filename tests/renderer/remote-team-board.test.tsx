@@ -576,6 +576,50 @@ it('shows a local terminal report awaiting coordinator confirmation without offe
   } finally { await view.cleanup(); }
 });
 
+it('retains the unsaved team agreement on Escape, backdrop and close until discard is confirmed', async () => {
+  const view = setup(false, true);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const save = vi.fn();
+  Object.assign(window.studio, { teamCoordination: vi.fn().mockResolvedValue({
+    workspaceId, projectId, cardId, canManage: true, group: null,
+  }), saveTeamCoordination: save });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const click = (selector: string) => act(async () => { view.host.querySelector<HTMLElement>(selector)!.click(); });
+    await click('.task-card');
+    await click('.team-coordination summary');
+    await click('.team-coordination-actions .secondary-button');
+    const editor = view.host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Keep this draft');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
+    await act(async () => { view.host.querySelector('.remote-team-card-backdrop')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+    await click('[aria-label="Karte schließen"]');
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Keep this draft');
+    confirm.mockReturnValue(true);
+    await click('[aria-label="Karte schließen"]');
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  } finally { confirm.mockRestore(); await view.cleanup(); }
+});
+
+it('keeps the failed team context check visible when a worker never started', async () => {
+  const view = setup(false, true);
+  const startError = 'Start abgebrochen. Prüfe die Absprache im Team-Memory.';
+  view.startTeamMemberAgent.mockResolvedValue({ runId: uuid('000000000099'), state: 'failed',
+    exitCode: null, reportConfirmed: true, startError });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
+    expect(view.host.textContent).toContain(startError);
+    expect(view.host.textContent).not.toContain('Ergebnis im Worktree prüfen');
+  } finally { await view.cleanup(); }
+});
+
 it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
   const view = setup(false, true);
   try {
