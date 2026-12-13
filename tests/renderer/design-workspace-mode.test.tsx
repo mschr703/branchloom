@@ -16,6 +16,54 @@ vi.mock('../../src/renderer/components/ComponentCatalogPanel', () => ({ Componen
 vi.mock('../../src/renderer/components/ThemeTokensPanel', () => ({ ThemeTokensPanel: () => null }));
 vi.mock('../../src/renderer/components/DesignVoiceTask', () => ({ DesignVoiceTask: () => null }));
 
+it('refreshes all three sources on demand and opens the precise saved browser report without starting a check', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const card = { id: 'card', title: 'Board', projectId: 'project', archivedAt: null } as import('../../src/shared/types').Card;
+  const listProjectWireframes = vi.fn(async () => ({ items: [], moreAvailable: false }));
+  const listProjectQaCaptures = vi.fn().mockRejectedValueOnce(new Error('Read failed')).mockResolvedValue({
+    items: [{ id: 'saved-report', cardId: card.id, requestedUrl: 'http://127.0.0.1:5173/play',
+      endedAt: '2026-11-26T10:00:00Z', status: 'passed', viewportWidth: 1280, viewportHeight: 800 }], moreAvailable: false,
+  });
+  const designSelections = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([
+    { id: 'evidence', projectId: card.projectId, selector: '#score', sourceUrl: 'http://127.0.0.1:5173/play',
+      tag: 'span', text: 'Score', styles: {}, tokens: [], capturedAt: '2026-11-26T10:00:00Z' }]);
+  const runCardQa = vi.fn();
+  const onOpenQaReport = vi.fn(), onOpenQaSetup = vi.fn(), onOpenCard = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    listProjectWireframes, listProjectQaCaptures, designSelections, runCardQa,
+    cardQaScreenshot: async () => 'data:image/png;base64,c3ludGhldGlj',
+    onDesignSelection: () => () => undefined, designInspectionSetBounds: async () => undefined,
+    designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false }),
+  });
+  try {
+    await act(async () => { root.render(<DesignInspectionView projectId={card.projectId} active cards={[card]} columns={[]}
+      queueState="off" onOpenCard={onOpenCard} onOpenQaSetup={onOpenQaSetup} onOpenQaReport={onOpenQaReport} onCreated={() => undefined} />); });
+    expect(mount.querySelector('.design-overview [role="alert"]')?.textContent).toContain('Read failed');
+    const draft = mount.querySelector<HTMLInputElement>('input[aria-label="Synthetic draft"]')!;
+    draft.value = 'Keep this draft';
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.design-overview-refresh')!.click(); });
+    for (const load of [listProjectWireframes, listProjectQaCaptures, designSelections]) {
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(load).toHaveBeenLastCalledWith(card.projectId);
+    }
+    expect(mount.querySelector('.design-overview [role="alert"]')).toBeNull();
+    expect(mount.querySelector('.design-overview-evidence')?.textContent).toContain('#score');
+    expect(mount.querySelector<HTMLInputElement>('input[aria-label="Synthetic draft"]')?.value).toBe('Keep this draft');
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.design-overview-capture')!.click(); });
+    expect(onOpenQaReport).toHaveBeenCalledWith(card.id, 'saved-report');
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.design-overview-qa button')!.click(); });
+    expect(onOpenQaSetup).toHaveBeenCalledWith(card.id);
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(runCardQa).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => { root.unmount(); });
+    mount.remove(); vi.unstubAllGlobals();
+  }
+});
+
 it('keeps an unsaved draft mounted while inspecting the running app and hides native preview on return', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);

@@ -8,6 +8,8 @@ import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import type { Mutate } from './shared';
 import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
+import { CardMemoryPicker } from './CardMemoryPicker';
+import type { CardMemorySelection } from '../../shared/card-memory';
 import { CardComponentChoicePanel } from './CardComponentChoicePanel';
 import { CardAcceptancePanel } from './CardAcceptancePanel';
 import { CardGuestFeedback } from './CardGuestFeedback';
@@ -54,7 +56,7 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaReport?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null
 }
 
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
@@ -67,7 +69,7 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -84,6 +86,10 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   const [metadataError, setMetadataError] = useState('');
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
+  const [memoryRevision, setMemoryRevision] = useState(0);
+  const [memoryNotice, setMemoryNotice] = useState('');
+  const [starting, setStarting] = useState(false);
   const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
   const [useWorktree, setUseWorktree] = useState(false);
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
@@ -144,11 +150,15 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   }, [card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
-    if (focusSession && sessionHeadingRef.current) {
+    if (focusQaSetup !== undefined) {
+      const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView?.({ block: 'center' });
+    } else if (focusSession && sessionHeadingRef.current) {
       sessionHeadingRef.current.scrollIntoView({ block: 'start' });
       sessionHeadingRef.current.focus();
     } else closeButtonRef.current?.focus();
-  }, [card.id, focusSession, focusSessionId]);
+  }, [card.id, focusSession, focusSessionId, focusQaSetup]);
   useEffect(() => { if (focusReviewComment) setShowDiffReview(true); }, [card.id, focusReviewComment?.id, focusReviewComment?.token]);
   useEffect(() => { setCriterionReviewFocus(null); }, [focusReviewComment?.token]);
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
@@ -190,6 +200,43 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
   const defaultAgentId = columnAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
+  const unsavedCard = title.trim() !== card.title || description !== card.description || priority !== card.priority
+    || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
+  const memoryAvailable = chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
+  const request = useMemo(() => ({
+    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined,
+  }), [card.projectId, card.id, chosenAgentId, prompt]);
+  // Never reuse an earlier choice after a recipient, task, or launch setting changes.
+  const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
+    codexStartMode, useWorktree, hasRunningSession, memoryRevision]);
+  const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
+  const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
+    setMemoryChoice(selection ? { key: memoryKey, selection } : null);
+    setMemoryNotice('');
+  }, [memoryKey]);
+  useEffect(() => {
+    if (memoryChoice && !memory) {
+      setMemoryChoice(null);
+      setMemoryNotice('Die Startbedingungen haben sich geändert. Bitte Memory erneut auswählen.');
+    }
+  }, [memoryChoice, memory]);
+  useEffect(() => { setMemoryNotice(''); }, [card.id]);
+  async function startAgent() {
+    if (starting) return;
+    setStarting(true);
+    setMemoryNotice('');
+    setMemoryChoice(null);
+    try {
+      const session = await mutate(() => window.studio.startSession({
+        cardId: card.id, agentId: chosenAgentId, prompt: request.prompt, useWorktree,
+        ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}),
+        ...(memory ? { memory } : {}),
+      }));
+      if (!session && memory && lastCard.current.id === card.id) {
+        setMemoryNotice('Start nicht bestätigt. Bitte vor einem neuen Versuch den Lauf und die Memory-Auswahl prüfen.');
+      }
+    } finally { setMemoryRevision((n) => n + 1); setStarting(false); }
+  }
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
   const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning);
@@ -424,7 +471,11 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> Isolierten Git-Worktree für diese Sitzung verwenden</span></label>
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{parallelWarning}</p> : null}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={Boolean(card.archivedAt) || !chosenAgentId || hasRunningSession || startBlocked} onClick={() => void mutate(() => window.studio.startSession({ cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree, ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}) }))}><Play size={16} /> Agent starten</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? 'Aufnahme beenden' : 'Spracheingabe'}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Sprechen'}</button></div>
+        {memoryAvailable && !starting && (unsavedCard
+          ? <p className="field-help">Speichere die Karte für passende Memory-Vorschläge.</p>
+          : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
+        {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{memoryNotice}</p>}
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? 'Startet…' : 'Agent starten'}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? 'Aufnahme beenden' : 'Spracheingabe'}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Sprechen'}</button></div>
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voiceError ? <p className="inline-error" role="alert">{voiceError}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">Noch kein Agent eingerichtet. Unter „Agenten“ kannst du installierte CLIs erkennen und einen Startbefehl speichern.</p> : null}
@@ -464,7 +515,7 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { onClose(); onOpenBrowser?.(); }} />
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
         <div className="drawer-divider" />
-        <CardQaPanel key={`qa-${card.id}`} card={card} focusReport={criterionQaFocus ?? focusQaReport} />
+        <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview} focusReport={criterionQaFocus ?? focusQaReport} />
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
         <div className="drawer-divider" />
         <div className="section-heading"><h3>Git-Worktree prüfen</h3></div>

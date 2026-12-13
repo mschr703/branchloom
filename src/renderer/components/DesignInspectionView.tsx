@@ -25,7 +25,14 @@ const nextFrameOrTimeout = (): Promise<void> => new Promise((resolve) => {
   frame = requestAnimationFrame(finish);
 });
 
-export function DesignInspectionView({ projectId, active, cards, startCardId, columns, queueState, onOpenCard, onCreated }: { projectId: string; active: boolean; cards: Card[]; startCardId?: string | null; columns: Column[]; queueState: QueueState; onOpenCard: (cardId: string) => void | Promise<void>; onCreated: () => void | Promise<void> }) {
+export function DesignInspectionView({ projectId, active, cards, startCardId, columns, queueState, onOpenCard,
+  onOpenQaReport, onOpenQaSetup, onCreated }: {
+  projectId: string; active: boolean; cards: Card[]; startCardId?: string | null; columns: Column[]; queueState: QueueState;
+  onOpenCard: (cardId: string) => void | Promise<void>;
+  onOpenQaReport?: (cardId: string, reportId: string) => void;
+  onOpenQaSetup?: (cardId: string) => void;
+  onCreated: () => void | Promise<void>;
+}) {
   const [url, setUrl] = useState('');
   const [selector, setSelector] = useState('');
   const [state, setState] = useState<DesignInspectionState>(emptyState);
@@ -46,11 +53,13 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
   const [wireframeIndex, setWireframeIndex] = useState<{ projectId: string; index: ProjectWireframeIndex } | null>(null);
   const [wireframeIndexError, setWireframeIndexError] = useState('');
   const [wireframeIndexLoading, setWireframeIndexLoading] = useState(false);
-  const [wireframeIndexRevision, setWireframeIndexRevision] = useState(0);
+  const [overviewRevision, setOverviewRevision] = useState(0);
   const [qaCaptureIndex, setQaCaptureIndex] = useState<{ projectId: string; index: ProjectQaCaptureIndex } | null>(null);
   const [qaCaptureError, setQaCaptureError] = useState('');
   const [qaCaptureLoading, setQaCaptureLoading] = useState(false);
-  const [qaCaptureRevision, setQaCaptureRevision] = useState(0);
+  const [selectionLoading, setSelectionLoading] = useState(false);
+  const [selectionError, setSelectionError] = useState('');
+  const selectionVersion = useRef(0);
   const [focusPending, setFocusPending] = useState(false);
   const focusTransition = useRef(false);
   const focused = useRef(false);
@@ -94,9 +103,9 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
     setReferenceCapture(null);
     setWireframeIndex(null); setWireframeIndexError(''); setQaCaptureIndex(null); setQaCaptureError('');
     setSelections([]); setState(emptyState); setError(''); setUrl(''); setSelector(''); setA11yCheck(null); setA11yError(null); setA11yBusyId(null); setVoiceSelectionId(null); setStyleRequest(null);
-    void window.studio.designSelections(projectId).then((items) => { if (mounted) setSelections(items); }).catch((reason: unknown) => { if (mounted) setError(messageOf(reason)); });
     const unsubscribe = window.studio.onDesignSelection((selection) => {
       if (!mounted || selection.projectId !== projectId) return;
+      selectionVersion.current += 1; setSelectionError('');
       setSelections((items) => [selection, ...items.filter((item) => item.id !== selection.id)].slice(0, 20));
       setA11yCheck(null); setA11yError(null);
       setVoiceSelectionId(null); setStyleRequest(null);
@@ -119,7 +128,7 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
       .catch((reason: unknown) => { if (mounted) { setWireframeIndex(null); setWireframeIndexError(messageOf(reason)); } })
       .finally(() => { if (mounted) setWireframeIndexLoading(false); });
     return () => { mounted = false; };
-  }, [projectId, active, workspaceMode, wireframeIndexRevision]);
+  }, [projectId, active, workspaceMode, overviewRevision]);
 
   useEffect(() => {
     if (!active || workspaceMode !== 'overview') return;
@@ -129,7 +138,20 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
       .catch((reason: unknown) => { if (mounted) { setQaCaptureIndex(null); setQaCaptureError(messageOf(reason)); } })
       .finally(() => { if (mounted) setQaCaptureLoading(false); });
     return () => { mounted = false; };
-  }, [projectId, active, workspaceMode, qaCaptureRevision]);
+  }, [projectId, active, workspaceMode, overviewRevision]);
+
+  useEffect(() => {
+    let mounted = true;
+    const version = selectionVersion.current;
+    setSelectionLoading(true); setSelectionError('');
+    void window.studio.designSelections(projectId).then((items) => {
+      // A newer element picked in the preview takes precedence over this read.
+      if (mounted && selectionVersion.current === version) setSelections(items);
+    }).catch((reason: unknown) => {
+      if (mounted && selectionVersion.current === version) setSelectionError(messageOf(reason));
+    }).finally(() => { if (mounted) setSelectionLoading(false); });
+    return () => { mounted = false; };
+  }, [projectId, overviewRevision]);
 
   useEffect(() => {
     if (!active) { setA11yCheck(null); setA11yError(null); setVoiceSelectionId(null); setStyleRequest(null); void window.studio.designInspectionSetVisible(false).then(setState).catch(() => undefined); return; }
@@ -227,7 +249,28 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
   const previewActive = active && !wireframeFocus && workspaceMode === 'preview';
   return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label="Design-Arbeitsbereich">
     {!wireframeFocus ? <nav className="design-workspace-modes" aria-label="Design-Ansicht wählen"><button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>Übersicht</button><button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>Entwurf</button><button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>Laufende App prüfen{state.ready ? <span aria-label="Vorschau geöffnet" className="design-workspace-preview-indicator" /> : null}</button></nav> : null}
-    <div hidden={workspaceMode !== 'overview'}><DesignProjectOverview cards={cards} index={wireframeIndex?.projectId === projectId ? wireframeIndex.index : null} captures={qaCaptureIndex?.projectId === projectId ? qaCaptureIndex.index : null} selections={selections.filter((item) => item.projectId === projectId)} loading={wireframeIndexLoading} error={wireframeIndexError} captureLoading={qaCaptureLoading} captureError={qaCaptureError} onRetry={() => setWireframeIndexRevision((value) => value + 1)} onRetryCaptures={() => setQaCaptureRevision((value) => value + 1)} onOpenDraft={(cardId) => { setReferenceCapture(null); setOpenedCardId(cardId ?? null); setEditorOpenRevision((value) => value + 1); setWorkspaceMode('draft'); if (cardId && wireframeIndex?.index.items.some((item) => item.cardId === cardId)) void changeWireframeFocus(true); }} onOpenQaCard={onOpenCard} onOpenReference={(capture, image) => { setReferenceCapture({ capture, image }); setOpenedCardId(capture.cardId); setEditorOpenRevision((value) => value + 1); setWorkspaceMode('draft'); void changeWireframeFocus(true); }} onOpenPreview={() => setWorkspaceMode('preview')} /></div>
+    <div hidden={workspaceMode !== 'overview'}>
+      <DesignProjectOverview key={projectId} cards={cards}
+        index={wireframeIndex?.projectId === projectId ? wireframeIndex.index : null}
+        captures={qaCaptureIndex?.projectId === projectId ? qaCaptureIndex.index : null}
+        selections={selections.filter((item) => item.projectId === projectId)}
+        loading={wireframeIndexLoading} error={wireframeIndexError}
+        captureLoading={qaCaptureLoading} captureError={qaCaptureError}
+        selectionLoading={selectionLoading} selectionError={selectionError}
+        onRefresh={() => setOverviewRevision((value) => value + 1)}
+        onOpenDraft={(cardId) => {
+          setReferenceCapture(null); setOpenedCardId(cardId ?? null);
+          setEditorOpenRevision((value) => value + 1); setWorkspaceMode('draft');
+          if (cardId && wireframeIndex?.index.items.some((item) => item.cardId === cardId)) void changeWireframeFocus(true);
+        }}
+        onOpenQaReport={onOpenQaReport ?? onOpenCard}
+        onOpenQaSetup={onOpenQaSetup ?? onOpenCard}
+        onOpenReference={(capture, image) => {
+          setReferenceCapture({ capture, image }); setOpenedCardId(capture.cardId);
+          setEditorOpenRevision((value) => value + 1); setWorkspaceMode('draft'); void changeWireframeFocus(true);
+        }}
+        onOpenPreview={() => setWorkspaceMode('preview')} />
+    </div>
     <div className="design-workspace-draft" hidden={workspaceMode !== 'draft'}><TaskWireframeEditor key={`${projectId}:${openedCardId ?? 'last'}:${editorOpenRevision}`} projectId={projectId} cards={cards} startCardId={openedCardId} referenceCapture={referenceCapture} focusMode={wireframeFocus} focusPending={focusPending} canEnterFocus={active && !busy && !state.armed} onFocusModeChange={(next) => void changeWireframeFocus(next)} /></div>
     <div className="design-inspection-tools" hidden={!previewActive}>
     <div className="design-inspection-intro"><div><h2>Design-Inspektion</h2><p>Öffne eine laufende lokale Vorschau. Wähle anschließend genau ein Element; Branchloom speichert dessen begrenzte CSS-Belege nur in diesem Projekt.</p></div></div>

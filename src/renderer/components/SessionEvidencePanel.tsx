@@ -11,6 +11,7 @@ const sourceLabel: Record<RunSource, string> = {
   'approved-wireframe': 'Freigegebener Kartenentwurf',
   'api-contract': 'Freigegebener API-Vertrag',
   'component-reference': 'Ausgewählte Komponentenreferenzen',
+  'card-memory': 'Ausgewähltes Projektwissen',
   'codex-resume-id': 'Gespeicherte Codex-Gesprächs-ID',
   'codex-resume-picker': 'Codex-Gesprächsauswahl im Terminal',
 };
@@ -71,6 +72,12 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
         <div><dt>Startmodus</dt><dd>{launch.mode === 'one-shot' ? 'Einzelschritt' : launch.mode === 'resume' ? 'Codex fortsetzen' : 'Interaktiv'} · {launch.promptDelivery === 'argv' ? 'Starttext beim Prozessstart als CLI-Argument übergeben' : launch.promptDelivery === 'pty-written' ? 'Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft' : launch.promptDelivery === 'pty-delayed' ? 'Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft' : launch.promptDelivery === 'resume' ? 'Alter Auftrag nicht erneut gesendet' : launch.promptDelivery === 'none' ? 'Kein Starttext übergeben' : 'Promptübergabe ungeprüft'}</dd></div>
         <div><dt>Konfiguration</dt><dd>Modell: {launch.configuredModel ?? 'CLI-/Profilstandard, nicht ermittelt'} · Effort: {launch.configuredEffort ?? 'Standard, nicht ermittelt'} · {launch.profileArgumentCount} Profilargumente (Inhalt hier nicht gespeichert)</dd></div>
         <div><dt>Eingabequellen</dt><dd>{launch.sources.length ? launch.sources.map((source) => sourceLabel[source] ?? source).join(' · ') : 'Kein Starttext'}. {launch.sources.length ? launch.promptDelivery === 'argv' || launch.promptDelivery === 'pty-written' ? 'An den lokalen Prozess übergeben; dessen Verarbeitung ungeprüft.' : 'Beim Start vorbereitet; Übergabe ungeprüft.' : ''} Weitere CLI-Dateizugriffe wurden nicht erfasst.</dd></div>
+        {launch.memory?.length ? <div>
+          <dt>{launch.memory.length === 1 ? '1 Auszug' : `${launch.memory.length} Auszüge`} aus dem Projektwissen</dt>
+          <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>
+            {item.kind === 'note' ? 'Notiz' : 'Voraussetzung'} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {item.characters} Zeichen
+          </div>)}</dd>
+        </div> : null}
         <div><dt>Git vor Start</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? 'Arbeitsbaumstatus unbekannt' : launch.git.dirty ? 'Änderungen vorhanden' : 'sauber'}</> : 'Kein verifizierter Git-HEAD'} · {launch.git.scope === 'card-worktree' ? 'Karten-Worktree' : 'Projektordner'}</dd></div>
       </dl><p className="session-evidence-provenance">Herkunft: lokaler Agentenprofil-/Startaufruf vom {new Date(launch.recordedAt).toLocaleString('de-DE')}; Git-Abfrage (`rev-parse`/`status`) vom {new Date(launch.git.checkedAt).toLocaleString('de-DE')}; CLI-Version {launch.versionCheckedAt ? `lokal mit --version geprüft am ${new Date(launch.versionCheckedAt).toLocaleString('de-DE')}` : 'nicht lokal geprüft'}. Änderungen am Profil oder Repository nach dem Start ändern diesen Beleg nicht.</p></> : <p>Für diesen älteren Lauf wurde kein Startbeleg gespeichert.</p>}
       <div className="session-evidence-qa">

@@ -1,4 +1,5 @@
 import type { ConflictRadarResult, ProjectConflictRadarResult } from './conflict-radar';
+import type { CardMemoryRequest, CardMemoryPreview, CardMemorySelection } from './card-memory';
 import type { DraftTurn, TaskDraftReply } from './task-draft';
 import type { ProjectChatInput, ProjectChatReply } from './project-chat';
 import type { CardDiffPreview, CreateReviewComment, ReviewComment } from './diff-review';
@@ -90,7 +91,7 @@ export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integ
 export interface ProjectRunPause { projectId: string; state: 'active' | 'requested' | 'paused'; requestedAt: string | null; running: ProjectRunPauseActivity[] }
 export interface WorkflowAgentSettings { agentId: string | null; model: string | null; effort: 'low' | 'medium' | 'high' | null }
 export interface WorkflowProposal { title: string; explanation: string; cards: Array<{ title: string; description: string }>; columnIds: string[] }
-export interface MemoryNote { id: string; projectId: string; title: string; body: string; tags: string[]; links: string[]; createdAt: string; updatedAt: string }
+export interface MemoryNote { id: string; projectId: string; title: string; body: string; tags: string[]; links: string[]; directNoteIds?: string[]; createdAt: string; updatedAt: string }
 export interface MemoryVaultExportResult { count: number; directory: string }
 export interface MemoryVaultImportFile { key: string; title: string; tags: string[]; eligible: boolean; reason: string | null }
 export interface MemoryVaultImportPreview { token: string; directoryName: string; files: MemoryVaultImportFile[]; eligible: number }
@@ -506,7 +507,8 @@ export interface StudioAPI {
   setCardRunDependencies(input: { cardId: string; prerequisiteCardIds: string[] }): Promise<CardRunGate>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
-  startSession(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean }): Promise<Session>;
+  previewCardMemory(input: CardMemoryRequest): Promise<CardMemoryPreview>;
+  startSession(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; memory?: CardMemorySelection }): Promise<Session>;
   resumeCodexSession(input: { sessionId: string; picker?: boolean }): Promise<Session>;
   acknowledgeInterruptedSession(input: { projectId: string; sessionId: string }): Promise<void>;
   sendSession(input: { sessionId: string; text: string }): Promise<void>;

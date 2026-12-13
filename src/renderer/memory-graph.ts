@@ -1,4 +1,6 @@
 import type { MemoryNote } from '../shared/types';
+import { linkedIdsForBody, wikiLinkResolver } from '../shared/memory-links';
+export { linkedIdsForBody } from '../shared/memory-links';
 
 export interface GraphNode { id: string; title: string; x: number; y: number }
 export interface GraphEdge { from: string; to: string }
@@ -29,8 +31,8 @@ export function panGraphViewport(viewport: GraphViewport, dx: number, dy: number
 }
 
 /** Show only stored notes and real references. The focused scope never invents a link. */
-export function graphScope(notes: readonly MemoryNote[], selectedId: string | null, mode: 'focus' | 'all'): GraphScope {
-  const allEdges = noteEdges(notes);
+export function graphScope(notes: readonly MemoryNote[], selectedId: string | null, mode: 'focus' | 'all',
+  allEdges: readonly GraphEdge[] = noteEdges(notes)): GraphScope {
   const selected = mode === 'focus' ? notes.find((note) => note.id === selectedId) : undefined;
   const connected = selected
     ? new Set([selected.id, ...allEdges.filter((edge) => edge.from === selected.id || edge.to === selected.id).flatMap((edge) => [edge.from, edge.to])])
@@ -39,6 +41,10 @@ export function graphScope(notes: readonly MemoryNote[], selectedId: string | nu
     ? [selected, ...notes.filter((note) => note.id !== selected.id && connected.has(note.id))]
     : [...notes];
   const scoped = candidates.slice(0, selected ? 24 : 50);
+  if (!selected && selectedId && !scoped.some((note) => note.id === selectedId)) {
+    const active = notes.find((note) => note.id === selectedId);
+    if (active) scoped[scoped.length - 1] = active;
+  }
   const ids = new Set(scoped.map((note) => note.id));
   return {
     notes: scoped,
@@ -59,23 +65,23 @@ export function layoutFocusedNotes(notes: readonly MemoryNote[], width = 640, he
     const ringIndex = ring === 0 ? index - 1 : index - 11;
     const ringCount = ring === 0 ? Math.min(notes.length - 1, 10) : notes.length - 11;
     const angle = -Math.PI / 2 + (ringIndex / Math.max(ringCount, 1)) * Math.PI * 2 + (ring ? .16 : 0);
-    const radius = ring ? 165 : 103;
+    const radius = notes.length <= 11 ? 145 : ring ? 165 : 103;
     return { id: note.id, title: note.title, x: centerX + Math.cos(angle) * radius, y: centerY + Math.sin(angle) * radius };
   });
 }
 
 /** Deterministic force layout: actual links pull together; other nodes make room. */
 export function layoutNetworkNotes(notes: readonly MemoryNote[], edges: readonly GraphEdge[], width = 640, height = 400): GraphNode[] {
-  const points = layoutNotes(notes, width, height).map((node) => ({ ...node }));
+  const points = layoutNotes(notes, width, height);
   if (points.length < 3) return points;
   const indexById = new Map(points.map((node, index) => [node.id, index]));
-  for (let step = 0; step < 75; step++) {
-    const forces = points.map((point) => ({ x: (width / 2 - point.x) * .004, y: (height / 2 - point.y) * .004 }));
+  for (let step = 0; step < 100; step++) {
+    const forces = points.map((point) => ({ x: (width / 2 - point.x) * .018, y: (height / 2 - point.y) * .02 }));
     for (let left = 0; left < points.length; left++) for (let right = left + 1; right < points.length; right++) {
       const dx = points[left]!.x - points[right]!.x;
       const dy = points[left]!.y - points[right]!.y;
       const distanceSquared = Math.max(64, dx * dx + dy * dy);
-      const force = 1500 / distanceSquared;
+      const force = 235 / distanceSquared;
       forces[left]!.x += dx * force; forces[left]!.y += dy * force;
       forces[right]!.x -= dx * force; forces[right]!.y -= dy * force;
     }
@@ -85,37 +91,49 @@ export function layoutNetworkNotes(notes: readonly MemoryNote[], edges: readonly
       const dx = points[to]!.x - points[from]!.x;
       const dy = points[to]!.y - points[from]!.y;
       const distance = Math.max(1, Math.hypot(dx, dy));
-      const force = (distance - 78) * .025;
+      const force = (distance - 78) * .045;
       forces[from]!.x += dx / distance * force; forces[from]!.y += dy / distance * force;
       forces[to]!.x -= dx / distance * force; forces[to]!.y -= dy / distance * force;
     }
     for (let index = 0; index < points.length; index++) {
-      points[index]!.x = Math.max(45, Math.min(width - 45, points[index]!.x + Math.max(-5, Math.min(5, forces[index]!.x))));
-      points[index]!.y = Math.max(45, Math.min(height - 45, points[index]!.y + Math.max(-5, Math.min(5, forces[index]!.y))));
+      points[index]!.x += Math.max(-5, Math.min(5, forces[index]!.x));
+      points[index]!.y += Math.max(-5, Math.min(5, forces[index]!.y));
     }
+  }
+  // Fit the completed layout once. Clipping each step piles unrelated nodes up along the edges.
+  for (const axis of ['x', 'y'] as const) {
+    const extent = axis === 'x' ? width : height;
+    const padding = axis === 'x' ? 76 : 53;
+    const values = points.map((point) => point[axis]);
+    const lo = Math.min(...values), hi = Math.max(...values);
+    const scale = Math.min(1.7, Math.max(1, extent - 2 * padding) / Math.max(1, hi - lo));
+    for (const point of points) point[axis] = extent / 2 + (point[axis] - (lo + hi) / 2) * scale;
   }
   return points;
 }
 
-/** Resolve stored ids and [[title]] references without guessing missing notes. */
+/** Resolve wiki markup afresh. Only separately verified direct links can coexist with it:
+ * older clients also cached IDs for code examples and ambiguous titles. */
 export function noteEdges(notes: readonly MemoryNote[]): GraphEdge[] {
   const byId = new Map(notes.map((note) => [note.id, note]));
-  const byTitle = new Map(notes.map((note) => [note.title.trim().toLocaleLowerCase(), note.id]));
-  const edges = new Set<string>();
+  const projects = new Map<string, MemoryNote[]>();
   for (const note of notes) {
-    const targets = new Set(note.links);
-    for (const match of note.body.matchAll(/\[\[([^\]]+)\]\]/g)) {
-      const id = byTitle.get(match[1]!.trim().toLocaleLowerCase());
-      if (id) targets.add(id);
-    }
+    const group = projects.get(note.projectId) ?? [];
+    group.push(note);
+    projects.set(note.projectId, group);
+  }
+  const resolvers = new Map([...projects].map(([id, group]) => [id, wikiLinkResolver(group)]));
+  const edges: GraphEdge[] = [];
+  for (const note of notes) {
+    const targets = new Set(note.body.includes('[[')
+      ? linkedIdsForBody(note.body, resolvers.get(note.projectId)!)
+      : note.links);
+    for (const id of note.directNoteIds ?? []) targets.add(id);
     for (const target of targets) {
-      if (target !== note.id && byId.has(target)) edges.add(`${note.id}\u0000${target}`);
+      if (target !== note.id && byId.get(target)?.projectId === note.projectId) edges.push({ from: note.id, to: target });
     }
   }
-  return [...edges].map((entry) => {
-    const [from, to] = entry.split('\u0000');
-    return { from: from!, to: to! };
-  });
+  return edges;
 }
 
 /** Stable layout gives the graph a useful shape without a heavy graph package. */
@@ -133,14 +151,4 @@ export function layoutNotes(notes: readonly MemoryNote[], width = 640, height = 
 export function backlinks(notes: readonly MemoryNote[], targetId: string): MemoryNote[] {
   const sourceIds = new Set(noteEdges(notes).filter((edge) => edge.to === targetId).map((edge) => edge.from));
   return notes.filter((note) => sourceIds.has(note.id));
-}
-
-export function linkedIdsForBody(body: string, notes: readonly MemoryNote[]): string[] {
-  const byTitle = new Map(notes.map((note) => [note.title.trim().toLocaleLowerCase(), note.id]));
-  const ids = new Set<string>();
-  for (const match of body.matchAll(/\[\[([^\]]+)\]\]/g)) {
-    const id = byTitle.get(match[1]!.trim().toLocaleLowerCase());
-    if (id) ids.add(id);
-  }
-  return [...ids];
 }

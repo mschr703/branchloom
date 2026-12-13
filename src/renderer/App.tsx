@@ -52,7 +52,7 @@ const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) 
 const BrowserView = lazy(() => import('./components/BrowserView').then((module) => ({ default: module.BrowserView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
-type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string };
+type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; qaSetup?: boolean };
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -79,8 +79,14 @@ export function App() {
     whiteboardLeaveGuard.current = guard;
     return () => { if (whiteboardLeaveGuard.current === guard) whiteboardLeaveGuard.current = null; };
   }, []);
+  const memoryLeaveGuard = useRef<(() => boolean) | null>(null);
+  const registerMemoryLeaveGuard = useCallback((guard: () => boolean) => {
+    memoryLeaveGuard.current = guard;
+    return () => { if (memoryLeaveGuard.current === guard) memoryLeaveGuard.current = null; };
+  }, []);
   const canLeaveCurrentView = useCallback(() => {
     if (currentView.current === 'ideas') return !ideasLeaveGuard.current || ideasLeaveGuard.current();
+    if (currentView.current === 'memory') return !memoryLeaveGuard.current || memoryLeaveGuard.current();
     if (currentView.current === 'whiteboard') return !whiteboardLeaveGuard.current || whiteboardLeaveGuard.current();
     return true;
   }, []);
@@ -197,6 +203,7 @@ export function App() {
   }, [projectId, teamEpoch]);
 
   useEffect(() => {
+    if (view !== 'design') setDesignCardId(null);
     if (view !== 'decisions') setTeamFocusRequest(null);
     if (view !== 'team') setTeamFocusDiscussion(null);
     if (view !== 'calendar') { setTeamCalendarFocus(null); setCalendarTasks(false); }
@@ -425,6 +432,11 @@ export function App() {
   function navigateToQaReport(cardId: string, reportId: string) {
     if (!setView('board')) return;
     setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, qaReportId: reportId }));
+  }
+
+  function navigateToQaSetup(cardId: string) {
+    if (!setView('board')) return;
+    setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, qaSetup: true }));
   }
 
   function navigateToResult(result: ProjectSearchResult) {
@@ -671,7 +683,7 @@ export function App() {
           <p>{language === 'en' ? 'Choose a project from the project menu to open its board.' : 'Wähle oben ein Projekt aus, um sein Board zu öffnen.'}</p>
         </div> : !projectId ? <div className="empty-intro"><h2>{ui('firstRunTitle')}</h2><p>{ui('firstRunText')}</p><button className="primary-button" type="button" onClick={() => setCreatingProject(true)}><Plus size={17} /> {ui('chooseFolder')}</button><p className="first-run-detail">{ui('firstRunDetail')}</p><button className="first-run-import" type="button" onClick={() => void previewProjectPackage()}>{ui('firstRunImport')}</button></div> : !snapshot || snapshot.project.id !== projectId ? <div className="content-message">{ui('loadingWorkspace')}</div> : <div className="view-area" ref={viewAreaRef}>
         <Suspense fallback={<div className="content-message" role="status">{viewName(activeView.id, language)} {language === 'en' ? 'is loading…' : 'wird geladen…'}</div>}>
-        {view === 'board' ? <BoardView onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+        {view === 'board' ? <BoardView onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
           teamPresence={navigationPresence?.projectId === projectId ? navigationPresence.members : []}
           onOpenTeamCard={navigationPresence?.projectId === projectId ? (cardId) => {
             void window.studio.hostedTeamProject(projectId).then((hosted) => {
@@ -690,12 +702,12 @@ export function App() {
         {view === 'workflows' ? <WorkflowView snapshot={snapshot} mutate={mutate} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} /> : null}
         {view === 'decisions' ? <>{selectedWorkspace && collaboration('reviews')}<DecisionInbox snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); setView('workflows'); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={(target) => { if (openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} /></> : null}
         {view === 'whiteboard' ? <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={registerWhiteboardLeaveGuard} /> : null}
-        {view === 'memory' ? <MemoryView snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
+        {view === 'memory' ? <MemoryView key={snapshot.project.id} registerLeaveGuard={registerMemoryLeaveGuard} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
         {view === 'milestones' ? <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} /> : null}
         {view === 'agents' ? <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>Zur Aufgabenklärung zurück</button></div> : null}<AgentView snapshot={snapshot} mutate={mutate} onOpenBrowserSettings={() => openSettings('browser')} /></> : null}
         {view === 'settings' ? <ProjectSettingsView project={snapshot.project} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} theme={theme} onThemeChange={setTheme} /> : null}
         {view === 'terminal' ? <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} /> : null}
-        {view === 'design' ? <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} active={!creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} /> : null}
+        {view === 'design' ? <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} active={!creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} /> : null}
         </Suspense>
       </div>}
       {snapshot?.project.id === projectId ? <ProjectChatHost page={view === 'chat'} open={chatDockOpen} onClose={() => setChatDockOpen(false)}>

@@ -62,7 +62,7 @@ function CardQaReportItem({ card, report, initiallyOpen }: { card: Card; report:
   </details>;
 }
 
-export function CardQaPanel({ card, focusReport }: { card: Card; focusReport?: { id: string; token: number } | null }) {
+export function CardQaPanel({ card, focusReport, onOpenDesignOverview }: { card: Card; onOpenDesignOverview?: () => void; focusReport?: { id: string; token: number } | null }) {
   const [url, setUrl] = useState('');
   const [extraRoutes, setExtraRoutes] = useState('');
   const [viewport, setViewport] = useState<CardQaViewport>('desktop');
@@ -116,6 +116,7 @@ export function CardQaPanel({ card, focusReport }: { card: Card; focusReport?: {
     finally { setBusy(false); }
   }
 
+  const savedReports = batchResult?.reports ?? (showLatest ? reports.slice(0, 1) : []);
   return <section className="card-qa" aria-label="Lokale Browser-QA">
     <div className="section-heading"><FlaskConical size={19} aria-hidden="true" /><h3>Lokale Browser-QA</h3></div>
     <p className="section-copy">Prüft nach deinem Klick eine bis fünf lokale Dev-Server-Routen nacheinander, jede in einem frischen, isolierten Browser. Fremde Anfragen, Pop-ups und Berechtigungen werden blockiert. Es startet kein Agent.</p>
@@ -126,7 +127,12 @@ export function CardQaPanel({ card, focusReport }: { card: Card; focusReport?: {
       <button className="secondary-button" type="submit" disabled={busy || Boolean(card.archivedAt) || !url.trim()}>{busy ? 'Prüft…' : extraRoutes.trim() ? 'Lokale Routen prüfen' : 'Lokale Seite prüfen'}</button>
     </form>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {batchResult ? <p className="inline-note" role="status">{batchResult.reports.length} von {batchResult.requested} Routen gespeichert · {batchResult.reports.filter((item) => item.status === 'passed').length} ohne erfasste Fehler · {batchResult.reports.filter((item) => item.status === 'failed').length} mit Fehlern · {batchResult.reports.filter((item) => item.status === 'error').length} nicht abgeschlossen.{batchResult.error ? ` Lauf vorzeitig beendet: ${batchResult.error}` : ''}</p> : null}
+    {!busy && (batchResult || (showLatest && !error && onOpenDesignOverview)) && <p className="inline-note" role="status">
+      {batchResult && <>{batchResult.reports.length} von {batchResult.requested} Routen gespeichert · {batchResult.reports.filter((item) => item.status === 'passed').length} ohne erfasste Fehler · {batchResult.reports.filter((item) => item.status === 'failed').length} mit Fehlern · {batchResult.reports.filter((item) => item.status === 'error').length} nicht abgeschlossen.{batchResult.error ? ` Lauf vorzeitig beendet: ${batchResult.error}` : ''} </>}
+      {savedReports.length > 0 && onOpenDesignOverview && (savedReports.some((item) => item.screenshotAvailable)
+        ? <>Aufnahme gespeichert. <button className="text-button" type="button" onClick={onOpenDesignOverview}>In Design ansehen</button></>
+        : 'Prüfbericht gespeichert. Für Design ist kein Screenshot verfügbar.')}
+    </p>}
     {!loading && !showLatest && focusReport && !reports.some((item) => item.id === focusReport.id) ? <p className="inline-note" role="status">Dieser QA-Bericht ist nicht mehr gespeichert.</p> : null}
     {loading ? <p className="section-copy" role="status">Gespeicherte Prüfungen werden geladen…</p> : reports.length === 0 ? <p className="section-copy">Für diese Karte liegt noch kein Browser-QA-Bericht vor.</p> : <div className="card-qa-reports">
       {reports.map((report) => <CardQaReportItem key={report.id} card={card} report={report} initiallyOpen={report.id === (showLatest ? reports[0]?.id : focusReport?.id ?? reports[0]?.id)} />)}

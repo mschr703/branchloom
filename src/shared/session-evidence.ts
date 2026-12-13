@@ -1,6 +1,7 @@
+import { CARD_MEMORY_MAX_SOURCES } from './card-memory';
 import type { AgentPreset, ColumnEffort } from './types';
 
-export type RunSource = 'card-text' | 'manual-prompt' | 'saved-card-plan' | 'approved-wireframe' | 'api-contract' | 'component-reference' | 'codex-resume-id' | 'codex-resume-picker';
+export type RunSource = 'card-text' | 'manual-prompt' | 'saved-card-plan' | 'approved-wireframe' | 'api-contract' | 'component-reference' | 'card-memory' | 'codex-resume-id' | 'codex-resume-picker';
 export type PromptDelivery = 'argv' | 'pty-delayed' | 'pty-written' | 'resume' | 'none' | 'unknown';
 export type VersionCheck = 'unchecked' | 'ready' | 'timeout' | 'error';
 
@@ -21,12 +22,27 @@ export interface RunLaunchEvidence {
   configuredEffort: ColumnEffort | null;
   profileArgumentCount: number;
   sources: RunSource[];
+  memory?: { id: string; kind: 'note' | 'dependency'; fingerprint: string; characters: number }[];
   promptDelivery: PromptDelivery;
   git: RunGitPoint;
   version: string | null;
   versionCheck: VersionCheck;
   versionCheckedAt: string | null;
   recordedAt: string;
+}
+
+/** Validate the same receipt before launch and before persisting its four metadata fields. */
+export function assertRunMemory(memory: NonNullable<RunLaunchEvidence['memory']>): void {
+  const invalid = 'Ungültiger Laufbeleg für das Projektwissen.';
+  if (!Array.isArray(memory) || !memory.length || memory.length > CARD_MEMORY_MAX_SOURCES) throw new Error(invalid);
+  const ids = new Set<string>();
+  for (const item of memory) {
+    if (!item || (item.kind !== 'note' && item.kind !== 'dependency')
+      || typeof item.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(item.id) || ids.has(item.id)
+      || typeof item.fingerprint !== 'string' || !/^[a-f0-9]{64}$/i.test(item.fingerprint)
+      || !Number.isInteger(item.characters) || item.characters < 1 || item.characters > 550) throw new Error(invalid);
+    ids.add(item.id);
+  }
 }
 
 export interface RunLinkedQa {

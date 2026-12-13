@@ -10,6 +10,14 @@ const note: MemoryNote = {
 };
 
 describe('Memory Markdown preview', () => {
+  it('keeps progressing when an unfinished heading precedes a link', () => {
+    expect(parseMemoryBlocks('# \n[[Plan]]\n## \n### Done')).toEqual([
+      { kind: 'paragraph', text: '# \n[[Plan]]' },
+      { kind: 'paragraph', text: '## ' },
+      { kind: 'heading', level: 3, text: 'Done' },
+    ]);
+  });
+
   it('exports a note as Obsidian-compatible Markdown and imports it into an editable draft', () => {
     const source = { ...note, title: 'Plan: Herbst', body: 'Absatz mit [[Entscheidung]].', tags: ['Idee', 'Wichtig'] };
     const file = serializeMemoryNote(source);

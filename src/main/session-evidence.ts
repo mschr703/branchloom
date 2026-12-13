@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
-import type { RunGitPoint, RunGitResult, RunLaunchEvidence, RunLinkedQa, SessionRunEvidence, VersionCheck } from '../shared/session-evidence';
+import { assertRunMemory, type RunGitPoint, type RunGitResult, type RunLaunchEvidence, type RunLinkedQa, type SessionRunEvidence, type VersionCheck } from '../shared/session-evidence';
 import type { StudioStore } from './store';
 
 type LaunchRow = {
@@ -24,6 +24,11 @@ export function installSessionEvidence(db: Database.Database): void {
     sources_json TEXT NOT NULL, prompt_delivery TEXT NOT NULL,
     git_scope TEXT NOT NULL, git_head TEXT, git_dirty INTEGER, git_checked_at TEXT NOT NULL,
     version TEXT, version_check TEXT NOT NULL, version_checked_at TEXT, recorded_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS session_run_memory (
+    session_id TEXT NOT NULL REFERENCES session_run_evidence(session_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, characters INTEGER NOT NULL, PRIMARY KEY(session_id, position)
   );
   CREATE TABLE IF NOT EXISTS session_run_qa (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -121,14 +126,24 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
   store.session(input.sessionId);
-  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 5) throw new Error('Ungültiger Laufbeleg.');
-  store.db.prepare(`INSERT INTO session_run_evidence (session_id, agent_name, agent_kind, mode,
-    configured_model, configured_effort, profile_argument_count, sources_json, prompt_delivery,
-    git_scope, git_head, git_dirty, git_checked_at, version, version_check, version_checked_at, recorded_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'unchecked', NULL, ?)`)
-    .run(input.sessionId, input.agentName, input.agentKind, input.mode, input.configuredModel,
-      input.configuredEffort, input.profileArgumentCount, JSON.stringify(input.sources), input.promptDelivery,
-      input.git.scope, input.git.head, input.git.dirty === null ? null : Number(input.git.dirty), input.git.checkedAt, new Date().toISOString());
+  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 6
+    || input.sources.includes('card-memory') !== (input.memory !== undefined)) throw new Error('Ungültiger Laufbeleg.');
+  if (input.memory !== undefined) assertRunMemory(input.memory);
+  store.db.transaction(() => {
+    store.db.prepare(`INSERT INTO session_run_evidence (session_id, agent_name, agent_kind, mode,
+      configured_model, configured_effort, profile_argument_count, sources_json, prompt_delivery,
+      git_scope, git_head, git_dirty, git_checked_at, version, version_check, version_checked_at, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'unchecked', NULL, ?)`)
+      .run(input.sessionId, input.agentName, input.agentKind, input.mode, input.configuredModel,
+        input.configuredEffort, input.profileArgumentCount, JSON.stringify(input.sources), input.promptDelivery,
+        input.git.scope, input.git.head, input.git.dirty === null ? null : Number(input.git.dirty), input.git.checkedAt, new Date().toISOString());
+    if (input.memory) {
+      const insert = store.db.prepare(`INSERT INTO session_run_memory
+        (session_id, position, source_id, kind, fingerprint, characters) VALUES (?, ?, ?, ?, ?, ?)`);
+      input.memory.forEach(({ id, kind, fingerprint, characters }, index) =>
+        insert.run(input.sessionId, index, id, kind, fingerprint, characters));
+    }
+  })();
 }
 
 /** Called only for a known CLI after its bounded local --version check, never for custom programs. */
@@ -151,6 +166,9 @@ function checkedSession(store: StudioStore, input: { projectId: string; sessionI
 export function sessionRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string }): SessionRunEvidence {
   const session = checkedSession(store, input);
   const row = store.db.prepare('SELECT * FROM session_run_evidence WHERE session_id = ?').get(session.id) as LaunchRow | undefined;
+  const sources = row ? JSON.parse(row.sources_json) as RunLaunchEvidence['sources'] : [];
+  const memory = sources.includes('card-memory') ? store.db.prepare(`SELECT source_id AS id, kind, fingerprint, characters
+    FROM session_run_memory WHERE session_id = ? ORDER BY position`).all(session.id) as NonNullable<RunLaunchEvidence['memory']> : [];
   const gitResultRow = store.db.prepare('SELECT * FROM session_run_git_result WHERE session_id = ?').get(session.id) as GitResultRow | undefined;
   const qa = store.db.prepare(`SELECT link.report_id, link.linked_at, report.status, report.started_at, report.ended_at,
     report.requested_url, report.viewport_width, report.viewport_height FROM session_run_qa link
@@ -161,7 +179,7 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
     launch: row ? {
       sessionId: row.session_id, agentName: row.agent_name, agentKind: row.agent_kind, mode: row.mode,
       configuredModel: row.configured_model, configuredEffort: row.configured_effort,
-      profileArgumentCount: row.profile_argument_count, sources: JSON.parse(row.sources_json) as RunLaunchEvidence['sources'],
+      profileArgumentCount: row.profile_argument_count, sources, ...(memory.length ? { memory } : {}),
       promptDelivery: row.prompt_delivery, git: { scope: row.git_scope, head: row.git_head, dirty: row.git_dirty === null ? null : row.git_dirty === 1, checkedAt: row.git_checked_at },
       version: row.version, versionCheck: row.version_check, versionCheckedAt: row.version_checked_at, recordedAt: row.recorded_at,
     } : null,

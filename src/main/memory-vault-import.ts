@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { parseMemoryMarkdownFile } from '../shared/memory-file';
+import { noteTitleKey } from '../shared/memory-links';
 import type { MemoryVaultImportFile } from '../shared/types';
 
 const MAX_FILES = 200;
@@ -42,7 +43,7 @@ export function scanMemoryVault(directory: string, existingTitles: readonly stri
   walk(root, 0);
   const parsed = new Map<string, { title: string; body: string; tags: string[] }>();
   const files: MemoryVaultImportFile[] = [];
-  const seenTitles = new Set(existingTitles.map((title) => title.trim().toLocaleLowerCase()));
+  const seenTitles = new Set(existingTitles.map(noteTitleKey));
   const hash = createHash('sha256');
   let bytes = 0;
   for (const path of paths) {
@@ -65,7 +66,7 @@ export function scanMemoryVault(directory: string, existingTitles: readonly stri
     hash.update(key).update(contents);
     try {
       const note = parseMemoryMarkdownFile(basename(path), contents.toString('utf8'));
-      const titleKey = note.title.trim().toLocaleLowerCase();
+      const titleKey = noteTitleKey(note.title);
       const duplicate = seenTitles.has(titleKey);
       seenTitles.add(titleKey);
       files.push({ key, title: note.title, tags: note.tags, eligible: !duplicate, reason: duplicate ? 'Titel bereits vorhanden oder im Vault doppelt' : null });

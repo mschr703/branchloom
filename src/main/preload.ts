@@ -329,6 +329,7 @@ const studio: StudioAPI = {
   setCardRunDependencies: (input) => invoke('setCardRunDependencies', input),
   approveCardDependency: (input) => invoke('approveCardDependency', input),
   saveAgent: (input) => invoke('saveAgent', input),
+  previewCardMemory: (input) => invoke('previewCardMemory', input),
   startSession: (input) => invoke('startSession', input),
   resumeCodexSession: (input) => invoke('resumeCodexSession', input),
   acknowledgeInterruptedSession: (input) => invoke('acknowledgeInterruptedSession', input),

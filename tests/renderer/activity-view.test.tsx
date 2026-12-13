@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
-import { activityItems, formatDuration, sessionDuration } from '../../src/renderer/activity-data';
+import { activityGroups, activityItems, formatDuration, sessionDuration } from '../../src/renderer/activity-data';
 import { ActivityView } from '../../src/renderer/components/ActivityView';
 
 const t0 = '2026-01-01T10:00:00.000Z';
@@ -26,6 +26,22 @@ const snapshot: ProjectSnapshot = {
 };
 
 describe('activity data', () => {
+  it('aligns overlapping session intervals with their real timestamps and omits missing endpoints', () => {
+    const start = '2026-01-01T10:01:00Z';
+    const end = '2026-01-01T10:04:00Z';
+    const base = snapshot.sessions[0]!;
+    const source = { ...snapshot, sessions: [
+      { ...base, endedAt: '2026-01-01T10:02:00Z' },
+      { ...base, id: 'later', startedAt: start, endedAt: end },
+      { ...base, id: 'unknown', endedAt: null },
+    ] };
+    const html = renderToStaticMarkup(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const bars = [...doc.querySelectorAll<HTMLElement>('.activity-interval > span')];
+    expect(bars.map((bar) => [bar.style.left, bar.style.width])).toEqual([['25%', '75%'], ['0%', '50%']]);
+    expect(doc.querySelectorAll('.activity-scale')).toHaveLength(1);
+  });
+
   it('uses stored start/end timestamps for duration and never guesses missing endpoints', () => {
     expect(sessionDuration(snapshot.sessions[0], Date.parse(t1) + 10_000)).toBe(125_000);
     expect(formatDuration(125_000)).toBe('2 min 5 s');
@@ -41,6 +57,37 @@ describe('activity data', () => {
     expect(activityItems(snapshot, Date.parse(t1), 'card').map((item) => item.id)).toEqual(['c1', 'c2']);
   });
 
+  it('pins active work before recent completions and separates card updates from run dates', () => {
+    const now = new Date(2026, 4, 14, 10).getTime();
+    const yesterday = new Date(2026, 4, 13, 23).toISOString();
+    const today = new Date(2026, 4, 14, 9).toISOString();
+    const rows = activityItems({ ...snapshot, workflows: [], sessions: [
+      { ...snapshot.sessions[0]!, id: 'recent', startedAt: today, endedAt: today },
+      { ...snapshot.sessions[0]!, id: 'late', startedAt: yesterday, endedAt: today },
+      { ...snapshot.sessions[1]!, startedAt: t0 },
+    ] }, now);
+    expect(activityGroups(rows, now).map(([label, group]) => [label, group.map((item) => item.id)])).toEqual([
+      ['Läuft jetzt', ['running']], ['Heute', ['recent']], ['Gestern', ['late']],
+      ['Karten ohne Lauf im geladenen Verlauf', ['c2']],
+    ]);
+  });
+
+  it('distinguishes known workflow pauses and unreviewed interruptions from a normal exit', () => {
+    const workflow = snapshot.workflows[0]!;
+    const items = activityItems({ ...snapshot,
+      interruptedSessions: [{ sessionId: 'failed', cardId: 'c1', cardTitle: 'Fehler prüfen', agentName: 'Test-CLI',
+        projectId: 'p', interruptedAt: t1, worktreePath: null }],
+      workflows: [{ ...workflow, id: 'design', pauseReason: 'wireframe' },
+        { ...workflow, id: 'halt', pauseReason: 'haltpoint' },
+        { ...workflow, id: 'startup', startError: { at: t1, message: 'private configuration' } }],
+    }, Date.parse(t1));
+    expect(items.find((item) => item.id === 'design')).toMatchObject({ status: 'attention', statusLabel: 'Designfreigabe nötig' });
+    expect(items.find((item) => item.id === 'halt')).toMatchObject({ status: 'paused', statusLabel: 'Haltepunkt erreicht' });
+    expect(items.find((item) => item.id === 'startup')).toMatchObject({ status: 'attention', statusLabel: 'Start fehlgeschlagen' });
+    expect(items.find((item) => item.id === 'failed')).toMatchObject({ status: 'attention', statusLabel: 'Unterbrochen' });
+    expect(JSON.stringify(items)).not.toContain('private configuration');
+  });
+
   it('keeps the original search text and renders just the stored profile as an identity', () => {
     const profile = { ...snapshot.agents[0]!, name: 'Agentenlauf · Atlas', role: 'testing' as const };
     const source = { ...snapshot, agents: [profile] };
@@ -51,7 +98,79 @@ describe('activity data', () => {
     const identities = view.querySelectorAll('.activity-item .agent-identity[data-kind="codex"][data-role="testing"]');
     expect(identities).toHaveLength(2);
     expect(identities[0]?.textContent).toBe('Agentenlauf · Atlas');
-    expect(identities[0]?.parentElement?.textContent).toBe('Agentenlauf · Agentenlauf · Atlas · Agentenlauf');
+    expect(identities[0]?.parentElement?.textContent).toBe('#c1Agentenlauf · Atlas');
+    expect(identities[0]?.getAttribute('aria-label')).toBe('Agentenlauf · Atlas · Codex · Tests');
+  });
+
+  it('shows recorded last output, real end times and exit codes without exposing the transcript', () => {
+    const source = { ...snapshot, sessions: [snapshot.sessions[0]!, { ...snapshot.sessions[1]!, lastOutputAt: t1 }] };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(t1) + 60_000);
+    let view: Document;
+    try {
+      const html = renderToStaticMarkup(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />);
+      view = new DOMParser().parseFromString(html, 'text/html');
+    } finally { clock.mockRestore(); }
+    const running = view.querySelector('.activity-item[data-status="running"]')!;
+    const failed = view.querySelector('.activity-item[data-kind="session"][data-status="attention"]')!;
+    expect(running.querySelector('.activity-state time')?.getAttribute('datetime')).toBe(t1);
+    expect(failed.querySelector('.activity-time time')?.getAttribute('datetime')).toBe(t0);
+    expect(failed.querySelector('.activity-state time')?.getAttribute('datetime')).toBe(t1);
+    expect(failed.textContent).toContain('2 min 5 s');
+    expect(failed.textContent).toContain('Exit 2');
+    expect(failed.querySelector('button')?.textContent).toBe('Verlauf ansehen');
+    expect(view.querySelector('.activity-item[data-kind="workflow"]')?.textContent).not.toContain('nicht erfasst');
+    expect(view.body.textContent).not.toContain('private output');
+  });
+
+  it('does not infer an end or a successful result when only a start is recorded', () => {
+    const source = { ...snapshot, agents: [], cards: [], workflows: [], sessions: [
+      { ...snapshot.sessions[0]!, state: 'exited' as const, endedAt: null, exitCode: null },
+    ] };
+    const html = renderToStaticMarkup(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />);
+    const row = new DOMParser().parseFromString(html, 'text/html').querySelector('.activity-item')!;
+    expect(row.querySelectorAll('time')).toHaveLength(1);
+    expect(row.textContent).toContain('Dauer fehlt');
+    expect(row.textContent).toContain('Beendet');
+    expect(row.textContent).not.toContain('Erfolgreich');
+    expect(row.textContent).toContain('Entfernter Agent');
+    expect(row.textContent).toContain('Verlauf ansehen');
+    expect(row.querySelector('.activity-target')).toBeNull();
+  });
+
+  it('keeps the active session above the first 100 rows, ticks its real elapsed time and exposes older entries', async () => {
+    const mount = document.createElement('div'); document.body.append(mount);
+    const root = createRoot(mount);
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+    const source = { ...snapshot, cards: snapshot.cards.slice(0, 1), workflows: [], sessions: [
+      ...Array.from({ length: 100 }, (_, i) => ({ ...snapshot.sessions[0]!, id: `run-${i}`, startedAt: t1 })),
+      { ...snapshot.sessions[1]!, startedAt: t0 },
+    ] };
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(t1));
+    try {
+      await act(async () => { root.render(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />); });
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(100);
+      const first = mount.querySelector('.activity-item')!;
+      expect(first.getAttribute('data-status')).toBe('running');
+      expect(first.textContent).toContain('2 min 5 s');
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+      expect(first.textContent).toContain('2 min 6 s');
+      const lastOutputAt = new Date().toISOString();
+      const refreshed = { ...source, sessions: source.sessions.map((session) =>
+        session.state === 'running' ? { ...session, lastOutputAt } : session) };
+      await act(async () => { root.render(<ActivityView snapshot={refreshed} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />); });
+      expect(first.querySelector('.activity-state time')?.getAttribute('datetime')).toBe(lastOutputAt);
+      await act(async () => { mount.querySelector<HTMLButtonElement>('.activity-load-more')!.click(); });
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(101);
+      expect(mount.querySelector('.activity-load-more')).toBeNull();
+    } finally {
+      await act(async () => { root.unmount(); });
+      vi.useRealTimers();
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      mount.remove();
+    }
   });
 
   it('renders real states and links to a separate usage view without repeated unknown metrics', () => {
@@ -64,6 +183,56 @@ describe('activity data', () => {
     expect(html).not.toContain('Token: nicht erfasst');
     expect(html).not.toContain('Kosten: nicht erfasst');
     expect(html).not.toContain('private output');
+  });
+
+  it('combines status, kind, ID and agent filters and opens the exact latest run from a card', async () => {
+    const mount = document.createElement('div'); document.body.append(mount);
+    const root = createRoot(mount);
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+    const source = { ...snapshot, agents: [{ ...snapshot.agents[0]!, role: 'testing' as const }],
+      sessions: [snapshot.sessions[0]!, { ...snapshot.sessions[1]!, output: 'only the latest transcript' }] };
+    const onOpenCard = vi.fn();
+    const onOpenWorkflow = vi.fn();
+    const click = async (selector: string) => {
+      await act(async () => { mount.querySelector<HTMLButtonElement>(selector)!.click(); });
+    };
+    const search = async (query: string) => {
+      const input = mount.querySelector<HTMLInputElement>('[aria-label="Aktivität durchsuchen"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    try {
+      await act(async () => { root.render(<ActivityView snapshot={source} onOpenCard={onOpenCard} onOpenWorkflow={onOpenWorkflow} />); });
+      await click('.activity-status-filters [data-status="attention"]');
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(2);
+      await click('.activity-item[data-kind="workflow"] .activity-target');
+      expect(onOpenWorkflow).toHaveBeenCalledWith('w');
+      await search('Tests');
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(1);
+      expect(mount.querySelector('.activity-status-filters [data-status="all"] span')?.textContent).toBe('2');
+      await search('private output');
+      expect(mount.querySelector('.activity-empty')?.textContent).toContain('Keine Treffer');
+      await click('.activity-reset');
+      expect(document.activeElement).toBe(mount.querySelector('[aria-label="Aktivität durchsuchen"]'));
+      await search('#C1');
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(2);
+      const kind = mount.querySelector<HTMLSelectElement>('[aria-label="Art der Aktivität"]')!;
+      await act(async () => { kind.value = 'card'; kind.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(mount.querySelectorAll('.activity-item')).toHaveLength(1);
+      await click('.activity-item .activity-target');
+      expect(onOpenCard).toHaveBeenCalledWith('c1');
+      await click('.activity-item button');
+      expect(mount.querySelector('.activity-transcript-output')?.textContent).toBe('only the latest transcript');
+      expect(mount.querySelector('.activity-transcript-meta .agent-identity')?.textContent).toBe('Test-CLI');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      mount.remove();
+    }
   });
 
   it('fetches raw events only on request and never shows or exports a prior session after switching', async () => {

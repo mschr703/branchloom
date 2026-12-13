@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentCaption } from './AgentCaption';
-import { ArrowUpRight, Bot, BrainCircuit, CircleAlert, CircleStop, Clock3, Columns3, Download, GitBranch, Search, X } from 'lucide-react';
+import { AGENT_KIND_NAMES, AgentIdentity, agentRoleName } from './AgentIdentity';
+import { ArrowUpRight, BrainCircuit, Clock3, Download, GitBranch, Search, X } from 'lucide-react';
 import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types';
-import { activityItems, formatDuration, sessionDuration, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
+import { activityGroups, activityItems, formatDuration, sessionDuration, sessionStatus,
+  type ActivityItem, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
 import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName, usesTerminalScreen } from '../activity-transcript';
 import { UsagePanel } from './UsagePanel';
 import { SessionTerminal } from './SessionTerminal';
@@ -10,13 +12,116 @@ import '../activity.css';
 
 interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void> }
 
+const fullTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+
 function dateTime(value: string): string {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'nicht erfasst';
+  return Number.isFinite(date.getTime()) ? fullTime.format(date) : 'nicht erfasst';
 }
 
-function sessionStateLabel(state: Session['state']): string {
-  return state === 'running' ? 'läuft' : state === 'exited' ? 'beendet' : state === 'failed' ? 'fehlgeschlagen' : 'gestoppt';
+const statusNames: Record<ActivityStatusFilter, string> = {
+  all: 'Alle', running: 'Läuft', attention: 'Zu prüfen', finished: 'Beendet',
+  stopped: 'Gestoppt', paused: 'Pausiert', idle: 'Ohne Lauf',
+};
+const shortTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+const shortDay = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
+
+function activityMatches(item: ActivityItem, query: string) {
+  if (!query) return true;
+  const identity = item.agentCaption?.identity;
+  return [item.title, item.subtitle, item.detail, item.statusLabel, `#${item.targetId}`, item.sessionId,
+    identity?.kind && AGENT_KIND_NAMES[identity.kind], identity && agentRoleName(identity.role)]
+    .some((value) => value?.toLocaleLowerCase('de-DE').includes(query));
+}
+
+function ActivityTime({ value, label, reference }: { value: string; label: string; reference?: number }) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return <span>Zeit unbekannt</span>;
+  const showDate = reference !== undefined && new Date(reference).toDateString() !== date.toDateString();
+  const description = `${label} · ${dateTime(value)}`;
+  return <time dateTime={value} title={description} aria-label={description}>
+    {showDate && `${shortDay.format(date)} `}{shortTime.format(date)}
+  </time>;
+}
+
+/** Tick only the live clock. Keep the searchable list and the terminal outside the one-second update. */
+function RunningDuration({ start }: { start: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <>{Number.isFinite(start) && start <= now ? formatDuration(now - start) : 'Dauer fehlt'}</>;
+}
+
+// Compare parallel runs on one time axis per visible group. Durations are elapsed time, never estimates.
+function timeAxis(items: ActivityItem[]) {
+  const runs = items.flatMap((item) => {
+    const start = Date.parse(item.timestamp);
+    if (!item.sessionId || !Number.isFinite(start) || item.durationMs === null) return [];
+    return [{ start, end: start + item.durationMs }];
+  });
+  if (runs.length < 2) return null;
+  const first = Math.min(...runs.map((run) => run.start));
+  const last = Math.max(...runs.map((run) => run.end));
+  if (last <= first) return null;
+  const format = (at: number) => new Date(first).toDateString() === new Date(last).toDateString()
+    ? new Date(at).toLocaleTimeString('de-DE', { timeStyle: last - first < 120_000 ? 'medium' : 'short' })
+    : shortDay.format(at) + ' ' + shortTime.format(at);
+  return { first, last, from: format(first), to: format(last) };
+}
+
+function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkflow }: Pick<Props, 'onOpenCard' | 'onOpenWorkflow'> & {
+  axis: ReturnType<typeof timeAxis>;
+  item: ActivityItem; now: number; openTranscript: (id: string, opener: HTMLElement) => void;
+}) {
+  const { sessionId } = item;
+  const running = item.status === 'running';
+  const workflow = item.kind === 'workflow';
+  const start = Date.parse(item.timestamp);
+  // The next saved output can arrive between two view-clock ticks.
+  const recorded = running ? item.lastOutputAt : item.endedAt;
+  const eventTime = recorded && Date.parse(recorded) >= start ? recorded : null;
+  const shortId = `#${item.targetId.slice(0, 6)}`;
+  return <article className="activity-item" data-status={item.status} data-kind={item.kind}>
+    <div className="activity-time">
+      <ActivityTime value={item.timestamp} label={sessionId ? 'Gestartet' : 'Aktualisiert'}
+        reference={running || (!workflow && !sessionId) ? now : undefined} />
+      {sessionId ? <small>{running ? <RunningDuration start={start} /> : item.durationMs === null ? 'Dauer fehlt' : formatDuration(item.durationMs)}</small>
+        : <small>Aktualisiert</small>}
+    </div>
+    <div className="activity-task">
+      <h3>{item.title}</h3>
+      <div className="activity-source">
+        {workflow ? <><GitBranch size={14} aria-hidden="true" />{item.subtitle}</> : <>
+          <span className="activity-card-number" title={item.targetId}>{shortId}</span>
+          {item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : sessionId ? 'Entfernter Agent' : item.detail}
+        </>}
+      </div>
+    </div>
+    {axis && sessionId && item.durationMs !== null && Number.isFinite(start) && <div className="activity-interval" aria-hidden="true"
+      title={`${dateTime(item.timestamp)} – ${running ? 'jetzt' : dateTime(item.endedAt!)} · ${formatDuration(item.durationMs)}`}>
+      <span style={{ left: `${(start - axis.first) / (axis.last - axis.first) * 100}%`,
+        width: `${item.durationMs / (axis.last - axis.first) * 100}%` }} />
+    </div>}
+    <div className="activity-state">
+      <strong>{item.statusLabel}</strong>
+      {workflow ? <small>{item.detail}</small> : null}
+      {sessionId && (eventTime || item.exitCode !== null) ? <small>
+        {eventTime ? <>{running ? 'Letzte Ausgabe' : 'Ende'} <ActivityTime value={eventTime} label={running ? 'Letzte Ausgabe' : 'Beendet'} reference={start} /></> : null}
+        {item.exitCode !== null ? <>{eventTime ? ' · ' : ''}Exit {item.exitCode}</> : null}
+      </small> : null}
+    </div>
+    <div className="activity-row-actions">
+      {sessionId ? <button type="button" onClick={(event) => openTranscript(sessionId, event.currentTarget)}
+        aria-label={`Verlauf ansehen · ${item.title} · ${dateTime(item.timestamp)}`}>Verlauf ansehen</button> : null}
+      {!item.missingTarget ? <button type="button" className="activity-target"
+        aria-label={`${workflow ? 'Zum Workflow' : 'Zur Karte'} · ${item.title}`}
+        onClick={() => workflow ? onOpenWorkflow(item.targetId) : onOpenCard(item.targetId)}>
+        {workflow ? 'Zum Workflow' : 'Zur Karte'}<ArrowUpRight size={14} aria-hidden="true" />
+      </button> : null}
+    </div>
+  </article>;
 }
 
 export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote }: Props) {
@@ -24,6 +129,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [status, setStatus] = useState<ActivityStatusFilter>('all');
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(100);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [externalSession, setExternalSession] = useState<Session | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
@@ -105,13 +211,20 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedSessionId, onSessionClosed]);
 
-  const rows = useMemo(() => activityItems(snapshot, now, kind), [snapshot, now, kind]);
-  const filtered = useMemo(() => rows.filter((item) => (status === 'all' || item.status === status) && `${item.title} ${item.subtitle} ${item.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [rows, status, query]);
-  const shown = filtered.slice(0, 100);
+  const rows = useMemo(() => section === 'activity' ? activityItems(snapshot, now, kind) : [], [section, snapshot, now, kind]);
+  const search = query.trim().toLocaleLowerCase('de-DE');
+  const matches = useMemo(() => rows.filter((item) => activityMatches(item, search)), [rows, search]);
+  const filtered = status === 'all' ? matches : matches.filter((item) => item.status === status);
+  const groups = activityGroups(filtered.slice(0, limit), now);
+  const counts: Record<ActivityStatusFilter, number> = { all: matches.length, running: 0, attention: 0, finished: 0, stopped: 0, paused: 0, idle: 0 };
+  for (const item of matches) counts[item.status]++;
+  const filtering = Boolean(search || kind !== 'all' || status !== 'all');
+  useEffect(() => { setLimit(100); }, [search, kind, status, snapshot.project.id]);
   const selectedSession = snapshot.sessions.find((item) => item.id === selectedSessionId) ?? (externalSession?.id === selectedSessionId ? externalSession : null);
   const terminalScreen = Boolean(selectedSession && usesTerminalScreen(selectedSession.output));
   const terminalCopyReady = Boolean(selectedSession && terminalSnapshot?.sessionId === selectedSession.id && terminalSnapshot.text.trim());
-  const rawEligible = Boolean(selectedSession && !terminalScreen && snapshot.agents.find((agent) => agent.id === selectedSession.agentId)?.kind === 'codex');
+  const selectedAgent = selectedSession && snapshot.agents.find((agent) => agent.id === selectedSession.agentId);
+  const rawEligible = Boolean(selectedSession && !terminalScreen && selectedAgent?.kind === 'codex');
   const selectedRawTarget = selectedSession ? `${snapshot.project.id}:${selectedSession.cardId}:${selectedSession.id}` : null;
   const visibleRawLog = rawLog?.projectId === snapshot.project.id && rawLog?.cardId === selectedSession?.cardId && rawLog?.sessionId === selectedSession?.id ? rawLog : null;
   useEffect(() => {
@@ -126,11 +239,10 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       .finally(() => { if (active) setRawLoading(false); });
     return () => { active = false; };
   }, [transcriptMode, selectedSession?.id, selectedSession?.cardId, snapshot.project.id, rawEligible, rawRequest, rawRequestTarget, selectedRawTarget]);
-  const cardIdsWithRuns = new Set(snapshot.sessions.map((session) => session.cardId));
-  const runningCount = snapshot.sessions.filter((session) => session.state === 'running').length + snapshot.workflows.filter((workflow) => workflow.state === 'running').length;
-  const attentionCount = snapshot.sessions.filter((session) => session.state === 'failed' || (session.state === 'exited' && session.exitCode !== null && session.exitCode !== 0)).length + snapshot.workflows.filter((workflow) => workflow.state === 'paused' && ['approval', 'manual', 'review'].includes(workflow.pauseReason ?? '')).length;
-  const stoppedCount = snapshot.sessions.filter((session) => session.state === 'stopped').length;
-  const untouchedCount = snapshot.cards.filter((card) => !cardIdsWithRuns.has(card.id)).length;
+  function resetFilters() {
+    setQuery(''); setKind('all'); setStatus('all');
+    activitySearch.current?.focus();
+  }
 
   function exportTranscript(session: Session) {
     const exportSession = sessionForReadableCopy(session);
@@ -173,36 +285,69 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   }
 
   return <div className="standard-page activity-page">
-    <div className="view-header"><div><div className="eyebrow">PROJEKTAKTIVITÄT</div><h2>{section === 'activity' ? 'Was gerade passiert' : 'Nutzung im Projekt'}</h2><p>{section === 'activity' ? 'Gespeicherte Agentenläufe, Workflows und Karten ohne Lauf. Zeiten stammen aus dem lokalen Projektstand.' : 'Tatsächliche Läufe und Laufzeiten aus diesem Projekt, ohne geschätzte Modellkosten.'}</p></div></div>
-    <div className="activity-section-switch" role="group" aria-label="Aktivitätsbereich"><button type="button" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}>Aktivität</button><button type="button" aria-pressed={section === 'usage'} onClick={() => setSection('usage')}>Nutzung</button></div>
-    {section === 'usage' ? <UsagePanel snapshot={snapshot} now={now} onShowAgent={(name) => { setKind('session'); setStatus('all'); setQuery(name); setSection('activity'); }} onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} /> : <>
-    <div className="activity-stats" aria-label="Aktivitätsübersicht"><div><Bot size={17} /><strong>{runningCount}</strong><span>Läuft</span></div><div><CircleAlert size={17} /><strong>{attentionCount}</strong><span>Handlungsbedarf</span></div><div><CircleStop size={17} /><strong>{stoppedCount}</strong><span>Gestoppt</span></div><div><Columns3 size={17} /><strong>{untouchedCount}</strong><span>Karten ohne Lauf</span></div></div>
-    <div className="activity-filters">
-      <label>Art<select value={kind} onChange={(event) => setKind(event.target.value as ActivityKindFilter)}><option value="all">Alle Aktivitäten</option><option value="session">Agentenläufe</option><option value="workflow">Workflows</option><option value="card">Karten mit letztem Lauf</option></select></label>
-      <label>Status<select value={status} onChange={(event) => setStatus(event.target.value as ActivityStatusFilter)}><option value="all">Alle Status</option><option value="running">Läuft</option><option value="attention">Handlungsbedarf</option><option value="finished">Beendet</option><option value="stopped">Gestoppt</option><option value="paused">Pausiert</option><option value="idle">Noch nicht gestartet</option></select></label>
-      <label className="activity-search"><span className="sr-only">Aktivität durchsuchen</span><Search size={16} /><input ref={activitySearch} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Titel oder Agent suchen…" aria-label="Aktivität durchsuchen" /></label>
+    <h2 className="sr-only">{section === 'activity' ? 'Projektaktivität' : 'Nutzung im Projekt'}</h2>
+    <div className="activity-toolbar">
+      <div className="activity-section-switch" role="group" aria-label="Aktivitätsbereich">
+        <button type="button" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}>Aktivität</button>
+        <button type="button" aria-pressed={section === 'usage'} onClick={() => setSection('usage')}>Nutzung</button>
+      </div>
+      {section === 'activity' ? <div className="activity-tools">
+        <label className="activity-query"><Search size={16} aria-hidden="true" />
+          <input type="search" ref={activitySearch} value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder="Aufgabe, #ID oder Agent" aria-label="Aktivität durchsuchen" />
+        </label>
+        <select aria-label="Art der Aktivität" value={kind} onChange={(event) => setKind(event.target.value as ActivityKindFilter)}>
+          <option value="all">Alle Aktivitäten</option><option value="session">Agentenläufe</option>
+          <option value="workflow">Workflows</option><option value="card">Letzter Lauf je Karte</option>
+        </select>
+      </div> : null}
     </div>
-    <div className="activity-list" aria-live="polite">{shown.map((item) => {
-      const Icon = item.kind === 'session' ? Bot : item.kind === 'workflow' ? GitBranch : Columns3;
-      return <article className="activity-item" key={`${item.kind}:${item.id}`}>
-        <span className="activity-icon"><Icon size={18} /></span>
-        <div className="activity-main">
-          <div className="activity-title-row"><h3>{item.title}</h3><span className={`activity-badge ${item.status}`}>{item.statusLabel}</span></div>
-          <p>{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.subtitle} · {item.detail}</p>
-          <div className="activity-meta"><span><Clock3 size={13} /> {item.kind === 'card' ? 'Letzter Lauf' : item.kind === 'session' ? 'Gestartet' : 'Aktualisiert'}: {item.kind === 'card' && item.status === 'idle' ? 'nicht erfasst' : dateTime(item.timestamp)}</span><span>Dauer: {formatDuration(item.durationMs)}</span>{item.exitCode !== null ? <span>Exit-Code: {item.exitCode}</span> : null}</div>
-        </div>
-        <div className="activity-row-actions">
-          {item.kind === 'session' ? <button className="secondary-button small" type="button" onClick={(event) => openTranscript(item.id, event.currentTarget)}>Verlauf ansehen</button> : null}
-          <button className="secondary-button small" type="button" onClick={() => item.kind === 'workflow' ? onOpenWorkflow(item.targetId) : onOpenCard(item.targetId)}><ArrowUpRight size={14} /> {item.kind === 'workflow' ? 'Zum Workflow' : 'Zur Karte'}</button>
-        </div>
-      </article>;
-    })}{filtered.length === 0 ? <div className="feature-empty activity-empty"><Clock3 size={28} /><h3>{rows.length === 0 ? 'Noch keine Aktivität' : 'Keine Treffer'}</h3><p>{rows.length === 0 ? 'Starte einen Agenten auf einer Karte oder lege einen Workflow an. Hier erscheinen dann die gespeicherten Zustände.' : 'Ändere Status, Art oder Suchbegriff.'}</p></div> : null}</div>
-    {filtered.length > shown.length ? <p className="activity-more">{filtered.length - shown.length} weitere Einträge. Nutze die Filter, um sie einzugrenzen.</p> : null}
-    </>}
+    {section === 'usage' ? <UsagePanel snapshot={snapshot} now={now}
+      onShowAgent={(name) => { setKind('session'); setStatus('all'); setQuery(name); setSection('activity'); }}
+      onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} /> : <div className="activity-browser">
+      <div className="activity-status-filters" role="group" aria-label="Nach Status filtern">
+        {(Object.keys(statusNames) as ActivityStatusFilter[]).map((value) =>
+          value === 'all' || value === status || counts[value] ? <button key={value} type="button"
+            aria-pressed={status === value} data-status={value} onClick={() => setStatus(value)}>
+            {statusNames[value]} <span>{counts[value]}</span>
+          </button> : null)}
+        {filtering ? <button type="button" className="activity-reset" onClick={resetFilters}>
+          <X size={14} aria-hidden="true" />Filter zurücksetzen</button> : null}
+      </div>
+      <span className="sr-only" role="status">{filtered.length} {filtered.length === 1 ? 'Eintrag' : 'Einträge'}</span>
+      <div className="activity-list">
+        {groups.map(([label, items]) => {
+          const axis = timeAxis(items);
+          return <section key={label} aria-label={label} className={axis ? 'activity-group with-scale' : 'activity-group'}>
+            <h2><span>{label}</span>{axis && <span className="activity-scale" aria-hidden="true">
+              <span>{axis.from}</span><span>Laufzeit</span><span>{axis.to}</span>
+            </span>}</h2>
+            {items.map((item) => <ActivityRow key={`${item.kind}:${item.id}`} item={item} axis={axis} now={now}
+              openTranscript={openTranscript} onOpenCard={onOpenCard} onOpenWorkflow={onOpenWorkflow} />)}
+          </section>;
+        })}
+        {!groups.length ? <div className="activity-empty"><Clock3 size={24} aria-hidden="true" />
+          <h3>{filtering ? 'Keine Treffer' : 'Noch keine Aktivität'}</h3>
+          <p>{filtering ? 'Ändere den Filter oder suche nach einem anderen Titel, einer Karten-ID oder einem Agenten.'
+            : 'Sobald du einen Agenten startest oder einen Workflow anlegst, erscheint der Verlauf hier.'}</p>
+        </div> : null}
+      </div>
+      {filtered.length > limit ? <button className="activity-load-more" type="button" onClick={() => setLimit((value) => value + 100)}>
+        Weitere Einträge anzeigen ({filtered.length - limit})</button> : null}
+      {snapshot.sessions.length >= 200 ? <p className="activity-coverage">Die Ansicht enthält die letzten 200 Sitzungen und offene Unterbrechungen. Ältere Läufe können fehlen.</p> : null}
+    </div>}
     {selectedSessionId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeTranscript(); }}>
       <section ref={transcriptDialog} className="dialog wide activity-transcript-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-transcript-title" tabIndex={-1} onKeyDown={keepFocusInTranscript}>
         <div className="dialog-heading"><div><small>Agentenlauf</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? 'Entfernte Karte' : 'Agentenverlauf'}</h2></div><button className="icon-button" type="button" autoFocus aria-label="Verlauf schließen" onClick={closeTranscript}><X size={18} /></button></div>
-        {selectedSession ? <div className="activity-transcript-meta"><span>Beginn: {dateTime(selectedSession.startedAt)}</span><span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'läuft'}</span><span>Dauer: {formatDuration(sessionDuration(selectedSession, now))}</span><span>Status: {sessionStateLabel(selectedSession.state)}</span><span>Exit-Code: {selectedSession.exitCode ?? 'nicht erfasst'}</span></div> : null}
+        {selectedSession ? <div className="activity-transcript-meta">
+          {selectedAgent ? <AgentIdentity agent={selectedAgent} /> : 'Entfernter Agent'}
+          <span>#{selectedSession.cardId.slice(0, 6)}</span>
+          <span>Beginn: {dateTime(selectedSession.startedAt)}</span>
+          {selectedSession.state !== 'running' ? <span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'nicht erfasst'}</span> : null}
+          <span>Dauer: {selectedSession.state === 'running' ? <RunningDuration start={Date.parse(selectedSession.startedAt)} /> : formatDuration(sessionDuration(selectedSession, now))}</span>
+          <span>Status: {sessionStatus(selectedSession, snapshot.interruptedSessions?.some((item) => item.sessionId === selectedSession.id)).label}</span>
+          {selectedSession.exitCode !== null ? <span>Exit-Code: {selectedSession.exitCode}</span> : null}
+        </div> : null}
         {selectedSession ? <div className="activity-transcript-switch" role="group" aria-label="Ausgabeansicht"><button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>Lesbare Ausgabe</button>{rawEligible ? <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>Codex-Rohereignisse</button> : null}</div> : null}
         {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">Lokales Codex-JSONL-Protokoll. Kann Prompts und Werkzeugdaten enthalten; Export nur über die Schaltfläche unten. {visibleRawLog?.truncatedCharacters ? `${visibleRawLog.truncatedCharacters.toLocaleString('de-DE')} ältere Zeichen wurden wegen der Speichergrenze entfernt.` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? 'Rohprotokoll wird geladen…' : rawError || visibleRawLog?.text || 'Für diesen Lauf ist kein Codex-JSONL gespeichert.'}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>Interaktiver Terminalstand. Codex zeichnet den Bildschirm mehrfach neu; ältere Ansichten können überschrieben sein. Der Text-Export enthält den hier aufgezeichneten Ausschnitt.</p><SessionTerminal key={selectedSession.id} session={selectedSession} allowInput={false} autoFocus={false} fontSize={13} ariaLabel="Aufgezeichneter Agententerminalstand" onRenderedText={(text) => setTerminalSnapshot((old) => old?.sessionId === selectedSession.id && old.text === text ? old : { sessionId: selectedSession.id, text })} /></div> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>}
         <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={terminalScreen && !terminalCopyReady} onClick={() => exportTranscript(selectedSession)}><Download size={15} /> {terminalScreen ? 'Ausschnitt als Text speichern' : 'Als Text speichern'}</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>Aktualisieren</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> Rohprotokoll exportieren</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running' || (terminalScreen && !terminalCopyReady)} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>

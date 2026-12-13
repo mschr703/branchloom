@@ -5,6 +5,8 @@ import { basename, delimiter, dirname, extname, isAbsolute, join, relative as re
 import { spawn as spawnPty } from 'node-pty';
 import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
+import type { CardMemorySelection } from '../shared/card-memory';
+import { resolveCardMemory } from './card-memory';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
@@ -209,7 +211,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
   else if (agent.kind === 'codex' && prompt) args.push(prompt);
   else if (mode === 'one-shot' && agent.kind === 'custom') {
     const index = args.findIndex((arg) => arg.includes('{prompt}'));
-    if (index >= 0) args[index] = args[index]!.replace('{prompt}', prompt);
+    if (index >= 0) args[index] = args[index]!.replace('{prompt}', () => prompt);
   }
   return args;
 }
@@ -292,7 +294,7 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; memory?: CardMemorySelection; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
     const card = this.store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     assertNoTeamMemberRun(this.store.db, card.id);
@@ -314,6 +316,12 @@ export class SessionRunner {
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     const taskPrompt = (input.prompt ?? `Work on this card in the selected project.\n\nTitle: ${card.title}\n\n${card.description}`).trim();
+    if (input.memory !== undefined && (!taskPrompt || input.readOnly || input.directCardStart !== true
+      || (agent.kind === 'custom' && (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
+      throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
+    }
+    const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
+      { projectId: card.projectId, cardId: card.id, agentId, prompt: input.prompt }, input.memory);
     const planningContext = input.readOnly ? '' : savedCardPlanningContext(card);
     const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
     const whiteboardContext = input.readOnly ? '' : savedWhiteboardCardContext(this.store, card.id);
@@ -324,7 +332,8 @@ export class SessionRunner {
     const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
-      + (componentContext ? `\n\n${componentContext}` : '') + metadataInstructions + browserInstructions : '';
+      + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '') + metadataInstructions + browserInstructions : '';
+    if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
     assertSafeModelContext([
       { field: 'Kartentitel', text: card.title },
@@ -409,6 +418,7 @@ export class SessionRunner {
     if (prompt && wireframeContext) sources.push('approved-wireframe');
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
+    if (memory) sources.push('card-memory');
     const promptDelivery: PromptDelivery = !prompt ? 'none' : agent.kind === 'codex' || agent.kind === 'antigravity' || (mode === 'one-shot' && ['claude', 'gemini'].includes(agent.kind))
       || (mode === 'one-shot' && agent.kind === 'custom' && agent.args.some((arg) => arg.includes('{prompt}')))
       ? 'argv' : mode === 'interactive' ? 'pty-delayed' : 'unknown';
@@ -419,7 +429,7 @@ export class SessionRunner {
     try {
       recordSessionLaunch(this.store, { sessionId: row.id, agentName: agent.name, agentKind: agent.kind, mode,
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
-        profileArgumentCount: agent.args.length, sources, promptDelivery, git: runGit });
+        profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
       if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
         try { reserveDirectAutoReview(this.store, row.id); }
         catch { /* An optional route can fail closed without losing the real CLI launch. */ }

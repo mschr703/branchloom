@@ -12,6 +12,9 @@ export async function runMemoryLinkSmoke(window: BrowserWindow, store: StudioSto
     title: 'Synthetic source task', description: 'A saved run produced a local note.' });
   const agent = store.saveAgent({ name: 'Synthetic CLI', kind: 'codex', command: process.execPath,
     args: [], model: null, enabled: true });
+  store.updateColumn({ id: card.columnId, agentId: agent.id, autoStart: false });
+  const next = store.createCard({ projectId: project.id, columnId: card.columnId,
+    title: 'Follow-up', description: 'Check [[Synthetic run note]] against the project.' });
   const created = store.createSession({ cardId: card.id, agentId: agent.id });
   store.appendOutput(created.id, 'Synthetic output for the Memory graph.');
   const session = store.finishSession(created.id, 'exited', 0);
@@ -40,6 +43,8 @@ export async function runMemoryLinkSmoke(window: BrowserWindow, store: StudioSto
     const memoryNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Memory'), 'Memory navigation');
     memoryNav.click();
+    const sources = await wait(() => document.querySelector('.memory-areas [data-area="sources"]'), 'project sources switch');
+    sources.click();
     await wait(() => document.querySelector('.knowledge-map-view'), 'project source graph');
     const allButton = await wait(() => [...document.querySelectorAll('.knowledge-map-scope button')]
       .find((item) => item.textContent?.trim() === 'Gesamtbild'), 'full graph action');
@@ -58,6 +63,28 @@ export async function runMemoryLinkSmoke(window: BrowserWindow, store: StudioSto
     if (snapshot.notes.length !== 1 || snapshot.notes[0].id !== noteId || snapshot.sessions.length !== 1) {
       throw new Error('Read-only graph navigation changed saved project data.');
     }
+    const board = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Board'), 'Board navigation');
+    board.click();
+    const task = await wait(() => document.getElementById('board-card-' + ${JSON.stringify(next.id)}), 'follow-up card');
+    task.click();
+    const toggle = await wait(() => document.querySelector('.card-memory-picker > summary'), 'Memory on next card');
+    toggle.click();
+    const checkbox = await wait(() => document.querySelector('.card-memory-source input'), 'saved note suggestion');
+    if (checkbox.checked || document.querySelector('.card-memory-preview')) throw new Error('Memory must start unselected.');
+    checkbox.click();
+    await wait(() => document.querySelector('.card-memory-preview pre')?.textContent.includes('Synthetic output for the Memory graph.'), 'exact prompt addition');
+    const mode = document.querySelector('select[aria-label="Codex-Laufmodus"]');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(mode, 'interactive');
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => document.querySelector('.card-memory-source input')?.checked === false, 'selection cleared after changing launch mode');
+    if (document.querySelector('.card-memory-preview') || (await window.studio.snapshot(projectId)).sessions.length !== 1) {
+      throw new Error('Changing the launch mode reused a source or started an agent.');
+    }
+    document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click();
+    await wait(() => !document.querySelector('.card-drawer'), 'close follow-up');
+    memoryNav.click();
+    await wait(() => document.querySelector('.memory-preview h2')?.textContent === 'Synthetic run note', 'return to saved note');
     return true;
   })()`);
   if (process.env.BRANCHLOOM_MEMORY_LINK_SCREENSHOT) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
-import { captureRunGit, linkSessionQa, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
+import { captureRunGit, linkSessionQa, recordSessionLaunch, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -43,6 +43,70 @@ function insertQa(store: StudioStore, projectId: string, cardId: string, started
 }
 
 describe('per-session launch and QA evidence', () => {
+  it('keeps only ordered project knowledge metadata across restart even with all six input sources', () => {
+    const { store, dbPath, project, card, otherCard, agent } = fixture();
+    try {
+      const note = store.saveNote({ projectId: project.id, title: 'Private title', body: 'Private body', tags: [], links: [] });
+      const run = store.createSession({ cardId: card.id, agentId: agent.id });
+      const memory = [
+        { id: otherCard.id, kind: 'dependency' as const, fingerprint: 'b'.repeat(64), characters: 550 },
+        { id: note.id, kind: 'note' as const, fingerprint: 'a'.repeat(64), characters: 1 },
+      ];
+      const supplied = memory.map((item) => ({ ...item, title: note.title, excerpt: note.body }));
+      const launch: Parameters<typeof recordSessionLaunch>[1] = {
+        sessionId: run.id, agentName: agent.name, agentKind: agent.kind, mode: 'interactive',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'pty-delayed',
+        sources: ['card-text', 'saved-card-plan', 'approved-wireframe', 'api-contract', 'component-reference', 'card-memory'],
+        memory: supplied, git: { scope: 'project', head: null, dirty: null, checkedAt: run.startedAt },
+      };
+      recordSessionLaunch(store, launch);
+      expect(JSON.stringify(store.db.prepare('SELECT * FROM session_run_memory').all())).not.toContain('Private');
+      store.deleteNote(note.id);
+      store.close();
+      const reopened = new StudioStore(dbPath);
+      try {
+        const saved = sessionRunEvidence(reopened, { projectId: project.id, sessionId: run.id }).launch;
+        expect(saved?.memory).toEqual(memory);
+        expect(saved?.sources).toEqual(launch.sources);
+        expect(JSON.stringify(saved)).not.toContain('Private');
+        expect(() => sessionRunEvidence(reopened, { projectId: 'other', sessionId: run.id })).toThrow();
+        reopened.db.prepare('DELETE FROM sessions WHERE id = ?').run(run.id);
+        expect(reopened.db.prepare('SELECT * FROM session_run_memory').all()).toEqual([]);
+      } finally { reopened.close(); }
+    } finally { if (store.db.open) store.close(); }
+  });
+
+  it('rejects invalid project knowledge before storing a partial launch and leaves legacy launches unchanged', () => {
+    const { store, dbPath, project, card, agent } = fixture();
+    try {
+      const run = store.createSession({ cardId: card.id, agentId: agent.id });
+      const base: Parameters<typeof recordSessionLaunch>[1] = {
+        sessionId: run.id, agentName: agent.name, agentKind: agent.kind, mode: 'interactive',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'argv',
+        sources: ['card-text', 'card-memory'], git: { scope: 'project', head: null, dirty: null, checkedAt: run.startedAt },
+      };
+      const item = { id: randomUUID(), kind: 'note' as const, fingerprint: 'a'.repeat(64), characters: 12 };
+      for (const memory of [undefined, [], [item, item], [1, 2, 3, 4].map(() => ({ ...item, id: randomUUID() })),
+        [{ ...item, id: 'note:' + item.id }], [{ ...item, fingerprint: 'z'.repeat(64) }], [{ ...item, fingerprint: 'a'.repeat(63) }],
+        ...[0, 1.5, 551].map((characters) => [{ ...item, characters }])]) {
+        expect(() => recordSessionLaunch(store, { ...base, memory })).toThrow('Ungültiger Laufbeleg');
+      }
+      expect(() => recordSessionLaunch(store, { ...base, sources: ['card-text'], memory: [item] })).toThrow('Ungültiger Laufbeleg');
+      expect(() => recordSessionLaunch(store, { ...base, sources: Array(7).fill('card-text') })).toThrow('Ungültiger Laufbeleg');
+      const query = { projectId: project.id, sessionId: run.id };
+      expect(sessionRunEvidence(store, query).launch).toBeNull();
+      store.db.exec('DROP TABLE session_run_memory');
+      recordSessionLaunch(store, { ...base, sources: ['card-text'] });
+      store.close();
+      const reopened = new StudioStore(dbPath);
+      try {
+        const legacy = sessionRunEvidence(reopened, query).launch;
+        expect(legacy?.sources).toEqual(['card-text']);
+        expect(legacy).not.toHaveProperty('memory');
+      } finally { reopened.close(); }
+    } finally { if (store.db.open) store.close(); }
+  });
+
   it('records only observed local launch fields, keeps prompt text out and survives restart', async () => {
     const { store, dbPath, project, card, agent } = fixture();
     const runner = new SessionRunner(store, () => undefined, () => undefined);

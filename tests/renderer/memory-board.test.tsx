@@ -73,11 +73,10 @@ describe('memory workspace', () => {
       notes: [note('a', 'Alpha', '[[Beta]]'), note('b', 'Beta')],
     };
     const html = renderToStaticMarkup(createElement(MemoryView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(html.indexOf('aria-label="Automatischer Projektindex"')).toBeLessThan(html.indexOf('class="memory-list"'));
-    expect(html).toContain('Quellen durchsuchen');
-    expect(html).toContain('Git-Quellen');
-    expect(html).toContain('Index aktualisieren');
-    expect(html).toContain('Eigene Notizen');
+    expect(html).toContain('data-area="graph" aria-current="page"');
+    expect(html).toContain('Projektquellen');
+    expect(html).toContain('Notizen');
+    expect(html).not.toContain('aria-label="Automatischer Projektindex"');
     expect(html.indexOf('class="memory-list"')).toBeLessThan(html.indexOf('class="graph-panel"'));
     expect(html.indexOf('class="graph-panel"')).toBeLessThan(html.indexOf('class="memory-main"'));
     expect(html).toContain('aria-label="Graphansicht"');
@@ -86,7 +85,7 @@ describe('memory workspace', () => {
     expect(html).toContain('aria-label="Notizgraph verkleinern"');
     expect(html).toContain('aria-label="Notizgraph einpassen"');
     expect(html).toContain('tabindex="0"');
-    expect(html).toContain('1 Verweise');
+    expect(html).toContain('1 Verweis');
     expect(html).toContain('<details class="memory-transfer"><summary>Import &amp; Export</summary>');
   });
 
@@ -103,7 +102,10 @@ describe('memory workspace', () => {
     expect(html).toContain('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen');
     expect(html).toContain('1 Aufgabe · 1 Lauf');
     expect(html).toContain('Quellen als Liste');
-    expect(html).toContain('without-note-graph');
+    expect(html).toContain('data-area="sources" aria-current="page"');
+    expect(html).toContain('Quellen durchsuchen');
+    expect(html).toContain('Git-Quellen');
+    expect(html).toContain('Index aktualisieren');
     expect(html).not.toContain('aria-label="Manuelle Notizverknüpfungen"');
   });
 });

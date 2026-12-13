@@ -118,6 +118,7 @@ import { WorkflowEngine } from './workflows';
 import { workflowRunEvidence } from './workflow-evidence';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
+import { previewCardMemory } from './card-memory';
 import { agentCardMetadataAudit, agentCardMetadataEnabled, setAgentCardMetadataEnabled } from './agent-card-metadata';
 import { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-policy';
@@ -1028,6 +1029,7 @@ function installIpc(): void {
     return gate;
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => db.saveAgent(input));
+  bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
   bind('startSession', (input: Parameters<StudioAPI['startSession']>[0]) => runner?.start({ ...input, directCardStart: true }));
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
@@ -3640,6 +3642,8 @@ function createWindow(): void {
                     transcriptOpen: Boolean(document.querySelector('.activity-transcript-dialog')),
                     visibleNoteCount: document.querySelectorAll('.memory-item').length,
                   }));
+                document.querySelector('.memory-areas [data-area="sources"]')?.click();
+                for (let attempt = 0; attempt < 100 && !document.querySelector('.knowledge-index-view-tabs'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
                 [...document.querySelectorAll('.knowledge-index-view-tabs button')].find((item) => item.textContent?.includes('Beziehungen'))?.click();
                 for (let attempt = 0; attempt < 100 && !document.querySelector('.knowledge-map-view'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
                 let linkedFileVisible = false;
@@ -3683,6 +3687,7 @@ function createWindow(): void {
                   || document.querySelector('.knowledge-map-inspector h3')?.textContent !== 'src/widget.ts') {
                   throw new Error('Der Memory-Netzwechsel verlor Quellbeleg oder Auswahl.');
                 }
+                document.querySelector('.memory-areas [data-area="notes"]')?.click();
                 let sourceButton;
                 for (let attempt = 0; attempt < 300; attempt++) {
                   sourceButton = [...document.querySelectorAll('.memory-modebar button')].find((item) => item.textContent?.includes('Quellverlauf öffnen'));
@@ -5111,10 +5116,12 @@ function createWindow(): void {
               setter.call(select, ${JSON.stringify(milestoneProjectId)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select option:checked')?.textContent?.includes('Meilenstein-Vorschau'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.textContent?.trim() === 'Memory')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.memory-graph'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!document.querySelector('.memory-graph .graph-node') || !document.querySelector('.memory-list')) throw new Error('Memory öffnet die gespeicherten Notizen nicht im Graphen.');
+              document.querySelector('.memory-areas [data-area="sources"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.knowledge-index-sources')?.textContent?.includes('Commits'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const index = document.querySelector('.project-knowledge-index');
-              const notes = document.querySelector('.memory-list');
-              if (!index || !notes || !(index.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING)) throw new Error('Automatischer Projektindex steht nicht vor den Notizen.');
+              if (!index || document.querySelector('.memory-list') || !document.querySelector('.memory-areas [data-area="sources"][aria-current="page"]')) throw new Error('Automatischer Projektindex öffnet sich nicht getrennt von den Notizen.');
               let found;
               for (let attempt = 0; attempt < 100; attempt++) {
                 found = await window.studio.searchProjectMemoryIndex({ projectId: ${JSON.stringify(milestoneProjectId)}, query: 'milestone', kind: 'commit' });
@@ -5142,6 +5149,7 @@ function createWindow(): void {
               if (!document.querySelector('.knowledge-map-source-preview')?.textContent?.includes('milestoneWidget')) throw new Error('Datei-Quellbeleg fehlt im Memory-Inspector.');
               const source = await window.studio.readProjectMemorySource({ projectId: ${JSON.stringify(milestoneProjectId)}, kind: 'commit', sourceId: ${JSON.stringify(memoryHead)} });
               if (!source?.body.includes('Synthetic preview milestone')) throw new Error('Git-Quellbeleg lässt sich nicht projektbezogen öffnen.');
+              document.querySelector('.memory-areas [data-area="notes"]')?.click();
               let note;
               for (let attempt = 0; attempt < 100; attempt++) {
                 note = [...document.querySelectorAll('.memory-item')].find((item) => item.textContent?.includes('Commit-Beleg Smoke'));

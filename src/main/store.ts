@@ -4,6 +4,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { AgentCapability, AgentCapabilityEvidence, AgentPreset, BulkCardAction, Card, CardAttachment, CardPriority, Column, ColumnEffort, ColumnTint, CommandShell, CommandTerminal, InterruptedSessionReview, MemoryNote, Project, ProjectOrganization, ProjectQueue, ProjectSnapshot, ProjectSort, QueueState, Session, SessionRawLog, SessionSearchHit, SessionState, TrelloImportPreview, TrelloImportResult, Workflow, WorkflowAgentSettings, WorkflowProposal, WorkflowState, WorkflowStep } from '../shared/types';
 import { AGENT_ROLES, type AgentRole } from '../shared/types';
+import { linkedIdsForBody, noteTitleKey, wikiLinkResolver } from '../shared/memory-links';
 import type { UsageSessionPage } from '../shared/usage';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
@@ -111,7 +112,7 @@ interface WorktreeRow { card_id: string; project_id: string; source_root: string
 interface WorkflowRow { id: string; project_id: string; name: string; card_ids_json: string; steps_json: string; state: WorkflowState; current_step: number; created_at: string; updated_at: string }
 interface QueueRow { project_id: string; state: QueueState; template_workflow_id: string | null; active_workflow_id: string | null; pause_reason: string | null; updated_at: string; continue_blocked: number; auto_resume_idle: number; auto_resume_after_restart: number; auto_test: number; auto_qa: number; auto_integrate_unreviewed: number; auto_approve_route_steps: number; run_until: string | null }
 interface QueueLaunchRetryRow { project_id: string; workflow_id: string; attempt_count: number; retry_at: string; last_error: string }
-interface NoteRow { id: string; project_id: string; title: string; body: string; tags_json: string; links_json: string; created_at: string; updated_at: string }
+interface NoteRow { id: string; project_id: string; title: string; body: string; tags_json: string; links_json: string; direct_ids_json: string; created_at: string; updated_at: string }
 interface AttachmentRow { id: string; card_id: string; path: string; name: string; size: number; added_at: string }
 
 const project = (row: ProjectRow): Project => ({ id: row.id, name: row.name, path: row.path, createdAt: row.created_at });
@@ -126,7 +127,16 @@ const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kin
 const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id, codexEphemeral: asBool(row.codex_ephemeral) });
 const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
-const note = (row: NoteRow): MemoryNote => ({ id: row.id, projectId: row.project_id, title: row.title, body: row.body, tags: parseArray<string>(row.tags_json), links: parseArray<string>(row.links_json), createdAt: row.created_at, updatedAt: row.updated_at });
+const noteSelect = `SELECT n.*, (
+  SELECT json_group_array(d.target_id) FROM note_direct_links d JOIN notes target ON target.id = d.target_id
+  WHERE d.source_id = n.id AND target.project_id = n.project_id
+) AS direct_ids_json FROM notes n`;
+const note = (row: NoteRow): MemoryNote => ({
+  id: row.id, projectId: row.project_id, title: row.title, body: row.body,
+  tags: parseArray<string>(row.tags_json), links: parseArray<string>(row.links_json),
+  ...(row.direct_ids_json !== '[]' ? { directNoteIds: parseArray<string>(row.direct_ids_json).sort() } : {}),
+  createdAt: row.created_at, updatedAt: row.updated_at,
+});
 
 /** The only persisted state. The database lives in Electron userData, never inside a project or Git repository. */
 export class StudioStore {
@@ -170,6 +180,13 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS workflow_step_haltpoints (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, after_step_index INTEGER NOT NULL, step_id TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('requested', 'reached', 'released', 'cancelled')), requested_at TEXT NOT NULL, reached_at TEXT, closed_at TEXT);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_active_haltpoint ON workflow_step_haltpoints(workflow_id) WHERE state IN ('requested', 'reached');
       CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, tags_json TEXT NOT NULL, links_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      -- Keep the positional notes insert and links_json format compatible with older clients.
+      CREATE TABLE IF NOT EXISTS note_direct_links (
+        source_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        target_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        PRIMARY KEY (source_id, target_id), CHECK (source_id <> target_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_note_direct_target ON note_direct_links(target_id);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS trello_imports (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, source_id TEXT NOT NULL, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, imported_at TEXT NOT NULL, PRIMARY KEY (project_id, source_id));
       CREATE TABLE IF NOT EXISTS card_worktrees (card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, source_root TEXT NOT NULL, path TEXT NOT NULL UNIQUE, branch TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -490,7 +507,7 @@ export class StudioStore {
       sessions: visibleSessions.map(session),
       interruptedSessions: this.interruptedSessions(projectId),
       workflows: (this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId) as WorkflowRow[]).map((row) => this.hydrateWorkflow(row)),
-      notes: (this.db.prepare('SELECT * FROM notes WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as NoteRow[]).map(note),
+      notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
       queue: this.projectQueue(projectId),
       runPause: projectRunPause(this, projectId),
     };
@@ -1504,27 +1521,23 @@ export class StudioStore {
     return row ? { id: row.workflow_id, stepIndex: row.step_index, cardId: row.card_id } : null;
   }
 
-  note(id: string): MemoryNote { return note(required(this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as NoteRow | undefined, 'Memory note not found')); }
+  note(id: string): MemoryNote { return note(required(this.db.prepare(`${noteSelect} WHERE n.id = ?`).get(id) as NoteRow | undefined, 'Memory note not found')); }
   importMemoryVaultNotes(projectId: string, entries: Array<{ title: string; body: string; tags: string[] }>): number {
     this.project(projectId);
     if (!entries.length || entries.length > 200) throw new Error('Bitte 1 bis 200 neue Notizen auswählen.');
     return this.db.transaction(() => {
       const all = this.snapshot(projectId).notes;
-      const titles = new Set(all.map((item) => item.title.trim().toLocaleLowerCase()));
+      const titles = new Set(all.map((item) => noteTitleKey(item.title)));
       for (const entry of entries) {
-        const key = entry.title.trim().toLocaleLowerCase();
+        const key = noteTitleKey(entry.title);
         if (!key || titles.has(key)) throw new Error(`Notiztitel bereits vorhanden: ${entry.title}`);
         titles.add(key);
       }
       const created = entries.map((entry) => this.saveNote({ projectId, ...entry, links: [] }));
-      const byTitle = new Map([...all, ...created].map((item) => [item.title.trim().toLocaleLowerCase(), item.id]));
+      const resolve = wikiLinkResolver([...all, ...created]);
       for (const item of created) {
-        const links = new Set<string>();
-        for (const match of item.body.matchAll(/\[\[([^\]]+)\]\]/g)) {
-          const target = byTitle.get(match[1]!.trim().toLocaleLowerCase());
-          if (target && target !== item.id) links.add(target);
-        }
-        if (links.size) this.saveNote({ projectId, id: item.id, title: item.title, body: item.body, tags: item.tags, links: [...links] });
+        const links = linkedIdsForBody(item.body, resolve).filter((id) => id !== item.id);
+        if (links.length) this.saveNote({ projectId, id: item.id, title: item.title, body: item.body, tags: item.tags, links });
       }
       return created.length;
     })();
@@ -1533,12 +1546,43 @@ export class StudioStore {
     this.project(input.projectId);
     if (!Array.isArray(input.tags) || !Array.isArray(input.links) || input.tags.length > 50 || input.links.length > 100) throw new Error('Too many tags or links');
     const tags = input.tags.map((tag) => trimmed(tag, 'Tag', 80));
-    const links = input.links.map((link) => trimmed(link, 'Link', 200));
-    if (input.id && this.note(input.id).projectId !== input.projectId) throw new Error('Note belongs to another project');
-    const stamp = now();
-    const value: MemoryNote = { id: input.id ?? randomUUID(), projectId: input.projectId, title: trimmed(input.title, 'Note title'), body: optionalText(input.body, 'Note body', 200000), tags, links, createdAt: input.id ? this.note(input.id).createdAt : stamp, updatedAt: stamp };
-    this.db.prepare('INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, tags_json=excluded.tags_json, links_json=excluded.links_json, updated_at=excluded.updated_at').run(value.id, value.projectId, value.title, value.body, json(value.tags), json(value.links), value.createdAt, value.updatedAt);
-    return value;
+    const body = optionalText(input.body, 'Note body', 200000);
+    const links = new Set(input.links.map((link) => trimmed(link, 'Link', 200)));
+    return this.db.transaction(() => {
+      const previous = input.id ? this.note(input.id) : null;
+      if (previous && previous.projectId !== input.projectId) throw new Error('Note belongs to another project');
+      const direct = new Set(previous?.directNoteIds);
+      if (previous?.links.length) {
+        const card = this.db.prepare('SELECT 1 FROM cards WHERE project_id = ? AND id = ?');
+        const target = this.db.prepare('SELECT 1 FROM notes WHERE project_id = ? AND id = ?');
+        const hadWiki = previous.body.includes('[[');
+        const hasWiki = body.includes('[[');
+        for (const id of previous.links) {
+          if (card.get(input.projectId, id)) { links.add(id); continue; }
+          if (!hadWiki && !hasWiki) {
+            if (!input.links.length || target.get(input.projectId, id)) links.add(id);
+            continue;
+          }
+          if (hadWiki === hasWiki || id === previous.id || !target.get(input.projectId, id)) continue;
+          // Only a previously markup-free note proves a direct reference. An old wiki
+          // cache may include examples, ambiguous names or titles that have since changed.
+          if (hasWiki) direct.add(id);
+          else links.delete(id);
+        }
+      }
+      for (const id of direct) links.add(id);
+      if (links.size > 100) throw new Error('Too many tags or links');
+      const stamp = now();
+      const value: MemoryNote = { id: input.id ?? randomUUID(), projectId: input.projectId, title: trimmed(input.title, 'Note title'),
+        body, tags, links: [...links], ...(direct.size ? { directNoteIds: [...direct].sort() } : {}),
+        createdAt: previous?.createdAt ?? stamp, updatedAt: stamp };
+      this.db.prepare('INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, tags_json=excluded.tags_json, links_json=excluded.links_json, updated_at=excluded.updated_at').run(value.id, value.projectId, value.title, value.body, json(value.tags), json(value.links), value.createdAt, value.updatedAt);
+      if (direct.size > (previous?.directNoteIds?.length ?? 0)) {
+        const keep = this.db.prepare('INSERT OR IGNORE INTO note_direct_links (source_id, target_id) VALUES (?, ?)');
+        for (const target of direct) keep.run(value.id, target);
+      }
+      return value;
+    })();
   }
   deleteNote(id: string): void { this.note(id); this.db.prepare('DELETE FROM notes WHERE id = ?').run(id); }
 }
