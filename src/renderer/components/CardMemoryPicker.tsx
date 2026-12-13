@@ -130,7 +130,7 @@ function MemoryChoices({ request, onChange }: Props) {
               </span>
             </label>;
           })}
-        </div> : <p>{query ? 'Keine passenden Quellen gefunden.' : 'Keine passenden Vorschläge für diesen Auftrag.'}</p>}
+        </div> : <p>{query ? 'Keine passenden Quellen gefunden.' : 'Keine passenden Vorschläge für diesen Auftrag. Suche nach einer Notiz oder nenne sie im Auftrag mit [[Notiztitel]].'}</p>}
         {atLimit && <p role="status">Für eine andere Quelle zuerst eine abwählen.</p>}
         {preview.limited && <p>Die Vorschau ist begrenzt. Bis zu sechs Treffer aus den letzten 512 Notizen (max. 2 MB) und direkten Voraussetzungen. Weitere Quellen können fehlen.</p>}
         {preview.blocked > 0 && <p>{preview.blocked} {preview.blocked === 1 ? 'Quelle ausgeschlossen' : 'Quellen ausgeschlossen'} wegen möglicher sensibler Inhalte oder ungültiger Daten.</p>}

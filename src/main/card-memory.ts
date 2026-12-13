@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CARD_MEMORY_MAX_CHARACTERS, CARD_MEMORY_MAX_SOURCES, formatCardMemory,
+import { CARD_MEMORY_MAX_CHARACTERS, CARD_MEMORY_MAX_SOURCES, CARD_MEMORY_STALE, formatCardMemory,
   type CardMemoryPreview, type CardMemoryRequest, type CardMemorySelection } from '../shared/card-memory';
 import { cardMemoryCandidates } from './card-memory-candidates';
 import { assertSafeModelContext } from './sensitive-content';
@@ -7,7 +7,6 @@ import { assertRunMemory } from '../shared/session-evidence';
 import type { StudioStore } from './store';
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
-const stale = 'Die Memory-Auswahl passt nicht mehr zum aktuellen Auftrag. Bitte Quellen erneut prüfen und auswählen.';
 
 export function previewCardMemory(store: StudioStore, input: CardMemoryRequest): CardMemoryPreview {
   if (!input || typeof input.projectId !== 'string' || typeof input.cardId !== 'string' || typeof input.agentId !== 'string'
@@ -46,7 +45,7 @@ export function resolveCardMemory(store: StudioStore, request: CardMemoryRequest
     const current = previewCardMemory(store, { ...request, query: selection.query });
     const items = selection.sources.map(({ id, fingerprint }) => {
       const match = current.items.find((item) => item.id === id && item.fingerprint === fingerprint);
-      if (!match || !match.excerpt.trim()) throw new Error(stale);
+      if (!match || !match.excerpt.trim()) throw new Error(CARD_MEMORY_STALE);
       return match;
     });
     const text = formatCardMemory(items);

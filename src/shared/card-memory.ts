@@ -1,6 +1,7 @@
 /** The desktop may suggest matches, but only selected local IDs can enter a direct run. */
 export const CARD_MEMORY_MAX_SOURCES = 3;
 export const CARD_MEMORY_MAX_CHARACTERS = 3600;
+export const CARD_MEMORY_STALE = 'Die Memory-Auswahl passt nicht mehr zum aktuellen Auftrag. Bitte Quellen erneut prüfen und auswählen.';
 
 export interface CardMemoryRequest {
   projectId: string;

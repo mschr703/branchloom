@@ -9,7 +9,7 @@ import type { Mutate } from './shared';
 import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
-import type { CardMemorySelection } from '../../shared/card-memory';
+import { CARD_MEMORY_STALE, type CardMemorySelection } from '../../shared/card-memory';
 import { CardComponentChoicePanel } from './CardComponentChoicePanel';
 import { CardAcceptancePanel } from './CardAcceptancePanel';
 import { CardGuestFeedback } from './CardGuestFeedback';
@@ -231,8 +231,15 @@ export function CardPanel({ card, snapshot, mutate, onClose, onOpenCard, onOpenI
         cardId: card.id, agentId: chosenAgentId, prompt: request.prompt, useWorktree,
         ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}),
         ...(memory ? { memory } : {}),
+      }).catch((error: unknown) => {
+        // Only this preflight failure proves there was no session. Electron prefixes IPC errors.
+        if (memory && error instanceof Error && error.message.endsWith(CARD_MEMORY_STALE)) return 'stale' as const;
+        throw error;
       }));
-      if (!session && memory && lastCard.current.id === card.id) {
+      if (lastCard.current.id !== card.id) return;
+      if (session === 'stale') {
+        setMemoryNotice('Kein Agent gestartet. Auftrag oder Quellen haben sich geändert. Prüfe die neuen Vorschläge und wähle deine Quellen erneut aus.');
+      } else if (!session && memory) {
         setMemoryNotice('Start nicht bestätigt. Bitte vor einem neuen Versuch den Lauf und die Memory-Auswahl prüfen.');
       }
     } finally { setMemoryRevision((n) => n + 1); setStarting(false); }
