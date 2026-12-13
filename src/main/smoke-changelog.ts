@@ -107,14 +107,15 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
       throw new Error('Die statische Vorschau ist nicht an den synthetischen Projekt-HEAD gebunden.');
     [...previewPanel.querySelectorAll('button')].find((button) => button.textContent?.includes('Anhalten'))?.click();
     await wait(() => previewPanel.textContent?.includes('Vorschau angehalten'), 'stopped static preview');
-    if (!story.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
-      || !story.textContent.includes('Synthetic changelog CLI: mit Exit 0 beendet')) throw new Error('Card story lost linked integration or run evidence.');
+    const landedStory = Array.from(story.querySelectorAll(':scope > ol > li')).find((row) => row.textContent?.includes('Changelog evidence card'));
+    if (!landedStory?.textContent?.includes('Im aktuellen Projekt-HEAD nachweisbar')
+      || !landedStory.textContent.includes('Synthetic changelog CLI: mit Exit 0 beendet')) throw new Error('Card story lost linked integration or run evidence.');
     const deliveries = await wait(() => document.querySelector('.changelog-deliveries')?.textContent?.includes('Changelog evidence card')
       ? document.querySelector('.changelog-deliveries') : null, 'saved receipt');
     if (!deliveries.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !deliveries.textContent.includes('Diff: für diesen Stand geprüft')
       || !deliveries.textContent.includes('test:smoke: passed, Exit 0')) throw new Error('Changelog lost current or matching evidence.');
-    const runLink = story.querySelector('.changelog-story-evidence button');
+    const runLink = landedStory.querySelector('.changelog-story-evidence button');
     if (!runLink) throw new Error('Saved run was not linked from the card story.');
     runLink.click();
     await wait(() => document.querySelector('.activity-transcript-output')?.textContent?.includes('SYNTHETIC_CHANGELOG_RUN'), 'linked saved session');
@@ -125,7 +126,13 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
       ? document.querySelector('.changelog-current') : null, 'two-card project outcome');
     if (!outcome.textContent.includes('Changelog evidence card') || !outcome.textContent.includes('Im aktuellen Projekt-HEAD nachweisbar')
       || !outcome.textContent.includes('Synthetischer Review noch offen')) throw new Error('Project outcome mixed delivered and pending card evidence.');
-    outcome.querySelector('.changelog-result-row:nth-child(2) button')?.click();
+    document.querySelector('.changelog-project-results .integration-results summary')?.click();
+    const folder = await wait(() => document.querySelector('.changelog-project-results .integration-results-body')?.textContent?.includes('Synthetischer Review noch offen')
+      ? document.querySelector('.changelog-project-results .integration-results-body') : null, 'project result folder');
+    if (!folder.textContent.includes('Changelog evidence card') || !folder.textContent.includes('Navigation draft card')
+      || !folder.textContent.includes('Commit im aktuellen Ziel nachweisbar')) throw new Error('Project result folder did not join the landed and blocked cards.');
+    const pendingRow = Array.from(folder.querySelectorAll('li')).find((row) => row.textContent?.includes('Navigation draft card'));
+    pendingRow?.querySelector('button')?.click();
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Navigation draft card'), 'linked pending card');
     return true;
   })()`);
@@ -181,6 +188,19 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
         await new Promise((resolve) => setTimeout(resolve, 300));
         writeFileSync(join(screenshotDir, file.replace('.png', '-feed.png')), (await window.capturePage()).toPNG());
       }
+      await window.webContents.executeJavaScript(`(async () => {
+        const details = document.querySelector('.changelog-project-results .integration-results');
+        if (!details?.open) details?.querySelector('summary')?.click();
+        for (let attempt = 0; attempt < 100; attempt++) {
+          if (details?.querySelector('.integration-results-body')?.textContent?.includes('Navigation draft card')) break;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        details?.scrollIntoView({ block: 'start' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      writeFileSync(join(screenshotDir, file.replace('.png', '-results.png')), (await window.capturePage()).toPNG());
+      await window.webContents.executeJavaScript(`document.querySelector('.changelog-project-results .integration-results[open] > summary')?.click()`);
     }
     writeFileSync(join(screenshotDir, 'capture-styles.json'), JSON.stringify(captureStyles, null, 2));
     window.setBounds(originalBounds);

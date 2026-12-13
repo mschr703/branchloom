@@ -38,6 +38,7 @@ describe('changelog presentation', () => {
     expect(projectStand).toContain('Integrationstest fehlt');
     expect(projectStand).toContain('Karte prüfen');
     expect(projectStand).not.toContain('Navigation abgeschlossen');
+    expect(html).toContain('Projektweite Ergebnismappe');
   });
   it('presents saved run outcomes as session links and keeps a completed process distinct from delivery', () => {
     const report: ProjectChangelog = { ...result, agentRunTotal: 1, agentRuns: [{ id: 'run-1', cardId: 'card-1',

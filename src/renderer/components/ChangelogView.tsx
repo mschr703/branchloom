@@ -5,6 +5,8 @@ import type { IntegrationItem } from '../../shared/integration-queue';
 import { changelogDigest, type ChangelogEventFilter, type DigestEntry } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
 import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
+import { IntegrationResultFolder } from './IntegrationResultFolder';
+import '../integration-queue.css';
 import './changelog.css';
 
 function displayTime(value: string): string {
@@ -308,6 +310,11 @@ export function ChangelogReport({ result, integrationItems = null, integrationEr
         <p>Gezählt werden die hier geladenen, datierten Quellen. Fehlen Quellen oder sind sie begrenzt, ist auch diese Darstellung unvollständig.</p>
       </section>
     </div>
+    <section className="changelog-project-results" aria-label="Projektweite Ergebnismappe">
+      <h3>Projektweite Ergebnismappe</h3>
+      <p>Übernommene Karten, offene Integrationen und frühere Versuche mit ihren gespeicherten Prüfbelegen. Die Mappe wird erst beim Öffnen neu gelesen.</p>
+      <IntegrationResultFolder projectId={result.projectId} queueRevision={result.checkedAt} onOpenCard={onOpenCard} />
+    </section>
     {runningRuns.length ? <section className="changelog-live" aria-label="Laufende Agentenläufe"><div className="changelog-live-heading"><span className="changelog-live-dot" aria-hidden="true" /><h3>Beim letzten Abruf laufend</h3><time dateTime={result.checkedAt}>{displayTime(result.checkedAt)}</time></div><ul>{runningRuns.slice(0, 4).map((run) => {
       const quietMinutes = run.lastOutputAt ? quietMinutesSince(result.checkedAt, run.lastOutputAt) : null;
       return <li key={run.id}><span><strong>{run.agentName}</strong> · {run.cardTitle}<small>Gestartet <time dateTime={run.startedAt}>{displayTime(run.startedAt)}</time> · {run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Lauf'}</small><small>{run.lastOutputAt ? <>{quietMinutes !== null && quietMinutes >= 5 ? `Seit ${quietMinutes} Min. keine neue Ausgabe · ` : ''}Letzte Ausgabe: <time dateTime={run.lastOutputAt}>{displayTime(run.lastOutputAt)}</time></> : 'Letzter Ausgabezeitpunkt nicht gespeichert.'} Der Prozessstatus allein belegt keinen Kartenabschluss.</small></span><span className="changelog-live-actions">{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(run.cardId)}>Karte öffnen <ArrowUpRight size={13} aria-hidden="true" /></button> : null}{onOpenSession ? <button type="button" className="changelog-event-source" onClick={() => onOpenSession(run.id)}>Sitzung öffnen <ArrowUpRight size={13} aria-hidden="true" /></button> : null}</span></li>;

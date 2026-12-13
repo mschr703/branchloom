@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { integrationResultsMarkdown, type IntegrationResultFolder as Folder } from '../../shared/integration-results';
 import type { IntegrationState } from '../../shared/integration-queue';
 
-interface Props { projectId: string; queueRevision: string }
+interface Props { projectId: string; queueRevision: string; onOpenCard?: (cardId: string) => void }
 const gitStatus = {
   present: 'Commit im aktuellen Ziel nachweisbar',
   missing: 'Commit im aktuellen Ziel nicht vorhanden',
@@ -27,7 +27,7 @@ function qaLine(qa: Folder['entries'][number]['qa']) {
 }
 
 /** Compact on-demand view of actual integration receipts, not a second copy of the queue controls. */
-export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
+export function IntegrationResultFolder({ projectId, queueRevision, onOpenCard }: Props) {
   const [open, setOpen] = useState(false);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [loading, setLoading] = useState(false);
@@ -66,20 +66,20 @@ export function IntegrationResultFolder({ projectId, queueRevision }: Props) {
         {folder.omittedCount ? <p className="inline-note">{folder.omittedCount} ältere Einträge sind in dieser Ansicht nicht enthalten.</p> : null}
         <h5>Übernommen</h5>
         {integrated.length ? <ol>{integrated.map((entry) => <li key={entry.cardId}>
-          <strong>{entry.title}</strong><span><code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> → {entry.targetBranch} · {entry.approvalMode === 'automatic' ? 'automatisch' : entry.approvalMode === 'manual' ? 'manuell' : 'Freigabe nicht gespeichert'}</span>
+          <strong>{entry.title}</strong>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId)}>Karte öffnen</button> : null}<span><code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> → {entry.targetBranch} · {entry.approvalMode === 'automatic' ? 'automatisch' : entry.approvalMode === 'manual' ? 'manuell' : 'Freigabe nicht gespeichert'}</span>
           <small>{entry.gitPresence ? gitStatus[entry.gitPresence] : 'Git nicht geprüft'} · Review {entry.review?.matchesSavedSnapshot ? 'belegt' : entry.review ? 'anderer Stand' : entry.reviewMode === 'queue-unattended' ? 'bewusst ohne Einzelreview' : 'ohne Beleg'} · Test {entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `bestanden (${entry.test.scriptName})` : entry.test ? testNames[entry.test.state] ?? entry.test.state : 'ohne Beleg'}</small>
           {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Noch keine Karte übernommen.</p>}
         <h5>Offen</h5>
         {pending.length ? <ol>{pending.map((entry) => <li key={entry.cardId}>
-          <strong>{entry.title}</strong><span>{stateNames[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code></span>
+          <strong>{entry.title}</strong>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId)}>Karte öffnen</button> : null}<span>{stateNames[entry.state]} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code></span>
           <small>{entry.reason ?? 'Wartet auf den nächsten Prüfschritt.'}</small>
           {qaLine(entry.qa)}
         </li>)}</ol> : <p className="inline-note">Keine offenen Integrationen.</p>}
         <details className="integration-results-history">
           <summary>Frühere Integrationsversuche · {folder.history.length}{folder.omittedHistoryCount ? '+' : ''}</summary>
           {folder.history.length ? <ol>{folder.history.map((entry) => <li key={entry.attemptId}>
-            <strong title="Titel beim erneuten Vormerken">{entry.title}</strong>
+            <strong title="Titel beim erneuten Vormerken">{entry.title}</strong>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId)}>Karte öffnen</button> : null}
             <span>Versuch {entry.attemptId} · archiviert <time dateTime={entry.archivedAt}>{new Date(entry.archivedAt).toLocaleString('de-DE')}</time></span>
             <span>Quelle <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> · Zielbasis <code title={entry.targetHead}>{entry.targetHead.slice(0, 12)}</code> · {entry.targetBranch}</span>
             <span>Kartenstand <code title={entry.cardFingerprint}>{entry.cardFingerprint.slice(0, 12)}</code> · {stateNames[entry.state]}</span>

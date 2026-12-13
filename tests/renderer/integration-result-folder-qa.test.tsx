@@ -25,14 +25,15 @@ it('shows browser QA and checkout relation without claiming the served page matc
       { scriptName: 'verify', state: 'passed', exitCode: 0, endedAt: '2026-11-30T00:00:01.000Z', matchesSavedSnapshot: true, outputTail: 'synthetic output' },
     ],
     qa: null }];
-  Object.defineProperty(window, 'studio', { configurable: true, value: {
-    integrationResultFolder: vi.fn().mockResolvedValue(folder),
-  } });
+  const loadFolder = vi.fn().mockResolvedValue(folder);
+  const onOpenCard = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: { integrationResultFolder: loadFolder } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<IntegrationResultFolder projectId="project" queueRevision="1" />); });
+    await act(async () => { root.render(<IntegrationResultFolder projectId="project" queueRevision="1" onOpenCard={onOpenCard} />); });
+    expect(loadFolder).not.toHaveBeenCalled();
     const details = host.querySelector('details')!;
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
     expect(host.textContent).toContain('Browser-QA qa-1 bestanden');
@@ -47,5 +48,7 @@ it('shows browser QA and checkout relation without claiming the served page matc
     expect(host.textContent).toContain('verify · bestanden · Exit 0');
     expect(host.textContent).toContain('first failure');
     expect(host.textContent).toContain('Browser-QA: diesem früheren Versuch ist kein Bericht zugeordnet');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.integration-results-body > ol li button')?.click(); });
+    expect(onOpenCard).toHaveBeenCalledWith('card');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

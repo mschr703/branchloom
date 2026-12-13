@@ -27,6 +27,13 @@
 .changelog-result-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .changelog-result-row p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .changelog-result-row .changelog-event-source { margin-top: 4px; }
+.changelog-project-results { margin-top: 28px; padding: 18px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.changelog-project-results h3 { margin: 0 0 5px; font-size: 16px; }
+.changelog-project-results > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.changelog-project-results .integration-results { border: 0; padding: 0; }
+.changelog-project-results .integration-results > summary { display: list-item; width: fit-content; color: var(--text); font-size: 13px; }
+.changelog-project-results .integration-results > summary:hover { text-decoration: underline; }
+.changelog-project-results .integration-results li > .changelog-event-source { width: fit-content; }
 .changelog-current-foot { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: auto; padding-top: 17px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); }
 .changelog-activity-chart { min-width: 0; }
 .changelog-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
