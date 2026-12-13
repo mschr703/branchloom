@@ -123,6 +123,37 @@ it.each(['host', 'member'] as const)('shows which card can answer in both %s lay
   for (const card of cards) expect(hint('kanban', card.id)).toBeNull();
 });
 
+it('shows only the latest member report for the matching host card without inventing a local run', async () => {
+  const api = installBoard();
+  const member = { runId: 'live', cardId: 'peer', actorId: memberId, actorName: 'Sam',
+    state: 'running' as const, updatedAt: stamp, stopRequestedAt: null };
+  const base = { ownerMemberId: 'owner', observedAt: stamp, truncated: false, recent: [],
+    coordinationByCard: { peer: { id: 'group', openQuestions: 1, askedHere: 0 } } };
+  api.hostedTeamMemberActivity.mockResolvedValueOnce({ ...base, runs: [member,
+    { ...member, actorName: 'Earlier', runId: 'old', updatedAt: '2026-01-01T09:00:00.000Z' }] });
+  await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={(action) => action()} />); });
+  const peer = () => host.querySelector('[data-card-id="peer"]')!;
+  expect(peer().textContent).toContain('Laufend gemeldet · Sam');
+  expect(peer().textContent).not.toMatch(/Kein Agent zugewiesen|Earlier/);
+  expect(peer().querySelector('button')?.getAttribute('aria-describedby')).toContain('board-card-agent-peer');
+  expect(peer().querySelector('.task-card.is-running')).toBeNull();
+  expect(host.querySelector('[data-card-id="independent"]')?.textContent).not.toContain('Sam');
+  await switchTo('Tabelle');
+  expect(peer().querySelector('.planner-table-report')?.textContent).toContain('Laufend gemeldet · Sam');
+  expect(peer().querySelector('button')?.getAttribute('aria-describedby')).toContain('team-run-peer');
+  expect(hint('table', 'peer')).toContain('Antwort möglich');
+  api.hostedTeamMemberActivity.mockResolvedValueOnce({ ...base, observedAt: '2026-01-01T10:01:00.000Z', runs: [member] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(peer().textContent).toContain('Zustand ungewiss');
+  expect(peer().textContent).not.toContain('Laufend gemeldet');
+  api.hostedTeamMemberActivity.mockResolvedValueOnce({ ...base, runs: [{ ...member, stopRequestedAt: stamp }] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(peer().textContent).toContain('Stopp angefordert');
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(peer().querySelector('.planner-table-report')).toBeNull();
+  expect(peer().querySelector('button')?.getAttribute('aria-describedby')).not.toContain('team-run-peer');
+});
+
 it('translates both roles in English and does not infer a role from old counts alone', async () => {
   const api = installBoard();
   await act(async () => { root.render(<BoardView snapshot={snapshot} language="en" mutate={(action) => action()} />); });

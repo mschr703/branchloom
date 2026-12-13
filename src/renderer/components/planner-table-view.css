@@ -25,7 +25,8 @@
 .planner-table-id { grid-row: span 2; align-self: start; padding-top: 2px; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .planner-table-task strong, .planner-table-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .planner-table-task strong { font-size: 12px; font-weight: 660; }
-.planner-table-description { color: var(--muted); font-size: 11px; }
+.planner-table-description, .planner-table-report { grid-column: 2; color: var(--muted); font-size: 11px; }
+.planner-table-report { overflow-wrap: anywhere; }
 .planner-table-owner, .planner-table-date, .planner-table-next { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; white-space: nowrap; }
 .planner-table-owner > span:last-child, .planner-table-next { overflow: hidden; text-overflow: ellipsis; }
 .planner-table-next-cell { display: flex; align-items: center; gap: 5px; max-width: 100%; }

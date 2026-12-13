@@ -11,6 +11,7 @@ import './planner-table-view.css';
 
 interface Props {
   cards: Card[];
+  reportedRuns?: ReadonlyMap<string, string>;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   columns: Column[];
   sessions: Session[];
@@ -69,7 +70,7 @@ function observedRunStatus(session: Session | null, language: LanguagePreference
   return null;
 }
 
-export function PlannerTableView({ coordinationByCard, cards, columns, sessions, projectMembers, groupBy, sortBy = 'board', language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
+export function PlannerTableView({ reportedRuns, coordinationByCard, cards, columns, sessions, projectMembers, groupBy, sortBy = 'board', language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
   const groups = groupPlannerCards(cards, columns, groupBy, sortBy);
   const en = language === 'en';
   const [editing, setEditing] = useState<PlanningDraft | null>(null);
@@ -139,13 +140,15 @@ export function PlannerTableView({ coordinationByCard, cards, columns, sessions,
             const person = responsibility(card, projectMembers, language);
             const session = latestCardSession(sessions, card.id);
             const next = nextStep(card, session, language);
+            const report = reportedRuns?.get(card.id);
             const runStatus = card.nextStep?.trim() && !card.archivedAt && !card.completedAt ? observedRunStatus(session, language) : null;
             const date = dueDate(card.plannedDueDate, language);
             const isEditing = editing?.cardId === card.id;
             const changed = isEditing && (editing.area.trim() !== (card.planningArea ?? '') || editing.nextStep.trim() !== (card.nextStep ?? '') || editing.dueDate.trim() !== (card.plannedDueDate ?? ''));
             return <Fragment key={card.id}><tr data-card-id={card.id} data-area={cardPlanningArea(card) ?? ''}>
-              <td className="planner-table-task"><button type="button" aria-describedby={coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+              <td className="planner-table-task"><button type="button" aria-describedby={[coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null, report ? `team-run-${card.id}` : null].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} english={en} />
+                {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
                 <span className="planner-table-description">{card.description || (en ? 'No description' : 'Keine Beschreibung')}</span></button></td>
               <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="planner-table-owner">{person.initials ? <span className="planner-table-avatar" aria-hidden="true">{person.initials}</span> : null}<span>{person.name}</span></span></td>
               <td data-label={en ? 'Next step' : 'Nächster Schritt'}><div className="planner-table-next-cell"><span className={`planner-table-next is-${next.tone}`} title={next.tone === 'planned' ? `${next.label} · ${en ? 'Manually saved plan' : 'Manuell gespeicherter Plan'}` : next.label}>{next.tone === 'running' ? <LoaderCircle size={13} aria-hidden="true" /> : next.tone === 'failed' ? <CircleAlert size={13} aria-hidden="true" /> : null}{next.label}</span>{onSavePlanning && !card.archivedAt ? <button className="planner-table-edit-trigger" type="button" disabled={saving} aria-label={en ? `Edit planning for ${card.title}` : `Planung für „${card.title}“ bearbeiten`} aria-expanded={isEditing} onClick={() => { if (isEditing) { setEditing(null); setError(''); } else openEditor(card, 'area'); }}><Pencil size={14} aria-hidden="true" /></button> : null}</div>{runStatus ? <span className={`planner-table-run-status is-${runStatus.tone}`}>{runStatus.tone === 'running' ? <LoaderCircle size={12} aria-hidden="true" /> : <CircleAlert size={12} aria-hidden="true" />}{runStatus.label}</span> : null}</td>

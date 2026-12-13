@@ -11,3 +11,8 @@
 }
 .team-question-hint > svg { flex: 0 0 auto; margin-top: 2px; color: var(--focus); }
 .team-question-hint > span { white-space: normal; }
+.planner-table-task .team-question-hint, .team-planner-table-task .team-question-hint {
+  grid-column: 2;
+  min-width: 0;
+  margin-block: 0;
+}
