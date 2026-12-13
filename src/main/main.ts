@@ -1934,13 +1934,22 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
   const agent = smokeStore.agents().find((item) => item.kind === 'codex');
   if (!agent) throw new Error('Actual Board smoke needs the default Codex agent.');
   const session = smokeStore.createSession({ cardId: created[0]!.id, agentId: agent.id });
+  let launchGit = captureRunGit(projectRoot, 'project');
+  if (!launchGit.head || launchGit.dirty === null) launchGit = captureRunGit(projectRoot, 'project');
+  if (!launchGit.head || launchGit.dirty === null) throw new Error('Actual Board could not capture the fixture Git base.');
   recordSessionLaunch(smokeStore, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
     mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
-    sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(projectRoot, 'project') });
+    sources: ['card-text'], promptDelivery: 'argv', git: launchGit });
   smokeStore.appendOutput(session.id, 'Read the setup route and checked the visible form.\n');
   smokeStore.finishSession(session.id, 'exited', 0);
   writeFileSync(join(projectRoot, 'synthetic-result.txt'), 'Synthetic Board result\n');
-  await recordSessionGitResult(smokeStore, session.id, projectRoot);
+  // This fixture has no running writer. Retry an unavailable Git snapshot once before testing the renderer.
+  if (!await recordSessionGitResult(smokeStore, session.id, projectRoot)
+    && !await recordSessionGitResult(smokeStore, session.id, projectRoot))
+    throw new Error('Actual Board could not capture the fixture Git result before reload.');
+  const savedGit = sessionRunEvidence(smokeStore, { projectId: project.id, sessionId: session.id }).gitResult;
+  if (!savedGit?.files.includes('synthetic-result.txt') || savedGit.git.head !== launchGit.head)
+    throw new Error('Actual Board did not persist the expected file on the original Git base.');
   await new Promise<void>((resolve, reject) => {
     smokeWindow.webContents.once('did-finish-load', () => resolve());
     smokeWindow.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));

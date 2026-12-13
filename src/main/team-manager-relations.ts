@@ -44,6 +44,8 @@ const evidence = {
     'Teilt die Änderungen an der gemeinsamen Datei auf. Stimmt Überschneidungen vor dem Bearbeiten ab und testet den gemeinsamen Stand.'],
   api: ['Die Aufträge nennen denselben API-Pfad.',
     'Klärt für die gemeinsame Route die Anfrage, die Antwort und das Verhalten bei Fehlern. Prüft beide Seiten mit demselben Beispiel.'],
+  modules: ['Beide Aufträge beziehen sich auf das Modul der jeweils anderen Karte.',
+    'Klärt die öffentlichen Funktionsnamen, die Parameter und die Rückgabewerte. Testet beide Module zusammen mit gültigen und ungültigen Eingaben.'],
   field: ['Die Aufträge nennen denselben technischen Bezeichner.',
     'Stimmt Schreibweise, Typ und Bedeutung des Bezeichners ab. Prüft die Verwendung auf beiden Seiten mit demselben Beispiel.'],
 } as const;
@@ -104,6 +106,8 @@ export function detectManagerRelations(store: StudioStore, projectId: string): T
   }
   const titles = new Map<string, Candidate | null>();
   const briefs = new Map<Candidate, string>();
+  const modules = new Map<string, Candidate | null>();
+  const mentions = new Map<Candidate, Set<string>>();
   for (const card of cards) {
     if (card.contract !== null) add('contract', String(card.contract), card);
     const title = safeText(card.title);
@@ -114,12 +118,30 @@ export function detectManagerRelations(store: StudioStore, projectId: string): T
     const text = [title, brief, safeText(card.nextStep)].join('\n');
     for (const [path] of text.matchAll(/(?<![\w./-])\/(?:api|v\d+)\/[\w-]+(?:\/[\w:{}-]+)*/gi))
       add('api', path, card);
+    const sources = new Set<string>();
     for (const [file] of text.matchAll(/(?<![\w./-])(?:[\w.-]+\/)*[\w.-]+\.(?:[cm]?[jt]sx?|luau?|py|rs|go|java|cs|css|scss|html|vue|svelte|sql|json|ya?ml|graphql)\b/gi)) {
       if (!/^(?:index|main|app|types|package|config|test|utils|data)\./i.test(file)) add('file', file, card);
+      const name = /(?:^|\/)([a-z]\w{3,63})\.(?:[cm]?[jt]sx?|luau?|py|rs|go|java|cs)$/i.exec(file)?.[1]?.toLowerCase();
+      if (name && !genericTitles.has(name) && !/^(?:index|main|types|config|test|utils|data|init|common|shared|client|server|module|service|helpers|model)$/.test(name))
+        sources.add(name);
+    }
+    if (sources.size === 1) {
+      const [name] = sources;
+      modules.set(name!, modules.has(name!) ? null : card);
+      mentions.set(card, new Set(text.toLowerCase().match(/\b[a-z]\w{3,63}\b/g) ?? []));
     }
     for (const [identifier] of text.matchAll(/(?<![\w./-])[A-Za-z]\w{4,79}\b(?!\.\w)/g)) {
       if (!genericFields.has(identifier) && (/^[a-z][a-z0-9]+[A-Z][A-Za-z0-9]+$/.test(identifier) ||
         /[a-z0-9]_[a-z]/i.test(identifier))) add('field', identifier, card);
+    }
+  }
+  // Both briefs must name a unique source module and independently refer to the other module.
+  // A one-way reference or two files with the same basename is insufficient.
+  for (const [name, card] of modules) {
+    if (!card) continue;
+    for (const reference of mentions.get(card)!) {
+      const peer = modules.get(reference);
+      if (peer && card.id < peer.id && mentions.get(peer)?.has(name)) add('modules', name, card, peer);
     }
   }
   for (const [name, card] of titles) {

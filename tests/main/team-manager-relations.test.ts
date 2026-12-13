@@ -87,6 +87,27 @@ it('groups same-version API bindings and pins proposal revisions for an explicit
   expect(coordinationForCard(f.store, a)).toBeNull();
 });
 
+it('recognizes reciprocal module references without a shared file or identical card wording', () => {
+  const f = fixture();
+  const shop = f.create('Kauf prüfen', 'Erstelle Shop.luau und frage inventory nach der verfügbaren Stückzahl.');
+  const inventory = f.create('Vorrat liefern', 'Erstelle Inventory.luau und kläre mit dem Shop den Schlüssel.');
+  f.create('Startbildschirm', 'Zeichne Wolken.');
+  expect(f.detect()).toEqual([expect.objectContaining({ cardIds: expect.arrayContaining([shop, inventory]),
+    reason: expect.stringContaining('Modul') })]);
+  expect(JSON.stringify(f.detect())).not.toMatch(/Shop|Inventory|luau/);
+  f.create('Weiteres Modul', 'Erstelle tools/Inventory.ts und frage den Shop.');
+  expect(f.detect()).toEqual([]);
+});
+
+it('does not link one-way references, name fragments or generic module names', () => {
+  const f = fixture();
+  f.create('Navigation', 'Erstelle Menu.lua. Öffne den Renderer.');
+  f.create('Ausgabe', 'Erstelle Renderer.lua. Verwende MenuBar.');
+  f.create('Netzwerk', 'Erstelle Main.ts und nutze Client.');
+  f.create('Anfragen', 'Erstelle Client.ts und nutze Main.');
+  expect(f.detect()).toEqual([]);
+});
+
 it('does not infer relations from common headings, planning areas, one-way names or generic files', () => {
   const f = fixture();
   for (const title of ['Produktanzeige im Shop', 'Lagerbestände liefern', 'Backend', 'Frontend']) {
