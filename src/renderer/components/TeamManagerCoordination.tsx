@@ -1,0 +1,395 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronRight, Network } from 'lucide-react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { TeamManagerSettings } from '../../main/team-manager-settings';
+import { TEAM_AGREEMENT_LIMIT } from '../../shared/team-coordination';
+import { validManagerCheck, validManagerFile } from '../../shared/team-manager-check-validation';
+import type {
+  TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
+} from '../../shared/team-manager-coordination';
+import { AgentIdentity } from './AgentIdentity';
+import './team-manager-coordination.css';
+
+interface Props extends TeamManagerScope {
+  board: CollaborativeTeamBoard;
+  offline: boolean;
+  refresh: number;
+  cardEditing: boolean;
+  onEditing: (value: boolean) => void;
+  onOpenCard?: (id: string) => void;
+  onSelect: (id: string) => void;
+  onSaved: (id: string) => void;
+  onAccessDenied: () => void;
+}
+
+type Item = TeamManagerProposal | TeamManagerGroupStatus;
+type Card = CollaborativeTeamBoard['cards'][number];
+type Editor = { item: Item; agreement: string; enabled: boolean; check: TeamManagerCheck };
+const identity = (item: Item) => [...item.cardIds].sort().join('/');
+const label = (id: string, cards: Map<string, Card>) => cards.get(id)?.title || 'Karte #' + id.slice(0, 6);
+const runState = { waiting: 'Lauf fehlt', running: 'Läuft', uncertain: 'Lauf unbestätigt', failed: 'Lauf fehlgeschlagen', finished: 'Lauf beendet' };
+const status = { waiting: 'Wartet', running: 'Läuft', failed: 'Prüfung fehlgeschlagen', blocked: 'Blockiert',
+  unchecked: 'Ungeprüft', passed: 'Feldnamen stimmen überein' };
+const isOffline = (reason: unknown) => /Coordinator is unavailable|HTTP 5\d\d|worker is unavailable/.test(String(reason));
+const denied = (reason: unknown) => /Team access was revoked|Team action is not permitted/.test(String(reason));
+const asDate = (stamp: string) => Number.isFinite(Date.parse(stamp))
+  ? new Date(stamp).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+
+function unavailable(item: Item, cards: Map<string, Card>) {
+  return item.cardIds.some(id => {
+    const card = cards.get(id);
+    return !Number.isSafeInteger(item.expectedCards[id]) || (card && card.revision !== item.expectedCards[id])
+      || (!('groupId' in item) && !!card?.coordination);
+  });
+}
+
+function running(item: Item, cards: Map<string, Card>) {
+  return ('groupId' in item && item.locked) || item.cardIds.some(id => cards.get(id)?.runningSince || cards.get(id)?.memberRun);
+}
+
+function proposalsFor(report: TeamManagerCoordinationOverview, suggestions: TeamManagerProposal[], cards: Map<string, Card>) {
+  const claimed = new Set(report.groups.flatMap(group => group.cardIds));
+  const distinct = new Map<string, TeamManagerProposal>();
+  for (const item of [...report.proposals, ...suggestions]) {
+    const key = identity(item);
+    if (!distinct.has(key) && !item.cardIds.some(id => claimed.has(id)) && !unavailable(item, cards)) distinct.set(key, item);
+  }
+  return [...distinct.values()];
+}
+
+function startEdit(item: Item): Editor {
+  const check = 'groupId' in item ? item.check : null;
+  return { item, agreement: item.agreement, enabled: 'groupId' in item, check: check ?? {
+    kind: 'json-fields', mappingCardId: '', recordsCardId: '', mappingFile: '', recordsFile: '',
+  } };
+}
+
+function waitingFor(group: TeamManagerGroupStatus, cards: Map<string, Card>) {
+  const asking = group.cardIds.filter(id => {
+    const link = cards.get(id)?.coordination;
+    return link?.id === group.groupId && link.askedHere;
+  });
+  if (asking.length === 2 && group.cardIds.length === 2) return 'Beide Karten warten aufeinander.';
+  if (asking.length) {
+    const peer = group.cardIds.length === 2 && group.cardIds.find(id => id !== asking[0]);
+    return asking.map(id => label(id, cards)).join(', ') + (asking.length === 1 ? ' wartet auf ' : ' warten auf ')
+      + (peer ? label(peer, cards) : 'Antworten anderer Karten') + '.';
+  }
+  const waiting = group.runs.filter(run => run.state === 'waiting');
+  if (waiting.length && waiting.length < group.cardIds.length)
+    return 'Lauf ausstehend für „' + waiting.map(run => label(run.cardId, cards)).join('“, „') + '“.';
+  return '';
+}
+
+function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards: Map<string, Card> }) {
+  const waiting = waitingFor(group, cards);
+  const check = group.check;
+  return <>
+    <p>{group.detail}</p>
+    {waiting && <p className="manager-wait">{waiting}</p>}
+    <details className="manager-evidence">
+      <summary>Absprache und Belege · Version {group.revision}</summary>
+      <p>{group.agreement}</p>
+      {group.cardIds.map(id => {
+        const run = group.runs.find(entry => entry.cardId === id);
+        return <div key={id}>
+          <strong>{label(id, cards)}</strong>
+          {check && (check.mappingCardId === id ? <span>Feldzuordnung · {check.mappingFile}</span>
+            : check.recordsCardId === id && <span>Datensätze · {check.recordsFile}</span>)}
+          <span>{run ? runState[run.state] : 'Kein Laufbeleg'}
+            {run?.runId && ' · Lauf #' + run.runId.slice(0, 8)}
+            {run?.at && <time dateTime={run.at}> · {asDate(run.at)}</time>}
+          </span>
+          {run?.digest && <span title={run.digest}>Dateifingerabdruck · {run.digest.slice(0, 12)}…</span>}
+        </div>;
+      })}
+      {group.combinedTest ? <p>Gemeinsamer npm-Test · <code title={group.combinedTest.head}>{group.combinedTest.head.slice(0, 10)}</code>
+        {' · '}<time dateTime={group.combinedTest.at}>{asDate(group.combinedTest.at)}</time>
+        {check && ' · Feldprüfung bestanden'}</p>
+        : <p>{check ? 'Die Feldprüfung vergleicht Feldnamen und einheitliche Datentypen.' : 'Keine Feldprüfung vereinbart.'} Ob die Funktionen zusammenspielen, muss ein Test zeigen.</p>}
+    </details>
+  </>;
+}
+
+function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<string, Card>; update: (next: Editor) => void }) {
+  const { check, item } = draft;
+  const { mappingCardId, recordsCardId, mappingFile, recordsFile } = check;
+  const change = (patch: Partial<TeamManagerCheck>) => update({ ...draft, check: { ...check, ...patch } });
+  const invalidPath = (mappingFile && !validManagerFile(mappingFile)) || (recordsFile && !validManagerFile(recordsFile));
+  const same = mappingFile && recordsFile && mappingFile.normalize('NFC').toLowerCase() === recordsFile.normalize('NFC').toLowerCase();
+  return <>
+    <label className="manager-check-toggle">
+      <input type="checkbox" checked={draft.enabled} onChange={event => update({ ...draft, enabled: event.currentTarget.checked })} />
+      Feldnamen in zwei JSON-Dateien prüfen
+    </label>
+    {draft.enabled ? <div className="manager-check">
+      <label>Karte für die Feldzuordnung
+        <select value={mappingCardId} required onChange={event => {
+          const id = event.currentTarget.value;
+          change({ mappingCardId: id, recordsCardId: id ? item.cardIds.find(other => other !== id)! : '' });
+        }}>
+          <option value="">Karte wählen</option>
+          {item.cardIds.map(id => <option key={id} value={id}>{label(id, cards)} · #{id.slice(0, 6)}</option>)}
+        </select>
+      </label>
+      <label>Feldzuordnung (JSON)
+        <input required value={mappingFile} placeholder="shop.json" maxLength={300} spellCheck={false}
+          aria-invalid={Boolean(mappingFile && !validManagerFile(mappingFile))} onChange={event => change({ mappingFile: event.currentTarget.value })} />
+        <small>Beispiel für shop.json · <code>{'{"Bestand":"stock"}'}</code></small>
+      </label>
+      <label>Datei mit Datensätzen{recordsCardId && ' · ' + label(recordsCardId, cards)}
+        <input required value={recordsFile} placeholder="inventory.json" maxLength={300} spellCheck={false}
+          aria-invalid={Boolean(recordsFile && !validManagerFile(recordsFile))} onChange={event => change({ recordsFile: event.currentTarget.value })} />
+        <small>Beispiel für inventory.json · <code>{'[{"stock":0}]'}</code></small>
+      </label>
+      {invalidPath || same ? <p role="alert">{same ? 'Wähle zwei verschiedene Dateien.'
+        : 'Gib relative JSON-Pfade mit / an. Private Dateien und Konfigurationsdateien sind ausgeschlossen.'}</p>
+        : <p>Im Beispiel braucht jeder Datensatz das Feld „stock“. Beide Pfade beginnen im Projektordner.</p>}
+      <p>Starte danach beide Karten neu. Für die Prüfung teilen sie nur Hashes der Feldnamen und den Dateifingerabdruck. Dateien und Inhalte bleiben lokal.</p>
+    </div> : 'groupId' in item && item.check && <p role="status">Die Bestätigung entfernt die bisherige Feldprüfung.</p>}
+  </>;
+}
+
+export function TeamManagerCoordination(props: Props) {
+  if (typeof window.studio?.teamManagerCoordination !== 'function') return null;
+  return <ProjectManager key={props.workspaceId + '/' + props.projectId} {...props} />;
+}
+
+function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardEditing, onEditing, onOpenCard,
+  onSelect, onSaved, onAccessDenied }: Props) {
+  const panelId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [more, setMore] = useState(false);
+  const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'offline' | 'failed' | 'unsupported'>('loading');
+  const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
+  const [results, setResults] = useState<TeamManagerProposal[] | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [draft, setDraft] = useState<Editor | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [retry, setRetry] = useState(0);
+  const reads = useRef(0);
+  const analysis = useRef(0);
+  const writes = useRef(0);
+  const writing = useRef(false);
+  const scope = { workspaceId, projectId };
+  const ready = state === 'ready' && !offline;
+  const canAnalyze = report?.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
+    && typeof window.studio.teamManagerSettings === 'function';
+  const canManage = report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
+
+  useLayoutEffect(() => {
+    onEditing(Boolean(draft));
+    return () => onEditing(false);
+  }, [Boolean(draft), onEditing]);
+  useEffect(() => () => { reads.current++; writes.current++; analysis.current++; }, []);
+
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    let unsupported = false;
+    if (offline) { setState('offline'); return; }
+    setState('loading');
+    async function read() {
+      if (!active || pending || unsupported || writing.current || document.hidden) return;
+      pending = true;
+      const request = ++reads.current;
+      try {
+        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId });
+        if (!active || request !== reads.current) return;
+        if (next.workspaceId !== workspaceId || next.projectId !== projectId) throw new Error('Invalid project');
+        setReport(next); setState('ready');
+        if (!next.canManage) { setDraft(null); setNotice(''); }
+        if (!next.canAnalyze) { analysis.current++; setAnalyzing(false); setResults(null); }
+      } catch (reason) {
+        if (!active || request !== reads.current) return;
+        const missing = /HTTP (404|405|501)|unterstützt noch keine Agentenabsprachen/.test(String(reason));
+        if (!missing && isOffline(reason)) { setState('offline'); return; }
+        unsupported = true;
+        analysis.current++;
+        setReport(null); setDraft(null); setResults(null); setAnalyzing(false); setNotice('');
+        setState(missing ? 'unsupported' : 'failed');
+        if (denied(reason)) onAccessDenied();
+      } finally { pending = false; }
+    }
+    void read();
+    const timer = window.setInterval(read, 15_000);
+    document.addEventListener('visibilitychange', read);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', read); };
+  }, [workspaceId, projectId, offline, refresh, retry, onAccessDenied]);
+
+  // A settings read is never a request to run the model.
+  useEffect(() => {
+    if (!expanded || !canAnalyze || !ready) { setSettings(null); return; }
+    let live = true;
+    let generation = 0;
+    async function load() {
+      const current = ++generation;
+      setSettings(null);
+      try {
+        const profile = await window.studio.teamManagerSettings(workspaceId);
+        if (live && current === generation && profile.workspaceId === workspaceId && profile.agentId
+          && profile.agentEnabled !== false && (!profile.agentKind || profile.agentKind === 'codex'))
+          setSettings(profile);
+      } catch { /* Without a confirmed profile only automatic suggestions are available. */ }
+    }
+    function changed(event: Event) {
+      if ((event as CustomEvent).detail?.workspaceId !== workspaceId) return;
+      analysis.current++; setResults(null); setAnalyzing(false); void load();
+    }
+    void load();
+    window.addEventListener('branchloom:team-manager-settings-changed', changed);
+    return () => { live = false; window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
+  }, [workspaceId, canAnalyze, expanded, ready]);
+
+  const cards = new Map(board.cards.map(card => [card.id, card]));
+  const proposals = report ? proposalsFor(report, results ?? [], cards) : [];
+  const groups = report?.groups ?? [];
+  const entries = [...proposals, ...groups];
+  const row = draft?.item;
+  const saved = row && 'groupId' in row ? row : null;
+  const latest = saved ? groups.find(group => group.groupId === saved.groupId) :
+    row && proposals.find(item => identity(item) === identity(row));
+  const conflict = Boolean(row && (!latest || identity(row) !== identity(latest) || unavailable(row, cards)
+    || row.cardIds.some(id => row.expectedCards[id] !== latest.expectedCards[id])
+    || (saved && 'groupId' in latest && (saved.revision !== latest.revision || saved.expectedMessages !== latest.expectedMessages))));
+  const locked = Boolean(latest && running(latest, cards));
+  const check = draft?.enabled ? draft.check : null;
+  const unchanged = saved && !saved.stale && draft && saved.agreement === draft.agreement.trim()
+    && JSON.stringify(saved.check ?? null) === JSON.stringify(check);
+  const canSave = ready && canManage && !cardEditing && !saving && !locked && !conflict && !unchanged && draft
+    && draft.agreement.trim() && draft.agreement.length <= TEAM_AGREEMENT_LIMIT && (!check || validManagerCheck(check, draft.item.cardIds));
+
+  async function analyze() {
+    if (!settings?.agentId || !ready || !canAnalyze || analyzing || draft || cardEditing) return;
+    const request = ++analysis.current;
+    setAnalyzing(true); setNotice('');
+    try {
+      const items = await window.studio.analyzeTeamCoordination({ ...scope,
+        expectedManagerId: settings.agentId, expectedManagerRevision: settings.revision });
+      if (request === analysis.current) setResults(items);
+    } catch (reason) {
+      if (request !== analysis.current) return;
+      setNotice('Die KI-Analyse ist fehlgeschlagen. Prüfe das Managerprofil und die Verbindung.');
+      setRetry(value => value + 1);
+    } finally { if (request === analysis.current) setAnalyzing(false); }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canSave || !draft || writing.current) return;
+    const { cardIds, expectedCards } = draft.item;
+    const cardId = cardIds[0]!;
+    const request = ++writes.current;
+    writing.current = true;
+    reads.current++;
+    setSaving(true); setNotice('');
+    try {
+      const next = await window.studio.saveTeamCoordination({ ...scope, cardId, cardIds, expectedCards,
+        agreement: draft.agreement.trim(), groupId: saved?.groupId ?? null, expectedRevision: saved?.revision ?? 0,
+        ...(saved || check ? { expectedMessages: saved?.expectedMessages ?? 0 } : {}), ...(check || saved?.check ? { check } : {}) });
+      if (request !== writes.current) return;
+      if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.cardId !== cardId || !next.group)
+        throw new Error('Unconfirmed change');
+      analysis.current++; setAnalyzing(false); setResults(null);
+      setDraft(null); setReport(null); setState('loading'); setExpanded(false);
+      onSaved(cardId);
+    } catch (reason) {
+      if (request !== writes.current) return;
+      if (isOffline(reason)) setState('offline');
+      setNotice(isOffline(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden den aktuellen Stand.'
+        : /vertrauliche Angaben|sensitive content/.test(String(reason)) ? 'Entferne vertrauliche Angaben vor dem Teilen.'
+        : 'Änderung nicht bestätigt. Prüfe die beteiligten Karten und die aktuelle Absprache.');
+    } finally {
+      if (request === writes.current) {
+        writing.current = false; setSaving(false); setRetry(value => value + 1);
+      }
+    }
+  }
+
+  function showItem(item: Item) {
+    const group = 'groupId' in item ? item : null;
+    const stale = unavailable(item, cards) || group?.stale;
+    const busy = running(item, cards);
+    const matching = group?.check && group.cardIds.every(id =>
+      group.runs.some(run => run.cardId === id && run.state === 'finished' && run.digest));
+    const stateLabel = !ready ? 'Letzter Stand' : stale ? 'Erneut prüfen' :
+      group && (group.combinedTest ? group.combinedTest.state === 'passed' ? 'Gemeinsamer Test bestanden' : 'Gemeinsamer Test fehlgeschlagen'
+        : group.state === 'passed' && !matching ? 'Prüfbeleg fehlt' : status[group.state]);
+    const inspect = group?.cardIds.find(id => cards.has(id));
+    return <li key={group?.groupId ?? identity(item)}>
+      <div className="manager-row">
+        <div>
+          <div className="manager-card-links">{item.cardIds.map(id => onOpenCard && ready && !cardEditing && cards.has(id)
+            ? <button className="manager-card-link" key={id} type="button" onClick={() => onOpenCard(id)}
+              aria-label={'Karte „' + label(id, cards) + '“ öffnen · #' + id.slice(0, 6)}>
+              <span>{label(id, cards)}</span><ArrowUpRight size={14} aria-hidden="true" />
+            </button> : <strong key={id}>{label(id, cards)}</strong>)}</div>
+          <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : stateLabel}</small>
+        </div>
+        <div className="manager-actions">
+          {inspect && <button className="text-button" type="button" disabled={cardEditing || !ready}
+            onClick={() => { onSelect(inspect); setExpanded(false); }}>Verlauf</button>}
+          {canManage && (!group || item.cardIds.length === 2) &&
+            <button type="button" className="secondary-button small" disabled={!ready || cardEditing || busy || unavailable(item, cards)}
+              onClick={() => { setNotice(''); setDraft(startEdit(item)); }}>
+              {group ? group.check ? 'Feldprüfung ändern' : 'Feldprüfung einrichten' : 'Vorschlag prüfen'}
+            </button>}
+        </div>
+      </div>
+      {'reason' in item ? <p>{item.reason}</p> : <GroupEvidence group={item} cards={cards} />}
+      {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
+    </li>;
+  }
+
+  if (state === 'unsupported') return null;
+  const summary = !ready ? state === 'offline' || offline ? 'Offline' : state === 'failed' ? 'Nicht verfügbar' : 'Wird geladen…'
+    : draft ? 'Entwurf' : !entries.length ? 'Keine Beziehungen erkannt'
+    : [proposals.length && proposals.length + (proposals.length === 1 ? ' Vorschlag' : ' Vorschläge'),
+      groups.length && groups.length + (groups.length === 1 ? ' Absprache' : ' Absprachen')].filter(Boolean).join(' · ');
+  return <section className="team-manager-coordination" aria-label="Team-Manager">
+    <button className="manager-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}
+      disabled={Boolean(draft)} onClick={() => setExpanded(!expanded)}>
+      <ChevronRight size={14} aria-hidden="true" /><Network size={16} aria-hidden="true" />Team-Manager
+      <span>{summary}</span>
+    </button>
+    <div id={panelId} hidden={!expanded}>
+      {state === 'offline' && !offline && <p role="status">Offline. Zuletzt geladener Stand.</p>}
+      {state === 'failed' && <p role="alert">Übersicht nicht verfügbar. Prüfe die Verbindung und die Teamserver-Version.</p>}
+      {notice && <p role="alert">{notice}</p>}
+      {draft ? <form className="manager-agreement" onSubmit={submit}>
+        <strong>{draft.item.cardIds.map(id => label(id, cards)).join(' · ')}</strong>
+        <fieldset disabled={saving}>
+          <label>Absprache für die Agenten
+            <textarea required rows={3} maxLength={TEAM_AGREEMENT_LIMIT} value={draft.agreement}
+              onChange={event => setDraft({ ...draft, agreement: event.currentTarget.value })} />
+          </label>
+          {draft.item.cardIds.length === 2 && <CheckEditor draft={draft} cards={cards} update={setDraft} />}
+          <p>Die Agenten erhalten die Absprache und dürfen Fragen, Antworten und Hinweise austauschen. Es startet kein Lauf.</p>
+          {saved && <p className="manager-wait">Die Bestätigung erstellt eine neue Version. Bisherige Meldungen und offene Fragen entfallen.</p>}
+        </fieldset>
+        {conflict ? <p role="alert">Der Teamstand hat sich geändert. Kopiere bei Bedarf deinen Text und prüfe den aktuellen Stand vor einer neuen Bestätigung.</p>
+          : locked && <p role="status">Warte auf das Ende der beteiligten Läufe.</p>}
+        <div className="manager-actions">
+          <button type="submit" className="secondary-button small" disabled={!canSave}>{saving ? 'Speichert…' : 'Absprache bestätigen'}</button>
+          <button type="button" className="text-button" disabled={saving} onClick={() => { setDraft(null); setNotice(''); }}>Abbrechen</button>
+        </div>
+      </form> : <>
+        {settings && canAnalyze && <div className="manager-ai">
+          <span><AgentIdentity agentId={settings.agentId} name={settings.agentName} kind={settings.agentKind} role="management" />
+            {' · '}Einmalige Analyse der Teamkarten, kann Kosten verursachen.</span>
+          <button className="text-button" type="button" disabled={!ready || cardEditing || analyzing}
+            onClick={analyze}>{analyzing ? 'Analysiert…' : 'KI-Vorschläge anfordern'}</button>
+        </div>}
+        {results && !analyzing && !proposals.some(item => item.source === 'manager') && <p role="status">Keine zusätzlichen KI-Vorschläge.</p>}
+        {cardEditing && <p>Beende zuerst die Bearbeitung der Karte.</p>}
+        {report && !entries.length && <p>Du kannst Karten unten selbst über eine Absprache verbinden.</p>}
+        {report?.truncated && <p>Die Übersicht zeigt einen Ausschnitt des Projekts.</p>}
+        {entries.length > 0 && <ul className="manager-items">{(more ? entries : entries.slice(0, 3)).map(showItem)}</ul>}
+        {entries.length > 3 && <button className="text-button" type="button" aria-expanded={more}
+          onClick={() => setMore(!more)}>{more ? 'Weniger anzeigen' : 'Alle ' + entries.length + ' anzeigen'}</button>}
+      </>}
+    </div>
+  </section>;
+}

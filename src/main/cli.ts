@@ -374,7 +374,7 @@ export class SessionRunner {
     }
     let finalFile: { directory: string; path: string } | null = null;
     try {
-      recordTeamCoordinationLaunch(this.store, card.id, row.id, shared);
+      recordTeamCoordinationLaunch(this.store, card.id, row.id, shared, input.readOnly === true);
       if (input.mode === 'one-shot' && agent.kind === 'codex') {
         const directory = mkdtempSync(join(tmpdir(), 'jarvis-studio-final-'));
         finalFile = { directory, path: join(directory, 'last-message.txt') };

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { validManagerProof } from '../shared/team-manager-check-validation';
 
 interface Encryptor {
   isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -18,6 +19,7 @@ export interface PendingTeamMemberReport {
   state: 'succeeded' | 'failed';
   exitCode: number | null;
   changedPaths: string[];
+  managerProof?: import('../shared/team-manager-coordination').TeamManagerProof;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -30,6 +32,7 @@ function checked(value: unknown): PendingTeamMemberReport {
   if (![item.workspaceId, item.projectId, item.cardId, item.runId, item.actorId, item.deviceId]
     .every((id) => typeof id === 'string' && UUID.test(id)) ||
     !['succeeded', 'failed'].includes(String(item.state)) ||
+    (item.managerProof !== undefined && (item.state !== 'succeeded' || item.exitCode !== 0 || !validManagerProof(item.managerProof))) ||
     (item.exitCode !== null && (!Number.isSafeInteger(item.exitCode) || Number(item.exitCode) < 0 ||
       Number(item.exitCode) > 255)) ||
     !Array.isArray(item.changedPaths) || item.changedPaths.length > 100 ||
@@ -41,7 +44,8 @@ function checked(value: unknown): PendingTeamMemberReport {
   }
   return { workspaceId: item.workspaceId!, projectId: item.projectId!, cardId: item.cardId!,
     runId: item.runId!, actorId: item.actorId!, deviceId: item.deviceId!, state: item.state!,
-    exitCode: item.exitCode!, changedPaths: [...item.changedPaths] };
+    exitCode: item.exitCode!, changedPaths: [...item.changedPaths],
+    ...(item.managerProof ? { managerProof: item.managerProof } : {}) };
 }
 
 /** Local, encrypted terminal-report intent. It has no reserve, claim, or CLI launch operation. */

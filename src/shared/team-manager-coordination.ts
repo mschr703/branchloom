@@ -1,0 +1,58 @@
+/** Shared projections. Proofs stay between a run and the coordinator. */
+export interface TeamManagerCheck {
+  kind: 'json-fields';
+  mappingCardId: string;
+  mappingFile: string;
+  recordsCardId: string;
+  recordsFile: string;
+}
+export interface TeamManagerProof {
+  role: 'mapping' | 'records';
+  issue: 'missing' | 'invalid' | 'unsafe' | null;
+  keys: string[];
+  digest: string | null;
+}
+export interface TeamManagerProposal {
+  cardIds: string[];
+  expectedCards: Record<string, number>;
+  reason: string;
+  agreement: string;
+  source: 'evidence' | 'manager';
+}
+export interface TeamManagerScope {
+  workspaceId: string;
+  projectId: string;
+}
+export interface TeamManagerAnalysis extends TeamManagerScope {
+  expectedManagerId: string;
+  expectedManagerRevision: number;
+}
+export interface TeamManagerRunStatus {
+  cardId: string;
+  runId: string | null;
+  state: 'waiting' | 'running' | 'uncertain' | 'failed' | 'finished';
+  at: string | null;
+  digest?: string;
+}
+export interface TeamManagerGroupStatus {
+  combinedTest?: { state: 'passed' | 'failed'; head: string; at: string; detail: string };
+  locked: boolean;
+  stale: boolean;
+  groupId: string;
+  revision: number;
+  cardIds: string[];
+  agreement: string;
+  expectedCards: Record<string, number>;
+  expectedMessages: number;
+  check?: TeamManagerCheck;
+  runs: TeamManagerRunStatus[];
+  state: 'waiting' | 'running' | 'blocked' | 'unchecked' | 'passed' | 'failed';
+  detail: string;
+}
+export interface TeamManagerCoordinationOverview extends TeamManagerScope {
+  canManage: boolean;
+  canAnalyze: boolean;
+  truncated: boolean;
+  proposals: TeamManagerProposal[];
+  groups: TeamManagerGroupStatus[];
+}

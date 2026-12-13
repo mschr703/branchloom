@@ -1,0 +1,149 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import { teamCoordinationBlocker } from '../../src/main/team-coordination';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import type { PlannerExecutor } from '../../src/main/workflow-planner';
+import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
+
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-'));
+  const checkout = join(root, 'host');
+  mkdirSync(checkout);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=disabled-hooks', ...args],
+    { cwd: checkout, windowsHide: true, timeout: 5000 });
+  git('init', '-q');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'base');
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const projectId = store.createProject({ name: 'Test', path: checkout }).id;
+  const columnId = store.snapshot(projectId).columns[0]!.id;
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Demo', ownerName: 'Owner', projectId });
+  const workspaceId = owner.workspaceId;
+  const scope = { projectId, workspaceId };
+  const make = (name: string) => {
+    const login = acceptTeamMemberInvite(store.db, createTeamMemberInvite(store.db, owner.credential, workspaceId, 'developer').secret, name);
+    setTeamCapabilityGrant(store.db, owner.credential, projectId, login.member.id, 'start_agent', true);
+    return login;
+  };
+  const guest = make('Guest'), peer = make('Peer');
+  const card = (title: string) => store.createCard({ title, projectId, columnId, description: 'stockLookup privateBrief' }).id;
+  const a = card('Shop'), b = card('Inventory');
+  const execute = vi.fn<PlannerExecutor>(async ({ outputPath }) => {
+    writeFileSync(outputPath, JSON.stringify({ proposals: [{ cardIds: [a, b], relation: 'data' }] }));
+  });
+  const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, execute);
+  cleanup.push(async () => { await server.close(); store.close(); rmSync(root, { force: true, recursive: true }); });
+  const coordinatorUrl = await server.start();
+  const client = (memberId: string, credential: string) => new TeamRemoteClient({
+    get: async () => ({ workspaceId, coordinatorUrl, memberId, credential }),
+  } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  const host = client(owner.owner.id, owner.credential);
+  const one = client(guest.member.id, guest.credential), two = client(peer.member.id, peer.credential);
+  const check = { kind: 'json-fields' as const, mappingCardId: a, recordsCardId: b, mappingFile: 'shop.json', recordsFile: 'inventory.json' };
+  const save = { ...scope, cardId: a, cardIds: [a, b], groupId: null, expectedRevision: 0, expectedMessages: 0,
+    expectedCards: { [a]: 0, [b]: 0 }, check, agreement: 'Agree on field names.' };
+  const start = async (agent: TeamRemoteClient, cardId: string) => {
+    const deviceId = randomUUID();
+    const res = await agent.reserveMemberRun({ ...scope, cardId, expectedRevision: 0, deviceId, mutationId: randomUUID(), coordinationVersion: 1 });
+    const target = { ...scope, deviceId, runId: res.run.id };
+    expect((await agent.claimMemberRun({ ...target, coordination: res.coordination })).claimed).toBe(true);
+    return target;
+  };
+  const status = async () => (await host.teamManagerCoordination(scope)).groups[0]!;
+  return { scope, host, one, two, store, guest, coordinatorUrl, save, a, b, execute, start, status };
+}
+
+it('keeps recommendations read-only and binds paid analysis and approval to distinct live permissions', async () => {
+  const { host, one, store, scope, save, b, execute } = await fixture();
+  const agent = store.saveAgent({ kind: 'codex', command: process.execPath, name: 'Manager', args: [], enabled: true, model: null });
+  const settings = await host.saveTeamManagerSettings({ workspaceId: scope.workspaceId, agentId: agent.id, expectedRevision: 0,
+    model: null, effort: null, initiative: 'attentive' });
+  const request = { ...scope, expectedManagerId: agent.id, expectedManagerRevision: settings.revision };
+  expect(await one.teamManagerCoordination(scope)).toMatchObject({ canAnalyze: false, canManage: false, groups: [] });
+  await expect(one.analyzeTeamCoordination(request)).rejects.toMatchObject({ status: 403 });
+  await expect(one.saveTeamCoordination(save)).rejects.toMatchObject({ status: 403 });
+  await expect(host.analyzeTeamCoordination({ ...request, expectedManagerRevision: 2 })).rejects.toThrow();
+  expect(execute).not.toHaveBeenCalled();
+  expect(await host.analyzeTeamCoordination(request)).toMatchObject([{ source: 'manager', cardIds: save.cardIds }]);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute.mock.calls[0]![0].stdin).not.toContain('privateBrief');
+  expect((await host.teamManagerCoordination(scope)).groups).toEqual([]);
+  await expect(host.saveTeamCoordination({ ...save, expectedMessages: undefined })).rejects.toThrow();
+  await expect(host.saveTeamCoordination({ ...save, check: { ...save.check, mappingFile: '../unsafe.json' } })).rejects.toThrow();
+  store.db.prepare('UPDATE cards SET completed_at = ? WHERE id = ?').run(new Date().toISOString(), b);
+  await expect(host.saveTeamCoordination(save)).rejects.toThrow();
+});
+
+const proof = (role: 'mapping' | 'records', key = 'a'): TeamManagerProof =>
+  ({ role, issue: null, digest: 'c'.repeat(64), keys: [key.repeat(64)] });
+
+it('rejects unconfirmed starts, missing heartbeats, other actors, wrong files, incompatible results and stale successes', async () => {
+  const { host, store, one, two, save, a, b, start, status } = await fixture();
+  await host.saveTeamCoordination(save);
+  const run = await start(one, a);
+  expect(await status()).toMatchObject({ locked: true, state: 'blocked', runs: [{ state: 'uncertain' }, { state: 'waiting' }] });
+  await one.reportMemberRun({ ...run, state: 'running' });
+  expect((await status()).state).toBe('running');
+  store.db.prepare('UPDATE team_member_runs SET updated_at = ? WHERE id = ?').run(new Date(Date.now() - 90_000).toISOString(), run.runId);
+  expect((await status()).state).toBe('blocked');
+  await one.reportMemberRun({ ...run, state: 'running' });
+  const report = { ...run, state: 'succeeded' as const, exitCode: 0, changedPaths: ['shop.json'], managerProof: proof('mapping') };
+  await expect(two.reportMemberRun(report)).rejects.toThrow();
+  await expect(one.reportMemberRun({ ...report, changedPaths: [] })).rejects.toThrow();
+  await expect(one.reportMemberRun({ ...report, managerProof: proof('records') })).rejects.toThrow();
+  await one.reportMemberRun(report);
+  const second = await start(two, b);
+  const other = { ...report, ...second, changedPaths: ['inventory.json'], managerProof: proof('records', 'b') };
+  await two.reportMemberRun(other);
+  expect(await status()).toMatchObject({ state: 'failed', detail: expect.stringContaining('1 von 1') });
+  await expect(two.reportMemberRun({ ...other, managerProof: proof('records') })).rejects.toThrow();
+  await two.reportMemberRun({ ...other, ...await start(two, b), managerProof: proof('records') });
+  expect((await status()).state).toBe('passed');
+  expect(teamCoordinationBlocker(store, a, undefined, 'f'.repeat(40))).toMatch(/Git-Stand/);
+  const third = await start(one, a);
+  await one.reportMemberRun({ ...third, state: 'failed', exitCode: 1 });
+  expect((await status()).state).toBe('failed');
+}, 25000);
+
+it('confirms an identical offline terminal report after unlink without restoring the agreement or allowing a different proof', async () => {
+  const { host, one, guest, scope, save, a, start, coordinatorUrl } = await fixture();
+  const group = (await host.saveTeamCoordination(save)).group!;
+  const run = await start(one, a);
+  const report = { ...run, cardId: a, actorId: guest.member.id, state: 'succeeded' as const, exitCode: 0,
+    changedPaths: ['shop.json'], managerProof: proof('mapping') };
+  await one.reportMemberRun(report);
+  await host.saveTeamCoordination({ ...scope, groupId: group.id, expectedRevision: group.revision, remove: true,
+    cardId: a, cardIds: [], agreement: '' });
+  const acknowledge = vi.fn(async () => undefined);
+  const connections = { get: async () => ({ ...scope, memberId: guest.member.id, credential: guest.credential,
+    coordinatorUrl, displayName: 'Guest', workspaceName: 'Demo' }) } as unknown as TeamConnectionStore;
+  const recovered = await recoverTeamMemberReports({ ...scope, connections, deviceId: run.deviceId, remote: one,
+    outbox: { list: async () => [report], acknowledge } });
+  expect(recovered).toMatchObject({ confirmed: 1, retained: 0 });
+  expect(acknowledge).toHaveBeenCalledOnce();
+  await expect(one.reportMemberRun({ ...report, managerProof: proof('mapping', 'b') })).rejects.toThrow();
+  expect((await host.teamManagerCoordination(scope)).groups).toEqual([]);
+}, 15000);
+
+it('reports general overlap even without a file contract and never promotes exit code zero into a passed integration', async () => {
+  const { host, one, two, save, a, b, start, status } = await fixture();
+  await host.saveTeamCoordination({ ...save, check: undefined });
+  const outcome = { state: 'succeeded' as const, exitCode: 0, changedPaths: ['file.lua'] };
+  await one.reportMemberRun({ ...outcome, ...await start(one, a) });
+  await two.reportMemberRun({ ...outcome, ...await start(two, b), changedPaths: ['FILE.lua'] });
+  expect(await status()).toMatchObject({ state: 'blocked', detail: expect.stringContaining('dieselbe Datei') });
+  await two.reportMemberRun({ ...outcome, ...await start(two, b), changedPaths: ['other.lua'] });
+  expect(await status()).toMatchObject({ state: 'unchecked', detail: expect.stringContaining('Funktionstest') });
+}, 25000);

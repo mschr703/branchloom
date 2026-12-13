@@ -37,6 +37,7 @@ export interface TeamCoordinationMessage {
 }
 
 export interface TeamCoordinationGroup {
+  check?: import('./team-manager-coordination').TeamManagerCheck;
   id: string;
   revision: number;
   agreement: string;
@@ -53,6 +54,7 @@ export interface TeamCoordinationSnapshot extends TeamCoordinationTarget {
 }
 
 export interface TeamCoordinationSave extends TeamCoordinationTarget {
+  check?: import('./team-manager-coordination').TeamManagerCheck | null;
   groupId: string | null;
   expectedRevision: number;
   expectedCards?: Record<string, number>;

@@ -144,6 +144,8 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
+  teamManagerCoordination(input: import('./team-manager-coordination').TeamManagerScope): Promise<import('./team-manager-coordination').TeamManagerCoordinationOverview>;
+  analyzeTeamCoordination(input: import('./team-manager-coordination').TeamManagerAnalysis): Promise<import('./team-manager-coordination').TeamManagerProposal[]>;
   teamCoordination(input: import('./team-coordination').TeamCoordinationTarget): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   saveTeamCoordination(input: import('./team-coordination').TeamCoordinationSave): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;

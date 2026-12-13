@@ -28,6 +28,9 @@ import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
+import { teamManagerCoordination } from './team-manager-coordination';
+import { suggestManagerRelations } from './team-manager-relations';
+import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { listTeamManagerReplies, requestTeamManagerReply, teamManagerReplySource } from './team-manager-replies';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
@@ -728,10 +731,11 @@ export class TeamCoordinatorHttp {
         if (request.method === 'GET') return reply(response, 200, teamCoordination(this.store, target));
         const value = await body(request, action ? MAX_BODY : 8_192);
         const fields = action ? ['groupId', 'revision', 'runId', 'deviceId']
-          : ['groupId', 'expectedRevision', 'cardIds', 'agreement', 'remove', 'expectedCards', 'expectedMessages'];
+          : ['groupId', 'expectedRevision', 'cardIds', 'agreement', 'remove', 'expectedCards', 'expectedMessages', 'check'];
         if (action === 'messages') fields.push('mutationId', 'kind', 'text', 'replyTo');
         if (Object.keys(value).some((key) => !fields.includes(key))) throw new Error('Invalid team coordination request.');
         if (!action) return reply(response, 200, saveTeamCoordination(this.store, { ...target,
+          check: value.check as TeamManagerCheck | null | undefined,
           groupId: value.groupId as string | null, expectedRevision: value.expectedRevision as number,
           expectedCards: value.expectedCards as Record<string, number> | undefined, expectedMessages: value.expectedMessages as number | undefined,
           cardIds: value.cardIds as string[], agreement: value.agreement as string, remove: value.remove as boolean | undefined }));
@@ -745,6 +749,26 @@ export class TeamCoordinatorHttp {
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
       const activeMemberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/active$/.exec(path);
       const cardRunEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-run-events$/.exec(path);
+      const coordinationManager = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/coordination$/.exec(path);
+      if (coordinationManager && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = coordinationManager[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid team coordination request.');
+        if (request.method === 'GET') return reply(response, 200,
+          teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null));
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
+        const value = await body(request);
+        if (Object.keys(value).some((key) => !['expectedManagerId', 'expectedManagerRevision', 'workspaceId'].includes(key))
+          || value.workspaceId !== actor.workspaceId) throw new Error('Invalid team manager request.');
+        if (!this.managerExecutor) throw new Error('Team agent worker is unavailable.');
+        if (this.managerBriefBusy.has(projectId)) return reply(response, 429, { error: 'Manager busy.' });
+        this.managerBriefBusy.add(projectId);
+        try {
+          return reply(response, 200, await suggestManagerRelations(this.store, { credential: actorCredential,
+            workspaceId: actor.workspaceId, projectId, expectedManagerId: value.expectedManagerId as string,
+            expectedManagerRevision: value.expectedManagerRevision as number }, this.managerExecutor));
+        } finally { this.managerBriefBusy.delete(projectId); }
+      }
       const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);
       if (managerBrief && request.method === 'POST') {
         const projectId = managerBrief[1]!;
@@ -799,13 +823,14 @@ export class TeamCoordinatorHttp {
       }
       const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
       if (memberRunAction && request.method === 'POST') {
-        const value = await body(request);
+        const value = await body(request, memberRunAction[3] === 'report' ? 128 * 1024 : MAX_BODY);
         const input = { credential: actorCredential, projectId: memberRunAction[1]!,
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
         if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
           ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined }));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
+          managerProof: value.managerProof as TeamManagerProof | undefined,
           state: value.state as 'running' | 'succeeded' | 'failed',
           exitCode: value.exitCode as number | null | undefined,
           changedPaths: value.changedPaths as string[] | undefined }) });
@@ -1011,7 +1036,12 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Team member color changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Team manager settings changed. Reload before saving.') {
+      } else if (message === 'Invalid team manager request.' || message === 'Too many cards for one team manager analysis.') {
+        reply(response, 400, { error: message });
+      } else if (message === 'Team manager settings changed. Request a fresh analysis.' ||
+        message === 'Team manager access or settings changed. Request a fresh analysis.' ||
+        message === 'Team cards changed. Request a fresh analysis.' ||
+        message === 'Team manager settings changed. Reload before saving.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team manager access or settings changed. Request a fresh brief.') {
         reply(response, 409, { error: message });
@@ -1019,7 +1049,8 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Only the team owner can configure the manager.') {
         reply(response, 403, { error: 'Team action is not permitted' });
-      } else if (message === 'Only the team owner can request a manager brief.') {
+      } else if (message === 'Only the team owner can request a manager brief.' ||
+        message === 'Only the team owner can request a manager analysis.') {
         reply(response, 403, { error: 'Team action is not permitted' });
       } else if (message === 'Only the team owner can request a manager reply.') {
         reply(response, 403, { error: 'Team action is not permitted' });
@@ -1040,6 +1071,7 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Choose a human team message for the manager.') {
         reply(response, 400, { error: message });
       } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
+        message === 'Manager analysis requires an enabled Codex CLI agent.' ||
         message === 'Manager replies currently require an enabled Codex CLI agent.' ||
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {

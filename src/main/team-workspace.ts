@@ -1,4 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
+import { validManagerProof } from '../shared/team-manager-check-validation';
+import type { TeamManagerProof } from '../shared/team-manager-coordination';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
@@ -614,6 +617,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")
       .run(now, row.id);
     recordMemberRunEvent(store.db, row, 'dispatching', now);
+    if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), claimed: true };
   }).immediate();
 }
@@ -621,8 +625,9 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
 /** Only the owning member/device reports a bounded outcome; raw CLI output never reaches the coordinator. */
 export function reportTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
-  exitCode?: number | null; changedPaths?: string[] }, now = new Date()): TeamMemberRun {
+  exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }, now = new Date()): TeamMemberRun {
   if (!['running', 'succeeded', 'failed'].includes(input.state) ||
+    (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof))) ||
     (input.state === 'succeeded' && input.exitCode !== 0) ||
     (input.state === 'running' &&
       (input.exitCode !== undefined && input.exitCode !== null || input.changedPaths?.length)) ||
@@ -641,6 +646,8 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     if (row.stop_requested_at && input.state === 'succeeded')
       throw new Error('A stop-requested member run cannot report success. Review the local result.');
     if (row.state === input.state) {
+      if (input.state === 'succeeded')
+        recordMemberManagerResult(store.db, row.id, input.changedPaths ?? [], input.managerProof, true);
       if (input.state !== 'running' && (row.exit_code !== (input.exitCode ?? null) ||
         row.changed_paths_json !== JSON.stringify(input.changedPaths ?? [])))
         throw new Error('Member run already has a different terminal report.');
@@ -674,6 +681,7 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       input.state !== 'running' && !['dispatching', 'running'].includes(row.state))
       throw new Error('Team member run state changed. Reload before reporting.');
     const paths = input.changedPaths ?? [];
+    if (input.state === 'succeeded') recordMemberManagerResult(store.db, row.id, paths, input.managerProof, false);
     const timestamp = now.toISOString();
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
       .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), row.id);

@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { recordLocalManagerResult } from './team-manager-results';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
@@ -121,6 +122,10 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
     point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty === 1));
+  if (saved.changes && launch.git_scope === 'card-worktree' && launch.git_dirty === 0) {
+    try { recordLocalManagerResult(store.db, sessionId, cwd, paths); }
+    catch { /* Missing manager evidence keeps the agreement pending. Keep the Git receipt. */ }
+  }
   return saved.changes === 1;
 }
 

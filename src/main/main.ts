@@ -362,6 +362,8 @@ function installIpc(): void {
       .get(projectId) as { workspaceId: string } | undefined;
     return row ?? null;
   });
+  bind('teamManagerCoordination', (input: Parameters<StudioAPI['teamManagerCoordination']>[0]) => teamRemoteClient.teamManagerCoordination(input));
+  bind('analyzeTeamCoordination', (input: Parameters<StudioAPI['analyzeTeamCoordination']>[0]) => teamRemoteClient.analyzeTeamCoordination(input));
   bind('teamCoordination', (input: Parameters<StudioAPI['teamCoordination']>[0]) => teamRemoteClient.teamCoordination(input));
   bind('saveTeamCoordination', (input: Parameters<StudioAPI['saveTeamCoordination']>[0]) => teamRemoteClient.saveTeamCoordination(input));
   bind('hostedTeamMemberReceipts', (projectId: string) => hostedMemberReceipts(projectId,

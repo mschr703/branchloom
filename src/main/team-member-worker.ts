@@ -10,6 +10,8 @@ import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { assertSafeModelContext } from './sensitive-content';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
+import { collectManagerProof } from './team-manager-check';
+import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { TeamMemberRun } from './team-workspace';
@@ -29,7 +31,7 @@ export interface TeamMemberRunRemote {
   readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   postTeamCoordination?(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot>;
   reportMemberRun(input: WorkerTarget & { state: 'running' | 'succeeded' | 'failed';
-    exitCode?: number | null; changedPaths?: string[] }): Promise<TeamMemberRun>;
+    exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun>;
   cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
 }
 
@@ -214,11 +216,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       return requireCurrentGroup(snapshot.group, run.cardId, binding);
     };
     let agreement: string | undefined;
+    let check: TeamManagerCheck | undefined;
     if (binding) {
       if (!canCoordinate) throw new Error('Update Branchloom to use this team agreement.');
       const current = verify(await input.remote.teamCoordination!({ workspaceId: run.workspaceId,
         projectId: run.projectId, cardId: run.cardId }));
       agreement = current.agreement;
+      check = current.check;
       bridge = new TeamAgentBridge();
       await bridge.start();
     }
@@ -308,7 +312,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         const read = async () => verify(await input.remote.readTeamRunCoordination!(scope));
         startError = 'Agent nicht gestartet. Die Team-Absprache konnte nicht bestätigt werden. Prüfe Verbindung und Freigabe.';
         const current = await read();
-        if (current.agreement !== agreement) throw new Error('Team agreement changed.');
+        if (current.agreement !== agreement || JSON.stringify(current.check) !== JSON.stringify(check))
+          throw new Error('Team agreement changed.');
         const prompt = task + '\n\n' + teamAgentContext(current, run.cardId, false, input.agent.kind === 'codex');
         if (prompt.length > 30_000) {
           startError = 'Agent nicht gestartet. Auftrag und Team-Absprache überschreiten zusammen 30.000 Zeichen.';
@@ -347,9 +352,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
     const state = processResult === 0 && !localSignal.aborted ? 'succeeded' : 'failed';
+    const proof = check && binding && state === 'succeeded'
+      ? collectManagerProof({ check, groupId: binding.id, revision: binding.revision, cardId: run.cardId,
+        worktreePath: path, changedPaths: paths }) : null;
+    const receipt = proof ? { managerProof: proof } : {};
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
-      deviceId: run.deviceId, state, exitCode: processResult, changedPaths: paths };
+      deviceId: run.deviceId, state, exitCode: processResult, changedPaths: paths, ...receipt };
     const result = (reportConfirmed: boolean): TeamMemberWorkerResult => {
       if (startError) {
         if (!reportConfirmed) startError += ' Die Bestätigung des Teamservers steht aus.';
@@ -367,7 +376,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     let reportConfirmed = false;
     try {
-      const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths });
+      const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths, ...receipt });
       reportConfirmed = reported.id === run.id && reported.workspaceId === run.workspaceId &&
         reported.projectId === run.projectId && reported.cardId === run.cardId &&
         reported.actorId === run.actorId && reported.deviceId === run.deviceId &&

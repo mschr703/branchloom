@@ -403,7 +403,7 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
     targetHead: row.target_head })) return false;
   const reviewer = store.workflowProgress(claimed.workflowId, claimed.stepCount - 1).find((step) => step.cardId === row.card_id);
   if (!reviewer?.sessionId || latestIntegrationRun(store, row.card_id)?.id !== reviewer.sessionId ||
-    teamCoordinationBlocker(store, row.card_id, reviewer.sessionId)) return false;
+    teamCoordinationBlocker(store, row.card_id, reviewer.sessionId, row.source_head)) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }
@@ -488,7 +488,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
 function requireAutomaticEvidence(store: StudioStore, row: Row): void {
   if (integrationPolicy(store, row.project_id).mode !== 'automatic')
     throw new Error('Automatic integration was disabled before the Git write.');
-  const coordination = teamCoordinationBlocker(store, row.card_id, latestIntegrationRun(store, row.card_id)?.id ?? null);
+  const coordination = teamCoordinationBlocker(store, row.card_id, latestIntegrationRun(store, row.card_id)?.id ?? null, row.source_head);
   if (coordination) throw new Error(coordination);
   const manualRevision = store.db.prepare('SELECT id FROM manual_file_revisions WHERE card_id = ? AND applied_at IS NULL LIMIT 1')
     .get(row.card_id);

@@ -9,6 +9,9 @@ import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamM
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
+import { checkedManagerOverview, checkedManagerProposals } from './team-manager-response';
+import { validManagerCheck, validManagerProof } from '../shared/team-manager-check-validation';
+import type { TeamManagerAnalysis, TeamManagerScope, TeamManagerProof } from '../shared/team-manager-coordination';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT,
   type TeamCoordinationLink, type TeamCoordinationRef, type TeamCoordinationMessage, type TeamRunCoordinationTarget,
   type TeamCoordinationTarget, type TeamCoordinationSave, type TeamCoordinationPost, type TeamCoordinationSnapshot } from '../shared/team-coordination';
@@ -228,7 +231,10 @@ function checkedCoordination(value: unknown, target: TeamCoordinationTarget): Te
       createdAt: message.createdAt, kind: message.kind, replyTo, ...(fetchedAt === undefined ? {} : { fetchedAt }),
       ...(message.askingRunEnded ? { askingRunEnded: true } : {}) };
   });
-  return { ...scope, group: { id: group.id, revision: Number(group.revision), agreement: coordinationText(group.agreement, TEAM_AGREEMENT_LIMIT),
+  const check = group.check;
+  if (check !== undefined && (cards.length !== 2 || !validManagerCheck(check, cards.map((c) => c.id))))
+    throw new Error(invalidCoordination);
+  return { ...scope, group: { ...(check ? { check } : {}), id: group.id, revision: Number(group.revision), agreement: coordinationText(group.agreement, TEAM_AGREEMENT_LIMIT),
     updatedAt: group.updatedAt, stale: group.stale, cards, messages } };
 }
 
@@ -1487,6 +1493,22 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/member-runs/active`), input.projectId);
   }
 
+  async teamManagerCoordination(input: TeamManagerScope) {
+    if (![input.workspaceId, input.projectId].every((id) => UUID.test(id))) throw new Error(invalidCoordination);
+    return checkedManagerOverview(await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/manager/coordination`, undefined, MAX_RESPONSE), input);
+  }
+
+  async analyzeTeamCoordination(input: TeamManagerAnalysis) {
+    const { workspaceId, projectId, expectedManagerId, expectedManagerRevision } = input;
+    if (![workspaceId, projectId].every((id) => UUID.test(id)) || typeof expectedManagerId !== 'string' ||
+      !expectedManagerId || !Number.isSafeInteger(expectedManagerRevision) || expectedManagerRevision < 1)
+      throw new Error(invalidCoordination);
+    return checkedManagerProposals(await this.authenticated(workspaceId,
+      `/v1/projects/${projectId}/manager/coordination`, { workspaceId, expectedManagerId, expectedManagerRevision },
+      MAX_RESPONSE, undefined, 100_000), 'manager');
+  }
+
   async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     const item = record(await this.authenticated(input.workspaceId,
@@ -1685,11 +1707,14 @@ export class TeamRemoteClient {
   }
 
   async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
-    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[] }): Promise<TeamMemberRun> {
+    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun> {
+    if (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof)))
+      throw new Error('Invalid member run report.');
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run report.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, {
         deviceId: input.deviceId, state: input.state, exitCode: input.exitCode ?? null,
+        managerProof: input.managerProof,
         changedPaths: input.changedPaths ?? [],
       }));
     return checkedMemberRun(value?.run, input.projectId, true);
@@ -1718,9 +1743,10 @@ export class TeamRemoteClient {
           !cardIds.includes(input.cardId) || new Set(cardIds).size !== cardIds.length)) throw new Error(invalidCoordination);
     const agreement = remove ? '' : coordinationText(input.agreement, TEAM_AGREEMENT_LIMIT);
     const result = checkedCoordination(await this.authenticated(input.workspaceId, path,
-      { groupId, expectedRevision, cardIds, agreement, remove, expectedCards, expectedMessages }, MAX_COORDINATION_RESPONSE), input);
+      { groupId, expectedRevision, cardIds, agreement, remove, expectedCards, expectedMessages, check: input.check }, MAX_COORDINATION_RESPONSE), input);
     const group = result.group;
     if (!result.canManage || (remove ? group !== null : !group || (groupId && group.id !== groupId) ||
+      (input.check !== undefined && JSON.stringify(group.check ?? null) !== JSON.stringify(input.check)) ||
       group.revision !== expectedRevision + 1 || group.agreement !== agreement || group.cards.length !== cardIds.length ||
       group.cards.some((card) => !cardIds.includes(card.id)))) throw new Error(invalidCoordination);
     return result;

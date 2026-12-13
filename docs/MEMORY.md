@@ -10,6 +10,22 @@
 
 Die Agenten können den Verlauf lesen und Nachrichten hinterlassen. Eine Frage kann nur ein Lauf einer anderen beteiligten Karte beantworten. Ist gerade kein solcher Agent aktiv, bleibt die Frage bis zu einem späteren Lauf offen. Branchloom startet dafür keinen kostenpflichtigen Hilfslauf. Eine Antwort belegt den Austausch. Ob die Änderung zum vereinbarten Verhalten passt, muss ein Test oder eine Prüfung zeigen.
 
+### Karten vom Team-Manager zuordnen lassen
+
+Öffne **Memory → Team-Memory → Team-Manager**. Die Übersicht sucht beim Laden und Aktualisieren nach belegbaren Beziehungen im Projekt. Dazu gehören gespeicherte Abhängigkeiten, gemeinsame API-Verträge, Dateinamen, Endpunkte, technische Bezeichner und wechselseitige Verweise. Ein allgemeines Thema allein reicht nicht. Bereits verbundene, archivierte und abgeschlossene Karten bleiben außen vor. Die Übersicht zeigt bis zu acht Vorschläge und die 40 zuletzt bearbeiteten Absprachen.
+
+Mit **KI-Vorschläge anfordern** kann der Eigentümer zusätzlich den eingestellten Codex-Manager nach inhaltlichen Zusammenhängen suchen lassen. Das kann Kosten verursachen. Die Anfrage verwendet bis zu 300 aktive, unverbundene Karten mit Kennungen, gefilterten Titeln, kurzen Planfeldern und gegebenenfalls Vertragsrevisionen. Umfangreiche Beschreibungen, private Notizen und Laufprotokolle bleiben außerhalb dieser Anfrage. Bei mehr Karten bleibt die lokale Erkennung verfügbar.
+
+Öffne **Vorschlag prüfen**, ergänze die Zuständigkeiten und bestätige als Projekt-Admin oder Eigentümer mit Planfreigabe. Die Bestätigung startet keinen Agenten. Jedes Mitglied startet seinen Lauf mit den eigenen Rechten. Im **Verlauf** seht ihr die zugehörigen Rückfragen. Bei einem unbestätigten Start oder ausbleibenden Meldungen prüft zuerst das Gerät des Mitglieds.
+
+### Wie prüft der Manager das Ergebnis?
+
+- Pro Karte zählt der zuletzt gestartete Arbeitslauf der bestätigten Version. Eine neue Absprache braucht neue Läufe. Der Manager zeigt offene Fragen, fehlende Abrufe, abweichende Git-Ausgangsstände und Überschneidungen gemeldeter Dateipfade. Unvollständige Dateilisten und fehlende Belege bleiben ungeprüft.
+- Für genau zwei Karten könnt ihr **Feldnamen in zwei JSON-Dateien prüfen** wählen. Tragt die relativen Pfade ein und bestimmt die Zuordnungskarte. Ein Shop könnte in `shop.json` mit `{"Bestand":"stock"}` den Namen eines Felds festlegen. Das Inventar liefert in `inventory.json` beispielsweise `[{"stock":7},{"stock":0}]`. Ein fehlendes Feld, `null` oder ein Wechsel von einer Zahl zu Text verhindert die Bestätigung.
+- Verwendet saubere, isolierte Git-Arbeitskopien auf demselben Commit. Der Agent muss seine vereinbarte Datei in diesem Lauf ändern. Pro Datei gelten 256 KiB und höchstens 64 verschiedene Schlüssel. Die Prüfung erwartet flache JSON-Objekte. Das Mitgliedsgerät meldet zusätzlich zum Laufbericht einen Dateifingerabdruck und pro Absprache gehashte Feldnamen oder einen Fehlergrund. Der Abgleich bestätigt die gemeldete Struktur. Ein kompromittiertes Mitgliedsgerät könnte falsche Nachweise senden.
+- Bei lokalen Karten mit eigenen sauberen Commits kann der Manager einen vorhandenen npm-Integrationstest am gemeinsamen Stand zuordnen. Führt den konfigurierten Test in der Integrationsvorschau auf einem Commit aus, der alle Beiträge enthält. Der Manager vergleicht die Git-Historie und die tatsächlichen Änderungen einschließlich Löschungen. Er zeigt den geprüften Commit und die Zeit, sofern die Zuordnung eindeutig ist. Ein neuer Versuch ersetzt den alten. Die Übersicht führt selbst keine Projektskripte aus.
+- Ein erfolgreicher Feldabgleich bestätigt weder Spiellogik noch eine Veröffentlichung. Ein npm-Test deckt nur seine eigenen Prüffälle ab. Für ein Roblox-Projekt ist ein Spieltest in Studio weiterhin nötig.
+
 ### Wer wartet gerade auf wen?
 
 In Kanban und Tabelle steht **Antwort ausstehend** auf der fragenden Karte. **Antwort möglich** bedeutet, dass ein Lauf dieser Karte eine fremde Frage beantworten kann. Gehen Fragen in beide Richtungen, zeigt die Karte die beiden Anzahlen getrennt. Öffne eine beteiligte Karte, um den Verlauf zu sehen. Offene Fragen und Antworten ohne belegten Abruf bleiben auch nach sechs neueren Meldungen sichtbar.

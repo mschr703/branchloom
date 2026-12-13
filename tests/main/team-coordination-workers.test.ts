@@ -56,7 +56,7 @@ if (role === 'Shop') {
   const question = await peer('question');
   if (question.text !== 'Which stock field?') throw new Error('Unexpected question');
   const field = 'stock_' + randomUUID().slice(0, 8);
-  writeFileSync('inventory.json', JSON.stringify({ [field]: 12 }));
+  writeFileSync('inventory.json', JSON.stringify([{ [field]: 12 }, { [field]: 0 }]));
   await exchange({ kind: 'answer', replyTo: question.id, text: field });
   if ((await peer('note')).text !== 'shop.json reads ' + field) throw new Error('Missing handoff');
 }
@@ -93,7 +93,7 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
       const { member, credential } = acceptTeamMemberInvite(store.db,
         createTeamMemberInvite(store.db, owner.credential, workspaceId, 'developer').secret, name);
       setTeamCapabilityGrant(store.db, owner.credential, projectId, member.id, 'start_agent', true);
-      const cardId = store.createCard({ projectId, columnId, title: name, description: 'private-' + name }).id;
+      const cardId = store.createCard({ projectId, columnId, title: name, description: 'private-' + name + ' stockLookup' }).id;
       const checkoutPath = join(root, name);
       git(root, 'clone', '-q', '--no-hardlinks', host, checkoutPath);
       const client = remote(member.id, credential);
@@ -107,8 +107,18 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
     const shop = profile('Shop'), inventory = profile('Inventar');
     store.saveNote({ projectId, title: 'Private', body: 'private-host', tags: [], links: [shop.target.cardId] });
     const admin = remote(owner.owner.id, owner.credential);
+    const scope = { projectId, workspaceId };
+    const cards = [shop.target.cardId, inventory.target.cardId];
+    store.createCard({ projectId, columnId, title: 'Loading screen', description: 'Show a landscape.' });
+    const proposed = await admin.teamManagerCoordination(scope);
+    expect(proposed.proposals).toHaveLength(1);
+    expect(new Set(proposed.proposals[0]!.cardIds)).toEqual(new Set(cards));
+    const check = { kind: 'json-fields' as const, mappingCardId: cards[0]!, mappingFile: 'shop.json',
+      recordsCardId: cards[1]!, recordsFile: 'inventory.json' };
+    const approval = { expectedCards: proposed.proposals[0]!.expectedCards, check, expectedMessages: 0 };
     const saved = await admin.saveTeamCoordination({ ...shop.target, cardIds: [shop.target.cardId, inventory.target.cardId],
-      expectedRevision: 0, groupId: null, agreement: 'Stock counts are integers.' });
+      expectedRevision: 0, groupId: null, agreement: 'Stock counts are integers.', ...approval });
+    expect((await shop.client.teamManagerCoordination(scope)).groups[0]).toMatchObject({ state: 'waiting', check });
     const reserve = { ...shop.target, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() };
     // A client without bridge support must neither reserve this card nor leave a lock behind.
     await expect(shop.client.reserveMemberRun(reserve)).rejects.toThrow(/changed|Absprache|coordination|409/i);
@@ -122,7 +132,13 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
     expect(a.worktreePath).not.toBe(b.worktreePath);
     const { stockField } = JSON.parse(readFileSync(join(a.worktreePath, 'shop.json'), 'utf8'));
     expect(stockField).toMatch(/^stock_[a-f0-9]{8}$/);
-    expect(JSON.parse(readFileSync(join(b.worktreePath, 'inventory.json'), 'utf8'))).toEqual({ [stockField]: 12 });
+    expect(JSON.parse(readFileSync(join(b.worktreePath, 'inventory.json'), 'utf8'))).toEqual([{ [stockField]: 12 }, { [stockField]: 0 }]);
+    const completed = await admin.teamManagerCoordination(scope);
+    expect(completed).toMatchObject({ proposals: [], groups: [{ state: 'passed', check, locked: false,
+      runs: [{ runId: a.runId, digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+        { runId: b.runId, digest: expect.stringMatching(/^[a-f0-9]{64}$/) }] }] });
+    expect(JSON.stringify(completed)).not.toContain(stockField);
+    expect(JSON.stringify(completed)).not.toContain('private-');
     const [overview, firstRun, secondRun] = await Promise.all([
       admin.teamCoordination(shop.target), admin.memberRunForCard(shop.target), admin.memberRunForCard(inventory.target),
     ]);
@@ -143,6 +159,7 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
     store = new StudioStore(file);
     server = new TeamCoordinatorHttp(store);
     coordinatorUrl = await server.start();
+    expect((await inventory.client.teamManagerCoordination(scope)).groups).toEqual(completed.groups);
     expect((await inventory.client.teamCoordination(inventory.target)).group).toEqual(overview.group);
     expect((await shop.client.teamCoordination(shop.target)).group).toEqual(overview.group);
     for (const checkout of [host, shop.checkoutPath, inventory.checkoutPath]) {
@@ -157,6 +174,7 @@ it('coordinates two independently authenticated member CLIs over HTTP and uses t
     for (const coordination of [undefined, { ...ref, id: randomUUID() }, { ...ref, revision: ref.revision + 1 }])
       await expect(shop.client.claimMemberRun({ ...claim, coordination })).rejects.toThrow(/changed|Absprache|coordination|409/i);
     store.updateCard({ id: inventory.target.cardId, nextStep: 'Review quantity semantics' });
+    expect((await admin.teamManagerCoordination(scope)).groups[0]).toMatchObject({ stale: true, state: 'blocked' });
     await expect(shop.client.claimMemberRun({ ...claim, coordination: ref })).rejects.toThrow(/changed|Absprache|coordination|409/i);
     expect((await admin.memberRunForCard(shop.target))?.state).toBe('reserved');
     expect((await shop.client.cancelMemberRun(claim)).state).toBe('cancelled');

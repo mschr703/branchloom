@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
+import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './team-memory.css';
 
 type Props = {
@@ -27,7 +28,9 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [cardEditing, setCardEditing] = useState(false);
+  const [managerEditing, setManagerEditing] = useState(false);
+  const editing = cardEditing || managerEditing;
   const pinned = useRef<Item | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
   const [offline, setOffline] = useState(false);
@@ -68,7 +71,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
         setBoard(next); setOffline(false); setFailed(false);
       } catch (reason) {
         if (!active || pendingIndex.current !== updates) return;
-        if (String(reason).includes('Coordinator is unavailable')) setOffline(true);
+        if (/Coordinator is unavailable|HTTP 5\d\d|worker is unavailable/.test(String(reason))) setOffline(true);
         else { setBoard(null); setFailed(true); }
       } finally {
         if (pendingIndex.current === updates) pendingIndex.current = null;
@@ -85,7 +88,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const cards = board?.cards ?? [];
   const sorted = [...cards].sort((a, b) => (b.coordination?.openQuestions ?? -1) - (a.coordination?.openQuestions ?? -1));
   const selected = sorted.find((card) => card.id === chosen);
-  const active = selected ?? (editing && board?.truncated ? pinned.current : undefined) ?? sorted[0];
+  const active = selected ?? (cardEditing && board?.truncated ? pinned.current : undefined) ?? sorted[0];
   useEffect(() => { pinned.current = active; }, [active]);
   useEffect(() => {
     if (active && active.id !== chosen) setChosen(active.id);
@@ -94,6 +97,10 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const match = (card: Item) => (card.title + ' #' + card.id).toLowerCase().includes(needle);
   const connected = sorted.filter((card) => card.coordination && match(card));
   const available = sorted.filter((card) => !card.coordination && match(card));
+  const selectFromManager = (id: string) => {
+    setQuery(''); setChosen(id);
+    pinned.current = cards.find((card) => card.id === id);
+  };
   function list(title: string, items: Item[]) {
     return items.length > 0 && <section>
       <h3>{title}</h3>
@@ -118,8 +125,13 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
       </button>
     </div>
     {offline && <p role="status">Offline. Der aktuelle Teamstand kann nicht geladen werden.</p>}
+    {board && !failed && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId}
+      board={board} offline={offline} refresh={refresh} cardEditing={cardEditing}
+      onOpenCard={onOpenCard} onEditing={setManagerEditing} onAccessDenied={clearDenied}
+      onSelect={selectFromManager} onSaved={(id) => { selectFromManager(id); reload(); }} />}
     {failed ? <p role="alert">Team-Memory ist gerade nicht verfügbar. Prüfe deinen Projektzugang.</p> :
       !board ? !offline && <p role="status">Teamkarten werden geladen…</p> :
+      managerEditing ? null :
       !active ? <p>Lege im Board zunächst zwei Karten an, die zusammengehören.</p> :
       <div className="team-memory-layout">
         <aside>
@@ -138,7 +150,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
               onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
-            offline={offline} initiallyOpen onEditing={setEditing} onSaved={reload} onOpenCard={onOpenCard}
+            offline={offline} initiallyOpen onEditing={setCardEditing} onSaved={reload} onOpenCard={onOpenCard}
             onQuestions={syncQuestions} onAccessDenied={clearDenied} />
         </div>
       </div>}

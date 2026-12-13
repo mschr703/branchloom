@@ -262,7 +262,8 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
   const unchanged = draft && group && !group.stale && group.agreement === draft.agreement.trim() && sameCards(currentIds, draft.cardIds);
   const alreadySaved = (newerAgreement || differentGroup) && (draft?.remove ? !group : unchanged);
   const occupied = draft?.cardIds.some((id) => linkedElsewhere(board.get(id), group));
-  const valid = draft && (draft.remove || (!inactive && !occupied && (!unchanged || canRestart) && draft.agreement.trim() &&
+  const checkChanged = Boolean(group?.check && draft && !draft.remove && !sameCards(currentIds, draft.cardIds));
+  const valid = draft && (draft.remove || (!checkChanged && !inactive && !occupied && (!unchanged || canRestart) && draft.agreement.trim() &&
     draft.agreement.length <= TEAM_AGREEMENT_LIMIT && draft.cardIds.length >= 2 && draft.cardIds.length <= TEAM_CARD_LIMIT &&
     draft.cardIds.includes(cardId) && !draft.cardIds.some((id) => hasRun(board.get(id)))));
   useLayoutEffect(() => {
@@ -323,6 +324,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
         <div className="team-coordination-line"><strong>Technische Absprache</strong>
           <time dateTime={group.updatedAt}>{displayTime(group.updatedAt)}</time></div>
         <p className="team-coordination-agreement">{group.agreement}</p>
+        {group.check && <p>Feldprüfung · <code>{group.check.mappingFile}</code> mit <code>{group.check.recordsFile}</code></p>}
         {group.stale && <p className="team-coordination-warning" role="status">Die Absprache ist veraltet. {canManage
           ? 'Prüfe die geänderten Karten und bestätige die Absprache erneut.'
           : 'Ein Team-Admin muss die geänderten Karten prüfen und die Absprache erneut bestätigen.'}</p>}
@@ -370,6 +372,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
               placeholder="Wer übernimmt welche Aufgabe? Was müssen die Karten gemeinsam beachten?" />
           </label>
           <p>Mit deiner Bestätigung erhalten die beteiligten Agenten die Absprache und dürfen im Projekt Fragen, Antworten und Hinweise austauschen.</p>
+          {checkChanged && <p role="alert">Entferne zuerst die Feldprüfung unter Memory → Team-Memory → Team-Manager, bevor du andere Karten auswählst.</p>}
           {Boolean(group?.messages.length) && !changed && <p>Ein neuer Verlauf beginnt. Bisherige Nachrichten
             {questions ? ' und offene Fragen' : ''} werden nicht übernommen.</p>}
         </>}
