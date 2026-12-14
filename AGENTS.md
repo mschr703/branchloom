@@ -1,5 +1,6 @@
 # Branchloom: Arbeitsregeln
 
+Branchloom (früher Jarvis Studio) ist eine eigenständige lokale Agenten-App. Kangentic und andere Open-Source-Projekte dürfen als Produkt- und Code-Referenz untersucht werden. Fremden Code nur nach Prüfung der konkreten Lizenz, mit nötigen Hinweisen und passenden Tests übernehmen.
 
 - Reale CLI-Agenten, gespeicherte Daten und tatsächliche UI-Abläufe sind wichtiger als Demo-Zustände. Eine Funktion erst als fertig bezeichnen, wenn sie überprüft wurde.
 - Das öffentliche Repository enthält nur allgemeine Software, synthetische Tests und Dokumentation. Schlüssel, persönliche Inhalte, Board-Daten, Agentenprotokolle und lokale Profile liegen außerhalb des Repositories.

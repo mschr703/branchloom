@@ -89,5 +89,6 @@ The current coordinator depends on its host device. Long network outages, a dura
 
 ## Documentation and contribution
 
+Start with the [architecture](docs/ARCHITECTURE.md), [repository map](docs/REPO_MAP.md), [workflows](docs/WORKFLOW_STEPS.md), [worktrees](docs/WORKTREES.md), and [release guide](docs/RELEASE.md). Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing a change.
 
 <sub>Current source license: [PolyForm Noncommercial 1.0.0](LICENSE). Personal noncommercial use, modification, and redistribution are governed by that license; commercial use requires a separate written license. Earlier MIT releases keep their MIT rights. This is source available rather than OSI open source. [Details](docs/COMMERCIAL_LICENSING.md).</sub>

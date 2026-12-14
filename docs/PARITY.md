@@ -40,5 +40,6 @@ Die sechs Punkte sind **erst nach Tests und einem echten UI-Durchlauf** als fert
 1. Desktop-Kern: Datenmodell, IPC, PTY, Board, Agentenwahl, erste Route, manuelle Notizen, lokales Transkript.
 2. Zuverlässigkeit: Warteschlange, Dauerzustand, Resume je CLI, Testgates, Retry/Backoff, Undo und Abbruch.
 3. Parität der Arbeitsmittel: Backlog/Import, Git-Worktrees, Automationen, Browser, Suche, Quellen, Einstellungen und Konten.
+4. Studio-Ausbau über Kangentic hinaus: bessere Agentenkoordination und quellenbelegtes Projektgedächtnis.
 
 Persönliche Zugangsdaten und Modulzustände gehören in einen lokalen Datenordner oder private Pakete. Das öffentliche Repository enthält nur allgemeine Implementierung und synthetische Testdaten.
