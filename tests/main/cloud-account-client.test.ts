@@ -48,6 +48,7 @@ it('keeps self-hosted and cloud codes separate and confines password submission 
   expect(() => checkedCoordinatorUrl(safe.coordinatorUrl)).toThrow();
   await expect(client.connect({ ...identity, inviteCode })).rejects.toThrow('CLOUD_CONFLICT');
   expect(request).toHaveBeenCalledTimes(1);
+  request.mockResolvedValueOnce(Response.json({ ok: true }));
   await client.disconnect(safe.workspaceId);
   expect(request).toHaveBeenLastCalledWith(origin + '/cloud/logout', expect.objectContaining({
     headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential }),
@@ -90,4 +91,108 @@ it.each([429, 502, 503, 504, 401, 403])('distinguishes a recoverable gateway out
     runId: randomUUID(), deviceId: randomUUID(), state: 'running' });
   if ([401, 403].includes(status)) await expect(report).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
   else await expect(report).rejects.toThrow('Coordinator is unavailable');
+});
+
+const sampleDevice = (current = true) => ({
+  id: randomUUID(), current, createdAt: null, lastUsedAt: new Date().toISOString(),
+  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+});
+
+it('lists session metadata without exposing server fields, then requests revocation by opaque id', async () => {
+  const { client, request, identity, issued } = fixture();
+  const { workspaceId } = await client.connect(identity);
+  const a = sampleDevice(), b = sampleDevice(false);
+  request.mockResolvedValueOnce(Response.json({ sessions: [{ ...a, credential: secret() }, { ...b, private: 'unused' }] }));
+  expect(await client.sessions(workspaceId)).toEqual([a, b]);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/sessions', expect.objectContaining({
+    method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential }),
+  }));
+  expect(request.mock.calls.at(-1)?.[1]).not.toHaveProperty('body');
+  request.mockResolvedValueOnce(Response.json({ ok: true }));
+  await client.revoke({ workspaceId, sessionId: b.id });
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/sessions/revoke', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ sessionId: b.id }),
+  }));
+  request.mockResolvedValueOnce(Response.json({ ok: false }));
+  await expect(client.revoke({ workspaceId, sessionId: b.id })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  request.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  await expect(client.revoke({ workspaceId, sessionId: b.id })).rejects.toThrow('CLOUD_DEVICE');
+  await expect(client.revoke({ workspaceId, sessionId: 'invalid' })).rejects.toThrow('CLOUD_INVALID');
+});
+
+it('rejects invalid, stale or oversized metadata and refuses any other operator', async () => {
+  const { client, store, request, identity } = fixture();
+  const { workspaceId } = await client.connect(identity);
+  const a = sampleDevice();
+  for (const sessions of [[], [sampleDevice(false)], [a, sampleDevice()], [a, { ...a, current: false }],
+    [{ ...a, lastUsedAt: 'bad' }], [{ ...a, createdAt: false }], [{ ...a, id: 'key' }], [a, ...Array.from({ length: 8 }, () => sampleDevice(false))]]) {
+    request.mockResolvedValueOnce(Response.json({ sessions }));
+    await expect(client.sessions(workspaceId)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  }
+  request.mockResolvedValueOnce(Response.json({ sessions: [a], extra: 'x'.repeat(16_384) }));
+  await expect(client.sessions(workspaceId)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  request.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  await expect(client.sessions(workspaceId)).rejects.toThrow('CLOUD_EXPIRED');
+  const connection = await store.get();
+  await store.save({ ...connection!, coordinatorUrl: 'https://other.example.org/cloud' });
+  request.mockClear();
+  await expect(client.sessions(workspaceId)).rejects.toThrow('CLOUD_CONFLICT');
+  await expect(client.password({ workspaceId, currentPassword: identity.password, newPassword: secret() })).rejects.toThrow('CLOUD_CONFLICT');
+  expect(await client.capacity(workspaceId)).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('uses only an explicit return action to request a new membership, and validates capacity metadata', async () => {
+  const { identity, inviteCode, client, request, issued } = fixture();
+  await expect(client.connect({ ...identity, rejoin: true })).rejects.toThrow('CLOUD_INVALID');
+  expect(request).not.toHaveBeenCalled();
+  const { workspaceId } = await client.connect({ ...identity, inviteCode, rejoin: true });
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/rejoin', expect.objectContaining({
+    body: JSON.stringify({ ...identity, inviteCode }),
+  }));
+  const quota = { seats: 2, used: 1, endsAt: issued.expiresAt };
+  request.mockResolvedValueOnce(Response.json({ ...quota, extra: true }));
+  expect(await client.capacity(workspaceId)).toEqual(quota);
+  request.mockResolvedValueOnce(Response.json({ ...quota, used: -1 }));
+  await expect(client.capacity(workspaceId)).rejects.toThrow('CLOUD_UNAVAILABLE');
+});
+
+it('requires a valid different password, forwards only those two fields and retains the current local session', async () => {
+  const { client, store, request, identity } = fixture();
+  const { workspaceId } = await client.connect(identity);
+  const previous = await store.get();
+  request.mockClear();
+  for (const next of ['short', ' '.repeat(22), identity.password, 'x'.repeat(129), 'a'.repeat(15)+'\uD800']) {
+    await expect(client.password({ workspaceId, currentPassword: identity.password, newPassword: next })).rejects.toThrow('CLOUD_INVALID');
+  }
+  expect(request).not.toHaveBeenCalled();
+  const data = { currentPassword: identity.password, newPassword: secret() };
+  request.mockResolvedValueOnce(Response.json({ detail: data.currentPassword }, { status: 422 }));
+  await expect(client.password({ workspaceId, ...data })).rejects.toThrow('CLOUD_PASSWORD');
+  request.mockResolvedValueOnce(Response.json({ ok: true }));
+  await client.password({ workspaceId, ...data });
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/password', expect.objectContaining({
+    method: 'POST', body: JSON.stringify(data), redirect: 'error',
+  }));
+  expect(await store.get()).toEqual(previous);
+});
+
+it('blocks session replacement during a run, and retains the local credential if logout cannot be confirmed', async () => {
+  const { identity, client, store, issued, request } = fixture();
+  const saved = await client.connect(identity);
+  const guarded = new CloudAccountClient(store as unknown as TeamConnectionStore, origin,
+    request as unknown as typeof fetch, id => id === saved.workspaceId);
+  await expect(guarded.disconnect(saved.workspaceId)).rejects.toThrow('CLOUD_ACTIVE');
+  await expect(guarded.connect(identity)).rejects.toThrow('CLOUD_ACTIVE');
+  expect(request).toHaveBeenCalledTimes(1);
+  request.mockResolvedValueOnce(Response.json({ ok: false }));
+  const pending = client.disconnect(saved.workspaceId);
+  expect(client.changingSession).toBe(true);
+  await expect(client.connect(identity)).rejects.toThrow('CLOUD_CONFLICT');
+  await expect(pending).rejects.toThrow('CLOUD_UNAVAILABLE');
+  expect(client.changingSession).toBe(false);
+  expect(store.remove).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json({ ok: true }));
+  await client.disconnect(saved.workspaceId);
+  expect(store.remove).toHaveBeenCalledExactlyOnceWith(saved.workspaceId, issued.credential);
 });

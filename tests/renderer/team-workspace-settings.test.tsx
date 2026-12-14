@@ -91,7 +91,7 @@ async function select(input: HTMLSelectElement, value: string) {
 const freshSecret = () => randomBytes(32).toString('base64url');
 function freshInvite(coordinatorUrl: string) {
   return { inviteId: randomUUID(), coordinatorUrl, inviteSecret: freshSecret(),
-    expiresAt: '2027-01-19T12:00:00.000Z' };
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() };
 }
 
 function invitations(coordinatorUrl: string) {
@@ -298,6 +298,35 @@ it('checks the invitation address before joining without a local project and sti
   expect(oldInputs[1]?.value).toBe('');
 });
 
+it('shows actual seats for cloud invitations, disables a full project and refreshes on request', async () => {
+  const { invite, teamInvitations } = invitations('https://team.example.org/cloud');
+  const endsAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+  const capacity = vi.fn().mockResolvedValueOnce({ used: 2, seats: 2, endsAt })
+    .mockResolvedValue({ used: 1, seats: 2, endsAt });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
+  await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
+  expect(host.textContent).toContain('2 von 2 Plätzen');
+  const issue = () => host.querySelector<HTMLButtonElement>('.team-workspace-invite button.primary-button')!;
+  expect(issue().disabled).toBe(true);
+  await act(async () => issue().click());
+  expect(invite).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Freie Plätze aktualisieren"]')!.click());
+  expect(host.textContent).toContain('1 von 2 Plätzen');
+  expect(issue().disabled).toBe(false);
+  await click('Einladung erstellen');
+  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toMatch(/^BLC1\./);
+  expect(issue()).toBeNull();
+  expect(invite).toHaveBeenCalledTimes(1);
+  teamInvitations.mockResolvedValueOnce([]);
+  capacity.mockResolvedValue({ used: 2, seats: 2, endsAt });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+  expect(host.textContent).toContain('eingelöst oder zurückgezogen');
+  expect(issue().disabled).toBe(true);
+  expect(host.textContent).toContain('2 von 2 Plätzen');
+});
+
 it('hands a connected owner to the parent, then manages remote invitations and revocation without another team selection', async () => {
   const connection = { workspaceId: 'hosted-workspace', memberId: 'hosted-owner', displayName: 'Ada',
     role: 'owner' as const, coordinatorUrl: 'https://team.example.org' };
@@ -468,4 +497,19 @@ it('isolates visible codes, pending confirmation and late invitation results acr
   expect(host.querySelector('.team-workspace-active-invites')).toBeNull();
   await act(async () => { closeButton().click(); });
   expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it('does not re-enable invitations when an update fails after the last seat was taken', async () => {
+  const { invite, teamInvitations } = invitations('https://team.example.org/cloud');
+  const endsAt = new Date(Date.now() + 1800_000).toISOString();
+  const capacity = vi.fn().mockResolvedValueOnce({ used: 2, seats: 2, endsAt }).mockRejectedValue(new Error('Unavailable'));
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
+  await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.textContent).toContain('Zuletzt bestätigt · 2 von 2');
+  const issue = host.querySelector<HTMLButtonElement>('.team-workspace-invite button.primary-button')!;
+  expect(issue.disabled).toBe(true);
+  await act(async () => issue.click());
+  expect(invite).not.toHaveBeenCalled();
 });

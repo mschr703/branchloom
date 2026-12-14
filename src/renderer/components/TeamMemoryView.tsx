@@ -20,11 +20,14 @@ function withQuestions(board: CollaborativeTeamBoard, groupId: string, openQuest
 }
 
 export function TeamMemoryView(props: Props) {
-  return <TeamMemoryProject key={props.workspaceId + '/' + props.projectId} {...props} />;
+  const [session, setSession] = useState(0);
+  const restart = useCallback(() => setSession((current) => current + 1), []);
+  return <TeamMemoryProject key={props.workspaceId + '/' + props.projectId + '/' + session} {...props} restart={restart} />;
 }
 
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
-function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, registerLeaveGuard }: Props) {
+function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
+  const viewer = useRef<string | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
@@ -45,6 +48,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
   const clearDenied = useCallback(() => {
     pendingIndex.current = null;
     pinned.current = undefined;
+    setQuery(''); setChosen('');
     setBoard(null); setOffline(false); setFailed(true);
   }, []);
   useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')),
@@ -64,6 +68,14 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
       const updates = new Map<string, number>();
       pendingIndex.current = updates;
       try {
+        // Verify the reader before sending the previous member's pinned card ID.
+        const { member, projects } = await window.studio.teamWorkspace(workspaceId);
+        if (!active || pendingIndex.current !== updates) return;
+        const project = projects.find((item) => item.id === projectId);
+        if (!project || member.workspaceId !== workspaceId || !member.id || member.revokedAt) return clearDenied();
+        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}`;
+        if (viewer.current && viewer.current !== identity) return restart();
+        viewer.current = identity;
         const focusCardId = pinned.current?.id;
         let next = await window.studio.teamBoard({ workspaceId, projectId, ...(focusCardId ? { focusCardId } : {}) });
         if (!active || pendingIndex.current !== updates) return;
@@ -72,7 +84,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
       } catch (reason) {
         if (!active || pendingIndex.current !== updates) return;
         if (/Coordinator is unavailable|HTTP 5\d\d|worker is unavailable/.test(String(reason))) setOffline(true);
-        else { setBoard(null); setFailed(true); }
+        else clearDenied();
       } finally {
         if (pendingIndex.current === updates) pendingIndex.current = null;
         pending = false;
@@ -83,7 +95,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
     const timer = window.setInterval(update, 15_000);
     document.addEventListener('visibilitychange', update);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
-  }, [workspaceId, projectId, refresh]);
+  }, [workspaceId, projectId, refresh, clearDenied, restart]);
 
   const cards = board?.cards ?? [];
   const sorted = [...cards].sort((a, b) => (b.coordination?.openQuestions ?? -1) - (a.coordination?.openQuestions ?? -1));

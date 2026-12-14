@@ -5,6 +5,8 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { ActiveTeamInvitation } from '../../main/team-workspace';
 import { makeTeamInviteCode } from '../../shared/team-invite-code';
 import { TeamCloudAccountFields, cloudAccountError, cloudInvite, readCloudCredentials, useCloudOrigin } from './TeamCloudAccount';
+import { CopyInvite, InvitationCapacity, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
+import { TeamAccountButton } from './TeamAccountDialog';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
@@ -20,10 +22,11 @@ interface TeamAccessProps {
   onConnectionChange?: (workspaceId: string, projectId?: string) => void;
   onCreateProject?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onSignedOut?: (workspaceId: string) => void;
 }
 
 export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mode = 'start', onConnectionChange,
-  onCreateProject, onBusyChange, joinOnly }: TeamAccessProps) {
+  onCreateProject, onBusyChange, joinOnly, onSignedOut }: TeamAccessProps) {
   const [entry, setEntry] = useState<'join' | 'create'>('join');
   const start = mode === 'start';
   const [remote, setRemote] = useState(false);
@@ -46,7 +49,22 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [invitePreview, setInvitePreview] = useState<{ code: string; coordinatorUrl: string } | null>(null);
   const [inviteCodeError, setInviteCodeError] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [rejoin, setRejoin] = useState(false);
+  const seats = useInvitationCapacity(workspaceId, remote && mode === 'invite');
+  const validUntil = (expiry: string) => new Date(Math.min(Date.parse(expiry),
+    seats.capacity ? Date.parse(seats.capacity.endsAt) : Infinity)).toLocaleString('de-DE');
   const cloudOrigin = useCloudOrigin(start);
+  const [savedCloud, setSavedCloud] = useState<{ workspaceId: string; displayName: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    setSavedCloud(null);
+    if (!start || !cloudOrigin || !window.studio.teamConnections) return;
+    void window.studio.teamConnections().then(rows => {
+      const record = rows.find(row => row.coordinatorUrl === cloudOrigin + '/cloud');
+      if (active && record) setSavedCloud({ workspaceId: record.workspaceId, displayName: record.displayName });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [start, cloudOrigin]);
   const cloud = signingIn || inviteCode.trim().startsWith('BLC1.');
   const reviewedOrigin = invitePreview?.code === inviteCode.trim() ? invitePreview.coordinatorUrl : null;
   const cloudProblem = !cloud || signingIn ? null
@@ -135,6 +153,44 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     return () => { active = false; };
   }, [hosted?.workspaceId, remote, workspaceId, mode]);
 
+  // A code is shown only once. Never infer who joined from a change in seat count.
+  const endsAt = seats.capacity?.endsAt;
+  useEffect(() => {
+    if (!invitation || !workspaceId || mode !== 'invite' || busy) return;
+    let active = true;
+    let checking = false;
+    const deadline = Math.min(Date.parse(invitation.expiresAt), endsAt ? Date.parse(endsAt) : Infinity);
+    function closeCode(message: string) {
+      if (!active) return;
+      active = false;
+      setInvitation(null); setRevokeInviteCandidate(null); setNotice(message);
+      setLocalInvitations(rows => rows.filter(row => row.id !== invitation!.id));
+      seats.retry();
+    }
+    const expire = () => closeCode('Die Einladung ist abgelaufen.');
+    const check = async () => {
+      if (Date.now() >= deadline) { expire(); return; }
+      if (!active || checking || document.hidden) return;
+      checking = true;
+      try {
+        const rows = await window.studio.teamInvitations(workspaceId);
+        if (!active) return;
+        setLocalInvitations(rows);
+        if (!rows.some(row => row.id === invitation.id)) closeCode('Der Code wurde eingelöst oder zurückgezogen.');
+      } catch {
+        // A transient failure does not invalidate a code. The local expiry still applies.
+      } finally { checking = false; }
+    };
+    const timeout = deadline - Date.now();
+    const expiry = timeout < 2_147_483_647 ? setTimeout(expire, Math.max(0, timeout)) : undefined;
+    const poll = setInterval(check, 5_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false; clearTimeout(expiry); clearInterval(poll);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [invitation, workspaceId, mode, busy, endsAt]);
+
   useEffect(() => {
     let active = true;
     setInvitePreview(null); setInviteCodeError(false);
@@ -174,7 +230,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   async function invite() {
-    if (busy || !projectId || !workspaceId || mode !== 'invite' || (!remote && hosted?.workspaceId !== workspaceId)) return;
+    if (busy || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId || mode !== 'invite' || (!remote && hosted?.workspaceId !== workspaceId)) return;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
     try {
       const created = remote ? await window.studio.inviteHostedMember({ workspaceId, projectId, role })
@@ -260,7 +316,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   function resetJoin(login = false) {
-    setSigningIn(login); setInviteCode(''); setDisplayName(''); setInviteSecret('');
+    setSigningIn(login); setRejoin(false); setInviteCode(''); setDisplayName(''); setInviteSecret('');
     setOwnerCredential(''); setError(''); setNotice('');
   }
 
@@ -273,15 +329,14 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     setBusy(true); setError(''); setNotice('');
     try {
       const saved = await window.studio.connectCloudAccount({
-        ...credentials, ...(signingIn ? {} : { inviteCode: inviteCode.trim() }),
+        ...credentials, ...(signingIn ? {} : { inviteCode: inviteCode.trim() }), ...(rejoin ? { rejoin: true } : {}),
       });
       resetJoin(); setPendingJoin(null);
       onConnectionChange?.(saved.workspaceId);
-      setNotice(signingIn ? 'Angemeldet.' : 'Konto angelegt und Team beigetreten.');
+      setNotice(signingIn ? 'Angemeldet.' : rejoin ? 'Erneut beigetreten.' : 'Konto angelegt und Team beigetreten.');
     } catch (reason) {
-      setError(cloudAccountError(reason, signingIn));
-      const password = form.querySelector<HTMLInputElement>('input[name="password"]');
-      if (password) password.value = '';
+      setError(cloudAccountError(reason, signingIn, rejoin));
+      form.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach(field => { field.value = ''; });
     } finally { setBusy(false); }
   }
 
@@ -331,8 +386,8 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   async function copyInvitation(code: string) {
-    try { await navigator.clipboard.writeText(code); setError(''); setNotice('Einladungscode kopiert.'); }
-    catch { setError('Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn manuell.'); }
+    try { await navigator.clipboard.writeText(code); setError(''); setNotice('Einladungscode kopiert.'); return true; }
+    catch { setError('Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn manuell.'); return false; }
   }
 
   async function revokeInvitation(workspaceId: string, inviteId: string) {
@@ -353,7 +408,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   function invitationList(rows: ActiveTeamInvitation[], workspaceId: string) {
     if (!rows.length) return null;
     return <div className="team-workspace-active-invites"><strong>Offene Einladungen</strong>
-      <ul>{rows.map((row) => <li key={row.id}><span>{row.projectId ? '' : 'Älterer Teamcode · Projektstandards gelten · '}{roleLabel[row.role]} · bis {new Date(row.expiresAt).toLocaleString('de-DE')}</span>
+      <ul>{rows.map((row) => <li key={row.id}><span>{row.projectId ? '' : 'Älterer Teamcode · Projektstandards gelten · '}{roleLabel[row.role]} · bis {validUntil(row.expiresAt)}</span>
         {revokeInviteCandidate === row.id ? <span className="team-workspace-confirm">
           <button type="button" disabled={busy} onClick={() => void revokeInvitation(workspaceId, row.id)}>Zurückziehen bestätigen</button>
           <button type="button" disabled={busy} onClick={() => setRevokeInviteCandidate(null)}>Abbrechen</button>
@@ -375,6 +430,12 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       </nav>}
       {!loading && entryError[entry] ? <p className="inline-error" role="alert">{entryError[entry]}</p> : null}
       {entry === 'join' && !loading && !entryError.join ? <div className="team-workspace-join">
+      {savedCloud && !busy && <div className="team-saved-account">
+        <span>Auf diesem Gerät gespeichert · <strong>{savedCloud.displayName}</strong></span>
+        <TeamAccountButton {...savedCloud} onReconnected={onConnectionChange} onSignedOut={id => {
+          setSavedCloud(null); setError(''); setNotice('Auf diesem Gerät abgemeldet.'); onSignedOut?.(id);
+        }} />
+      </div>}
       {pendingJoin ? <div className="team-workspace-pending"><p>Eine Einladung von {pendingJoin.coordinatorUrl} für {pendingJoin.displayName} wartet auf Wiederholung.</p>
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void resume()}>Erneut verbinden</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => void cancel()}>Verwerfen</button></div>
@@ -382,11 +443,11 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           noValidate={cloud} onSubmit={(event) => void (cloud ? connectAccount(event) : join(event))}>
           {!signingIn && <label>Einladungscode<input value={inviteCode} disabled={busy} onChange={(event) => {
             const value = event.currentTarget.value;
-            setInviteCode(value); setError(''); setNotice('');
+            setInviteCode(value); setRejoin(false); setError(''); setNotice('');
             if (value.trim().startsWith('BLC1.')) { setOwnerCredential(''); setInviteSecret(''); setDisplayName(''); }
           }} required maxLength={500} autoComplete="off" spellCheck={false} placeholder="Code einfügen" /></label>}
-          {cloud ? <TeamCloudAccountFields key={signingIn ? 'login' : inviteCode.trim()} origin={cloudOrigin}
-            signingIn={signingIn} busy={busy} problem={cloudProblem} /> : <>
+          {cloud ? <TeamCloudAccountFields key={signingIn ? 'login' : inviteCode.trim() + String(rejoin)} origin={cloudOrigin}
+            rejoin={rejoin} onRejoin={value => { setRejoin(value); setError(''); }} signingIn={signingIn} busy={busy} problem={cloudProblem} /> : <>
             <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)}
               maxLength={80} required autoComplete="name" placeholder="So sieht dich dein Team" /></label>
             {reviewedOrigin ? <p className="team-workspace-code-destination">Verbindung zu <strong>{reviewedOrigin}</strong>. Prüfe die Adresse, bevor du beitrittst.</p>
@@ -514,12 +575,13 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     </section> : null}
     {mode === 'invite' && workspaceId && (remote || hosted?.workspaceId === workspaceId) ? <div className="team-workspace-hosted">
       <p className="team-workspace-muted">Der Code gewährt nur Zugang zu {projectName ? `„${projectName}“` : 'diesem Projekt'}.</p>
-      <div className="team-workspace-invite"><label>Rolle<select value={role} disabled={busy} onChange={(event) => {
+      <InvitationCapacity state={seats} />
+      <div className="team-workspace-invite"><label>Rolle<select aria-describedby="team-invite-role-hint" value={role} disabled={busy} onChange={(event) => {
         setRole(event.currentTarget.value as InviteRole); setInvitation(null); setNotice('');
       }}>
         <option value="editor">Mitglied · Entwürfe und Vorschläge</option><option value="developer">Entwicklung · Entwürfe</option>
         <option value="viewer">Ansicht · lesen</option><option value="admin">Admin · erweiterte Rechte</option>
-      </select></label>{!remote ? <label>Verbindung<select value={inviteTransport} disabled={busy} onChange={(event) => {
+      </select></label><InviteRoleHint role={role} />{!remote ? <label>Verbindung<select value={inviteTransport} disabled={busy} onChange={(event) => {
         setInviteTransport(event.currentTarget.value as 'local' | 'tailnet' | 'lan'); setInvitation(null);
       }}><option value="local">Dieser Rechner</option><option value="tailnet" disabled={!tailnet.enabled}>Anderes Gerät über Tailscale</option>
         <option value="lan">Lokales Netz mit HTTPS-Proxy</option>
@@ -531,12 +593,15 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         <small>Der Proxy muss auf {hosted.coordinatorUrl} zeigen und ein auf beiden Geräten vertrauenswürdiges Zertifikat verwenden. Branchloom prüft die Verbindung vor der Einladung.</small>
         <button type="button" className="text-button" onClick={() => void window.studio.openTeamLanGuide()}>Einrichtung öffnen</button>
       </div> : null}
-      <button type="button" className="primary-button" disabled={busy} onClick={() => void invite()}>Einladung erstellen</button></div>
+      {invitation ? <button type="button" className="text-button" disabled={busy} onClick={() => {
+        setInvitation(null); setNotice('Der bisherige Code bleibt bis zum Einlösen, Zurückziehen oder Ablauf gültig.');
+      }}>Weitere Person einladen</button> : <button type="button" className="primary-button" disabled={busy || seats.full || seats.failed || seats.checking}
+        onClick={() => void invite()}>Einladung erstellen</button>}</div>
       {invitation ? <div className="team-workspace-invitation" role="status">
-        <p>Ein Code für die eingeladene Person · einmalig gültig bis {new Date(invitation.expiresAt).toLocaleString('de-DE')}.</p>
+        <p>Ein Code für die eingeladene Person · einmalig gültig bis {validUntil(invitation.expiresAt)}.</p>
         <div className="team-workspace-code-row"><label>Einladungscode<input readOnly value={invitation.code}
           onFocus={(event) => event.currentTarget.select()} /></label>
-          <button type="button" className="secondary-button" onClick={() => void copyInvitation(invitation.code)}>Code kopieren</button></div>
+          <CopyInvite key={invitation.id} copy={copyInvitation} code={invitation.code} /></div>
         <small>{cloudInvite.test(invitation.code)
           ? 'Mit diesem Code kann die eingeladene Person ein Cloud-Konto anlegen und dem Team beitreten.'
           : 'Der Code enthält die Serveradresse und berechtigt einmalig zum Beitritt.'} Gib ihn nur der eingeladenen Person. {remote ? '' : inviteTransport === 'tailnet'

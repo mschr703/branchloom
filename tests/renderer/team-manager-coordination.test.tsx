@@ -51,8 +51,12 @@ async function setup(report = overview, index = board) {
     ...scope, cardId: input.cardId, canManage: true, group: { id: input.groupId ?? 'new', revision: input.expectedRevision + 1 },
   }));
   const teamBoard = vi.fn(async () => index);
+  const teamWorkspace = vi.fn(async () => ({
+    member: { workspaceId: scope.workspaceId, id: 'manager', role: 'admin', revokedAt: null },
+    projects: [{ id: scope.projectId, canAcceptPlan: true }, { id: 'other', canAcceptPlan: true }],
+  }));
   const teamCoordination = vi.fn(async (target: TeamCoordinationTarget) => ({ ...target, canManage: true, group: null }));
-  vi.stubGlobal('studio', { teamBoard, teamCoordination, saveTeamCoordination: save,
+  vi.stubGlobal('studio', { teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination: save,
     teamManagerCoordination: read, analyzeTeamCoordination: analyze, teamManagerSettings: profile });
   const host = document.createElement('div');
   document.body.append(host);
@@ -83,7 +87,7 @@ async function setup(report = overview, index = board) {
     await enter('[placeholder="inventory.json"]', check.recordsFile);
   };
   return { host, panel, render, click, enter, chooseCheck, button, toggle, read, profile, analyze, save, teamBoard,
-    teamCoordination, onEditing, onOpenCard };
+    teamWorkspace, teamCoordination, onEditing, onOpenCard };
 }
 
 it('loads deterministic suggestions in a collapsed row for members without an AI or write request', async () => {
@@ -249,6 +253,23 @@ it('prevents a second editor, respects active locks and offers JSON checks only 
   ui.read.mockResolvedValue({ ...overview, groups: [{ ...group, locked: true }] });
   await tick();
   expect(ui.button('Feldprüfung einrichten').disabled).toBe(true);
+});
+
+it('clears private manager proposals and the leave guard when the signed-in member changes', async () => {
+  const ui = await setup();
+  await ui.click(ui.toggle());
+  await ui.click(ui.button('Vorschlag prüfen'));
+  await ui.enter('textarea', 'Private manager draft');
+  expect(ui.onEditing).toHaveBeenLastCalledWith(true);
+  ui.teamWorkspace.mockResolvedValue({ member: { workspaceId: scope.workspaceId, id: 'other-manager', role: 'admin', revokedAt: null },
+    projects: [{ id: scope.projectId, canAcceptPlan: true }] });
+  await tick();
+  expect(ui.panel().querySelector('textarea')).toBeNull();
+  expect(ui.onEditing).toHaveBeenLastCalledWith(false);
+  await ui.click(ui.toggle());
+  await ui.click(ui.button('Vorschlag prüfen'));
+  expect(ui.panel().querySelector('textarea')?.value).toBe(proposal.agreement);
+  expect(ui.save).not.toHaveBeenCalled();
 });
 
 it('ignores a late AI response after switching to another project', async () => {

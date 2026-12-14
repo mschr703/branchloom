@@ -42,6 +42,36 @@ it('shows members the canonical plan read-only and lets an authorized admin save
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('shows only confirmed fields while read-only and restores unsaved input for the same editor after an outage', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const card = { id: 'card', planningArea: 'Access', nextStep: null, revision: 3 };
+  const setTeamCardPlanning = vi.fn().mockRejectedValue(new Error('Unconfirmed edit'));
+  Object.defineProperty(window, 'studio', { configurable: true, value: { setTeamCardPlanning } });
+  const render = (canApply: boolean) => act(async () => { root.render(<TeamCardPlanningControl workspaceId="workspace"
+    projectId="project" card={card} canApply={canApply} onReload={async () => undefined} />); });
+  const fields = () => [...host.querySelectorAll<HTMLInputElement>('input')];
+  const submit = () => act(async () => {
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  try {
+    await render(true);
+    await act(async () => { type(fields()[0]!, 'Draft area'); type(fields()[1]!, 'Draft step'); });
+    await submit();
+    expect(host.textContent).toContain('Unconfirmed edit');
+    await render(false);
+    expect(fields().map((field) => field.value)).toEqual(['Access', '']);
+    expect(fields().every((field) => field.readOnly)).toBe(true);
+    expect(host.textContent).toContain('Bestätigter Stand');
+    expect(host.textContent).not.toContain('Unconfirmed edit');
+    await submit();
+    expect(setTeamCardPlanning).toHaveBeenCalledOnce();
+    await render(true);
+    expect(fields().map((field) => field.value)).toEqual(['Draft area', 'Draft step']);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('retries an uncertain reply with the same mutation ID and keeps a successful save distinct from reload', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);

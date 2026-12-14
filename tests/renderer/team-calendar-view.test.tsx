@@ -120,6 +120,65 @@ it('shows a shared event read-only to a member and opens its agenda detail', asy
   expect(mount?.textContent).toContain('Check the navigation');
 });
 
+it('drops private fields and a pending cancellation when editing rights are removed', async () => {
+  const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
+  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
+    projectId={projectId} canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text);
+  const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
+  const agenda = () => mount!.querySelector<HTMLTextAreaElement>('.team-calendar-detail textarea')!;
+  await render(true);
+  await act(async () => { button(event.title)!.click(); });
+  await act(async () => {
+    for (const field of [title(), agenda()]) {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, 'Unsent input');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await act(async () => { button('Absagen')!.click(); });
+  expect(button('Absage bestätigen')).toBeDefined();
+  teamCalendarEvents.mockResolvedValueOnce({ ...snapshot, events: [{ ...event, title: 'Updated appointment', revision: 2 }] });
+  await act(async () => { button('Aktualisieren')!.click(); });
+  expect(title().value).toBe('Unsent input');
+  expect(agenda().value).toBe('Unsent input');
+  await render(false);
+  expect(title().value).toBe('Updated appointment');
+  expect(title().matches(':disabled')).toBe(true);
+  expect(agenda().value).toBe(event.agenda);
+  expect(button('Änderungen speichern')).toBeUndefined();
+  await render(true);
+  expect(title().value).toBe('Updated appointment');
+  expect(button('Absage bestätigen')).toBeUndefined();
+  expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+});
+
+it('ignores a delayed save from before a role change and clears an unsaved new appointment on downgrade', async () => {
+  const { saveTeamCalendarEvent } = setup(true);
+  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
+    projectId={projectId} canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!;
+  const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
+  let finish!: (value: { event: TeamCalendarEvent; repeated: boolean }) => void;
+  saveTeamCalendarEvent.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await render(true);
+  await act(async () => { button(event.title).click(); });
+  await act(async () => { button('Änderungen speichern').click(); });
+  await render(false);
+  await act(async () => { finish({ event: { ...event, title: 'Late save' }, repeated: false }); });
+  expect(title().value).toBe(event.title);
+  expect(mount?.textContent).not.toContain('Termin gespeichert.');
+  await render(true);
+  await act(async () => { button('Neu').click(); });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), 'Unsent title');
+    title().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(title().value).toBe('Unsent title');
+  await render(false);
+  await render(true);
+  expect(title().value).toBe('');
+});
+
 it('shows only explicit team-card completions for the selected period and opens their board source', async () => {
   setup(false, { ...snapshot, events: [] });
   const completed = new Date(new Date().getFullYear(), new Date().getMonth(), 12, 15, 20).toISOString();
@@ -316,6 +375,36 @@ it('clears confirmed calendar details when team access is revoked', async () => 
   await act(async () => { refresh.click(); });
   expect(mount?.textContent).not.toContain('Review the prototype');
   expect(mount?.textContent).not.toContain('Check the navigation');
+  expect(mount?.textContent).toContain('Kalender derzeit nicht zugänglich');
+});
+
+it('does not repopulate calendar details from a manual refresh that predates an access denial', async () => {
+  const { teamCalendarEvents } = setup(true);
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const refresh = [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Aktualisieren')!;
+  let finish!: (value: TeamCalendarSnapshot) => void;
+  teamCalendarEvents.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  await act(async () => { refresh.click(); });
+  await act(async () => { refresh.click(); });
+  await act(async () => { finish(snapshot); });
+  expect(mount?.textContent).not.toContain(event.title);
+  expect(mount?.textContent).toContain('Kalender derzeit nicht zugänglich');
+  expect(mount?.querySelector('.team-calendar-detail')).toBeNull();
+});
+
+it('removes the saved event when the confirmation reload reports revoked access', async () => {
+  const { teamCalendarEvents } = setup(true);
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!;
+  await act(async () => { button(event.title).click(); });
+  teamCalendarEvents.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  await act(async () => { button('Änderungen speichern').click(); });
+  expect(mount?.textContent).not.toContain(event.title);
+  expect(mount?.textContent).not.toContain('Termin gespeichert.');
+  expect(mount?.querySelector('.team-calendar-detail')).toBeNull();
   expect(mount?.textContent).toContain('Kalender derzeit nicht zugänglich');
 });
 

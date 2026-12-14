@@ -27,7 +27,7 @@ import { currentLanguage, languageText, persistLanguage, type LanguageKey, type 
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { GlobalInboxItem } from '../shared/global-inbox';
-import type { TeamPresenceMember } from '../shared/team-presence';
+import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictBanner } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
@@ -65,7 +65,6 @@ export function App() {
   const activeRemoteBoard = useRef(remoteBoard);
   activeRemoteBoard.current = remoteBoard;
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
-  const [navigationPresence, setNavigationPresence] = useState<{ workspaceId: string; projectId: string; members: TeamPresenceMember[] } | null>(null);
   const snapshotRequest = useRef(0);
   const [view, setCurrentView] = useState<View>('board');
   const currentView = useRef(view);
@@ -127,41 +126,7 @@ export function App() {
   const teamRequest = useRef(0);
   const navigationProjectId = selectedProject ?? null;
   const navigationWorkspaceId = selectedWorkspace ?? null;
-  useEffect(() => {
-    let active = true;
-    let pending = false;
-    let identity: { workspaceId: string; memberId: string } | null = null;
-    setNavigationPresence(null);
-    if (!navigationProjectId || !navigationWorkspaceId) return;
-    const refreshPresence = async () => {
-      if (!active || pending || document.hidden) return;
-      pending = true;
-      try {
-        if (!identity) {
-          const joined = await window.studio.teamWorkspace(navigationWorkspaceId);
-          if (!active) return;
-          identity = { workspaceId: navigationWorkspaceId, memberId: joined.member.id };
-        }
-        const members = await window.studio.teamProjectPresence({ workspaceId: identity.workspaceId, projectId: navigationProjectId });
-        if (active) {
-          const others = members.filter((member) => member.memberId !== identity!.memberId);
-          setNavigationPresence((current) => current?.workspaceId === navigationWorkspaceId && current.projectId === navigationProjectId &&
-            current.members.length === others.length && others.every((member, index) =>
-              member.memberId === current.members[index]?.memberId && member.displayName === current.members[index]?.displayName &&
-              member.view === current.members[index]?.view && member.cardId === current.members[index]?.cardId)
-            ? current : { workspaceId: navigationWorkspaceId, projectId: navigationProjectId, members: others });
-        }
-      } catch {
-        identity = null;
-        if (active) setNavigationPresence(null);
-      } finally { pending = false; }
-    };
-    const onVisibility = () => { if (document.hidden) setNavigationPresence(null); else void refreshPresence(); };
-    void refreshPresence();
-    const timer = setInterval(() => { void refreshPresence(); }, 4_000);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [navigationProjectId, navigationWorkspaceId]);
+  const navigationPresence = useVisibleTeamPresence(navigationWorkspaceId, navigationProjectId, teamEpoch);
   useEffect(() => { setWhiteboardOpenNodeId(null); }, [projectId]);
   const [designCardId, setDesignCardId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -220,6 +185,7 @@ export function App() {
     if (!canLeaveCurrentView()) return false;
     teamRequest.current++;
     setPendingGlobalItem(null); setTeamReviewFocus(null); setTeamFocusDiscussion(null);
+    setNotice(''); setError('');
     setRemoteBoard(null); setProjectId(id); setCalendarTasks(false);
   }
 
@@ -227,6 +193,7 @@ export function App() {
     if (!canLeaveCurrentView()) return;
     teamRequest.current++;
     setPendingGlobalItem(null); setTeamReviewFocus(null); setTeamFocusDiscussion(null);
+    setNotice(''); setError('');
     setCalendarTasks(false); setProjectId(null); setRemoteBoard(target);
     currentView.current = destination; setCurrentView(destination);
     return true;
@@ -547,11 +514,12 @@ export function App() {
 
   async function exportProjectPackage() {
     if (!projectId) return;
+    const token = teamRequest.current;
     try {
       setError('');
       const result = await window.studio.exportProjectPackage(projectId);
-      if (result) setNotice(`Projektpaket gespeichert: ${result.file}`);
-    } catch (reason) { setError(messageOf(reason)); }
+      if (result && teamRequest.current === token) setNotice(`Projektpaket gespeichert: ${result.file}`);
+    } catch (reason) { if (teamRequest.current === token) setError(messageOf(reason)); }
   }
 
   async function previewProjectPackage() {
@@ -588,6 +556,7 @@ export function App() {
         workspaceId={selectedWorkspace} projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? undefined}
         localOwner={Boolean(projectId && selectedWorkspace)} onConnected={connectedToTeam} onSignedOut={(id) => {
           setTeamEpoch(value => value + 1);
+          setNotice(''); setError('');
           if (activeRemoteBoard.current?.workspaceId !== id) return;
           teamRequest.current++;
           setTeamFocusDiscussion(null); setTeamReviewFocus(null); setPendingGlobalItem(null);
@@ -690,7 +659,7 @@ export function App() {
             </div>
           </Suspense>
         </div> : remoteBoard && view === 'board' ? <div className="view-area" ref={viewAreaRef}>
-          <RemoteTeamBoardView key={`${remoteBoard.workspaceId}/${remoteBoard.projectId}`} {...remoteBoard} teamReviewFocus={teamReviewFocus}
+          <RemoteTeamBoardView key={`${remoteBoard.workspaceId}/${remoteBoard.projectId}`} {...remoteBoard} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
             onOpenWhiteboard={() => showWhiteboard()} onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />
         </div> : view === 'browser' ? <div className="view-area" ref={viewAreaRef}><Suspense fallback={<div className="content-message" role="status">Browser wird geladen…</div>}><BrowserView active={!creatingProject && !searchOpen} snapshot={snapshot?.project.id === projectId ? snapshot : null} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onOpenSettings={snapshot?.project.id === projectId ? () => openSettings('browser') : undefined} /></Suspense></div> : !projectId && view === 'settings' ? <div className="view-area" ref={viewAreaRef}><div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{ui('backToStart')}</button></div><ProjectSettingsView language={language} onLanguageChange={setLanguage} theme={theme} onThemeChange={setTheme} /></div>
         : !projectId && teamProjects.projects.length ? <div className="empty-intro">

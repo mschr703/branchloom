@@ -1,0 +1,25 @@
+.team-workspace-settings .team-invite-capacity {
+  display: flex; align-items: flex-start; gap: 10px; margin: 14px 0; padding: 14px 0;
+  border-block: 1px solid var(--border); color: var(--muted); font-size: 13px;
+}
+.team-invite-capacity > svg { flex: none; margin-top: 2px; }
+.team-invite-capacity strong { display: block; font-size: 14px; font-weight: 540; color: var(--text); }
+.team-invite-capacity .icon-button { margin-left: auto; flex: none; }
+.team-invite-capacity small, .team-workspace-join .team-return-hint, .team-invite-role-hint {
+  display: block; font-size: 13px; font-weight: 425; line-height: 1.48; color: var(--muted); margin-top: 4px;
+}
+.team-workspace-settings .team-workspace-invite .team-invite-role-hint { margin-top: -10px; }
+.team-workspace-settings .team-copy-invitation {
+  display: inline-flex; gap: 7px; align-items: center; justify-content: center;
+  font-size: 13px; min-width: 133px; min-height: 39px;
+}
+.team-workspace-settings .team-workspace-code-row input[readonly] {
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; letter-spacing: .01em;
+}
+.team-workspace-join .team-rejoin { display: flex; align-items: center; gap: 7px; }
+.team-workspace-page .team-workspace-settings .team-workspace-form .team-rejoin input {
+  width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; flex: none;
+}
+.team-workspace-settings .team-workspace-code-join label.team-rejoin {
+  display: flex; align-items: center; flex-direction: row; font-weight: 450; cursor: pointer;
+}

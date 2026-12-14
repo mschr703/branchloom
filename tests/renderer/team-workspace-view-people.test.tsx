@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
+
+vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: () => null }));
+
+const scope = { workspaceId: 'team', projectId: 'project' };
+const observedAt = '2026-01-08T11:24:00.000Z';
+const owner = { id: 'a', displayName: 'Ada', role: 'owner', roleRevision: 0, projectAccess: 'edit',
+  canStartAgent: true, canEditDraft: true, canManageTask: true, lastCardChangeAt: null, colorRevision: 0 };
+const teammate = { ...owner, id: 'b', role: 'developer', displayName: 'Bea', canManageTask: false,
+  lastCardChangeAt: observedAt, lastCardChangeCard: { id: 'design', title: 'Review design' } };
+const project = { id: scope.projectId, name: 'Shared work', canStartAgent: true, canEditDraft: true, canManageTask: true };
+const workspace = { workspaceName: 'Sample team', member: owner, projects: [project] };
+const board = { observedAt, cards: [{ id: 'design', title: 'Review design', assigneeMemberId: owner.id,
+  memberRun: { runId: 'run', actorId: teammate.id, actorName: teammate.displayName,
+    updatedAt: observedAt, state: 'running', stopRequestedAt: null } }], recentMemberRuns: [] };
+const presence = [{ memberId: teammate.id, displayName: teammate.displayName, observedAt,
+  view: 'board', cardId: 'design', editing: true }];
+
+let cleanup: () => Promise<void>;
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+
+async function setup() {
+  const api = {
+    teamWorkspace: vi.fn().mockResolvedValue(workspace),
+    teamBoard: vi.fn().mockResolvedValue(board),
+    teamProjectMembers: vi.fn().mockResolvedValue([owner, teammate]),
+    teamProjectPresence: vi.fn().mockResolvedValue(presence),
+    teamAgentSetup: vi.fn().mockResolvedValue({ kind: 'unset', canManage: true, revision: 0, ready: false }),
+  };
+  vi.stubGlobal('studio', api);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
+  const open = vi.fn();
+  await act(async () => root.render(<TeamWorkspaceView {...scope} onOpenCard={open} />));
+  const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const refresh = () => click('.team-members-controls [aria-label="Mitglieder aktualisieren"]');
+  return { api, host, click, refresh, open };
+}
+
+it('keeps the existing project navigation and links a member report to the canonical card', async () => {
+  const { host, click, open } = await setup();
+  expect(host.querySelector('.team-workspace-header-actions .primary-button')?.textContent).toBe('Einladen');
+  expect(host.querySelector('.team-workspace-switches select')).toBeNull();
+  expect([...host.querySelectorAll('.team-work-area-switch button')].map((tab) => tab.getAttribute('data-area')))
+    .toEqual(['members', 'discussion', 'manager']);
+  const member = host.querySelector('.team-members-list > li:last-child')!;
+  expect(member.querySelector('.team-member-evidence')?.textContent).toContain('Online · Board');
+  expect(member.textContent).toContain('Entwurf gerade bearbeitet');
+  expect(member.textContent).toContain('Letzte Kartenänderung:');
+  expect(member.querySelector('.team-member-last-change-link')).toBeNull();
+  expect(member.querySelector('.team-people-report')?.textContent).toContain('Laufend gemeldet');
+  await click('.team-people-report .team-member-card-link');
+  expect(open).toHaveBeenCalledExactlyOnceWith('design');
+  await click('.team-people-setup-jump');
+  expect(document.activeElement).toBe(host.querySelector('.team-people-setup'));
+  expect(host.querySelector('.team-people-setup')?.textContent).toContain('Git-Ordner wählen');
+});
+
+it('immediately clears people and controls if the authenticated viewer changes before a delayed roster read', async () => {
+  const { host, api, refresh } = await setup();
+  expect(host.querySelector('.team-agent-start')).not.toBeNull();
+  const viewer = { ...owner, id: 'other', displayName: 'Noa', role: 'viewer', projectAccess: 'read',
+    canStartAgent: false, canManageTask: false, canEditDraft: false };
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: viewer, projects: [{ ...project, canStartAgent: false }] });
+  let release!: () => void;
+  api.teamProjectMembers.mockReturnValue(new Promise((resolve) => { release = () => resolve([viewer]); }));
+  await refresh();
+  expect(host.textContent).not.toContain('Bea');
+  expect(host.querySelector('.team-agent-start, .team-member-actions, .team-agent-setup, .team-people-report')).toBeNull();
+  expect(host.querySelector('.team-workspace-header-actions .primary-button')).toBeNull();
+  await act(async () => release());
+  expect(host.textContent).toContain('Noa');
+  expect(host.textContent).not.toContain('Review design');
+  expect(host.querySelector('.team-online-count')?.textContent).toBe('0 online');
+});
+
+it('lets a failed roster refresh recover without retaining removed members or inventing offline status', async () => {
+  const { host, api, refresh } = await setup();
+  api.teamProjectMembers.mockRejectedValueOnce(new Error('Coordinator is unavailable.')).mockResolvedValue([owner]);
+  await refresh();
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Mitgliederliste nicht erreichbar');
+  expect(host.textContent).not.toContain('Bea');
+  expect(host.querySelector('.team-online-count, .team-agent-start, .team-member-evidence')).toBeNull();
+  await refresh();
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect([...host.querySelectorAll('.team-member-identity strong')].map((name) => name.textContent)).toEqual(['Ada']);
+  expect(host.textContent).not.toMatch(/offline/i);
+});
+
+it('distinguishes a presence outage from a board outage and restores reports after reconnecting', async () => {
+  const { host, api, refresh } = await setup();
+  api.teamProjectPresence.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await refresh();
+  expect(host.textContent).toContain('Live-Status nicht erreichbar');
+  expect(host.textContent).toContain('Laufend gemeldet');
+  expect(host.textContent).not.toContain('Entwurf gerade bearbeitet');
+  api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await refresh();
+  expect(host.textContent).toContain('Zustand ungewiss');
+  expect(host.textContent).not.toContain('Laufend gemeldet');
+  await refresh();
+  expect(host.textContent).toContain('Laufend gemeldet');
+  expect(host.textContent).toContain('Entwurf gerade bearbeitet');
+});

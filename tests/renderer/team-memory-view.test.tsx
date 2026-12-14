@@ -49,11 +49,15 @@ function details(target: TeamCoordinationTarget): TeamCoordinationSnapshot {
 
 function setup(extra: Record<string, unknown> = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const teamWorkspace = vi.fn(async () => ({
+    member: { workspaceId: scope.workspaceId, id: 'owner', role: 'owner', revokedAt: null },
+    projects: [{ id: scope.projectId, canAcceptPlan: true }, { id: 'next', canAcceptPlan: true }],
+  }));
   const teamBoard = vi.fn(async (_input: typeof scope) => board);
   const teamCoordination = vi.fn(async (target: TeamCoordinationTarget) => details(target));
   const saveTeamCoordination = vi.fn();
   const onOpenCard = vi.fn();
-  vi.stubGlobal('studio', { teamBoard, teamCoordination, saveTeamCoordination, ...extra });
+  vi.stubGlobal('studio', { teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination, ...extra });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -73,7 +77,7 @@ function setup(extra: Record<string, unknown> = {}) {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { host, render, click, input, button, list, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
+  return { host, render, click, input, button, list, teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
 }
 
 it('reads one board index and opens and polls only the selected agreement, prioritising unanswered questions', async () => {
@@ -183,6 +187,49 @@ it('keeps an active editor bound to its card while the refreshed board is trunca
   expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Lokaler Zwischenstand');
   await click(button('Abbrechen'));
   expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(icons.title);
+});
+
+it('drops private agreement edits and the pinned card before loading a new member of the same project', async () => {
+  const { host, render, input, click, button, list, teamWorkspace, teamBoard, saveTeamCoordination } = setup();
+  await render();
+  await click(list().find((row) => row.textContent?.includes(icons.title))!);
+  await input(host.querySelector('[aria-label="Teamkarten durchsuchen"]')!, 'Private search');
+  await click(button('Absprache bearbeiten'));
+  await input(host.querySelector('.team-coordination-editor textarea')!, 'Private draft');
+  expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Private draft');
+  teamWorkspace.mockResolvedValue({ member: { workspaceId: scope.workspaceId, id: 'replacement', role: 'owner', revokedAt: null },
+    projects: [{ id: scope.projectId, canAcceptPlan: true }] });
+  let finish!: (value: CollaborativeTeamBoard) => void;
+  teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(host.querySelector('[aria-label="Team-Memory aktualisieren"]')!);
+  expect(host.querySelector('.team-coordination-editor')).toBeNull();
+  expect(host.textContent).not.toContain(icons.title);
+  expect(teamBoard).toHaveBeenLastCalledWith(scope);
+  await act(async () => { finish(board); });
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Teamkarten durchsuchen"]')?.value).toBe('');
+  expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(api.title);
+  await click(button('Absprache bearbeiten'));
+  expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe(agreement);
+  expect(saveTeamCoordination).not.toHaveBeenCalled();
+});
+
+it('retains an agreement during a brief outage and drops it on a denied workspace check without sending the card ID', async () => {
+  const { host, render, input, click, button, teamWorkspace, teamBoard } = setup();
+  const refresh = () => click(host.querySelector('[aria-label="Team-Memory aktualisieren"]')!);
+  await render();
+  await click(button('Absprache bearbeiten'));
+  await input(host.querySelector('.team-coordination-editor textarea')!, 'Local change');
+  teamWorkspace.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await refresh();
+  expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Local change');
+  expect(host.textContent).toContain('Offline.');
+  teamWorkspace.mockResolvedValueOnce({ member: { workspaceId: scope.workspaceId, id: 'owner', role: 'owner', revokedAt: null },
+    projects: [] });
+  await refresh();
+  expect(host.querySelector('.team-coordination-editor')).toBeNull();
+  expect(host.textContent).not.toContain(api.title);
+  expect(host.textContent).toContain('Projektzugang');
+  expect(teamBoard).toHaveBeenCalledOnce();
 });
 
 it('searches by title and short ID locally, then opens the chosen agreement and links to that exact card', async () => {

@@ -9,6 +9,7 @@ import { prepareEmptyTeamCheckout, readTeamCheckoutHead } from '../../src/main/t
 import { emptyTeamCommit, emptyTeamCommitBody } from '../../src/main/team-agent-seed';
 
 const temp = realpathSync.native(tmpdir());
+const member = randomUUID();
 const roots: string[] = [];
 function sandbox() {
   const root = mkdtempSync(join(temp, 'bl-checkout-'));
@@ -32,7 +33,7 @@ function git(directory: string, args: string[], input = '') {
 
 it('prepares a single empty main branch concurrently and supports the member worker’s worktree command', async () => {
   const root = sandbox(); const workspace = randomUUID(); const project = randomUUID();
-  const paths = await Promise.all(Array.from({ length: 5 }, () => prepareEmptyTeamCheckout(root, workspace, project)));
+  const paths = await Promise.all(Array.from({ length: 5 }, () => prepareEmptyTeamCheckout(root, workspace, project, member)));
   const checkout = paths[0]!;
   expect(new Set(paths).size).toBe(1);
   expect(readdirSync(dirname(checkout))).toEqual([basename(checkout)]);
@@ -47,15 +48,15 @@ it('prepares a single empty main branch concurrently and supports the member wor
   expect(await readTeamCheckoutHead(worktree)).toBe(emptyTeamCommit(project));
   writeFileSync(join(worktree, 'work.txt'), 'draft');
   expect(existsSync(join(checkout, 'work.txt'))).toBe(false);
-  expect(await prepareEmptyTeamCheckout(root, workspace, project.toUpperCase())).toBe(checkout);
+  expect(await prepareEmptyTeamCheckout(root, workspace, project.toUpperCase(), member)).toBe(checkout);
   expect(readFileSync(join(worktree, 'work.txt'), 'utf8')).toBe('draft');
 });
 
 it('uses a project-specific commit across devices and isolates workspaces', async () => {
   const first = sandbox(); const second = sandbox(); const workspace = randomUUID(); const project = randomUUID();
   const [a, b, c, d] = await Promise.all([
-    prepareEmptyTeamCheckout(first, workspace, project), prepareEmptyTeamCheckout(second, workspace, project),
-    prepareEmptyTeamCheckout(first, randomUUID(), project), prepareEmptyTeamCheckout(first, workspace, randomUUID()),
+    prepareEmptyTeamCheckout(first, workspace, project, member), prepareEmptyTeamCheckout(second, workspace, project, member),
+    prepareEmptyTeamCheckout(first, randomUUID(), project, member), prepareEmptyTeamCheckout(first, workspace, randomUUID(), member),
   ]);
   expect(new Set([a, b, c, d]).size).toBe(4);
   const heads = await Promise.all([a, b, c, d].map(readTeamCheckoutHead));
@@ -81,7 +82,7 @@ it('ignores inherited Git paths, identity, templates and hooks', async () => {
   vi.stubEnv('GIT_DEFAULT_HASH', 'sha256');
   vi.stubEnv('GIT_COMMITTER_NAME', 'Synthetic');
   const project = randomUUID();
-  const checkout = await prepareEmptyTeamCheckout(root, randomUUID(), project);
+  const checkout = await prepareEmptyTeamCheckout(root, randomUUID(), project, member);
   expect(await readTeamCheckoutHead(checkout)).toBe(emptyTeamCommit(project));
   expect(existsSync(join(root, 'wrong-git'))).toBe(false);
   expect(existsSync(join(root, 'wrong-objects'))).toBe(false);
@@ -105,7 +106,7 @@ it('reports missing paths, non-repositories, unborn branches, subdirectories and
 
 it('never reinitializes existing folders or resets a changed HEAD or user files', async () => {
   const root = sandbox(); const workspace = randomUUID(); const project = randomUUID();
-  const prepare = () => prepareEmptyTeamCheckout(root, workspace, project);
+  const prepare = () => prepareEmptyTeamCheckout(root, workspace, project, member);
   const checkout = await prepare();
   const file = join(checkout, 'local.txt');
   writeFileSync(file, 'local draft');
@@ -125,16 +126,16 @@ it('never reinitializes existing folders or resets a changed HEAD or user files'
 
 it('rejects invalid IDs, path redirects and junctions before writing', async () => {
   const root = sandbox(); const workspace = randomUUID(); const project = randomUUID();
-  await expect(prepareEmptyTeamCheckout(root, '../elsewhere', project)).rejects.toThrow(/Ungültig/);
-  await expect(prepareEmptyTeamCheckout(root, workspace, project + '/..')).rejects.toThrow(/Ungültig/);
-  await expect(prepareEmptyTeamCheckout('relative', workspace, project)).rejects.toThrow(/absolut/);
-  await expect(prepareEmptyTeamCheckout(root + sep + 'nested' + sep + '..', workspace, project)).rejects.toThrow(/absolut/);
+  await expect(prepareEmptyTeamCheckout(root, '../elsewhere', project, member)).rejects.toThrow(/Ungültig/);
+  await expect(prepareEmptyTeamCheckout(root, workspace, project + '/..', member)).rejects.toThrow(/Ungültig/);
+  await expect(prepareEmptyTeamCheckout('relative', workspace, project, member)).rejects.toThrow(/absolut/);
+  await expect(prepareEmptyTeamCheckout(root + sep + 'nested' + sep + '..', workspace, project, member)).rejects.toThrow(/absolut/);
   expect(readdirSync(root)).toEqual([]);
   const outside = sandbox();
   const redirect = join(root, 'redirect');
   symlinkSync(outside, redirect, 'junction');
-  await expect(prepareEmptyTeamCheckout(redirect, workspace, project)).rejects.toThrow(/Verknüpfung/);
-  const checkout = await prepareEmptyTeamCheckout(root, workspace, project);
+  await expect(prepareEmptyTeamCheckout(redirect, workspace, project, member)).rejects.toThrow(/Verknüpfung/);
+  const checkout = await prepareEmptyTeamCheckout(root, workspace, project, member);
   const linkedParent = join(root, 'linked-parent');
   symlinkSync(dirname(checkout), linkedParent, 'junction');
   await expect(readTeamCheckoutHead(join(linkedParent, basename(checkout)))).rejects.toThrow(/Verknüpfung/);
@@ -142,24 +143,24 @@ it('rejects invalid IDs, path redirects and junctions before writing', async () 
   renameSync(checkout, moved);
   symlinkSync(moved, checkout, 'junction');
   await expect(readTeamCheckoutHead(checkout)).rejects.toThrow(/Verknüpfung/);
-  await expect(prepareEmptyTeamCheckout(root, workspace, project)).rejects.toThrow(/Verknüpfung/);
+  await expect(prepareEmptyTeamCheckout(root, workspace, project, member)).rejects.toThrow(/Verknüpfung/);
   const redirectedWorkspace = randomUUID();
   if (basename(checkout) === project) symlinkSync(outside, join(dirname(dirname(checkout)), redirectedWorkspace), 'junction');
   else {
-    const target = await prepareEmptyTeamCheckout(root, redirectedWorkspace, project);
+    const target = await prepareEmptyTeamCheckout(root, redirectedWorkspace, project, member);
     renameSync(target, join(root, 'displaced'));
     symlinkSync(outside, target, 'junction');
   }
-  await expect(prepareEmptyTeamCheckout(root, redirectedWorkspace, project)).rejects.toThrow(/Verknüpfung/);
+  await expect(prepareEmptyTeamCheckout(root, redirectedWorkspace, project, member)).rejects.toThrow(/Verknüpfung/);
   expect(readdirSync(outside)).toEqual([]);
 });
 
 it('declines an unmarked repository even if its HEAD still matches the seed', async () => {
   const root = sandbox(); const workspace = randomUUID(); const project = randomUUID();
-  const checkout = await prepareEmptyTeamCheckout(root, workspace, project);
+  const checkout = await prepareEmptyTeamCheckout(root, workspace, project, member);
   const marker = join(checkout, '.git', 'branchloom-team');
   renameSync(marker, join(root, 'marker'));
-  await expect(prepareEmptyTeamCheckout(root, workspace, project)).rejects.toThrow(/unverändert/);
+  await expect(prepareEmptyTeamCheckout(root, workspace, project, member)).rejects.toThrow(/unverändert/);
   expect(existsSync(marker)).toBe(false);
   expect(await readTeamCheckoutHead(checkout)).toBe(emptyTeamCommit(project));
 });

@@ -1,0 +1,49 @@
+.team-account-button,
+.team-account-dialog .team-account-back,
+.team-account-dialog .team-account-sessions-heading,
+.team-account-dialog .team-account-actions button,
+.team-account-confirm > div { display: flex; align-items: center; gap: 8px; }
+.team-account-button { height: 34px; font-size: 13px; font-weight: 470; }
+.team-account-dialog { width: min(460px, calc(100vw - 28px)); font-size: 14px; }
+.team-account-idle { margin: 0 0 15px; color: var(--muted); line-height: 1.5; font-size: 13px; }
+.team-account-dialog .team-reconnect { margin: 18px 0; }
+.team-account-dialog header { margin-bottom: 20px; }
+.team-account-dialog header h2 { font-size: 21px; font-weight: 580; }
+.team-account-dialog .team-account-back { margin-bottom: 9px; gap: 3px; padding: 3px 4px 3px 0; font-size: 13px; }
+.team-account-dialog .team-account-note { color: var(--text); font-size: 13px; line-height: 1.45; }
+.team-account-sessions-heading { justify-content: space-between; }
+.team-account-sessions-heading h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.team-account-sessions { padding: 0; margin: 0; list-style: none; }
+.team-account-sessions li {
+  border-top: 1px solid var(--border); display: grid; align-items: center;
+  grid-template-columns: 19px minmax(0, 1fr) auto; gap: 12px; padding: 14px 0;
+}
+.team-account-sessions svg, .team-account-actions svg, .team-account-dialog small, .team-password-form p {
+  color: var(--muted);
+}
+.team-account-sessions strong { font-weight: 510; font-size: 13px; overflow-wrap: anywhere; }
+.team-account-sessions small { display: block; font-size: 12px; line-height: 1.45; margin-top: 4px; }
+.team-account-sessions .text-button { font-size: 13px; }
+.team-account-confirm { grid-column: 2 / -1; line-height: 1.45; font-size: 13px; }
+.team-account-confirm > div { flex-wrap: wrap; margin-top: 10px; justify-content: flex-end; }
+.team-account-actions { padding-top: 8px; border-top: 1px solid var(--border); }
+.team-account-actions button {
+  width: 100%; padding: 12px 4px; font-size: 14px; text-align: left; border-radius: 6px;
+}
+.team-account-actions button:hover:not(:disabled) { background: var(--hover); }
+.team-account-actions button svg:last-child:not(:first-child) { margin-left: auto; }
+.team-password-form, .team-password-form label { display: grid; min-width: 0; }
+.team-password-form { gap: 16px; }
+.team-password-form label { font-size: 13px; font-weight: 500; gap: 6px; }
+.team-password-form input { width: 100%; min-width: 0; min-height: 39px; }
+.team-password-form p { margin: 0; line-height: 1.5; font-size: 13px; }
+.team-password-form .primary-button { justify-content: center; min-height: 40px; }
+@container team (max-width: 600px) {
+  .team-account-button span { display: none; }
+  .team-account-button { justify-content: center; min-width: 34px; }
+}
+@media (max-width: 405px) {
+  .team-account-dialog { padding: 18px; }
+  .team-account-sessions li { column-gap: 9px; grid-template-columns: 18px minmax(0, 1fr); }
+  .team-account-sessions .text-button { grid-column: 2; justify-self: start; padding-left: 0; }
+}

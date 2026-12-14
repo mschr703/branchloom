@@ -136,6 +136,9 @@ export interface PrDraftPreview { cardId: string; sourceHead: string; targetHead
 export type TeamDraftWindowEvent = { watchId: string; event: import('../main/team-remote-client').TeamDraftStreamEvent }
   | { watchId: string; type: 'error' | 'connected'; message?: string };
 
+type DraftEditorTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId: string };
+type DraftReadTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId?: string };
+
 export interface StudioAPI {
   teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
@@ -175,6 +178,10 @@ export interface StudioAPI {
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
   cloudAccountOrigin(): Promise<string | null>;
+  cloudTeamCapacity(workspaceId: string): Promise<import('./cloud-account').CloudCapacity | null>;
+  cloudDeviceSessions(workspaceId: string): Promise<import('./cloud-account').CloudSession[]>;
+  revokeCloudSession(input: import('./cloud-account').CloudSessionRevoke): Promise<void>;
+  changeCloudPassword(input: import('./cloud-account').CloudPasswordChange): Promise<void>;
   connectCloudAccount(input: import('../main/cloud-account-client').CloudAccountInput): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   disconnectCloudAccount(workspaceId: string): Promise<void>;
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
@@ -241,10 +248,10 @@ export interface StudioAPI {
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<{ runId: string; state: 'succeeded' | 'failed' } | null>;
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
-  startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string;
+  startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
     expectedRevision: number; agentId: string; model?: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
-  openTeamMemberWorktree(input: { projectId: string; runId: string }): Promise<string | null>;
+  openTeamMemberWorktree(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<string | null>;
   onTeamMemberWorkerEvent(callback: (event: { workspaceId: string; projectId: string; cardId: string;
     actorId: string; runId: string; type: 'state' | 'output' | 'raw'; data: string }) => void): () => void;
   setTeamCardPriority(input: { workspaceId: string; projectId: string; cardId: string; priority: CardPriority;
@@ -275,7 +282,7 @@ export interface StudioAPI {
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
-  teamCardDraft(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-card-draft').TeamCardDraft>;
+  teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
@@ -323,11 +330,11 @@ export interface StudioAPI {
   startTeamWhiteboardWatch(input: { watchId: string; workspaceId: string; projectId: string; clientId: string }): Promise<void>;
   stopTeamWhiteboardWatch(watchId: string): Promise<void>;
   onTeamWhiteboardEvent(callback: (event: import('./team-whiteboard').TeamWhiteboardWindowEvent) => void): () => void;
-  updateTeamCardDraft(input: { workspaceId: string; projectId: string; cardId: string; mutationId: string; update: string }): Promise<import('../main/team-card-draft').TeamCardDraft & { repeated: boolean }>;
-  stageTeamCardDraftUpdate(input: import('../main/team-draft-outbox').StagedTeamDraftUpdate): Promise<void>;
-  pendingTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-draft-outbox').PendingTeamDraftUpdate[]>;
-  resumeTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<number>;
-  startTeamDraftWatch(input: { watchId: string; workspaceId: string; projectId: string; cardId: string }): Promise<void>;
+  updateTeamCardDraft(input: DraftEditorTarget & import('../main/team-draft-outbox').PendingTeamDraftUpdate): Promise<import('../main/team-card-draft').TeamCardDraft & { repeated: boolean }>;
+  stageTeamCardDraftUpdate(input: DraftEditorTarget & import('../main/team-draft-outbox').StagedTeamDraftUpdate): Promise<void>;
+  pendingTeamCardDraftUpdates(input: DraftReadTarget): Promise<import('../main/team-draft-outbox').PendingTeamDraftUpdate[]>;
+  resumeTeamCardDraftUpdates(input: DraftEditorTarget): Promise<number>;
+  startTeamDraftWatch(input: DraftEditorTarget & { watchId: string }): Promise<void>;
   stopTeamDraftWatch(watchId: string): Promise<void>;
   onTeamDraftEvent(callback: (event: TeamDraftWindowEvent) => void): () => void;
   apiContractOverview(projectId: string): Promise<import('./api-contract').ApiContractOverview>;

@@ -9,18 +9,19 @@ export function TeamPresenceReporter({ projectId, workspaceId, view }: {
   const currentView = useRef(view);
   currentView.current = view;
   const currentCardId = useRef<string | null>(null);
-  const clientId = useRef(crypto.randomUUID());
   const publishRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (!projectId) return;
+    // A delayed cleanup from a previous visit must not clear a newly opened location.
+    const clientId = crypto.randomUUID();
     currentCardId.current = boardCardLocation(projectId);
     let closed = false;
     let pending = false;
     let targetWorkspace = workspaceId;
     const clear = () => {
       if (targetWorkspace) void window.studio.setTeamProjectPresence({ workspaceId: targetWorkspace,
-        projectId, clientId: clientId.current, view: null }).catch(() => undefined);
+        projectId, clientId, view: null }).catch(() => undefined);
     };
     const publish = async () => {
       if (closed || pending) return;
@@ -34,7 +35,7 @@ export function TeamPresenceReporter({ projectId, workspaceId, view }: {
         sentView = document.hidden ? null : currentView.current;
         sentCardId = sentView === 'board' ? currentCardId.current : null;
         await window.studio.setTeamProjectPresence({ workspaceId: targetWorkspace, projectId,
-          clientId: clientId.current, view: sentView, ...(sentCardId ? { cardId: sentCardId } : {}) });
+          clientId, view: sentView, ...(sentCardId ? { cardId: sentCardId } : {}) });
         completed = true;
       } catch { /* Offline or not hosted; the coordinator removes stale presence after its timeout. */ }
       finally {

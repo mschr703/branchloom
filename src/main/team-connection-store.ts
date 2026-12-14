@@ -96,9 +96,11 @@ export class TeamConnectionStore {
     });
   }
 
-  async remove(workspaceId: string): Promise<void> {
+  async remove(workspaceId: string, expectedCredential?: string): Promise<void> {
     await this.mutate(async () => {
       const existing = await this.read();
+      if (expectedCredential && existing.find((row) => row.workspaceId === workspaceId)?.credential !== expectedCredential)
+        throw new Error('CLOUD_CONFLICT');
       await this.write(existing.filter((item) => item.workspaceId !== workspaceId));
     });
   }

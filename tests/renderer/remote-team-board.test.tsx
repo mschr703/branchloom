@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import type { TeamPresenceMember } from '../../src/shared/team-presence';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { boardCardLocation } from '../../src/renderer/team-presence-location';
 
@@ -632,7 +633,7 @@ it('lets a member select a Codex model for a single card without changing the sa
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
-    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
       expectedRevision: 0, agentId: uuid('000000000098'), model: 'test-model' });
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
@@ -647,7 +648,7 @@ it('offers the member-owned agent only with the project capability and uses the 
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.textContent).toContain('Auf meinem Gerät ausführen');
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
-    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
       expectedRevision: 0, agentId: uuid('000000000098') });
   } finally { await view.cleanup(); }
 });
@@ -675,7 +676,7 @@ it('shows the owner pause on the shared board and disables member starts until r
   } finally { await view.cleanup(); }
 });
 
-it('remembers the chosen local CLI after leaving the shared board and ignores a disabled choice', async () => {
+it('remembers the chosen local CLI and requires a new selection if it is disabled', async () => {
   const view = setup(false, true);
   const memberId = uuid('000000000097');
   const firstId = uuid('000000000098');
@@ -703,7 +704,20 @@ it('remembers the chosen local CLI after leaving the shared board and ignores a 
     vi.mocked(window.studio.agents).mockResolvedValue([{ ...profiles[0], enabled: true }, { ...profiles[1], enabled: false }] as Awaited<ReturnType<typeof window.studio.agents>>);
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(firstId);
+    const replacement = view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+    const start = view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
+    expect(replacement.value).toBe('');
+    expect(replacement.selectedOptions[0]?.disabled).toBe(true);
+    expect(view.host.textContent).toContain('Das bisherige Profil ist nicht verfügbar');
+    expect(start.disabled).toBe(true);
+    expect(window.localStorage.getItem(storageKey)).toBe(secondId);
+    await act(async () => { start.click(); });
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    await act(async () => { replacement.value = firstId; replacement.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(start.disabled).toBe(false);
+    expect(window.localStorage.getItem(storageKey)).toBe(firstId);
+    await act(async () => { start.click(); });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ agentId: firstId, expectedMemberId: memberId }));
 
     const otherMemberId = uuid('000000000092');
     const otherStorageKey = memberAgentPreferenceKey(workspaceId, projectId, otherMemberId);
@@ -714,8 +728,65 @@ it('remembers the chosen local CLI after leaving the shared board and ignores a 
         canStartAgent: true, canShareResult: false }] });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
     expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(secondId);
+    expect(window.localStorage.getItem(storageKey)).toBe(firstId);
     window.localStorage.removeItem(otherStorageKey);
   } finally { window.localStorage.removeItem(storageKey); await view.cleanup(); }
+});
+
+it('never substitutes a different agent for a deleted choice and keeps project preferences separate', async () => {
+  const view = setup(false, true);
+  const otherProject = uuid('000000000075');
+  const memberId = uuid('000000000097');
+  const key = memberAgentPreferenceKey(workspaceId, projectId, memberId);
+  const otherKey = memberAgentPreferenceKey(workspaceId, otherProject, memberId);
+  const missing = uuid('000000000078');
+  const enabled = uuid('000000000098');
+  const open = async (id: string) => {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={id} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+  };
+  const selection = () => view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value;
+  view.teamWorkspace.mockResolvedValue({ member: { id: memberId, role: 'developer' },
+    projects: [projectId, otherProject].map((id) => ({ id, canStartAgent: true })) });
+  try {
+    window.localStorage.setItem(key, missing);
+    window.localStorage.setItem(otherKey, enabled);
+    await open(projectId);
+    expect(selection()).toBe('');
+    expect(view.host.querySelector('.remote-worker-model')).toBeNull();
+    await open(otherProject);
+    expect(selection()).toBe(enabled);
+    await open(projectId);
+    expect(selection()).toBe('');
+    expect(window.localStorage.getItem(key)).toBe(missing);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { window.localStorage.removeItem(key); window.localStorage.removeItem(otherKey); await view.cleanup(); }
+});
+
+it('shows a real setup path instead of an empty agent picker and does not confuse lookup failures with an empty list', async () => {
+  const view = setup(false, true);
+  const lookup = vi.mocked(window.studio.agents);
+  lookup.mockRejectedValueOnce(new Error('Read failed')).mockResolvedValueOnce([]);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const start = () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
+    expect(view.host.querySelector('.remote-member-worker-agent select')).toBeNull();
+    expect(start().disabled).toBe(true);
+    expect(view.host.textContent).not.toContain('Kein aktives Agentenprofil');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker .inline-error button')!.click(); });
+    expect(view.host.querySelector('.remote-member-worker-agent select')).toBeNull();
+    expect(view.host.textContent).toContain('Kein aktives Agentenprofil');
+    expect(view.host.textContent).toContain('Codeordner hinzufügen');
+    expect(view.host.textContent).toContain('Agent anlegen');
+    expect(start().disabled).toBe(true);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(uuid('000000000098'));
+    expect(start().disabled).toBe(false);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
 });
 
 it('keeps worker controls and pending reports scoped to each card while two local agents run', async () => {
@@ -748,6 +819,146 @@ it('keeps worker controls and pending reports scoped to each card while two loca
   } finally { await view.cleanup(); }
 });
 
+it('distinguishes card viewers, draft editors, the assignee and the reported agent on the board and in the drawer', async () => {
+  const view = setup(false);
+  const attendee = (id: string, name: string): TeamPresenceMember => ({
+    memberId: uuid(id), displayName: name, view: 'board', cardId, observedAt: board.observedAt,
+  });
+  const owner = attendee('000000000097', 'Self');
+  const reader = attendee('000000000096', 'Jan Lorenz');
+  const editor = attendee('000000000095', 'Mira');
+  const elsewhere = attendee('000000000094', 'Robin');
+  const run = { runId: uuid('000000000099'), actorId: uuid('000000000091'), actorName: 'Noor',
+    state: 'running', updatedAt: board.observedAt, stopRequestedAt: null };
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: reader.memberId, memberRun: run }] });
+  view.teamProjectMembers.mockResolvedValue([
+    { id: reader.memberId, displayName: reader.displayName, colorKey: 'amber' },
+    { id: editor.memberId, displayName: editor.displayName, colorKey: 'green' },
+    { id: run.actorId, displayName: run.actorName, colorKey: 'rose' },
+  ]);
+  const render = (teamPresence: TeamPresenceMember[]) => act(async () => {
+    view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} teamPresence={teamPresence} />);
+  });
+  try {
+    await render([owner, reader, { ...editor, editing: true }, { ...elsewhere, view: 'chat', cardId: undefined },
+      { ...attendee('000000000093', 'Elsewhere'), cardId: uuid('000000000092') }]);
+    const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
+    const row = card.querySelector('.remote-card-presence')!;
+    expect(row.textContent).toContain('Jan Lorenz sieht an');
+    expect(row.textContent).toContain('Mira bearbeitet den Entwurf');
+    expect(row.textContent).not.toMatch(/Self|Robin|Elsewhere|Noor/);
+    expect(row.querySelector('[data-editing="true"] .remote-card-face')?.getAttribute('data-color')).toBe('green');
+    expect(row.querySelector('[data-editing="false"] .remote-card-face')?.getAttribute('data-color')).toBe('amber');
+    expect(card.getAttribute('aria-describedby')).toBe('team-card-assignee-' + cardId + ' team-card-presence-' + cardId);
+    expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Jan Lorenz');
+    expect(card.querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Laufend gemeldet');
+    expect(card.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
+    await act(async () => { card.click(); });
+    const drawer = view.host.querySelector('[aria-label="Aktivität auf dieser Karte"]')!;
+    expect(drawer.textContent).toContain('Jan Lorenz sieht an');
+    expect(drawer.textContent).toContain('Mira bearbeitet den Entwurf');
+    expect(drawer.textContent).toContain('Agent von Noor · Laufend gemeldet');
+    expect(drawer.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
+    await render([editor]);
+    expect(drawer.textContent).toContain('Mira sieht an');
+    expect(drawer.textContent).not.toMatch(/Jan Lorenz|bearbeitet/);
+    await render([]);
+    expect(card.querySelector('.remote-card-presence')).toBeNull();
+    expect(drawer.querySelector('.remote-card-people')).toBeNull();
+    expect(drawer.textContent).toContain('Agent von Noor');
+    expect(view.teamBoard).toHaveBeenCalledTimes(1);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('keeps large groups compact, includes their names in search and clears presence during an outage', async () => {
+  const view = setup(false);
+  const people: TeamPresenceMember[] = ['Alex', 'Sam', 'Frieda', 'Robin'].map((displayName, index) => ({
+    displayName, memberId: uuid('00000000008' + index), view: 'board', cardId, observedAt: board.observedAt,
+  }));
+  view.teamBoard.mockResolvedValue({ ...board, cards: [...board.cards,
+    { ...board.cards[0], id: uuid('000000000076'), title: 'Review menu' }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} teamPresence={people} />); });
+    const row = view.host.querySelector('.remote-card-presence')!;
+    expect(row.querySelectorAll('.remote-card-face')).toHaveLength(2);
+    expect(row.querySelector('[data-color]')).toBeNull();
+    expect(row.textContent).toContain('+3 sehen an');
+    expect(row.querySelector('.remote-card-people')?.getAttribute('title')).toContain('Robin');
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'ROBIN');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(1);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const extra = view.host.querySelector<HTMLDetailsElement>('.remote-open-card-activity details')!;
+    expect(extra.querySelector('summary')?.textContent).toBe('1 weitere Person');
+    await act(async () => { extra.querySelector('summary')!.click(); });
+    expect(extra.open).toBe(true);
+    expect(extra.textContent).toContain('Robin sieht an');
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
+    expect(view.host.querySelector('.remote-open-card-activity')).toBeNull();
+    expect(view.host.querySelector('.remote-card-presence')).toBeNull();
+    expect(view.host.querySelector('[role="dialog"]')?.textContent).toContain('Read-only shared draft');
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(0);
+  } finally { await view.cleanup(); }
+});
+
+it('finds current agent owners by name and keeps host runs separate from member plans and old reports', async () => {
+  const view = setup(false);
+  const run = { runId: uuid('000000000033'), actorId: uuid('000000000046'), actorName: 'Noor',
+    state: 'running', updatedAt: board.observedAt, stopRequestedAt: null };
+  view.teamBoard.mockResolvedValue({ ...board, cards: [
+    { ...board.cards[0], memberRun: run },
+    { ...board.cards[0], id: uuid('000000000034'), title: 'Review menu', runningSince: board.observedAt },
+    { ...board.cards[0], id: uuid('000000000035'), title: 'Next', memberRun: { ...run, state: 'reserved' } },
+    { ...board.cards[0], id: uuid('000000000036'), title: 'Older task',
+      memberRun: { ...run, updatedAt: '2026-11-29T10:28:00.000Z' } },
+  ] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(view.host.querySelector('.board-live-summary')?.textContent).toBe('2 Agentenläufe gemeldet');
+    expect([...view.host.querySelectorAll('.board-live-strip button')].map((item) => item.textContent))
+      .toEqual(['Noor · Build sign-in', 'Host · Review menu']);
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'noor');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(1);
+    expect(view.host.querySelector('.task-card')?.textContent).toContain('Build sign-in');
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each([
+  ['reserved', null, 'Start reserviert', 'pending'],
+  ['dispatching', null, 'Start wird gemeldet', 'pending'],
+  ['running', board.observedAt, 'Stopp angefordert', 'stopping'],
+] as const)('does not count %s with stop %s as a confirmed active agent', async (state, stopRequestedAt, label, expected) => {
+  const view = setup(false);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], memberRun: {
+    runId: uuid('000000000099'), actorId: uuid('000000000097'), actorName: 'Ada', state,
+    updatedAt: board.observedAt, stopRequestedAt,
+  } }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
+    expect(card.dataset.runState).toBe(expected);
+    expect(card.classList.contains('is-running')).toBe(false);
+    expect(view.host.querySelector('.board-live-strip')).toBeNull();
+    expect(card.textContent).toContain(label);
+    await act(async () => { card.click(); });
+    expect(view.host.querySelector('.remote-open-card-run')?.textContent).toContain(label);
+  } finally { await view.cleanup(); }
+});
+
 it('labels an active member-owned run on the shared board without inventing progress', async () => {
   const view = setup(false);
   view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0],
@@ -773,6 +984,7 @@ it('keeps a stale team run visible but removes the active card animation', async
     expect(card?.textContent).toContain('Ada · Zustand ungewiss · keine aktuelle Meldung');
     expect(card?.classList.contains('is-running')).toBe(false);
     expect(card?.getAttribute('data-run-state')).toBe('uncertain');
+    expect(view.host.querySelector('.board-live-strip')).toBeNull();
     expect(view.host.querySelector('.team-member-activity-dock')?.textContent).toContain('Zustand ungewiss');
   } finally { await view.cleanup(); }
 });
@@ -1022,6 +1234,73 @@ it('clears a removed project while the board read is pending and ignores its lat
     await act(async () => { rejectBoard(new Error('Coordinator is unavailable.')); });
     expect(view.host.textContent).toContain('Kein Zugriff auf dieses Projekt.');
     expect(view.host.textContent).not.toContain('Build sign-in');
+  } finally { await view.cleanup(); }
+});
+
+function editBoardInput(host: HTMLElement, label: string, value: string) {
+  const field = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+it('reverts to the confirmed plan immediately when an admin loses permission before the board responds', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const current = { ...board, cards: [{ ...board.cards[0]!, planningArea: 'Access', nextStep: 'Check roles' }] };
+  view.teamBoard.mockResolvedValue(current);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => {
+      editBoardInput(view.host, 'Gemeinsamer Planungsbereich', 'Private area');
+      editBoardInput(view.host, 'Gemeinsamer nächster Schritt', 'Private step');
+    });
+    const plan = () => [...view.host.querySelectorAll<HTMLInputElement>('.team-card-planning input')].map((field) => field.value);
+    expect(plan()).toEqual(['Private area', 'Private step']);
+    let finish!: (value: typeof current) => void;
+    view.teamBoard.mockReturnValueOnce(new Promise<typeof current>((resolve) => { finish = resolve; }));
+    view.teamWorkspace.mockResolvedValueOnce({ member: { id: uuid('000000000097'), role: 'editor' },
+      projects: [{ id: projectId, canManageTask: true, canAcceptPlan: true }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('.team-card-title-control')).toBeNull();
+    expect(view.host.querySelector('.team-card-planning button')).toBeNull();
+    expect(plan()).toEqual(['Access', 'Check roles']);
+    await act(async () => { finish(current); });
+    expect(plan()).toEqual(['Access', 'Check roles']);
+  } finally { await view.cleanup(); }
+});
+
+it.each(['admin', 'editor'])('discards unsent %s edits and stale responses on a member switch within the same project', async (role) => {
+  const admin = role === 'admin';
+  const view = setup(admin, false, false, role, { canAcceptPlan: admin, canProposePlan: true });
+  const label = admin ? 'Gemeinsamer Planungsbereich' : 'Vorgeschlagener Planungsbereich';
+  const value = (name: string) => view.host.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)?.value;
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => {
+      editBoardInput(view.host, label, 'Private plan');
+      if (admin) editBoardInput(view.host, 'Kartentitel', 'Private title');
+      editBoardInput(view.host, 'Karten suchen', 'Private search');
+    });
+    expect(value(label)).toBe('Private plan');
+    if (admin) expect(value('Kartentitel')).toBe('Private title');
+    let stale!: (value: typeof board) => void;
+    let fresh!: (value: typeof board) => void;
+    view.teamBoard.mockReturnValueOnce(new Promise<typeof board>((resolve) => { stale = resolve; }))
+      .mockReturnValueOnce(new Promise<typeof board>((resolve) => { fresh = resolve; }));
+    view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), role },
+      projects: [{ id: projectId, canManageTask: admin, canAcceptPlan: admin, canProposePlan: true }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+    expect(value('Karten suchen')).toBe('');
+    await act(async () => { fresh(board); });
+    expect(value(label)).toBe('');
+    if (admin) expect(value('Kartentitel')).toBe('Build sign-in');
+    await act(async () => { stale({ ...board, cards: [{ ...board.cards[0]!, title: 'Old response' }] }); });
+    expect(view.host.textContent).not.toContain('Old response');
+    expect(value(label)).toBe('');
   } finally { await view.cleanup(); }
 });
 

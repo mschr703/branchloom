@@ -186,6 +186,11 @@ it('merges two authenticated clients on one card draft and reconnects after host
     expect((await first.updateCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: firstUpdate })).revision).toBe(1);
     expect(await editingEvent).toBe(firstJoined.memberId);
+    const location = { workspaceId: workspace.workspaceId, projectId: project.id };
+    await first.setProjectPresence({ ...location, clientId: randomUUID(), view: 'board', cardId: card.id });
+    expect(await second.projectPresence(location)).toContainEqual(expect.objectContaining({
+      memberId: firstJoined.memberId, view: 'board', cardId: card.id, editing: true,
+    }));
     expect((await second.updateCardDraft({ workspaceId: workspace.workspaceId, projectId: project.id,
       cardId: card.id, mutationId: randomUUID(), update: secondUpdate })).revision).toBe(2);
     firstStreamAbort.abort(); streamAbort.abort();

@@ -17,8 +17,56 @@
 .remote-card-plan{display:grid;gap:2px;min-width:0;margin:5px 0 7px;color:var(--muted);font-size:11px;line-height:1.35}
 .remote-card-plan span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .remote-card-plan span:first-child{font-weight:600;color:var(--text-secondary,var(--muted))}
-.remote-team-board .task-card-footer .team-card-assignee-identity{margin-left:auto;flex:none;max-width:55%}
 .remote-team-board .board-card-wrap{margin-bottom:7px}
+/* Keep the existing footer and reserve space for people only when a card is open elsewhere. */
+.remote-card-presence { display: grid; gap: 4px; min-width: 0; margin: 8px 0; }
+.remote-card-people, .remote-open-card-run {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  color: var(--muted); font-size: 12px; line-height: 1.4;
+}
+.remote-card-faces { display: inline-flex; flex: none; }
+.remote-card-presence .remote-card-people { gap: 4px; }
+.remote-team-board .remote-card-face { width: 20px; height: 20px; font-size: 10px; font-weight: 600; }
+.remote-card-faces .remote-card-face + .remote-card-face { margin-left: -4px; }
+.remote-card-person { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.remote-card-more { flex: none; font-variant-numeric: tabular-nums; }
+.remote-card-presence .remote-card-people > span:last-child { flex: none; }
+.remote-card-people[data-editing="true"], .remote-open-card-run[data-report="running"] { color: var(--text); font-weight: 550; }
+.remote-team-card-detail > header:has(+ .remote-open-card-activity) {
+  border-bottom: 0; padding-bottom: 0; margin-bottom: 12px;
+}
+.remote-team-card-detail > header > div { min-width: 0; overflow-wrap: anywhere; }
+.remote-open-card-activity {
+  display: grid; gap: 6px; margin-bottom: 16px; padding-bottom: 12px;
+  border-bottom: 1px solid var(--border); overflow-wrap: anywhere;
+}
+.remote-open-card-activity :is(.remote-card-people, .remote-open-card-run) { font-size: 13px; gap: 8px; }
+.remote-open-card-activity bdi { color: var(--text); font-weight: 550; }
+.remote-open-card-activity .remote-card-face { width: 22px; height: 22px; }
+.remote-open-card-activity summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.remote-open-card-activity summary:active { color: var(--accent); }
+.remote-open-card-activity summary:is(:hover, :focus-visible) { color: var(--text); }
+.remote-open-card-activity summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.remote-open-card-activity details .remote-card-people { margin-top: 6px; }
+.remote-team-board .remote-card-bot { width: 20px; height: 20px; border-radius: 6px; }
+.remote-open-card-run .remote-card-bot { width: 22px; height: 22px; }
+.remote-team-card-detail .team-card-presence { overflow-wrap: anywhere; }
+.remote-team-card-detail .team-card-presence-editing[data-together="true"] { flex-basis: 100%; }
+:root[data-theme] .remote-team-board .board-card-wrap > .task-card { padding-right: 12px; }
+:root[data-theme] .remote-team-board .board-card-wrap > .task-card .task-card-footer {
+  flex-wrap: wrap; margin-right: -12px; padding-right: 12px; font-size: 12px;
+}
+:root[data-theme] .remote-team-board .board-card-wrap > .task-card .task-card-footer > .task-card-agent-state {
+  flex: 1 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.remote-team-board .task-card-footer[data-report="running"] .task-card-agent-state { color: var(--text); }
+.remote-team-board .task-card-footer > [id^="team-card-assignee-"] { min-width: 0; max-width: 100%; margin-left: auto; }
+@media (max-width: 650px) {
+  .remote-open-card-activity summary { min-height: 44px; padding-block: 12px; }
+  .remote-team-card-detail > header > .icon-button { min-width: 44px; min-height: 44px; }
+  .remote-team-card-detail .team-card-draft-heading { flex-wrap: wrap; margin-bottom: 8px; }
+  .remote-team-card-detail .team-card-draft-heading p { margin-bottom: 0; }
+}
 .remote-team-board-error,.remote-team-board-limit{margin:12px 0;color:var(--muted);font-size:12px}
 .remote-team-board-pause{margin:4px 0 10px;padding:7px 0;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px}
 .remote-team-card-backdrop{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end;background:rgb(0 0 0 / 24%)}

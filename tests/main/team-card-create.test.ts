@@ -98,6 +98,18 @@ it('creates one canonical card for two clients, replays a lost reply after resta
       .rejects.toThrow('Coordinator is unavailable');
     await server.close(); store.close();
     store = new StudioStore(file); server = new TeamCoordinatorHttp(store); base = await server.start();
+    // Both accounts can accept plans. Switch before the permission check or while its reply is in flight.
+    for (const ownerReads of [1, 2]) {
+      let reads = 0;
+      const switching = new TeamRemoteClient({
+        get: async () => ({ coordinatorUrl: 'https://team.example.test', ...(++reads <= ownerReads
+          ? { credential: owner.credential, memberId: owner.owner.id }
+          : { credential: admin.credential, memberId: admin.member.id }) }),
+      } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
+      unreliableRequest(owner.credential), undefined, undefined, undefined, undefined, pendingStore);
+      await expect(switching.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id }))
+        .rejects.toThrow('account changed');
+    }
     const restartedClient = journalClient(owner.credential, owner.owner.id);
     const pending = await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id });
     expect(pending).toMatchObject({ title: pendingInput.title, mutationId: pendingInput.mutationId, cardId: null });

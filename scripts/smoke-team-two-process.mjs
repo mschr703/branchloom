@@ -928,9 +928,9 @@ try {
     memberId: ${JSON.stringify(joined.memberId)}, capability: 'start_agent', grant: true })`);
   const memberDb = new Database(join(member.profile, 'studio.sqlite'));
   try {
-    memberDb.prepare(`INSERT INTO team_member_checkouts (workspace_id, project_id, checkout_path)
-      VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
-      .run(hosted.workspaceId, project.id, memberCheckoutPath);
+    memberDb.prepare(`INSERT INTO team_member_checkouts_by_member (workspace_id, project_id, member_id, checkout_path)
+      VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, project_id, member_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
+      .run(hosted.workspaceId, project.id, joined.memberId, memberCheckoutPath);
   } finally { memberDb.close(); }
   const fakeAgent = await member.page.evaluate(`window.studio.saveAgent({ name: 'Synthetic member CLI', kind: 'custom',
     command: ${JSON.stringify(process.execPath)}, args: [${JSON.stringify(agentScriptPath)}, '{prompt}'],
@@ -1013,6 +1013,7 @@ try {
     document.querySelector('.remote-member-worker-actions .primary-button:disabled'))`),
   'member board reflects owner safe pause', 20_000);
   const pauseError = await member.page.evaluate(`window.studio.startTeamMemberAgent({
+    expectedMemberId: ${JSON.stringify(joined.memberId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(offlineCard.id)}, expectedRevision: 0,
     agentId: document.querySelector('.remote-member-worker-agent select').value,

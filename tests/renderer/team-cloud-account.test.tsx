@@ -19,8 +19,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function setup(configured: string | null = origin) {
+async function setup(configured: string | null = origin, saved?: { coordinatorUrl: string; workspaceId: string; displayName: string }) {
   const api = {
+    teamConnections: vi.fn().mockResolvedValue(saved ? [saved] : []),
     pendingTeamJoin: vi.fn().mockResolvedValue(null),
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue(configured),
@@ -52,9 +53,16 @@ async function setup(configured: string | null = origin) {
   const enter = async (user = username, secret = password) => {
     await fill('[name="username"]', user);
     await fill('[name="password"]', secret);
+    if (input('[name="confirmPassword"]')) await fill('[name="confirmPassword"]', secret);
   };
   return { api, changed, busy, host, form, input, submit, click, switchMode, fill, code, enter };
 }
+
+it.each([['/cloud', true], ['', false]])('offers account recovery on the entry screen only for the pinned cloud path %s', async (path, show) => {
+  const { host } = await setup(origin, { coordinatorUrl: origin + path, workspaceId: 'old', displayName: 'Alex' });
+  expect(Boolean(host.querySelector('.team-saved-account .team-account-button'))).toBe(show);
+  expect(host.textContent?.includes('Alex')).toBe(show);
+});
 
 it('registers only on the configured cloud, preserves password spaces and clears the fields on success', async () => {
   const { api, changed, host, form, input, submit, click, code, enter } = await setup();
@@ -78,6 +86,21 @@ it('registers only on the configured cloud, preserves password spaces and clears
   expect(secret.value).toBe('');
   expect(host.innerHTML).not.toContain(inviteCode);
   expect(input('[autocomplete="name"]')).not.toBeNull();
+});
+
+it('requires explicit rejoin on a new code and never preserves the old password across that choice', async () => {
+  const { api, code, input, enter, submit, click } = await setup();
+  const inviteCode = cloudCode();
+  await code(inviteCode);
+  await enter();
+  const prior = input('[name=password]');
+  await act(async () => input('input[type=checkbox]').click());
+  expect(prior.value).toBe('');
+  expect(input('[name=password]').autocomplete).toBe('current-password');
+  expect(submit().textContent).toBe('Erneut beitreten');
+  await enter();
+  await click(submit());
+  expect(api.connectCloudAccount).toHaveBeenCalledExactlyOnceWith({ username, password, inviteCode, rejoin: true });
 });
 
 it('logs in without an invitation and prevents duplicate submission while connecting', async () => {
@@ -162,6 +185,21 @@ it('blocks incomplete, stale and mismatched cloud invitations even on a direct f
   await act(async () => { form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(api.connectCloudAccount).not.toHaveBeenCalled();
   expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it('keeps the single-use invitation unused on a typo and clears both secrets on a mode change', async () => {
+  const { api, code, input, enter, submit, click, host, switchMode } = await setup();
+  await code(cloudCode());
+  await enter();
+  const confirm = input('[name=confirmPassword]');
+  expect(confirm).toBeTruthy();
+  confirm.value = password + '!';
+  await click(submit());
+  expect(host.textContent).toContain('stimmen nicht überein');
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  await switchMode();
+  expect(confirm.value).toBe('');
+  expect(input('[name=confirmPassword]')).toBeNull();
 });
 
 it('enforces the name and password boundaries before sending anything', async () => {

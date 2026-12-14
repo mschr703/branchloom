@@ -71,14 +71,14 @@ describe.skipIf(process.platform !== 'win32')('Windows team secret storage', () 
     const pending = await new TeamJoinAttemptStore(root, wrap('team-join-attempt')).prepare({
       coordinatorUrl: 'http://127.0.0.1:4123', inviteSecret: randomBytes(32).toString('base64url'), displayName: 'Sam',
     });
-    const draft = { workspaceId: connection.workspaceId, projectId: randomUUID(), cardId: randomUUID(),
+    const draft = { workspaceId: connection.workspaceId, memberId: connection.memberId, projectId: randomUUID(), cardId: randomUUID(),
       mutationId: randomUUID(), update: Buffer.from('synthetic-yjs-update').toString('base64') };
     await new TeamDraftOutboxStore(root, wrap('team-draft-outbox')).enqueue(draft);
     expect((await new TeamConnectionStore(root, wrap('team-connections')).get(connection.workspaceId))?.credential)
       .toBe(connection.credential);
     expect((await new TeamJoinAttemptStore(root, wrap('team-join-attempt')).load())?.credential).toBe(pending.credential);
-    expect(await new TeamDraftOutboxStore(root, wrap('team-draft-outbox')).list()).toEqual([draft]);
-    for (const name of ['team-connections.bin', 'team-join-pending.bin', 'team-draft-outbox.bin']) {
+    expect(await new TeamDraftOutboxStore(root, wrap('team-draft-outbox')).list(draft)).toEqual([draft]);
+    for (const name of ['team-connections.bin', 'team-join-pending.bin', 'team-draft-outbox-v2.bin']) {
       const raw = readFileSync(join(root, name));
       expect(raw.subarray(0, 12).toString('ascii')).toBe('BLTEAMDATA1\0');
       expect(raw.includes(Buffer.from(connection.credential))).toBe(false);

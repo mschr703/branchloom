@@ -91,11 +91,29 @@ it('pushes authenticated draft and presence events and ends a revoked member str
     expect((await (await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
       headers: { Authorization: `Bearer ${owner.credential}` },
     })).json() as { revision: number }).revision).toBe(0);
+    const locationUrl = `${base}/v1/projects/${project.id}/presence`;
+    const clientId = randomUUID();
+    const view = (cardId: string, extra = {}) => fetch(locationUrl, {
+      method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view: 'board', cardId, clientId, ...extra }),
+    });
+    const colleagueLocation = async () => {
+      const result = await fetch(locationUrl, { headers: { Authorization: `Bearer ${owner.credential}` } });
+      const { members } = await result.json() as { members: Array<{ memberId: string; cardId?: string; editing?: boolean }> };
+      return members.find(person => person.memberId === colleague.id);
+    };
+    expect((await view(card.id, { editing: true })).status).toBe(400);
+    expect((await view(card.id)).status).toBe(200);
+    expect((await colleagueLocation())?.editing).toBeUndefined();
     const changed = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
       method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mutationId: mutationId, update }),
     });
     expect(changed.status).toBe(200);
+    expect(await colleagueLocation()).toMatchObject({ cardId: card.id, editing: true });
+    expect((await view(otherCard.id)).status).toBe(200);
+    expect((await colleagueLocation())?.editing).toBeUndefined();
+    await view(card.id);
     expect((await nextFirst('draft')).revision).toBe(1);
     expect((await nextSecond('draft')).revision).toBe(1);
     expect((await nextFirst('presence')).members).toEqual(expect.arrayContaining([
@@ -106,7 +124,10 @@ it('pushes authenticated draft and presence events and ends a revoked member str
       { memberId: colleague.id, displayName: 'Colleague', editing: true },
     ]));
     expect((await nextOther('presence')).members).toEqual([{ memberId: owner.owner.id, displayName: 'Owner' }]);
-    now += 11_000;
+    now += 9_750;
+    expect(await colleagueLocation()).toMatchObject({ editing: true, editingForMs: 250, visibleForMs: 5_250 });
+    now += 1_250;
+    expect((await colleagueLocation())?.editing).toBeUndefined();
     const repeat = await fetch(`${base}/v1/projects/${project.id}/cards/${card.id}/draft`, {
       method: 'POST', headers: { Authorization: `Bearer ${colleagueCredential}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mutationId, update }),
@@ -118,6 +139,7 @@ it('pushes authenticated draft and presence events and ends a revoked member str
     });
     expect((await noOp.json() as { repeated: boolean; revision: number })).toMatchObject({ repeated: false, revision: 1 });
     await new Promise((resolve) => setTimeout(resolve, 5_200));
+    expect((await colleagueLocation())?.editing).toBeUndefined();
     const uneditedPresence = async (next: ReturnType<typeof eventReader>) => {
       for (let attempt = 0; attempt < 3; attempt++) {
         const members = (await next('presence')).members as Array<{ memberId: string; editing?: boolean }>;
@@ -152,7 +174,9 @@ it('pushes authenticated draft and presence events and ends a revoked member str
     expect((await nextSecond('draft')).revision).toBe(2);
     expect((await nextFirst('presence')).members).toContainEqual({ memberId: colleague.id, displayName: 'Colleague', editing: true });
     expect((await nextSecond('presence')).members).toContainEqual({ memberId: colleague.id, displayName: 'Colleague', editing: true });
+    expect(await colleagueLocation()).toMatchObject({ cardId: card.id, editing: true });
     revokeTeamMember(store.db, owner.credential, colleague.id);
+    expect(await colleagueLocation()).toBeUndefined();
     // Revocation clears a still-active edit signal, before its TTL expires.
     await new Promise((resolve) => setTimeout(resolve, 5_200));
     await expect(secondReader.read()).resolves.toMatchObject({ done: true });

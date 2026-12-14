@@ -404,7 +404,7 @@ export class TeamCoordinatorHttp {
         if (request.method === 'POST') {
           const value = await body(request);
           if (typeof value.clientId !== 'string' || !UUID.test(value.clientId) ||
-            !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view) ||
+            Object.hasOwn(value, 'editing') || !Object.hasOwn(value, 'view') || value.view !== null && !isTeamPresenceView(value.view) ||
             (value.cardId !== undefined && value.cardId !== null &&
               (value.view !== 'board' || typeof value.cardId !== 'string' || !UUID.test(value.cardId)))) {
             return reply(response, 400, { error: 'Invalid team presence view' });
@@ -1254,16 +1254,32 @@ export class TeamCoordinatorHttp {
 
   private projectPresence(projectId: string, credential: string): TeamPresenceMember[] {
     this.expirePresence();
-    const visible = new Set(listTeamProjectMembers(this.store.db, credential, projectId).map((member) => member.id));
+    const visible = new Map(listTeamProjectMembers(this.store.db, credential, projectId).map(member => [member.id, member]));
     const latest = new Map<string, TeamPresenceMember & { lastSeen: number }>();
     for (const item of this.liveState.presence.values()) {
       if (item.projectId !== projectId || !visible.has(item.memberId)) continue;
       if (!latest.has(item.memberId) || latest.get(item.memberId)!.lastSeen <= item.lastSeen) latest.set(item.memberId, item);
     }
+    const openCard = this.store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL');
+    const editors = new Map<string, number>();
+    const now = this.now();
+    const cutoff = now - DRAFT_EDIT_TTL_MS;
+    for (const stream of this.liveState.subscribers) {
+      if (stream.projectId !== projectId || stream.lastEditedAt === undefined || stream.lastEditedAt <= cutoff ||
+        !visible.get(stream.memberId)?.canEditDraft || latest.get(stream.memberId)?.cardId !== stream.cardId ||
+        stream.response.destroyed || stream.response.writableEnded || !this.authorized(stream)) continue;
+      editors.set(stream.memberId, Math.max(editors.get(stream.memberId) ?? 0, stream.lastEditedAt));
+    }
     return [...latest.values()]
-      .map(({ memberId, displayName, view, cardId, observedAt }) => ({ memberId, displayName, view,
-        ...(cardId && this.store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL')
-          .get(cardId, projectId) ? { cardId } : {}), observedAt }))
+      .map(({ memberId, displayName, view, cardId, observedAt, lastSeen }): TeamPresenceMember => {
+        const visibleForMs = Math.max(0, PRESENCE_TTL_MS - Math.max(0, now - lastSeen));
+        const member = { memberId, displayName, view, observedAt, visibleForMs };
+        if (view !== 'board' || !cardId || !openCard.get(cardId, projectId)) return member;
+        const edited = editors.get(memberId);
+        return { ...member, cardId, ...(edited === undefined ? {} : {
+          editing: true, editingForMs: Math.min(visibleForMs, DRAFT_EDIT_TTL_MS - Math.max(0, now - edited)),
+        }) };
+      })
       .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.memberId.localeCompare(b.memberId));
   }
 

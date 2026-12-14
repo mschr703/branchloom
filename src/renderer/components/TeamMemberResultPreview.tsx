@@ -49,7 +49,7 @@ export function TeamMemberResultPreview({ workspaceId, projectId, cardId, runId,
   const openWorktree = async () => {
     setError('');
     try {
-      const path = await window.studio.openTeamMemberWorktree({ projectId, runId });
+      const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId, runId });
       if (!path) throw new Error('Der lokale Worktree dieses Laufs ist nicht verfügbar.');
     } catch (reason) { setError(errorText(reason)); }
   };

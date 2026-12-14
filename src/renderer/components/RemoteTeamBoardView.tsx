@@ -7,8 +7,9 @@ import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspac
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { AgentPreset } from '../../shared/types';
+import type { TeamPresenceMember } from '../../shared/team-presence';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
-import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
+import { boardCardPresence, CardPresenceLines, CardRunReport, OpenCardActivity, reportedCardState } from './RemoteTeamCardActivity';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
 import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeamBoardAssigneeFilter,
@@ -41,24 +42,26 @@ const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailab
 
 interface RemoteTeamBoardProps {
   workspaceId: string; projectId: string; projectName: string;
+  teamPresence?: TeamPresenceMember[];
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number;
   teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
 }
 
-export function SharedCardSummary({ card, members, observedAt }: {
+export function SharedCardSummary({ card, members, observedAt, people, offline = false }: {
   card: CollaborativeTeamBoard['cards'][number]; members: TeamProjectMember[] | null; observedAt: string;
+  people?: TeamPresenceMember[]; offline?: boolean;
 }) {
-  const run = card.memberRun;
+  const report = reportedCardState(card, observedAt, offline);
   return <>
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span>
     <strong>{card.title}</strong>
     <TeamQuestionHint cardId={card.id} link={card.coordination} />
     {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
-    <span className="task-card-footer">
-      <span className="task-card-agent-state" data-freshness={run ? memberRunFreshness(run.state, run.updatedAt, observedAt) : undefined}>
-        {run ? `${run.actorName} · ${memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)}`
-          : card.runningSince ? 'Hostlauf gemeldet' : card.completedAt ? 'Abgeschlossen' : 'Kein aktiver Lauf gemeldet'}
+    <CardPresenceLines cardId={card.id} people={people} members={members} />
+    <span className="task-card-footer" data-report={report}>
+      <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
+        <CardRunReport card={card} observedAt={observedAt} offline={offline} members={members} />
       </span>
       {card.assigneeMemberId && <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>}
     </span>
@@ -70,8 +73,16 @@ export function RemoteTeamBoardView(props: RemoteTeamBoardProps) {
   return <RemoteProjectBoard key={`${props.workspaceId}:${props.projectId}`} {...props} />;
 }
 
-function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteboard,
-  focusCardId, focusToken, teamReviewFocus }: RemoteTeamBoardProps) {
+function RemoteProjectBoard(props: RemoteTeamBoardProps) {
+  const [session, setSession] = useState<{ epoch: number; cardId?: string }>({ epoch: 0 });
+  const restart = useCallback((cardId?: string) => setSession((current) => ({ epoch: current.epoch + 1, cardId })), []);
+  return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
+}
+
+function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteboard, teamPresence,
+  focusCardId, focusToken, teamReviewFocus, initialCardId, restart }: RemoteTeamBoardProps & {
+    initialCardId?: string; restart: (cardId?: string) => void;
+  }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
     canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean } | null>(null);
@@ -79,8 +90,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [modelOverride, setModelOverride] = useState('');
-  const [agents, setAgents] = useState<AgentPreset[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
+  const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
   const [pendingReports, setPendingReports] = useState<Record<string, { runId: string; state: 'succeeded' | 'failed' } | null>>({});
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
@@ -94,7 +105,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   const [runEvents, setRunEvents] = useState<TeamMemberRunEvent[]>([]);
   const [runEventsError, setRunEventsError] = useState(false);
   const [teamEditing, setTeamEditing] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string; token?: number } | null>(null);
   const [pendingPlanning, setPendingPlanning] = useState<TeamCardPlanningDecision[]>([]);
@@ -110,7 +121,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
 
-  const focusedCard = useRef<string | undefined>(undefined);
+  const focusedCard = useRef(initialCardId);
+  const sessionMember = useRef<string | null>(null);
   const boardRead = useRef(0);
   const mounted = useRef(false);
   useEffect(() => {
@@ -136,7 +148,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
     if (!teamEditing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')) selectCard(null);
   }, [teamEditing, selectCard]);
 
-  useEffect(() => { setSelectedAgentId(''); }, [workspaceId, projectId, ownMemberId]);
+  useEffect(() => { setPreferredAgentId(null); }, [workspaceId, projectId, ownMemberId]);
 
   // The host's board data is shared; each member's view choice stays on their own device.
   const viewPreferenceId = ownMemberId ? `team:${workspaceId}:${projectId}:${ownMemberId}` : null;
@@ -272,36 +284,47 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   }, [workspaceId, projectId, ownMemberId]);
 
   const selected = board?.cards.find((card) => card.id === selectedId);
-  const profile = agents.find((agent) => agent.id === selectedAgentId);
-  useEffect(() => { setModelOverride(''); }, [workspaceId, projectId, ownMemberId, selectedId, selectedAgentId, rights?.canStartAgent]);
+  const agents = Array.isArray(agentList) ? agentList : [];
+  const profile = agents.find((agent) => agent.id === preferredAgentId);
+  const selectedAgentId = profile?.id ?? '';
+  useEffect(() => { setModelOverride(''); }, [workspaceId, projectId, ownMemberId, selectedId, preferredAgentId, rights?.canStartAgent]);
   useEffect(() => {
+    setAgentList(null);
     if (!selectedId || !selected || !ownMemberId) return;
     let live = true;
     setMemberRun(null); setCollisionAssessment(null);
     const load = async () => {
       try {
         const [available, run, pending] = await Promise.all([
-          window.studio.agents(),
+          rights?.canStartAgent ? window.studio.agents().catch(() => null) : [],
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
           window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
         ]);
         if (!live) return;
-        setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
+        const enabled = available?.filter((agent) => agent.enabled);
+        setAgentList(enabled ?? 'error');
+        if (enabled && rights?.canStartAgent) {
+          const saved = readMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId);
+          setPreferredAgentId((current) => {
+            const requested = current ?? saved;
+            // Only a first visit has no preference. A missing choice requires explicit reselection.
+            if (requested === null) return enabled[0]?.id ?? null;
+            return enabled.some((agent) => agent.id === requested) ? requested : '';
+          });
+        }
+        setMemberRun(run);
         setPendingReports((current) => ({ ...current, [selectedId]: pending }));
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
             .catch(() => null);
           if (live) setCollisionAssessment(assessment);
         }
-        setSelectedAgentId((current) => {
-          if (available.some((agent) => agent.id === current && agent.enabled)) return current;
-          let storage: Pick<Storage, 'getItem'> | null = null;
-          try { storage = window.localStorage; } catch { /* Storage can be unavailable. */ }
-          const saved = ownMemberId ? readMemberAgentPreference(storage, workspaceId, projectId, ownMemberId) : null;
-          return available.some((agent) => agent.id === saved && agent.enabled) ? saved! :
-            available.find((agent) => agent.enabled)?.id ?? '';
-        });
-      } catch (reason) { if (live) setWorkerErrors((current) => ({ ...current, [selectedId]: errorText(reason) })); }
+      } catch (reason) {
+        if (live) {
+          setAgentList('error');
+          setWorkerErrors((current) => ({ ...current, [selectedId]: errorText(reason) }));
+        }
+      }
     };
     void load();
     const timer = setInterval(() => { if (!document.hidden) void Promise.all([
@@ -313,7 +336,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
         if (live) { setMemberRun(run); setPendingReports((current) => ({ ...current, [selectedId]: pending })); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); };
-  }, [workspaceId, projectId, selectedId, selected?.id, ownMemberId]);
+  }, [workspaceId, projectId, selectedId, selected?.id, ownMemberId, rights?.canStartAgent, reloadToken]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -346,6 +369,12 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           const canManageAsAdmin = admin && project.canManageTask;
           // A workspace read alone can narrow cached permissions. Grants need a fresh board too.
           if (generation === boardRead.current && boardPending.current) {
+            if (sessionMember.current && sessionMember.current !== workspace.member.id) {
+              // Drop local drafts and in-flight callbacks immediately. Recheck the focused card as the new member.
+              boardRead.current++;
+              restart(focusedCard.current);
+              return { workspace, project, canCreateCard, canManageAsAdmin };
+            }
             setRights((current) => current && {
               canEditDraft: current.canEditDraft && project.canEditDraft,
               canManageTask: current.canManageTask && project.canManageTask,
@@ -364,6 +393,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       if (next instanceof Error) throw next;
       if (access instanceof Error) throw access;
       const { workspace, project, canCreateCard, canManageAsAdmin } = access;
+      sessionMember.current = workspace.member.id;
       setBoard(next); setRights({ ...project, canCreateCard });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
@@ -379,11 +409,11 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       // Keep the encrypted draft mounted for transport outages only.
       if (!isTransportOutage(message)) {
         setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
-        setOwnMemberId(null); selectCard(null); setMembers(null); setMemberNames({});
+        setOwnMemberId(null); selectCard(null); setMembers(null); setMemberNames({}); setQuery('');
       }
       throw reason;
     } finally { if (generation === boardRead.current) boardPending.current = false; }
-  }, [workspaceId, projectId, selectCard]);
+  }, [workspaceId, projectId, selectCard, restart]);
 
   useEffect(() => {
     const load = () => { void readBoard().catch(() => { /* Displayed by readBoard. */ }); };
@@ -435,10 +465,16 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
-  const matching = board?.cards.filter((card) => card.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-    && teamBoardAssigneeMatches(card.assigneeMemberId, effectiveAssigneeFilter)) ?? [];
-  const running = board?.cards.filter((card) => card.runningSince || card.memberRun) ?? [];
   const offline = Boolean(error && isTransportOutage(error));
+  const presence = boardCardPresence(offline ? undefined : teamPresence, ownMemberId);
+  const isRunning = (card: CollaborativeTeamBoard['cards'][number]) => board && reportedCardState(card, board.observedAt, offline) === 'running';
+  const running = board?.cards.filter(isRunning) ?? [];
+  const search = query.trim().toLocaleLowerCase();
+  const matches = (value: string | undefined) => value?.toLocaleLowerCase().includes(search);
+  const matching = board?.cards.filter((card) => teamBoardAssigneeMatches(card.assigneeMemberId, effectiveAssigneeFilter)
+    && (!search || matches(card.title) || (card.assigneeMemberId && matches(memberNames[card.assigneeMemberId]))
+      || (isRunning(card) && matches(card.memberRun?.actorName))
+      || presence.get(card.id)?.some((person) => matches(person.displayName)))) ?? [];
   useEffect(() => {
     if (!rights?.canAcceptPlan || !canApplyPlanning || offline) {
       setPendingPlanning([]); setPendingPlanningCoverage('loading'); return;
@@ -464,7 +500,10 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
       <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button></div>
     {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
-      {running.slice(0, 2).map((card) => <button type="button" key={card.id} onClick={() => selectCard(card.id)}>{card.title}</button>)}</div> : null}
+      {running.slice(0, 2).map((card) => {
+        const label = (card.memberRun?.actorName ?? 'Host') + ' · ' + card.title;
+        return <button type="button" key={card.id} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
+      })}</div> : null}
     {!offline && board?.projectPauseState !== 'active' && board ? <p className="remote-team-board-pause" role="status">
       {board.projectPauseState === 'requested'
         ? 'Projektpause angefordert · laufende Arbeit bleibt sichtbar, neue Agentenstarts sind gesperrt.'
@@ -477,7 +516,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
     </div>
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter">
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} />
-      <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten suchen…" aria-label="Karten suchen" /></label>
+      <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten oder Personen suchen…" aria-label="Karten suchen" title="Nach Titel, Zuständigkeit, anwesenden Personen oder laufendem Agenten suchen" /></label>
       <label className="board-table-sort remote-team-assignee-filter">Verantwortung<select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label="Teamkarten nach Verantwortung filtern" title="Persönliche Ansicht; gemeinsame Karten bleiben unverändert"><option value="all">Alle Karten</option>{board && rights && ownMemberId ? <option value={`member:${ownMemberId}`}>Meine Karten</option> : null}<option value="unassigned">Nicht zugewiesen</option>{board && rights && ownMemberId ? members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>) : null}</select></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label="Aufgaben gruppieren"><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>Planungsbereich</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>Bearbeitungsstufe</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">Sortieren<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label="Teamaufgaben sortieren" title="Nur Ansicht; ändert weder Board- noch Agentenreihenfolge"><option value="board">Board-Reihenfolge</option><option value="due">Nächster Termin</option></select></label> : null}
@@ -496,9 +535,20 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       const cards = matching.filter((card) => card.columnId === column.id);
       return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={`Spalte ${column.name}`}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
-        <div className="column-body">{cards.map((card) => <div className="board-card-wrap" data-card-id={card.id} key={card.id}><button type="button" className={`task-card${!offline && (card.runningSince || (card.memberRun && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) === 'fresh')) ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={offline && (card.runningSince || card.memberRun) ? 'uncertain' : card.memberRun?.state === 'running' && memberRunFreshness(card.memberRun.state, card.memberRun.updatedAt, board.observedAt) !== 'fresh' ? 'uncertain' : card.runningSince || card.memberRun ? 'running' : 'none'} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`} aria-describedby={[card.assigneeMemberId ? `team-card-assignee-${card.id}` : null, card.coordination?.openQuestions ? `team-question-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-pressed={selectedId === card.id} onClick={() => selectCard(card.id)}>
-          <SharedCardSummary card={card} members={members} observedAt={board.observedAt} />
-        </button></div>)}{cards.length === 0 ? <p className="empty-column">{query || effectiveAssigneeFilter !== 'all' ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
+        <div className="column-body">{cards.map((card) => {
+          const report = reportedCardState(card, board.observedAt, offline);
+          const people = presence.get(card.id);
+          const describedBy = [card.assigneeMemberId ? `team-card-assignee-${card.id}` : null,
+            card.coordination?.openQuestions ? `team-question-${card.id}` : null,
+            people?.length ? `team-card-presence-${card.id}` : null].filter(Boolean).join(' ');
+          return <div className="board-card-wrap" data-card-id={card.id} key={card.id}>
+            <button type="button" className={`task-card${report === 'running' ? ' is-running' : ''}`}
+              data-priority={card.priority} data-run-state={report} aria-label={`Karte „${card.title}“ in „${column.name}“ öffnen`}
+              aria-describedby={describedBy || undefined} aria-pressed={selectedId === card.id} onClick={() => selectCard(card.id)}>
+              <SharedCardSummary card={card} members={members} observedAt={board.observedAt} people={people} offline={offline} />
+            </button>
+          </div>;
+        })}{cards.length === 0 ? <p className="empty-column">{query || effectiveAssigneeFilter !== 'all' ? 'Keine passenden Karten' : 'Noch keine Karten'}</p> : null}</div>
       </section>;
     })}</BoardScroll>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
@@ -506,6 +556,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       {board.truncated ? <p className="remote-team-board-limit">Das Board zeigt bis zu 200 Karten. Ein direkter Kartenlink lädt auch eine Karte außerhalb dieses Ausschnitts.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={closeDetails} aria-label="Karte schließen">×</button></header>
+      {!offline && <OpenCardActivity key={selected.id} card={selected} observedAt={board.observedAt}
+        people={presence.get(selected.id)} members={members} />}
       {notice ? <p className="inline-note" role="status">{notice}</p> : null}
       {rights.canAcceptPlan && canApplyPlanning && !offline ? <TeamCardTitleControl key={`title:${selected.id}`}
         workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload}
@@ -523,7 +575,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
         focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
       <TeamCoordinationPanel key={ownMemberId} workspaceId={workspaceId} projectId={projectId} cardId={selected.id}
         cards={board.cards} offline={offline} initiallyOpen={Boolean(selected.coordination?.openQuestions)} onEditing={setTeamEditing} onOpenCard={selectCard} />
-      <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} projectMembers={members} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
+      <TeamCardDraftEditor key={`${workspaceId}:${projectId}:${selected.id}:${ownMemberId}`} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} cardTitle={selected.title} canEdit={rights.canEditDraft} projectMembers={members} onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />
       {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
       {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}
         requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
@@ -540,16 +592,20 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
         <TeamAgentSetupPanel key={`${workspaceId}:${projectId}:${ownMemberId}`} workspaceId={workspaceId}
           projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} />
-        <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
+        {agentList === null ? <p className="inline-note" role="status">Lokale Agenten werden geprüft…</p>
+          : agentList === 'error' ? <p className="inline-error" role="alert">Agentenstart konnte nicht geprüft werden.{' '}
+            <button type="button" className="text-button" onClick={() => setReloadToken((current) => current + 1)}>Erneut prüfen</button></p>
+          : !agents.length ? <p className="inline-note" role="status">Kein aktives Agentenprofil auf diesem Gerät. Öffne ein lokales Projekt oder wähle „Projektaktionen“ → „Codeordner hinzufügen“. Unter „Agenten“ kannst du ein Profil aktivieren oder „Agent anlegen“ wählen. Öffne anschließend diese Teamkarte erneut.</p>
+          : <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
           const agentId = event.currentTarget.value;
-          setSelectedAgentId(agentId);
           if (!ownMemberId || !agents.some((agent) => agent.id === agentId)) return;
-          let storage: Pick<Storage, 'setItem'> | null = null;
-          try { storage = window.localStorage; } catch { /* Storage can be unavailable. */ }
-          saveMemberAgentPreference(storage, workspaceId, projectId, ownMemberId, agentId);
+          setPreferredAgentId(agentId);
+          saveMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId, agentId);
         }}>
+          {!profile && <option value="" disabled>Agent wählen…</option>}
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select>
-          {agents.filter((item) => item.id === selectedAgentId).map((agent) => <AgentIdentity key={agent.id} agent={agent} />)}</label>
+          {profile ? <AgentIdentity agent={profile} /> :
+            <small role="status">Das bisherige Profil ist nicht verfügbar. Wähle einen Agenten für dieses Projekt.</small>}</label>}
         {profile?.kind === 'codex' && <details className="remote-worker-model" key={selected.id + profile.id}>
           <summary>Modell · {modelOverride.trim() || profile.model || 'CLI-Standard'}</summary>
           <label>Modell für diesen Lauf<input maxLength={96} disabled={workerBusy || offline}
@@ -563,7 +619,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
-              expectedRevision: selected.revision, agentId: selectedAgentId,
+              expectedRevision: selected.revision, expectedMemberId: actorIdAtStart, agentId: selectedAgentId,
               ...(profile?.kind === 'codex' && modelOverride.trim() ? { model: modelOverride.trim() } : {}) });
             setWorkerActivity((current) => {
               const previous = current[selected.id];
@@ -582,9 +638,9 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
           finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
         }}>Agent starten</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>Stoppen</button> : null}
-          {visibleMemberRun && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
+          {visibleMemberRun && visibleMemberRun.actorId === ownMemberId && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
             try {
-              const path = await window.studio.openTeamMemberWorktree({ projectId, runId: visibleMemberRun.id });
+              const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });
               if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: 'Auf diesem Gerät liegt kein Worktree zu diesem Lauf.' }));
             } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
           }}>Worktree öffnen</button> : null}</div>

@@ -130,8 +130,8 @@ async function prepare(parent: string, projectId: string, target: string): Promi
 }
 
 export async function prepareEmptyTeamCheckout(userDataDirectory: string, workspaceId: string,
-  projectId: string): Promise<string> {
-  if (![workspaceId, projectId].every((id) => typeof id === 'string' && UUID.test(id))) {
+  projectId: string, memberId: string): Promise<string> {
+  if (![workspaceId, projectId, memberId].every((id) => typeof id === 'string' && UUID.test(id))) {
     throw new CheckoutError('Ungültiger Teamarbeitsbereich oder ungültiges Teamprojekt.');
   }
   try {
@@ -141,9 +141,10 @@ export async function prepareEmptyTeamCheckout(userDataDirectory: string, worksp
     const project = projectId.toLowerCase();
     const base = await privateChild(root, short ? 'blgit' : 'team-agent-checkouts');
     const parent = short ? base : await privateChild(base, workspace);
-    const key = join(parent, short
-      ? createHash('sha256').update(workspace + '/' + project).digest('hex').slice(0, 24)
-      : project);
+    // The shared commit must match across members. The Git repository and
+    // any uncommitted content on this computer belong to one membership only.
+    const folder = createHash('sha256').update([workspace, project, memberId.toLowerCase()].join('/')).digest('hex');
+    const key = join(parent, folder.slice(0, 24));
     const active = pending.get(key);
     if (active) return await active;
     const promise = prepare(parent, project, key);

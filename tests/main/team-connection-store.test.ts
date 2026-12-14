@@ -80,3 +80,14 @@ it('keeps two connections saved at the same time without losing either one', asy
   expect((await store.list()).map((item) => item.workspaceId).sort()).toEqual([first.workspaceId, second.workspaceId].sort());
   expect((await new TeamConnectionStore(root, secure).get(second.workspaceId))?.credential).toBe(second.credential);
 });
+
+it('does not drop the next session when a previous sign-out completes late', async () => {
+  const store = new TeamConnectionStore(fixture(), secure);
+  const row = { workspaceId: randomUUID(), memberId: randomUUID(), role: 'editor' as const,
+    coordinatorUrl: 'https://service.example.org/cloud', displayName: 'Kim', credential: randomBytes(32).toString('base64url') };
+  await store.save(row);
+  const replacement = { ...row, credential: randomBytes(32).toString('base64url') };
+  await store.save(replacement);
+  await expect(store.remove(row.workspaceId, row.credential)).rejects.toThrow('CLOUD_CONFLICT');
+  expect(await store.get(row.workspaceId)).toEqual(replacement);
+});

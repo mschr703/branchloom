@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
@@ -72,33 +72,59 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
   const mutationId = useRef<string | null>(null);
   const snapshotRequestEpoch = useRef(0);
   const focusedSourcePending = useRef(false);
+  const editorEpoch = useRef(0);
+  const resetEditor = useCallback((confirmed: TeamCalendarEvent | null) => {
+    editorEpoch.current++;
+    mutationId.current = null;
+    setBusy(false); setConfirmCancel(false);
+    setEditing(confirmed); setForm(confirmed ? fromEvent(confirmed) : emptyForm());
+  }, []);
+  const clearAccess = useCallback(() => {
+    snapshotRequestEpoch.current++;
+    focusedSourcePending.current = false;
+    setSnapshot(null); setNotice(''); setStale(false); resetEditor(null);
+  }, [resetEditor]);
+
+  // A read-only detail must follow the confirmed event, never the former editor's draft.
+  useLayoutEffect(() => {
+    if (!canManage) resetEditor(snapshot?.events.find((item) => item.id === editing?.id) ?? null);
+  }, [canManage, snapshot, editing?.id, resetEditor]);
+
+  const refresh = useCallback(async (source: 'poll' | 'manual' | 'saved') => {
+    if (focusedSourcePending.current) return;
+    const request = ++snapshotRequestEpoch.current;
+    const editor = editorEpoch.current;
+    const current = () => request === snapshotRequestEpoch.current && (source !== 'saved' || editor === editorEpoch.current);
+    try {
+      const next = await window.studio.teamCalendarEvents({ workspaceId, projectId });
+      if (!current()) return;
+      setSnapshot(next); setStale(false);
+      setError((previous) => source === 'poll' && previous === STALE_FOCUS_ERROR ? previous : '');
+    } catch (reason) {
+      if (!current()) return;
+      if (accessLost(reason)) { clearAccess(); setError(messageOf(reason)); return; }
+      setStale(true);
+      setError(source === 'saved' ? 'Termin gespeichert. Die aktuelle Teamagenda konnte noch nicht neu geladen werden.' : messageOf(reason));
+    }
+  }, [workspaceId, projectId, clearAccess]);
 
   useEffect(() => {
-    let active = true;
     let pending = false;
     const load = async () => {
-      if (!active || pending || focusedSourcePending.current || document.hidden) return;
+      if (pending || document.hidden) return;
       pending = true;
-      const requestEpoch = ++snapshotRequestEpoch.current;
-      try {
-        const next = await window.studio.teamCalendarEvents({ workspaceId, projectId });
-        if (active && requestEpoch === snapshotRequestEpoch.current) { setSnapshot(next); setStale(false);
-          setError((current) => current === STALE_FOCUS_ERROR ? current : ''); }
-      } catch (reason) {
-        if (active && requestEpoch === snapshotRequestEpoch.current) {
-          if (accessLost(reason)) {
-            setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
-          }
-          setStale(!accessLost(reason)); setError(messageOf(reason));
-        }
-      } finally { pending = false; }
+      try { await refresh('poll'); }
+      finally { pending = false; }
     };
     void load();
     const timer = setInterval(() => { void load(); }, 5_000);
     const onVisible = () => { if (!document.hidden) void load(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [workspaceId, projectId]);
+    return () => {
+      snapshotRequestEpoch.current++; editorEpoch.current++;
+      clearInterval(timer); document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     if (!focusEvent) return;
@@ -106,8 +132,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
     focusedSourcePending.current = true;
     const requestEpoch = ++snapshotRequestEpoch.current;
     // A cached calendar row cannot prove that the linked source still exists at this time.
-    setEditing(null); setForm(emptyForm()); setConfirmCancel(false);
-    mutationId.current = null; setNotice(''); setError('');
+    resetEditor(null); setNotice(''); setError('');
     void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
       if (!active || requestEpoch !== snapshotRequestEpoch.current) return;
       setSnapshot(current); setStale(false);
@@ -120,14 +145,13 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
       setEditing(target); setForm(fromEvent(target));
       setNotice('Verknüpften Termin geöffnet.'); setError('');
     }).catch((reason: unknown) => { if (active && requestEpoch === snapshotRequestEpoch.current) {
-      if (accessLost(reason)) {
-        setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
-      } else setStale(true);
+      if (accessLost(reason)) clearAccess();
+      else setStale(true);
       setError(messageOf(reason));
     } }).finally(() => { if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; });
     return () => { active = false;
       if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; };
-  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId]);
+  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>
@@ -167,7 +191,8 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
     mutationId.current = null; setNotice(''); setError('');
   }
   async function save(cancelled = false) {
-    if (busy) return;
+    if (!snapshot || !canManage || busy || stale) return;
+    const epoch = editorEpoch.current;
     if (!form.title.trim() || !form.startLocal || !form.endLocal) {
       setError('Titel, Anfang und Ende sind erforderlich.'); return;
     }
@@ -189,16 +214,18 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
         mutationId: mutationId.current, kind: form.kind, title: form.title,
         startsAt: start.toISOString(), endsAt: end.toISOString(), timeZone: zone,
         agenda: form.agenda, participantIds: form.participantIds, cardId: form.cardId, cancelled });
+      if (epoch !== editorEpoch.current) return;
       mutationId.current = null;
       setEditing(result.event); setForm(fromEvent(result.event)); setConfirmCancel(false);
       setNotice(cancelled ? 'Termin abgesagt.' : result.repeated ? 'Termin bereits gespeichert.' : 'Termin gespeichert.');
       setSnapshot((current) => current ? { ...current, events: [
         ...current.events.filter((item) => item.id !== result.event.id), result.event,
       ].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id)) } : current);
-      try { setSnapshot(await window.studio.teamCalendarEvents({ workspaceId, projectId })); setStale(false); }
-      catch { setStale(true); setError('Termin gespeichert. Die aktuelle Teamagenda konnte noch nicht neu geladen werden.'); }
+      await refresh('saved');
     } catch (reason) {
+      if (epoch !== editorEpoch.current) return;
       const message = messageOf(reason);
+      if (accessLost(reason)) { clearAccess(); setError(message); return; }
       if (message.includes('Coordinator is unavailable')) setStale(true);
       setError(message.includes('Calendar details or participants are invalid')
         ? 'Termindaten oder Teilnehmende sind nicht mehr gültig. Mitglieder aktualisieren und den Termin erneut auswählen. Deine nicht gesendeten Eingaben bleiben hier erhalten.'
@@ -206,7 +233,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
           ? 'Der Termin wurde inzwischen geändert. Kalender aktualisieren und den Termin erneut auswählen. Deine nicht gesendeten Eingaben bleiben hier erhalten.'
           : message);
     }
-    finally { setBusy(false); }
+    finally { if (epoch === editorEpoch.current) setBusy(false); }
   }
   function shiftMonth(direction: number) {
     setMonth((current) => new Date(current.getFullYear(), current.getMonth() + direction, 1));
@@ -215,13 +242,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
 
   return <section className="team-calendar" aria-label="Teamkalender">
     <header className="team-calendar-header"><div><h3>Teamkalender</h3><p>Gemeinsame Meetings und Reviews für dieses Projekt.</p></div>
-      <button type="button" className="secondary-button small" onClick={() => void window.studio.teamCalendarEvents({ workspaceId, projectId })
-        .then((next) => { setSnapshot(next); setStale(false); setError(''); }).catch((reason: unknown) => {
-          if (accessLost(reason)) {
-            setSnapshot(null); setEditing(null); setForm(emptyForm()); mutationId.current = null;
-          }
-          setStale(!accessLost(reason)); setError(messageOf(reason));
-        })}>Aktualisieren</button></header>
+      <button type="button" className="secondary-button small" onClick={() => void refresh('manual')}>Aktualisieren</button></header>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">Zuletzt bestätigter Stand von {new Date(snapshot.observedAt).toLocaleTimeString('de-DE')}. Neue Änderungen sind möglicherweise noch nicht sichtbar; Speichern nach Aktualisierung.</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
@@ -256,7 +277,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
             </li>)}</ol></section> : null}
         </div>
       </div>
-      <aside className="team-calendar-detail" aria-label="Termindetails">
+      {snapshot && <aside className="team-calendar-detail" aria-label="Termindetails">
         <div className="team-calendar-detail-head"><h4>{editing ? 'Termin' : 'Neuer Termin'}</h4>{canManage ? <button type="button" className="text-button" onClick={startNew}>Neu</button> : null}</div>
         {!canManage && !editing ? <p>Wähle einen Termin in der Agenda, um seine Details zu lesen.</p> : <>
           <fieldset disabled={!canManage || busy || Boolean(editing?.cancelledAt)}><label>Art<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">Meeting</option><option value="review">Review</option></select></label>
@@ -276,7 +297,7 @@ export function TeamCalendarView({ workspaceId, projectId, canManage, members, c
           {canManage && !editing?.cancelledAt ? <div className="team-calendar-actions"><button type="button" className="primary-button small" disabled={busy || stale} onClick={() => void save()}>{busy ? 'Speichert…' : editing ? 'Änderungen speichern' : 'Termin anlegen'}</button>
             {editing ? <button type="button" className="text-button" disabled={busy || stale} onClick={() => { if (confirmCancel) void save(true); else setConfirmCancel(true); }}>{confirmCancel ? 'Absage bestätigen' : 'Absagen'}</button> : null}</div> : null}
         </>}
-      </aside>
+      </aside>}
     </div>
   </section>;
 }

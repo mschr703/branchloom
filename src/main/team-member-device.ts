@@ -8,12 +8,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 /** Member checkout paths and the worker identity remain in this device's local database. */
 export class TeamMemberDevice {
   constructor(private readonly db: Database.Database) {
+    // Older team_member_checkouts rows contain no member identity. Leave those
+    // rows and folders intact, but never guess who selected one of them.
     db.exec(`CREATE TABLE IF NOT EXISTS team_member_device (
       id INTEGER PRIMARY KEY CHECK(id = 1), device_id TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS team_member_checkouts (
-      workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, checkout_path TEXT NOT NULL,
-      PRIMARY KEY(workspace_id, project_id)
+    CREATE TABLE IF NOT EXISTS team_member_checkouts_by_member (
+      workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, member_id TEXT NOT NULL, checkout_path TEXT NOT NULL,
+      PRIMARY KEY(workspace_id, project_id, member_id)
     );`);
   }
 
@@ -26,25 +28,27 @@ export class TeamMemberDevice {
     return id;
   }
 
-  checkout(workspaceId: string, projectId: string): string | null {
-    this.checkIds(workspaceId, projectId);
-    const row = this.db.prepare('SELECT checkout_path AS path FROM team_member_checkouts WHERE workspace_id = ? AND project_id = ?')
-      .get(workspaceId, projectId) as { path: string } | undefined;
+  checkout(workspaceId: string, projectId: string, memberId: string): string | null {
+    this.checkIds(workspaceId, projectId, memberId);
+    const row = this.db.prepare(`SELECT checkout_path AS path FROM team_member_checkouts_by_member
+      WHERE workspace_id = ? AND project_id = ? AND member_id = ?`)
+      .get(workspaceId, projectId, memberId) as { path: string } | undefined;
     return row?.path ?? null;
   }
 
-  setCheckout(workspaceId: string, projectId: string, path: string): string {
-    this.checkIds(workspaceId, projectId);
+  setCheckout(workspaceId: string, projectId: string, memberId: string, path: string): string {
+    this.checkIds(workspaceId, projectId, memberId);
     if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) throw new Error('Choose an absolute local checkout path.');
     const normalized = resolve(path);
-    this.db.prepare(`INSERT INTO team_member_checkouts (workspace_id, project_id, checkout_path)
-      VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
-      .run(workspaceId, projectId, normalized);
+    this.db.prepare(`INSERT INTO team_member_checkouts_by_member (workspace_id, project_id, member_id, checkout_path)
+      VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, project_id, member_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
+      .run(workspaceId, projectId, memberId, normalized);
     return normalized;
   }
 
-  private checkIds(workspaceId: string, projectId: string): void {
-    if (!UUID.test(workspaceId) || !UUID.test(projectId)) throw new Error('Invalid team checkout target.');
+  private checkIds(workspaceId: string, projectId: string, memberId: string): void {
+    if (![workspaceId, projectId, memberId].every(value => typeof value === 'string' && UUID.test(value)))
+      throw new Error('Invalid team checkout target.');
   }
 }
 
@@ -68,5 +72,7 @@ export function localMemberWorktreePath(worktreeBase: string, projectId: string,
   const actual = realpathSync.native(candidate);
   const child = relative(root, actual);
   if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Member worktree escaped the local app-data root.');
+  // A junction within the root can point at a different member's run as well.
+  if (relative(candidate, actual)) throw new Error('Member worktree was redirected.');
   return actual;
 }

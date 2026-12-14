@@ -8,13 +8,19 @@ interface Encryptor {
   decryptStringAsync(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
 }
 
-export interface PendingTeamDraftUpdate {
+export interface TeamDraftTarget {
   workspaceId: string;
   projectId: string;
   cardId: string;
+}
+
+export interface PendingTeamDraftUpdate extends TeamDraftTarget {
   mutationId: string;
   update: string;
 }
+
+export type TeamDraftScope = TeamDraftTarget & { memberId: string };
+export type OwnedTeamDraftUpdate = PendingTeamDraftUpdate & TeamDraftScope;
 
 export interface StagedTeamDraftUpdate extends PendingTeamDraftUpdate {
   supersedes?: string;
@@ -25,10 +31,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const MAX_OUTBOX = 100;
 const MAX_FILE = 1_500_000;
 
-function checked(value: unknown): PendingTeamDraftUpdate {
+function sameDraft(a: TeamDraftScope, b: TeamDraftScope): boolean {
+  return a.workspaceId === b.workspaceId && a.memberId === b.memberId &&
+    a.projectId === b.projectId && a.cardId === b.cardId;
+}
+
+function checked(value: unknown): OwnedTeamDraftUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Saved team draft update is invalid.');
-  const item = value as Partial<PendingTeamDraftUpdate>;
+  const item = value as Partial<OwnedTeamDraftUpdate>;
   if (typeof item.workspaceId !== 'string' || !UUID.test(item.workspaceId) ||
+    typeof item.memberId !== 'string' || !UUID.test(item.memberId) ||
     typeof item.projectId !== 'string' || !UUID.test(item.projectId) ||
     typeof item.cardId !== 'string' || !UUID.test(item.cardId) ||
     typeof item.mutationId !== 'string' || !UUID.test(item.mutationId) ||
@@ -36,7 +48,7 @@ function checked(value: unknown): PendingTeamDraftUpdate {
     Buffer.from(item.update, 'base64').toString('base64') !== item.update) {
     throw new Error('Saved team draft update is invalid.');
   }
-  return { workspaceId: item.workspaceId, projectId: item.projectId, cardId: item.cardId,
+  return { workspaceId: item.workspaceId, memberId: item.memberId, projectId: item.projectId, cardId: item.cardId,
     mutationId: item.mutationId, update: item.update };
 }
 
@@ -47,30 +59,33 @@ export class TeamDraftOutboxStore {
   private readonly staged = new Set<string>();
 
   constructor(userDataDirectory: string, private readonly secure: Encryptor) {
-    this.file = join(userDataDirectory, 'team-draft-outbox.bin');
+    // The original team-draft-outbox.bin has no evidence of authorship. Leave its
+    // encrypted bytes untouched, even if only one member is currently signed in.
+    this.file = join(userDataDirectory, 'team-draft-outbox-v2.bin');
   }
 
-  async list(filter?: { workspaceId: string; projectId: string; cardId: string }, forReplay = false): Promise<PendingTeamDraftUpdate[]> {
+  async list(scope: TeamDraftScope, forReplay = false): Promise<OwnedTeamDraftUpdate[]> {
+    if (![scope.workspaceId, scope.memberId, scope.projectId, scope.cardId].every((id) => typeof id === 'string' && UUID.test(id)))
+      throw new Error('Invalid team draft scope.');
     // A card can be reopened while the previous editor's last write is still being sealed.
     return this.mutate(async () => {
       const items = await this.read();
-      const selected = filter ? items.filter((item) => item.workspaceId === filter.workspaceId &&
-        item.projectId === filter.projectId && item.cardId === filter.cardId) : items;
+      const selected = items.filter((item) => sameDraft(item, scope));
       if (forReplay) for (const item of selected) this.staged.delete(item.mutationId);
       return selected;
     });
   }
 
-  enqueue(input: PendingTeamDraftUpdate): Promise<void> {
+  enqueue(input: OwnedTeamDraftUpdate): Promise<void> {
     return this.save(input, false);
   }
 
   /** The editor can compact its own queued tail, never the mutation awaiting a network reply. */
-  stage(input: StagedTeamDraftUpdate): Promise<void> {
+  stage(input: StagedTeamDraftUpdate & TeamDraftScope): Promise<void> {
     return this.save(input, true);
   }
 
-  private async save(input: StagedTeamDraftUpdate, stage: boolean): Promise<void> {
+  private async save(input: StagedTeamDraftUpdate & TeamDraftScope, stage: boolean): Promise<void> {
     await this.mutate(async () => {
       const item = checked(input);
       const supersedes = stage ? input.supersedes : undefined;
@@ -85,6 +100,8 @@ export class TeamDraftOutboxStore {
           throw new Error('Invalid draft update chain.');
         }
         for (const delta of input.predecessors) {
+          if (!delta || typeof delta !== 'object' || !sameDraft(item, { ...item, ...delta }))
+            throw new Error('Invalid draft update chain.');
           const prior = checked({ ...item, mutationId: delta.mutationId, update: delta.update });
           const saved = items.find((entry) => entry.mutationId === prior.mutationId);
           if (prior.mutationId === item.mutationId || prior.mutationId === supersedes ||
@@ -99,10 +116,8 @@ export class TeamDraftOutboxStore {
         return;
       }
       const replaced = supersedes && items.find((saved) => saved.mutationId === supersedes);
+      if (replaced && !sameDraft(replaced, item)) throw new Error('Cannot replace a draft update for another card or member.');
       if (replaced && this.staged.has(replaced.mutationId)) {
-        if (replaced.workspaceId !== item.workspaceId || replaced.projectId !== item.projectId || replaced.cardId !== item.cardId) {
-          throw new Error('Cannot replace a draft update for another card.');
-        }
         items.splice(items.indexOf(replaced), 1);
       }
       if (items.length >= MAX_OUTBOX) throw new Error('Team draft outbox is full. Reconnect before editing more.');
@@ -112,12 +127,16 @@ export class TeamDraftOutboxStore {
     });
   }
 
-  async acknowledge(mutationId: string): Promise<void> {
+  async acknowledge(input: OwnedTeamDraftUpdate): Promise<void> {
     await this.mutate(async () => {
-      if (!UUID.test(mutationId)) throw new Error('Invalid team draft mutation ID.');
+      const acknowledged = checked(input);
       const items = await this.read();
-      await this.write(items.filter((item) => item.mutationId !== mutationId));
-      this.staged.delete(mutationId);
+      const match = items.find((item) => item.mutationId === acknowledged.mutationId);
+      if (!match) return;
+      if (!sameDraft(match, acknowledged) || match.update !== acknowledged.update)
+        throw new Error('Cannot acknowledge a different draft update.');
+      await this.write(items.filter((item) => item !== match));
+      this.staged.delete(match.mutationId);
     });
   }
 
@@ -127,7 +146,7 @@ export class TeamDraftOutboxStore {
     return result;
   }
 
-  private async read(): Promise<PendingTeamDraftUpdate[]> {
+  private async read(): Promise<OwnedTeamDraftUpdate[]> {
     let sealed: Buffer;
     try { sealed = await readFile(this.file); }
     catch (error) {
@@ -149,7 +168,7 @@ export class TeamDraftOutboxStore {
     } catch { throw new Error('Saved team draft updates could not be decrypted.'); }
   }
 
-  private async write(items: PendingTeamDraftUpdate[]): Promise<void> {
+  private async write(items: OwnedTeamDraftUpdate[]): Promise<void> {
     if (!items.length) { await rm(this.file, { force: true }); return; }
     if (!await this.secure.isAsyncEncryptionAvailable()) throw new Error('Protected team draft storage is unavailable.');
     const serialized = JSON.stringify(items);

@@ -1,3 +1,15 @@
+.team-saved-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .team-workspace-settings .team-workspace-join .team-cloud-switch {
   display: flex;
   align-items: center;

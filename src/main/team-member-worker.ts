@@ -25,7 +25,7 @@ type WorkerTarget = { workspaceId: string; projectId: string; runId: string; dev
 
 /** The coordinator transport is injectable so the worker cannot access stored team credentials. */
 export interface TeamMemberRunRemote {
-  reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number;
+  reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number; expectedMemberId?: string;
     mutationId: string; coordinationVersion?: number }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef }>;
   claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef }): Promise<{ run: TeamMemberRun; claimed: boolean }>;
   teamCoordination?(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot>;
@@ -44,6 +44,8 @@ export interface TeamMemberWorkerInput {
   mutationId: string; deviceId: string;
   /** Explicitly selected on this member's device. Never sent to the coordinator. */
   checkoutPath: string;
+  /** Supplied by desktop checkout setup. Reject a switched account before using its local path. */
+  checkoutSession?: { memberId: string; assertCurrent: () => Promise<void> };
   /** Local app-data worktree parent. Never sent to the coordinator. */
   worktreeBase: string;
   agent: AgentPreset;
@@ -91,6 +93,7 @@ function checkoutRoot(path: string): string {
 function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
   if (!run || !UUID.test(run.id) || run.workspaceId !== input.workspaceId || run.projectId !== input.projectId ||
     run.cardId !== input.cardId || !UUID.test(run.actorId) || run.deviceId !== input.deviceId ||
+    (input.checkoutSession && run.actorId !== input.checkoutSession.memberId) ||
     run.mutationId !== input.mutationId ||
     run.cardRevision !== input.expectedRevision || !HASH.test(run.baseCommit) ||
     typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
@@ -194,11 +197,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (input.agent.kind === 'custom' && !input.agent.args.some((arg) => arg.includes('{prompt}'))) {
     throw new Error('The custom local agent must accept the task prompt explicitly.');
   }
+  await input.checkoutSession?.assertCurrent();
   const root = checkoutRoot(input.checkoutPath);
   const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
   const reserve = await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
     cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
-    mutationId: input.mutationId, ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
+    mutationId: input.mutationId, ...(input.checkoutSession ? { expectedMemberId: input.checkoutSession.memberId } : {}),
+    ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
   confirmedRun(reserve.run, input);
   const run = reserve.run;
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
@@ -212,6 +217,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   try {
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     if (run.state !== 'reserved') throw new Error('This member run has already been claimed or completed.');
+    await input.checkoutSession?.assertCurrent();
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
     if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
     const planningContext = run.cardPlanningContext ?? '';
@@ -239,6 +245,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       (planningContext ? `\n\n${planningContext}` : '');
     if (task.length > 30_000) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
+    await input.checkoutSession?.assertCurrent();
     mkdirSync(input.worktreeBase, { recursive: true });
     const base = realpathSync.native(input.worktreeBase);
     if (within(root, base) || within(base, root)) throw new Error('Member worktree directory must be outside the selected checkout.');
@@ -277,7 +284,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const localSignal = input.signal ? AbortSignal.any([input.signal, accessStop.signal]) : accessStop.signal;
     const sendRunningReport = () => {
       if (!childAlive || reportRejected || runningReport) return;
-      runningReport = Promise.resolve().then(() => input.remote.reportMemberRun({ ...target, state: 'running' }))
+      runningReport = Promise.resolve().then(() => input.checkoutSession?.assertCurrent())
+        .then(() => input.remote.reportMemberRun({ ...target, state: 'running' }))
         .then((reported) => {
           if (reported.id !== run.id || reported.workspaceId !== run.workspaceId ||
             reported.projectId !== run.projectId || reported.cardId !== run.cardId ||
@@ -333,6 +341,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         localSignal.addEventListener('abort', revoke, { once: true });
         startError = undefined;
       }
+      await input.checkoutSession?.assertCurrent();
       if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
       processResult = !args || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
         codexJson: input.agent.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal, onSpawn: () => {
@@ -382,6 +391,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     let reportConfirmed = false;
     try {
+      await input.checkoutSession?.assertCurrent();
       const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths, ...receipt });
       reportConfirmed = reported.id === run.id && reported.workspaceId === run.workspaceId &&
         reported.projectId === run.projectId && reported.cardId === run.cardId &&

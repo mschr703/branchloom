@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -39,12 +40,13 @@ async function fixture() {
     const db = new StudioStore(join(dir, 'desktop.sqlite'));
     const device = new TeamMemberDevice(db.db);
     const picker = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
-    const remote = new TeamRemoteClient(new TeamConnectionStore(dir, secure), new TeamJoinAttemptStore(dir, secure),
+    const connections = new TeamConnectionStore(dir, secure);
+    const remote = new TeamRemoteClient(connections, new TeamJoinAttemptStore(dir, secure),
       async (target, options) => {
         if (typeof options?.body === 'string') sent.push(options.body);
         return fetch(String(target).replace(url, serverInstance.address), options);
       });
-    return { dir, remote, db, device, picker, setup: new TeamAgentSetupService(remote, device, dir, picker) };
+    return { dir, remote, connections, db, device, picker, setup: new TeamAgentSetupService(remote, device, dir, picker) };
   }
   const owner = profile('owner'), guest = profile('developer');
   await owner.remote.connectHostedOwner({ coordinatorUrl: url, credential: secret });
@@ -84,6 +86,97 @@ it('links two private copies to the hosted empty base, survives restart and resp
   } finally { await t.dispose(); }
 });
 
+it('keeps the previous private files untouched when the same person rejoins with a new membership', async () => {
+  const t = await fixture();
+  const { owner, scope, grant, guest } = t;
+  try {
+    await owner.setup.publish({ ...scope, kind: 'empty', commit: null, expectedRevision: 0 });
+    await owner.remote.setTeamAgentStart(grant);
+    const old = await guest.setup.prepare(scope);
+    const draft = join(old.checkoutPath!, 'private-draft.txt');
+    writeFileSync(draft, 'private draft');
+    await owner.remote.revokeHostedMember({ workspaceId: scope.workspaceId, memberId: grant.memberId });
+    await expect(guest.setup.localCheckout(scope)).rejects.toThrow();
+    await guest.connections.remove(scope.workspaceId);
+    await expect(guest.setup.read(scope)).rejects.toThrow();
+    const invite = await owner.remote.inviteHostedMember({ ...scope, role: 'developer' });
+    const joined = await guest.remote.beginJoin({ coordinatorUrl: invite.coordinatorUrl,
+      inviteSecret: invite.inviteSecret, displayName: 'Developer' });
+    expect(joined.memberId).not.toBe(grant.memberId);
+    await owner.remote.setTeamAgentStart({ ...grant, memberId: joined.memberId });
+    expect((await guest.setup.localCheckout(scope)).checkoutPath).toBeNull();
+    expect(await guest.setup.read(scope)).toMatchObject({ checkoutPath: null, localCommit: null, ready: false });
+    const current = await guest.setup.prepare(scope);
+    expect(current.checkoutPath).not.toBe(old.checkoutPath);
+    expect(current.localCommit).toBe(old.localCommit);
+    expect(readdirSync(current.checkoutPath!)).toEqual(['.git']);
+    expect(readFileSync(draft, 'utf8')).toBe('private draft');
+    expect(guest.device.checkout(scope.workspaceId, scope.projectId, grant.memberId)).toBe(old.checkoutPath);
+    await t.restart();
+    expect(await guest.setup.read(scope)).toEqual(current);
+    expect(t.sent.join('')).not.toContain('private-draft');
+  } finally { await t.dispose(); }
+}, 30_000);
+
+it('rejects identity changes during folder selection and stale reads even for a refreshed credential', async () => {
+  const t = await fixture();
+  const { owner, scope, guest, grant } = t;
+  try {
+    await owner.remote.setTeamAgentStart(grant);
+    const previous = (await guest.connections.get(scope.workspaceId))!;
+    const replacement = (await owner.connections.get(scope.workspaceId))!;
+    guest.picker.mockImplementationOnce(async () => {
+      await guest.connections.save(replacement);
+      return join(t.root, 'old-selection');
+    });
+    await expect(guest.setup.chooseLegacy(scope)).rejects.toThrow();
+    expect((await guest.setup.localCheckout(scope)).checkoutPath).toBeNull();
+    expect(guest.device.checkout(scope.workspaceId, scope.projectId, previous.memberId)).toBeNull();
+    const before = t.sent.length;
+    await expect(guest.remote.reserveMemberRun({ ...scope, cardId: randomUUID(), deviceId: guest.device.deviceId(),
+      mutationId: randomUUID(), expectedRevision: 0, expectedMemberId: previous.memberId })).rejects.toThrow('account changed');
+    expect(t.sent.length).toBe(before);
+    await guest.connections.save(previous);
+    guest.device.setCheckout(scope.workspaceId, scope.projectId, previous.memberId, join(t.root, 'private'));
+    const oldWorkspace = await guest.remote.workspace(scope.workspaceId);
+    vi.spyOn(guest.remote, 'workspace').mockImplementationOnce(async () => {
+      await guest.connections.save({ ...previous, credential: randomBytes(32).toString('base64url') });
+      return oldWorkspace;
+    });
+    await expect(guest.setup.localCheckout(scope)).rejects.toThrow();
+    await guest.connections.save(previous);
+    expect((await guest.setup.localCheckout(scope)).checkoutPath).toBe(join(t.root, 'private'));
+  } finally { await t.dispose(); }
+});
+
+it('requires a current matching actor, device, card and completion receipt to reopen worktrees', async () => {
+  const t = await fixture();
+  const { guest, scope, grant } = t;
+  try {
+    const target = { ...scope, cardId: randomUUID(), runId: randomUUID() };
+    const base = guest.db.worktreeBase;
+    const folder = join(base, scope.projectId, target.runId);
+    mkdirSync(folder, { recursive: true });
+    const receipt = { ...scope, id: target.runId, actorId: grant.memberId, deviceId: guest.device.deviceId(),
+      cardId: target.cardId, mutationId: randomUUID(), cardRevision: 0, baseCommit: emptyTeamCommit(scope.projectId),
+      cardTitle: 'Synthetic task', state: 'succeeded' as const, createdAt: new Date().toISOString(),
+      expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0,
+      stopRequestedAt: null, changedPaths: [] };
+    const read = vi.spyOn(guest.remote, 'memberRunForCard').mockResolvedValue(receipt);
+    expect(await guest.setup.ownedWorktree(target, base)).toBe(realpathSync.native(folder));
+    for (const mismatch of [{ id: randomUUID() }, { actorId: randomUUID() }, { deviceId: randomUUID() },
+      { workspaceId: randomUUID() }, { projectId: randomUUID() }, { cardId: randomUUID() }, { state: 'running' as const }]) {
+      read.mockResolvedValueOnce({ ...receipt, ...mismatch });
+      expect(await guest.setup.ownedWorktree(target, base)).toBeNull();
+    }
+    read.mockImplementationOnce(async () => {
+      await guest.connections.remove(scope.workspaceId);
+      return receipt;
+    });
+    await expect(guest.setup.ownedWorktree(target, base)).rejects.toThrow();
+  } finally { await t.dispose(); }
+});
+
 it('shares only a confirmed commit, rejects stale selections and keeps the previous member folder on mismatch', async () => {
   const t = await fixture();
   const { root, owner, guest, scope, grant } = t;
@@ -98,7 +191,8 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
     git('-C', repo, 'add', 'local.txt'); git('-C', repo, 'commit', '-qm', 'one');
     owner.picker.mockResolvedValue(repo);
     const selected = await owner.setup.choose({ ...scope, forPublication: true });
-    expect(owner.device.checkout(scope.workspaceId, scope.projectId)).toBeNull();
+    const actor = (await owner.remote.workspace(scope.workspaceId)).member.id;
+    expect(owner.device.checkout(scope.workspaceId, scope.projectId, actor)).toBeNull();
     expect(selected?.ready).toBe(false);
     expect((await owner.setup.read(scope)).kind).toBe('unset');
     const request = { ...scope, kind: 'commit' as const, expectedRevision: 0, commit: selected!.localCommit };

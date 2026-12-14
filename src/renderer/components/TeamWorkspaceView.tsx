@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamRole } from '../../main/team-workspace';
 import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../../shared/team-member-color';
 import type { TeamPresenceMember } from '../../shared/team-presence';
-import { viewName } from './WorkspaceNavigation';
-import { ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, Search, Settings2, UserCog, UserPlus, Users, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, Search, Settings2, UserCog, UserPlus, Users, Workflow } from 'lucide-react';
+import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from './TeamPeopleActivity';
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
+import { TeamAccountButton } from './TeamAccountDialog';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
@@ -20,6 +21,7 @@ import { TeamCalendarView } from './TeamCalendarView';
 import './team-workspace-view.css';
 import './team-member-color.css';
 import './team-hub.css';
+import './TeamPeople.css';
 
 const teamAreas = [
   ['members', 'Mitglieder', Users], ['discussion', 'Teamgespräch', MessagesSquare],
@@ -101,7 +103,7 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
-  return <details name="member-options" className="team-member-color-control"><summary title={`Teamfarbe von ${member.displayName} ändern`}><Palette size={16} aria-hidden="true" /><span>Teamfarbe</span></summary>
+  return <details name="member-options" className="team-member-color-control"><summary aria-label={`Teamfarbe von ${member.displayName} ändern`} title={`Teamfarbe von ${member.displayName} ändern`}><Palette size={16} aria-hidden="true" /><span>Teamfarbe</span></summary>
     <label>{member.displayName}: Farbe<select value={next} disabled={busy}
       onChange={(event) => { setNext(event.currentTarget.value as TeamMemberColor); setError(''); mutationId.current = null; }}>
       {TEAM_MEMBER_COLORS.map((color) => <option key={color} value={color}>{colorNames[color]}</option>)}
@@ -109,38 +111,6 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
     <button type="button" className="secondary-button" disabled={busy || next === current} onClick={() => void save()}>{busy ? 'Speichert…' : 'Farbe speichern'}</button>
     {error ? <p className="inline-error" role="alert">{error} · Mitglieder aktualisieren und erneut versuchen.</p> : null}
   </details>;
-}
-
-function memberEvidence(member: { id: string; lastCardChangeAt?: string | null;
-  lastCardChangeCard?: { id: string; title: string } | null }, projectMember: TeamProjectMember | undefined,
-  presence: TeamPresenceMember[], presenceState: 'loading' | 'live' | 'unavailable', hasProjectAccess: boolean,
-  cards: CollaborativeTeamBoard['cards'], onOpenCard?: (cardId: string) => void) {
-  if (!hasProjectAccess) return <small>Kein Projektzugang</small>;
-  const location = presenceState === 'live' ? presence.find((item) => item.memberId === member.id) : null;
-  const openedCard = location?.cardId ? cards.find((card) => card.id === location.cardId) : undefined;
-  const unloadedCardId = location?.cardId && !openedCard ? location.cardId : null;
-  const presenceText = presenceState === 'unavailable' ? 'Live-Status nicht erreichbar'
-    : presenceState === 'loading' ? 'Live-Status wird geladen…'
-      : location ? `Online · ${viewName(location.view, 'de')}`
-        : 'Keine aktuelle Ansicht gemeldet';
-  const changedAt = projectMember?.lastCardChangeAt === undefined ? member.lastCardChangeAt : projectMember.lastCardChangeAt;
-  const changedCard = projectMember?.lastCardChangeCard === undefined
-    ? member.lastCardChangeCard : projectMember.lastCardChangeCard;
-  const editText = projectMember?.lastCardChangeAt === undefined && member.lastCardChangeAt === undefined
-    ? <span>Kartenänderungen nicht verfügbar</span>
-    : changedAt && Number.isFinite(Date.parse(changedAt))
-    ? <><time dateTime={changedAt} title={new Date(changedAt).toLocaleString('de-DE')}>Letzte Kartenänderung: {new Date(changedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
-      {changedCard && changedCard.id !== openedCard?.id ? <> · {onOpenCard ? <button type="button"
-        className="text-button team-member-card-link team-member-last-change-link"
-        onClick={() => onOpenCard(changedCard.id)} aria-label={`Zuletzt geänderte Karte ${changedCard.title} öffnen`}>
-        {changedCard.title}</button> : changedCard.title}</> : null}</>
-    : null;
-  return <span className="team-member-evidence"><small>{presenceText}{openedCard ? <> · {onOpenCard ?
-    <button type="button" className="text-button team-member-card-link" onClick={() => onOpenCard(openedCard.id)}
-      aria-label={`${openedCard.title} öffnen`}>{openedCard.title}</button> : openedCard.title}</> : unloadedCardId ? <> · {onOpenCard ?
-        <button type="button" className="text-button team-member-card-link" onClick={() => onOpenCard(unloadedCardId)}
-          aria-label="Geöffnete Karte laden">Karte laden</button> : 'Karte geöffnet'}</> : null}</small>
-    {editText ? <small>{editText}</small> : null}</span>;
 }
 
 export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
@@ -168,8 +138,8 @@ export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
     } catch (reason) { setError(messageOf(reason)); setConfirm(false); }
     finally { setBusy(false); }
   }
-  return <details name="member-options" className="team-member-role-control"><summary title={`Rolle von ${member.displayName} ändern`}><UserCog size={16} aria-hidden="true" /><span>Rolle ändern</span></summary>
-    <label>Neue Rolle<select aria-label={`${member.displayName}: Rolle wählen`} value={nextRole}
+  return <details name="member-options" className="team-member-role-control"><summary aria-label={`Rolle von ${member.displayName} ändern`} title={`Rolle von ${member.displayName} ändern`}><UserCog size={16} aria-hidden="true" /><span>Rolle ändern</span></summary>
+    <label>Neue Rolle für {member.displayName}<select aria-label={`${member.displayName}: Rolle wählen`} value={nextRole}
       disabled={busy} onChange={(event) => { setNextRole(event.currentTarget.value as Exclude<TeamRole, 'owner'>); setConfirm(false); setError(''); mutationId.current = null; }}>
       {assignableRoles.map((role) => <option key={role} value={role}>{roleNames[role]}</option>)}
     </select></label>
@@ -181,8 +151,8 @@ export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
   </details>;
 }
 
-export function TeamMemberOverview({ hosted, projectMembers, rosterError, currentMemberId, fallbackMember, onRefresh, workspaceId, projectId, onRoleChanged, agentAccess,
-  presence = [], presenceState = 'loading', canAssignColors = false, cards = [], onOpenCard }: {
+export function TeamMemberOverview({ hosted, projectMembers, rosterError, currentMemberId, fallbackMember, onRefresh,
+  workspaceId, projectId, onRoleChanged, agentAccess, canAssignColors = false, onOpenCard, ...snapshot }: PeopleSnapshot & {
   hosted: HostedTeamWorkspace | null;
   projectMembers?: TeamProjectMember[] | null;
   rosterError?: string;
@@ -193,26 +163,39 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   projectId?: string;
   onRoleChanged?: () => void;
   agentAccess?: 'owner' | 'start' | 'ask';
-  presence?: TeamPresenceMember[];
-  presenceState?: 'loading' | 'live' | 'unavailable';
   canAssignColors?: boolean;
-  cards?: CollaborativeTeamBoard['cards'];
   onOpenCard?: (cardId: string) => void;
 }) {
-  const [sort, setSort] = useState<MemberSort>('role');
+  const [sort, setSort] = useState<MemberSort | 'online'>('role');
   const [canManageAgents, setCanManageAgents] = useState(false);
-  const members = hosted ? sortTeamMembers(hosted.members, sort, hosted.defaultMemberAccess) : [];
   const [query, setQuery] = useState('');
-  const matches = (item: { displayName: string }) => item.displayName.toLocaleLowerCase('de').includes(query.trim().toLocaleLowerCase('de'));
-  const visibleProjectMembers = projectMembers ? [...projectMembers].sort((a, b) => {
-    const rank = sort === 'role' ? roleOrder[a.role] - roleOrder[b.role]
-      : sort === 'access' ? (a.projectAccess === 'edit' ? 0 : 1) - (b.projectAccess === 'edit' ? 0 : 1) : 0;
-    return rank || memberCollator.compare(a.displayName, b.displayName) || a.id.localeCompare(b.id);
-  }) : null;
-  const roster = hosted ? members : visibleProjectMembers;
-  const count = roster?.length;
-  const liveIds = new Set(presenceState === 'live' ? presence.map((item) => item.memberId) : []);
-  const onlineCount = roster?.filter((member) => liveIds.has(member.id)).length;
+  const setup = useRef<HTMLDivElement>(null);
+  const setupId = useId();
+  const activity = useTeamPeopleActivity(snapshot);
+  const byId = new Map(projectMembers?.map((row) => [row.id, row]));
+  const projectSetup = !hosted && workspaceId && projectId && agentAccess && agentAccess !== 'ask';
+  const localOwner = hosted?.members.some((row) => row.id === currentMemberId && !row.revokedAt && row.role === 'owner');
+  const directory = hosted ? sortTeamMembers(hosted.members, sort === 'online' ? 'name' : sort, hosted.defaultMemberAccess)
+    : projectMembers ? [...projectMembers].sort((a, b) => {
+      const rank = sort === 'role' ? roleOrder[a.role] - roleOrder[b.role]
+        : sort === 'access' ? Number(b.projectAccess === 'edit') - Number(a.projectAccess === 'edit') : 0;
+      return rank || memberCollator.compare(a.displayName, b.displayName) || a.id.localeCompare(b.id);
+    }) : null;
+  const people = directory?.map((member) => {
+    const local = 'extraCapabilities' in member ? member : null;
+    const project = byId.get(member.id);
+    const localAccess = hosted && local ? memberAccessLabel(local, hosted.defaultMemberAccess) : null;
+    // Local owners can see other workspace members. Project activity still needs current project access.
+    const hasAccess = projectMembers ? Boolean(project) : localAccess !== 'Kein Projektzugang';
+    const live = hasAccess && activity.locations.has(member.id);
+    return { member, local, project, localAccess, hasAccess, live };
+  });
+  if (sort === 'online') people?.sort((a, b) => Number(b.live) - Number(a.live));
+  const count = people?.length;
+  const onlineCount = people?.filter((row) => row.live).length;
+  const needle = query.trim().toLocaleLowerCase('de');
+  const matches = people?.filter(({ member }) => member.displayName.toLocaleLowerCase('de').includes(needle));
+
   function projectAccess(member: TeamProjectMember) {
     if (!workspaceId || !projectId || !onRoleChanged || agentAccess !== 'owner' || !canManageAgents ||
       member.id === currentMemberId || member.projectAccess !== 'edit' || !member.canEditDraft ||
@@ -223,62 +206,77 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
       <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
         workspaceId={workspaceId} projectId={projectId} member={member} onSaved={onRoleChanged} /></>;
   }
-  return <section className="team-members-overview" aria-label="Mitglieder">
-    {!hosted && workspaceId && projectId && agentAccess && (agentAccess === 'ask'
-      ? <p className="team-agent-request">Frag den Team-Owner nach der Freigabe, wenn du eigene Agenten auf diesem Gerät starten möchtest.</p>
-      : <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId}
-        owner={agentAccess === 'owner'} onGrantsAvailable={setCanManageAgents} />)}
-    <div className="team-section-heading">
-      <h3>{count !== undefined ? `${count} ${count === 1 ? 'Mitglied' : 'Mitglieder'}` : 'Mitglieder'}</h3>
-      {presenceState === 'live' && onlineCount !== undefined ?
-        <span className="team-online-count" data-live={onlineCount > 0}>{onlineCount} online</span> : null}
-      {roster ? <div className="team-members-controls">
-        {(roster.length > 5 || query) ? <label className="team-member-search"><Search size={15} />
-          <input type="search" aria-label="Mitglied suchen" placeholder="Mitglied suchen" value={query} onChange={(event) => setQuery(event.target.value)} />
-        </label> : null}
-        <label><ArrowUpDown size={14} aria-hidden="true" /><select aria-label="Mitglieder sortieren" value={sort}
-          onChange={(event) => setSort(event.currentTarget.value as MemberSort)}>
-          <option value="role">Rolle</option><option value="name">Name</option><option value="access">Projektzugang</option>
-        </select></label>
-        {onRefresh ? <button type="button" className="icon-button" title="Mitglieder aktualisieren" aria-label="Mitglieder aktualisieren"
-          onClick={onRefresh}><RefreshCw size={15} /></button> : null}
-      </div> : null}
-    </div>
-    {roster?.length ? <div className="team-member-columns" aria-hidden="true">
-      <span>Name</span><span>Aktivität</span><span>Teamrolle</span><span>Projektzugang</span><span />
-    </div> : null}
-    {roster && query && !roster.some(matches) ? <p className="team-workspace-muted">Kein Mitglied gefunden.</p> : null}
-    {hosted ? <ul className="team-members-list">{members.filter(matches).map((member) => {
-      const projectMember = projectMembers?.find((item) => item.id === member.id);
-      const hasProjectAccess = projectMembers ? Boolean(projectMember) : memberAccessLabel(member, hosted.defaultMemberAccess) !== 'Kein Projektzugang';
-      const profile = projectMember ?? member;
-      return <li key={member.id}>
-        <span className="team-member-avatar" data-live={hasProjectAccess && liveIds.has(member.id)}
-          data-color={memberColor(member.id, profile.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}</span>
-        <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{member.id === currentMemberId ? <small>Du</small> : null}</div>
-        {memberEvidence(member, projectMember, presence, presenceState, hasProjectAccess, cards, onOpenCard)}
-        <span className="team-member-role">{roleNames[member.role] ?? member.role}</span>
-        <span className="team-member-access">{memberAccessLabel(member, hosted.defaultMemberAccess)}</span>
-        <div className="team-member-actions">
-          {workspaceId && onRoleChanged && currentMemberId && member.id !== currentMemberId && member.role !== 'owner' ?
-            <TeamMemberRoleControl member={member} workspaceId={workspaceId} onSaved={onRoleChanged} /> : null}
-          {workspaceId && projectId && onRoleChanged && currentMemberId && hasProjectAccess && (member.id === currentMemberId ||
-            hosted.members.some((item) => item.id === currentMemberId && item.role === 'owner')) ?
-            <TeamMemberColorControl member={profile} workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} /> : null}
+
+  return <section className="team-members-overview team-people" aria-label="Mitglieder" data-setup={Boolean(projectSetup)}>
+    <div className="team-people-directory">
+      <div className="team-section-heading">
+        <h3>{count !== undefined ? `${count} ${count === 1 ? 'Mitglied' : 'Mitglieder'}` : 'Mitglieder'}</h3>
+        {activity.status === 'live' && onlineCount !== undefined &&
+          <span className="team-online-count" data-live={onlineCount > 0}>{onlineCount} online</span>}
+        {projectSetup && <button type="button" className="text-button team-people-setup-jump" aria-controls={setupId}
+          onClick={() => { setup.current?.focus(); setup.current?.scrollIntoView?.({ block: 'nearest' }); }}>
+          Projektstand <ArrowDown size={14} aria-hidden="true" />
+        </button>}
+        <div className="team-members-controls">
+          {people && (people.length > 5 || query) && <label className="team-member-search"><Search size={15} aria-hidden="true" />
+            <input type="search" aria-label="Mitglied suchen" placeholder="Mitglied suchen" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </label>}
+          {people && <label><ArrowUpDown size={14} aria-hidden="true" /><select title="Mitglieder sortieren" aria-label="Mitglieder sortieren" value={sort}
+            onChange={(event) => setSort(event.currentTarget.value as typeof sort)}>
+            <option value="role">Rolle</option><option value="name">Name</option><option value="access">Projektzugang</option>
+            {(activity.status === 'live' || sort === 'online') &&
+              <option value="online" disabled={activity.status !== 'live'}>Online zuerst</option>}
+          </select></label>}
+          {onRefresh && <button type="button" className="icon-button" title="Mitglieder aktualisieren" aria-label="Mitglieder aktualisieren"
+            onClick={onRefresh}><RefreshCw size={15} aria-hidden="true" /></button>}
         </div>
-      </li>;
-    })}</ul> : visibleProjectMembers ? <ul className="team-members-list">{visibleProjectMembers.filter(matches).map((member) => <li key={member.id}>
-      <span className="team-member-avatar" data-live={liveIds.has(member.id)} data-color={memberColor(member.id, member.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}</span>
-      <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{member.id === currentMemberId ? <small>Du</small> : null}</div>
-      {memberEvidence(member, member, presence, presenceState, true, cards, onOpenCard)}
-      <span className="team-member-role">{roleNames[member.role] ?? member.role}</span>
-      <span className="team-member-access">{projectAccess(member)}</span>
-      <div className="team-member-actions">
-        {workspaceId && projectId && onRoleChanged && (canAssignColors || member.id === currentMemberId) && member.colorRevision !== undefined ?
-          <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={member} workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} /> : null}
       </div>
-    </li>)}</ul> : rosterError ? <p className="inline-error" role="alert">Mitgliederliste nicht erreichbar: {rosterError}</p>
-      : <p className="team-workspace-muted">{fallbackMember ? 'Mitglieder werden geladen…' : 'Mitgliederliste wird geladen…'}</p>}
+      {people && activity.status !== 'live' && <p className="team-workspace-muted team-people-connection" role="status">
+        {activity.status === 'loading' ? 'Live-Status wird geladen…' : 'Live-Status nicht erreichbar'}
+      </p>}
+      {matches?.length ? <div className="team-member-columns" aria-hidden="true">
+        <span>Name und Rolle</span><span>Aktivität im Projekt</span><span>Projektzugang</span><span />
+      </div> : null}
+      {matches && !matches.length && <p className="team-workspace-muted" role="status">
+        {needle ? 'Kein Mitglied gefunden.' : 'Keine Mitglieder für dieses Projekt sichtbar.'}
+      </p>}
+      {matches ? <ul className="team-members-list">{matches.map(({ member, local, project, localAccess, hasAccess, live }) => {
+        const profile = project ?? member;
+        const self = member.id === currentMemberId;
+        const canColor = hasAccess && (local ? self || localOwner : (self || canAssignColors) && project?.colorRevision !== undefined);
+        return <li key={member.id}>
+          <span className="team-member-avatar" data-live={live}
+            data-color={memberColor(member.id, profile.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}</span>
+          <div className="team-people-name">
+            <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{self && <small>Du</small>}</div>
+            <span className="team-member-role">{roleNames[member.role] ?? member.role}</span>
+          </div>
+          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
+            : <span className="team-member-evidence" />}
+          <div className="team-member-access">
+            {!hasAccess ? 'Kein Projektzugang' : localAccess ?? (project && projectAccess(project))}
+          </div>
+          <div className="team-member-actions" onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            const details = event.currentTarget.querySelector<HTMLDetailsElement>('details[open]');
+            if (details) { details.open = false; details.querySelector('summary')?.focus(); }
+          }}>
+            {local && localOwner && workspaceId && onRoleChanged && !self && local.role !== 'owner' &&
+              <TeamMemberRoleControl member={local} workspaceId={workspaceId} onSaved={onRoleChanged} />}
+            {workspaceId && projectId && onRoleChanged && canColor &&
+              <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={profile}
+                workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} />}
+          </div>
+        </li>;
+      })}</ul> : rosterError ? <p className="inline-error" role="alert">Mitgliederliste nicht erreichbar: {rosterError}</p>
+        : <p className="team-workspace-muted" role="status">{fallbackMember ? 'Mitglieder werden geladen…' : 'Mitgliederliste wird geladen…'}</p>}
+      {!hosted && agentAccess === 'ask' &&
+        <p className="team-agent-request">Frag den Team-Owner nach der Freigabe, wenn du eigene Agenten auf diesem Gerät starten möchtest.</p>}
+    </div>
+    {projectSetup && <div ref={setup} id={setupId} tabIndex={-1} className="team-people-setup">
+      <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId}
+        owner={agentAccess === 'owner'} onGrantsAvailable={setCanManageAgents} />
+    </div>}
   </section>;
 }
 
@@ -308,7 +306,7 @@ export function TeamWorkspaceView(props: Props) {
   if (!props.workspaceId) return props.area && props.area !== 'team' ? null :
     <div className="team-workspace-page standard-page">
       <TeamEntry key={props.projectId} projectId={props.projectId} projectName={props.projectName}
-        onCreateProject={props.onCreateProject} onConnectionChange={props.onConnected} />
+        onCreateProject={props.onCreateProject} onConnectionChange={props.onConnected} onSignedOut={props.onSignedOut} />
     </div>;
   return <ProjectCollaboration key={`${props.workspaceId}/${props.projectId}/${props.area}`}
     {...props} workspaceId={props.workspaceId} projectId={props.projectId ?? ''} />;
@@ -319,38 +317,27 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   focusCalendar, focusWhiteboard, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
-  const [cloud, setCloud] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState('');
+  const [cloud, setCloud] = useState<{ memberId: string; displayName: string } | null>(null);
   useEffect(() => {
     if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
     let active = true;
     void window.studio.cloudAccountOrigin().then(async origin => {
       if (!origin || !active) return;
       const list = await window.studio.teamConnections();
-      if (active) setCloud(list.some(row => row.workspaceId === workspaceId && row.coordinatorUrl === origin + '/cloud'));
+      const saved = list.find(row => row.workspaceId === workspaceId && row.coordinatorUrl === origin + '/cloud');
+      if (active) setCloud(saved ? { memberId: saved.memberId, displayName: saved.displayName } : null);
     }).catch(() => undefined);
     return () => { active = false; };
   }, [workspaceId, localOwner, area, Boolean(onSignedOut)]);
 
-  async function signOut() {
-    if (signingOut || !cloud) return;
-    setSigningOut(true); setSignOutError('');
-    try {
-      await window.studio.disconnectCloudAccount(workspaceId);
-      onSignedOut?.(workspaceId);
-    } catch (reason) {
-      setSignOutError(String(reason).includes('CLOUD_ACTIVE')
-        ? 'Beende zuerst deinen laufenden Team-Agenten.'
-        : 'Abmelden fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.');
-    } finally { setSigningOut(false); }
-  }
   const [workspace, setWorkspace] = useState<RemoteWorkspace | null>(null);
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
   const [presence, setPresence] = useState<TeamPresenceMember[]>([]);
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
+  const [readStartedAt, setReadStartedAt] = useState<number>();
+  const viewer = useRef<RemoteWorkspace['member'] | null>(null);
   const [error, setError] = useState('');
   const [rosterError, setRosterError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
@@ -383,12 +370,20 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       try {
         const next = await window.studio.teamWorkspace(workspaceId);
         if (!active) return;
+        if (viewer.current && (viewer.current.id !== next.member.id || viewer.current.role !== next.member.role)) {
+          setBoard(null); setMembers(null); setHosted(null); setAccess(null); setRosterError('');
+          setManagerRunFocus(null); setWorkArea('members');
+          setPresence([]); setPresenceState('loading'); previousRoster = '';
+        }
+        viewer.current = next.member;
         if (!next.projects.some((item) => item.id === projectId)) {
           setWorkspace(next); setBoard(null); setMembers(null); setPresence([]); setHosted(null); setAccess(null);
+          setPresenceState('loading'); previousRoster = '';
           setError(projectId ? 'Dieses Projekt ist nicht mehr für dich freigegeben.' : '');
           return;
         }
         setWorkspace(next);
+        const startedAt = Date.now();
         const [boardResult, roster, locations] = await Promise.allSettled([
           window.studio.teamBoard({ workspaceId, projectId }), window.studio.teamProjectMembers({ workspaceId, projectId }),
           area === 'team' ? window.studio.teamProjectPresence({ workspaceId, projectId }) : Promise.resolve([]),
@@ -396,6 +391,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         if (!active) return;
         if (boardResult.status === 'rejected') throw boardResult.reason;
         setBoard(boardResult.value); setError('');
+        setReadStartedAt(startedAt);
         setPresence(locations.status === 'fulfilled' ? locations.value : []);
         setPresenceState(locations.status === 'fulfilled' ? 'live' : 'unavailable');
         if (roster.status === 'rejected') {
@@ -441,7 +437,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
 
   if (area === 'whiteboard') return <>
     {status}
-    {selectedProject && memberId && <TeamSharedWhiteboard {...scoped} memberId={memberId} board={board}
+    {selectedProject && memberId && <TeamSharedWhiteboard key={memberId} {...scoped} memberId={memberId} board={board}
       projectMembers={members} canEdit={selectedProject.canEditDraft} canProposePlan={selectedProject.canProposePlan}
       canAcceptPlan={selectedProject.canAcceptPlan} openNodeId={isHere(focusWhiteboard) ? focusWhiteboard!.nodeId : null}
       registerLeaveGuard={registerLeaveGuard} onOpenCard={openCard} />}
@@ -449,13 +445,13 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
 
   if (area === 'calendar') return <div className="standard-page team-project-calendar">
     {status}
-    {selectedProject && <TeamCalendarView {...scoped} canManage={admin && selectedProject.canManageTask}
+    {selectedProject && <TeamCalendarView key={memberId} {...scoped} canManage={admin && selectedProject.canManageTask}
       focusEvent={calendar?.eventId && calendar.startsAt ? { id: calendar.eventId, startsAt: calendar.startsAt, token: calendar.token } : null}
       members={members} cards={board?.cards.map(({ id, title, completedAt }) => ({ id, title, completedAt })) ?? []}
       boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false} onOpenCard={openCard} />}
   </div>;
 
-  if (area === 'reviews') return <div className="standard-page team-project-reviews">
+  if (area === 'reviews') return <div key={memberId} className="standard-page team-project-reviews">
     <h2>Teamfreigaben</h2>{status}
     {selectedProject && <>
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} onOpenNode={openNode}
@@ -470,15 +466,14 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   </div>;
 
   return <div className="team-workspace-page standard-page">
-    <div className="team-workspace-content">
+    <div key={memberId} className="team-workspace-content">
       <header className="team-workspace-header">
         <div className="team-heading"><h2>{teamName}</h2>
           {selectedProject && <div className="team-workspace-switches"><span>{selectedProject.name}</span></div>}
         </div>
         <div className="team-workspace-header-actions">
-          {cloud && <button type="button" className="text-button team-cloud-logout" disabled={signingOut}
-            title="Cloud-Konto auf diesem Gerät abmelden" onClick={() => void signOut()}>
-            {signingOut ? 'Abmelden…' : 'Abmelden'}</button>}
+          {cloud && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
+            displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
           <button type="button" className="text-button team-add-access" title="Einladung einlösen" aria-label="Einladung einlösen"
             onClick={() => setAccess('start')}><KeyRound size={16} /><span>Einladung einlösen</span></button>
           {owner && selectedProject ? <button type="button" className="icon-button" title="Zugriff verwalten" aria-label="Zugriff verwalten"
@@ -486,7 +481,6 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           {owner && selectedProject ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />Einladen</button> : null}
         </div>
       </header>
-      {signOutError && <p className="inline-error" role="alert">{signOutError}</p>}
       {status}
       {workspace && selectedProject && <>
         <nav className="team-work-area-switch" aria-label="Team">
@@ -497,7 +491,8 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
-          canAssignColors={owner} agentAccess={agentAccess} cards={board?.cards ?? []} onOpenCard={openCard} />}
+          canAssignColors={owner} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
+          observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
         {workArea === 'manager' && <>
           <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />
           <TeamManagerActivity {...scoped} isOwner={owner} visibleCards={board?.cards.map((card) => card.id) ?? []}
@@ -516,7 +511,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         </div>}
       </>}
       {access && (access === 'start' || owner) ? <TeamAccessDialog key={access} mode={access} teamName={teamName}
-        {...(access === 'start' ? { onConnectionChange: (id, project) => {
+        {...(access === 'start' ? { onSignedOut, onConnectionChange: (id, project) => {
           setAccess(null); onConnected?.(id, project);
         } } : { workspaceId, projectId: selectedProject?.id, projectName: selectedProject?.name })}
         onDismiss={() => { if (access === 'rights') refreshMembers(); setAccess(null); }} /> : null}

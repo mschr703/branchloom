@@ -30,7 +30,9 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
   const draft = vi.fn().mockResolvedValue({ update: '', revision: 0 });
   const pending = vi.fn().mockResolvedValue([]);
   const stage = vi.fn().mockResolvedValue(undefined);
+  const teamConnections = vi.fn().mockResolvedValue([{ workspaceId: 'workspace', memberId: 'member-a' }]);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamConnections,
     pendingTeamCardDraftUpdates: pending, teamCardDraft: draft,
     stageTeamCardDraftUpdate: stage,
     updateTeamCardDraft: update, resumeTeamCardDraftUpdates: resume,
@@ -45,7 +47,7 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
     if (!watchId || !onEvent) throw new Error('Team watch was not started.');
     onEvent({ watchId, ...payload } as TeamDraftWindowEvent);
   };
-  return { host, root, update, resume, draft, pending, stage, emit,
+  return { host, root, update, resume, draft, pending, stage, emit, teamConnections, start,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -82,6 +84,27 @@ it('shows only authenticated current viewers while the live card stream is conne
   } finally { await view.cleanup(); }
 });
 
+it('shows simultaneous work only for overlapping confirmed draft edits and clears the claim on reconnect', async () => {
+  const view = setup();
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />); });
+    const editors = [{ memberId: 'member-a', displayName: 'Alex', editing: true as const },
+      { memberId: 'member-b', displayName: 'Sam', editing: true as const }];
+    await act(async () => {
+      view.emit({ type: 'connected' });
+      view.emit({ event: { type: 'presence', members: [...editors, { memberId: 'member-c', displayName: 'Mila' }] } });
+    });
+    expect(view.host.querySelector('[data-together="true"]')?.textContent).toBe('Alex und Sam bearbeiten gemeinsam den Entwurf.');
+    expect(view.host.textContent).toContain('Geöffnet von: Mila');
+    await act(async () => { view.emit({ event: { type: 'presence', members: [editors[0]!] } }); });
+    expect(view.host.querySelector('[data-together="true"]')).toBeNull();
+    await act(async () => { view.emit({ type: 'connected' }); });
+    expect(view.host.textContent).not.toContain('Bearbeitet gerade');
+    expect(view.update).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('keeps an unconfirmed local edit visible and retries the original mutation without remounting', async () => {
   const update = vi.fn().mockRejectedValueOnce(new Error('Coordinator unavailable'))
     .mockResolvedValueOnce({ update: '', revision: 1, repeated: true });
@@ -107,6 +130,71 @@ it('keeps an unconfirmed local edit visible and retries the original mutation wi
   } finally { await view.cleanup(); }
 });
 
+it('pins retries to the opening account and clears local text before reconnecting as another member', async () => {
+  const update = vi.fn().mockRejectedValueOnce(new Error('Coordinator unavailable'))
+    .mockRejectedValueOnce(new Error('Team account changed before the request was sent.'));
+  const view = setup(update);
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => setInput(field, 'Unsent local text'));
+    expect(field.value).toBe('Unsent local text');
+    view.teamConnections.mockResolvedValue([{ workspaceId: 'workspace', memberId: 'member-b' }]);
+    await act(async () => { view.emit({ type: 'connected' }); });
+    expect(update.mock.calls.map(([input]) => input.expectedMemberId)).toEqual(['member-a', 'member-a']);
+    expect(view.start.mock.calls[0]![0].expectedMemberId).toBe('member-a');
+    expect(field.value).toBe('');
+    expect(field.disabled).toBe(true);
+    expect(view.host.textContent).toContain('Teamzugang hat sich geändert');
+    expect(view.host.textContent).not.toContain('bleiben hier sichtbar');
+    await act(async () => { view.emit({ type: 'connected' }); });
+    expect(update).toHaveBeenCalledTimes(2);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-sync-error button')!.click(); });
+    expect(view.start.mock.calls[1]![0].expectedMemberId).toBe('member-b');
+    expect(view.pending.mock.calls.at(-1)![0].expectedMemberId).toBe('member-b');
+    expect(field.value).toBe('');
+    expect(field.disabled).toBe(false);
+    expect(view.resume).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('does not load or replay saved edits before confirming access to the card', async () => {
+  const view = setup();
+  view.draft.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    expect(view.draft.mock.calls[0]![0].expectedMemberId).toBe('member-a');
+    expect(view.pending).not.toHaveBeenCalled();
+    expect(view.resume).not.toHaveBeenCalled();
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+    expect(view.host.textContent).toContain('Zugang geändert');
+  } finally { await view.cleanup(); }
+});
+
+it('clears a composition and presence when the live connection reports revoked access', async () => {
+  const view = setup();
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      view.emit({ type: 'connected' });
+      view.emit({ event: { type: 'presence', members: [{ memberId: 'member-b', displayName: 'Sam' }] } });
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      setInput(field, 'Unsent composition');
+    });
+    expect(field.value).toBe('Unsent composition');
+    await act(async () => { view.emit({ type: 'error', message: 'Team access was revoked or is unavailable.' }); });
+    await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+    expect(field.value).toBe('');
+    expect(field.disabled).toBe(true);
+    expect(view.host.textContent).not.toContain('Sam');
+    expect(view.update).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('persists successive keystrokes before a stalled upload returns, even if the card is closed', async () => {
   const view = setup(vi.fn(() => new Promise(() => {})));
   const restored = new Y.Doc();
@@ -122,7 +210,8 @@ it('persists successive keystrokes before a stalled upload returns, even if the 
     expect(view.stage).toHaveBeenCalledTimes(4);
     const first = view.update.mock.calls[0]![0];
     const last = view.stage.mock.calls.at(-1)![0];
-    expect(last).toMatchObject({ workspaceId: 'workspace', projectId: 'project', cardId: 'card',
+    expect(first.expectedMemberId).toBe('member-a');
+    expect(last).toMatchObject({ workspaceId: 'workspace', projectId: 'project', cardId: 'card', expectedMemberId: 'member-a',
       supersedes: view.stage.mock.calls.at(-2)![0].mutationId });
     expect(last.predecessors).toEqual([{ mutationId: first.mutationId, update: first.update }]);
     expect(last.mutationId).not.toBe(first.mutationId);
@@ -413,6 +502,8 @@ it('keeps a read-only guest out of draft writes', async () => {
     const input = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
     expect(input.readOnly).toBe(true);
     expect(view.host.textContent).toContain('Zugang auf Lesen begrenzt');
+    expect(view.pending).not.toHaveBeenCalled();
+    expect(view.resume).not.toHaveBeenCalled();
     expect(view.update).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });

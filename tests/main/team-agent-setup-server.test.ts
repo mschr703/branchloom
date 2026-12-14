@@ -227,8 +227,9 @@ it('recognizes a real checkout through the Windows short path and the native Git
       { cwd: f.data, windowsHide: true, encoding: 'utf16le' }).trim()
     : f.data;
   const workspace = randomUUID(); const project = randomUUID();
-  const checkout = await prepareEmptyTeamCheckout(alias, workspace, project);
-  expect(await prepareEmptyTeamCheckout(f.data, workspace, project)).toBe(checkout);
+  const member = randomUUID();
+  const checkout = await prepareEmptyTeamCheckout(alias, workspace, project, member);
+  expect(await prepareEmptyTeamCheckout(f.data, workspace, project, member)).toBe(checkout);
   const original = join(alias, relative(realpathSync.native(f.data), checkout));
   expect(await readTeamCheckoutHead(original)).toBe(emptyTeamCommit(project));
   const local = f.store.createProject({ name: 'Local', path: original });

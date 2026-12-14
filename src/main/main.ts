@@ -36,7 +36,7 @@ import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { TeamRemoteClient } from './team-remote-client';
-import { TeamMemberDevice, localMemberWorktreePath } from './team-member-device';
+import { TeamMemberDevice } from './team-member-device';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
 import { runTeamMemberWorker } from './team-member-worker';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
@@ -271,7 +271,9 @@ function installIpc(): void {
   const userDataDirectory = app.getPath('userData');
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
-  const cloudAccounts = new CloudAccountClient(teamConnections);
+  const memberWorkerControllers = new Map<string, AbortController>();
+  const cloudAccounts = new CloudAccountClient(teamConnections, cloudAccountOrigin(), fetch, workspaceId =>
+    [...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':')));
   const teamRemoteClient = new TeamRemoteClient(teamConnections,
     new TeamJoinAttemptStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-join-attempt')), fetch,
@@ -311,7 +313,6 @@ function installIpc(): void {
   };
   setTimeout(() => { void replayPendingMemberReports(); }, 1_000).unref();
   setInterval(() => { void replayPendingMemberReports(); }, 30_000).unref();
-  const memberWorkerControllers = new Map<string, AbortController>();
   const memberActivity = new TeamMemberActivityBuffer();
   teamLocalService = new TeamLocalService(db, teamConnections);
   apiContractHttp = new ApiContractHttp(db);
@@ -406,11 +407,12 @@ function installIpc(): void {
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', () => cloudAccountOrigin());
+  bind('cloudTeamCapacity', (workspaceId: string) => cloudAccounts.capacity(workspaceId));
+  bind('cloudDeviceSessions', (workspaceId: string) => cloudAccounts.sessions(workspaceId));
+  bind('revokeCloudSession', (input: Parameters<StudioAPI['revokeCloudSession']>[0]) => cloudAccounts.revoke(input));
+  bind('changeCloudPassword', (input: Parameters<StudioAPI['changeCloudPassword']>[0]) => cloudAccounts.password(input));
   bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => cloudAccounts.connect(input));
-  bind('disconnectCloudAccount', (workspaceId: string) => {
-    if ([...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':'))) throw new Error('CLOUD_ACTIVE');
-    return cloudAccounts.disconnect(workspaceId);
-  });
+  bind('disconnectCloudAccount', (workspaceId: string) => cloudAccounts.disconnect(workspaceId));
   bind('inspectTeamInviteCode', (inviteCode: string) => {
     const origin = cloudAccountOrigin();
     if (origin && cloudCode.test(inviteCode)) return { coordinatorUrl: origin };
@@ -470,17 +472,10 @@ function installIpc(): void {
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
   bind('setTeamAgentStart', (input: Parameters<StudioAPI['setTeamAgentStart']>[0]) => teamRemoteClient.setTeamAgentStart(input));
-  bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
-    teamMemberDevice.checkout(input.workspaceId, input.projectId));
-  bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
-    const workspace = await teamRemoteClient.workspace(input.workspaceId);
-    if (!workspace.projects.some((project) => project.id === input.projectId)) throw new Error('Team project is unavailable.');
-    if (!window || window.isDestroyed()) throw new Error('The folder picker is unavailable.');
-    const choice = await dialog.showOpenDialog(window, { title: 'Lokalen Git-Checkout für Teamprojekt wählen',
-      properties: ['openDirectory'] });
-    if (choice.canceled || !choice.filePaths[0]) return null;
-    return teamMemberDevice.setCheckout(input.workspaceId, input.projectId, choice.filePaths[0]);
-  });
+  bind('teamMemberCheckout', async (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
+    (await agentSetup.localCheckout(input)).checkoutPath);
+  bind('chooseTeamMemberCheckout', (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) =>
+    agentSetup.chooseLegacy(input));
   bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
     teamRemoteClient.memberRunForCard(input));
   bind('requestTeamMemberRunStop', (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) =>
@@ -524,17 +519,21 @@ function installIpc(): void {
   bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
-    const checkoutPath = teamMemberDevice.checkout(input.workspaceId, input.projectId);
-    if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
     const preset = db.agent(input.agentId);
     if (!preset.enabled) throw new Error('This local agent is disabled.');
     if (input.model !== undefined && (preset.kind !== 'codex' || typeof input.model !== 'string'
       || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
     const agent = input.model ? { ...preset, model: input.model } : preset;
     const controller = new AbortController();
+    if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     memberWorkerControllers.set(key, controller);
     try {
-      return await runTeamMemberWorker({ remote: teamRemoteClient,
+      const { checkoutPath, actor } = await agentSetup.localCheckout(input);
+      if (actor.memberId !== input.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert. Bitte neu laden.');
+      if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
+      const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient,
+        checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
@@ -545,6 +544,8 @@ function installIpc(): void {
             { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, ...event });
         },
       });
+      await assertCurrent();
+      return result;
     } finally { memberWorkerControllers.delete(key); }
   });
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
@@ -554,10 +555,13 @@ function installIpc(): void {
     return true;
   });
   bind('openTeamMemberWorktree', async (input: Parameters<StudioAPI['openTeamMemberWorktree']>[0]) => {
-    const path = localMemberWorktreePath(db.worktreeBase, input.projectId, input.runId);
+    const actor = await teamRemoteClient.checkoutSession(input.workspaceId);
+    const path = await agentSetup.ownedWorktree(input, db.worktreeBase);
     if (!path) return null;
+    await teamRemoteClient.checkoutSession(input.workspaceId, actor);
     const error = await shell.openPath(path);
-    if (error) throw new Error(`Could not open local member worktree: ${error}`);
+    if (error) throw new Error('Der lokale Worktree konnte nicht geöffnet werden.');
+    await teamRemoteClient.checkoutSession(input.workspaceId, actor);
     return path;
   });
   bind('setTeamCardPriority', (input: Parameters<StudioAPI['setTeamCardPriority']>[0]) => teamRemoteClient.setCardPriority(input));
@@ -648,11 +652,18 @@ function installIpc(): void {
     teamWhiteboardWatches.get(watchId)?.abort();
     teamWhiteboardWatches.delete(watchId);
   });
-  bind('updateTeamCardDraft', (input: Parameters<StudioAPI['updateTeamCardDraft']>[0]) => teamRemoteClient.updateCardDraft(input));
-  bind('stageTeamCardDraftUpdate', (input: Parameters<StudioAPI['stageTeamCardDraftUpdate']>[0]) => teamRemoteClient.stageCardDraftUpdate(input));
+  // An old editor must never submit unsent updates under the next saved account.
+  function pinnedDraft<T extends { expectedMemberId: string }>(input: T): T {
+    if (typeof input?.expectedMemberId !== 'string' || !input.expectedMemberId)
+      throw new Error('Team account changed before the request was sent.');
+    return input;
+  }
+  bind('updateTeamCardDraft', (input: Parameters<StudioAPI['updateTeamCardDraft']>[0]) => teamRemoteClient.updateCardDraft(pinnedDraft(input)));
+  bind('stageTeamCardDraftUpdate', (input: Parameters<StudioAPI['stageTeamCardDraftUpdate']>[0]) => teamRemoteClient.stageCardDraftUpdate(pinnedDraft(input)));
   bind('pendingTeamCardDraftUpdates', (input: Parameters<StudioAPI['pendingTeamCardDraftUpdates']>[0]) => teamRemoteClient.pendingCardDraftUpdates(input));
-  bind('resumeTeamCardDraftUpdates', (input: Parameters<StudioAPI['resumeTeamCardDraftUpdates']>[0]) => teamRemoteClient.resumeCardDraftUpdates(input));
+  bind('resumeTeamCardDraftUpdates', (input: Parameters<StudioAPI['resumeTeamCardDraftUpdates']>[0]) => teamRemoteClient.resumeCardDraftUpdates(pinnedDraft(input)));
   bind('startTeamDraftWatch', (input: Parameters<StudioAPI['startTeamDraftWatch']>[0]) => {
+    pinnedDraft(input);
     if (!input || typeof input.watchId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.watchId) ||
       teamDraftWatches.has(input.watchId) || teamDraftWatches.size >= 20) throw new Error('Invalid team draft watch.');
     const controller = new AbortController();
@@ -673,7 +684,8 @@ function installIpc(): void {
           const message = error instanceof Error ? error.message : 'Team event stream is unavailable.';
           send({ watchId: input.watchId, type: 'error', message });
           const terminal = message.toLowerCase();
-          if (terminal.includes('revoked') || terminal.includes('not saved') || terminal.includes('invalid')) break;
+          if (terminal.includes('revoked') || terminal.includes('not saved') || terminal.includes('invalid') ||
+            terminal.includes('account changed')) break;
         }
         if (controller.signal.aborted) break;
         await new Promise<void>((resolve) => {

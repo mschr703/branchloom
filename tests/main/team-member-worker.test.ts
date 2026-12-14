@@ -57,7 +57,7 @@ it.each([108, 147])('launches and reopens a worker with a %i character profile',
   const profile = join(f.root, 'p'.repeat(Math.max(8, length - 1 - f.root.length)));
   mkdirSync(profile);
   const { workspaceId, projectId } = f.input;
-  const checkoutPath = await prepareEmptyTeamCheckout(profile, workspaceId, projectId);
+  const checkoutPath = await prepareEmptyTeamCheckout(profile, workspaceId, projectId, f.run.actorId);
   f.run.baseCommit = emptyTeamCommit(projectId);
   const worktreeBase = join(profile, 'worktrees');
   const result = await runTeamMemberWorker({ ...f.input, checkoutPath, worktreeBase, remote: f.remote });
@@ -67,6 +67,28 @@ it.each([108, 147])('launches and reopens a worker with a %i character profile',
   expect(f.calls).not.toContain('cancel');
   expect(localMemberWorktreePath(worktreeBase, projectId, f.run.id)).toBe(result.worktreePath);
 }, 30_000);
+
+it('rejects another member reservation before creating a worktree', async () => {
+  const f = fixture();
+  const memberId = randomUUID();
+  const reserve = vi.spyOn(f.remote, 'reserveMemberRun');
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote,
+    checkoutSession: { memberId, assertCurrent: async () => {} } })).rejects.toThrow('invalid member run');
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ expectedMemberId: memberId }));
+  expect(f.calls).toEqual(['reserve']);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
+it('does not launch a CLI or transmit a report with replacement credentials after claim', async () => {
+  const f = fixture();
+  const checkoutSession = { memberId: f.run.actorId, assertCurrent: async () => {
+    if (f.calls.includes('claim')) throw new TeamRemoteAccessDeniedError(403);
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, checkoutSession });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: false });
+  expect(f.calls).toEqual(['reserve', 'claim']);
+  expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(false);
+});
 
 function coordinatedFixture() {
   const f = fixture();
