@@ -42,7 +42,7 @@ function Face({ person, members }: { person: TeamPresenceMember; members: Roster
 
 function activity(editing: boolean, plural: boolean) {
   if (editing) return plural ? 'bearbeiten den Entwurf' : 'bearbeitet den Entwurf';
-  return plural ? 'sehen an' : 'sieht an';
+  return plural ? 'haben die Karte offen' : 'hat die Karte offen';
 }
 
 function PeopleLine({ people, members }: { people: TeamPresenceMember[]; members: Roster }) {

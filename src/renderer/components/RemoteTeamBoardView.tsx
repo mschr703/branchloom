@@ -53,18 +53,19 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
   people?: TeamPresenceMember[]; offline?: boolean;
 }) {
   const report = reportedCardState(card, observedAt, offline);
+  const showReport = Boolean(card.completedAt || card.memberRun || card.runningSince || card.coordination?.openQuestions);
   return <>
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span>
     <strong>{card.title}</strong>
     <TeamQuestionHint cardId={card.id} link={card.coordination} />
     {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
     <CardPresenceLines cardId={card.id} people={people} members={members} />
-    <span className="task-card-footer" data-report={report}>
-      <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
+    {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
+      {showReport && <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
         <CardRunReport card={card} observedAt={observedAt} offline={offline} members={members} />
-      </span>
+      </span>}
       {card.assigneeMemberId && <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity memberId={card.assigneeMemberId} members={members} /></span>}
-    </span>
+    </span>}
   </>;
 }
 
@@ -497,8 +498,16 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
   }, [workspaceId, projectId, rights?.canAcceptPlan, canApplyPlanning, offline, reloadToken]);
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
-      <span>Gemeinsames Projekt · {board ? `${board.cards.length}${board.truncated ? '+' : ''} Karten · ${board.columns.length} Spalten` : 'Verbindung wird geprüft'}</span></div>
-      <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button></div>
+      <span>Gemeinsames Projekt · {board ? <>
+        {board.cards.length}{board.truncated ? '+' : ''} {board.cards.length === 1 && !board.truncated ? 'Karte' : 'Karten'}
+        {' · '}{board.columns.length} {board.columns.length === 1 ? 'Spalte' : 'Spalten'}
+      </> : 'Verbindung wird geprüft'}</span></div>
+      <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button>
+      {board && rights && ownMemberId && !offline && (rights.canCreateCard || (rights.canProposePlan && onOpenWhiteboard)) ?
+        <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
+          canCreate={rights.canCreateCard} canPropose={rights.canProposePlan}
+          onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
+    </div>
     {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{running.length} {running.length === 1 ? 'Agentenlauf gemeldet' : 'Agentenläufe gemeldet'}</span>
       {running.slice(0, 2).map((card) => {
         const label = (card.memberRun?.actorName ?? 'Host') + ' · ' + card.title;
@@ -508,12 +517,6 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
       {board.projectPauseState === 'requested'
         ? 'Projektpause angefordert · laufende Arbeit bleibt sichtbar, neue Agentenstarts sind gesperrt.'
         : 'Projekt sicher angehalten · neue Agentenstarts sind gesperrt.'}</p> : null}
-    <div className="board-toolbar board-header-actions">
-      {board && rights && ownMemberId && !offline && (rights.canCreateCard || (rights.canProposePlan && onOpenWhiteboard)) ?
-        <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
-          canCreate={rights.canCreateCard} canPropose={rights.canProposePlan}
-          onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
-    </div>
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label="Board-Filter">
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Karten oder Personen suchen…" aria-label="Karten suchen" title="Nach Titel, Zuständigkeit, anwesenden Personen oder laufendem Agenten suchen" /></label>

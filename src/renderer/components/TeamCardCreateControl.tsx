@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Plus } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
 
@@ -94,8 +95,8 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
         <button type="button" className="text-button" disabled={busy} onClick={() => { setOpen(false); setError(''); }}>Abbrechen</button></div>
       {board.queueState === 'running' ? <p>Projektlauf zuerst anhalten.</p> : null}
       {formError ? <p className="inline-error" role="alert">{formError} Angaben prüfen und erneut anlegen.</p> : null}
-    </form> : <><button type="button" className="secondary-button team-card-create-trigger" disabled={!safeColumns.length || board.queueState === 'running'}
-      onClick={() => setOpen(true)}>+ Neue Aufgabe</button>
+    </form> : <><button type="button" className="primary-button team-card-create-trigger" disabled={!safeColumns.length || board.queueState === 'running'}
+      onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />Neue Aufgabe</button>
       {board.queueState === 'running' ? <p className="team-card-create-hint">Projektlauf zuerst anhalten.</p> : null}</>}
     {pending && error ? <p className="inline-error team-card-create-error" role="alert">{error}</p> : null}
   </div>;

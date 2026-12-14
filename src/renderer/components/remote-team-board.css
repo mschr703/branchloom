@@ -1,7 +1,19 @@
-.remote-team-board .board-toolbar { flex: none; flex-wrap: wrap; }
+:root[data-theme] .remote-team-board .board-project-masthead {
+  flex: none; flex-wrap: wrap; gap: 6px 15px; border-bottom: 1px solid var(--border);
+}
+.remote-team-board .board-project-identity { flex: 1 1 210px; }
+.remote-team-board .board-project-masthead > .text-button { color: var(--muted); font-weight: 500; }
+.remote-team-board .team-card-create-trigger { display: inline-flex; align-items: center; gap: 7px; }
+.remote-team-board .team-card-create-area:has(form, .team-card-create-pending, .team-card-create-error) {
+  flex: 1 1 100%; max-width: 100%; margin-top: 6px;
+}
+.remote-team-board .team-card-create-area:has(.team-card-create-trigger) { margin-left: auto; }
+@media (max-width: 640px) {
+  :root[data-theme] .remote-team-board .board-project-masthead { gap: 4px 10px; }
+  .remote-team-board .board-project-identity { flex-basis: 100%; }
+}
 .remote-team-board .team-card-create-area,
 .remote-team-board .team-card-create-proposal { margin: 4px 0; min-width: 0; overflow-wrap: anywhere; }
-.remote-team-board .team-card-create-area:has(form, .team-card-create-pending) { flex: 1 1 480px; }
 .remote-team-board .team-card-create-form :is(input, select) { min-width: 0; }
 @media (min-width: 900px) {
   .remote-team-board .team-card-create-form { grid-template-columns: minmax(0, 1fr) minmax(115px, .6fr) auto; align-items: end; }

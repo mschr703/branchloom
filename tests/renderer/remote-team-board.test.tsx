@@ -170,6 +170,8 @@ it('routes editor proposals and team management separately without reading or cr
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={onTeam} onOpenWhiteboard={onOpenWhiteboard} />));
     expect(view.host.querySelector('.team-card-create-trigger')).toBeNull();
+    expect(view.host.querySelector('.board-project-identity')?.textContent).toContain('1 Karte · 1 Spalte');
+    expect(view.host.querySelector('.task-card .task-card-footer')).toBeNull();
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-proposal button')!.click());
     expect(onOpenWhiteboard).toHaveBeenCalledOnce();
     expect(onTeam).not.toHaveBeenCalled();
@@ -191,7 +193,7 @@ it.each(['owner', 'admin'])('opens a newly created %s card outside the first pag
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />));
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-project-masthead .team-card-create-trigger')!.click());
     const input = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, createdCard.title);
@@ -845,7 +847,7 @@ it('distinguishes card viewers, draft editors, the assignee and the reported age
       { ...attendee('000000000093', 'Elsewhere'), cardId: uuid('000000000092') }]);
     const card = view.host.querySelector<HTMLButtonElement>('.task-card')!;
     const row = card.querySelector('.remote-card-presence')!;
-    expect(row.textContent).toContain('Jan Lorenz sieht an');
+    expect(row.textContent).toContain('Jan Lorenz hat die Karte offen');
     expect(row.textContent).toContain('Mira bearbeitet den Entwurf');
     expect(row.textContent).not.toMatch(/Self|Robin|Elsewhere|Noor/);
     expect(row.querySelector('[data-editing="true"] .remote-card-face')?.getAttribute('data-color')).toBe('green');
@@ -856,12 +858,12 @@ it('distinguishes card viewers, draft editors, the assignee and the reported age
     expect(card.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
     await act(async () => { card.click(); });
     const drawer = view.host.querySelector('[aria-label="Aktivität auf dieser Karte"]')!;
-    expect(drawer.textContent).toContain('Jan Lorenz sieht an');
+    expect(drawer.textContent).toContain('Jan Lorenz hat die Karte offen');
     expect(drawer.textContent).toContain('Mira bearbeitet den Entwurf');
     expect(drawer.textContent).toContain('Agent von Noor · Laufend gemeldet');
     expect(drawer.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
     await render([editor]);
-    expect(drawer.textContent).toContain('Mira sieht an');
+    expect(drawer.textContent).toContain('Mira hat die Karte offen');
     expect(drawer.textContent).not.toMatch(/Jan Lorenz|bearbeitet/);
     await render([]);
     expect(card.querySelector('.remote-card-presence')).toBeNull();
@@ -885,7 +887,7 @@ it('keeps large groups compact, includes their names in search and clears presen
     const row = view.host.querySelector('.remote-card-presence')!;
     expect(row.querySelectorAll('.remote-card-face')).toHaveLength(2);
     expect(row.querySelector('[data-color]')).toBeNull();
-    expect(row.textContent).toContain('+3 sehen an');
+    expect(row.textContent).toContain('+3 haben die Karte offen');
     expect(row.querySelector('.remote-card-people')?.getAttribute('title')).toContain('Robin');
     const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
     await act(async () => {
@@ -898,7 +900,7 @@ it('keeps large groups compact, includes their names in search and clears presen
     expect(extra.querySelector('summary')?.textContent).toBe('1 weitere Person');
     await act(async () => { extra.querySelector('summary')!.click(); });
     expect(extra.open).toBe(true);
-    expect(extra.textContent).toContain('Robin sieht an');
+    expect(extra.textContent).toContain('Robin hat die Karte offen');
     view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.querySelector('.remote-open-card-activity')).toBeNull();
