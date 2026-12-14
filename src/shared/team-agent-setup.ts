@@ -1,0 +1,36 @@
+export interface TeamAgentScope {
+  workspaceId: string;
+  projectId: string;
+}
+
+export interface TeamAgentBase {
+  kind: 'unset' | 'empty' | 'commit' | 'host';
+  commit: string | null;
+  revision: number;
+  canManage: boolean;
+}
+
+// Paths and local readiness never leave this computer.
+export interface TeamAgentSetup extends TeamAgentBase {
+  checkoutPath: string | null;
+  localCommit: string | null;
+  ready: boolean;
+}
+
+export interface PublishTeamAgentBase extends TeamAgentScope {
+  kind: 'empty' | 'commit';
+  expectedRevision: number;
+  commit: string | null;
+}
+
+export interface TeamAgentStartGrant extends TeamAgentScope {
+  memberId: string;
+  grant: boolean;
+  expectedRoleRevision: number;
+  expectedCanStartAgent: boolean;
+}
+
+export interface TeamAgentStartResult {
+  memberId: string;
+  canStartAgent: boolean;
+}

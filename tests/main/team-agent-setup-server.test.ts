@@ -1,0 +1,311 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { emptyTeamCommit } from '../../src/main/team-agent-seed';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
+import { addTeamProject, changeTeamMemberRole, claimTeamMemberInvite, createTeamMemberInvite,
+  revokeTeamMember, setTeamProjectAccess, teamMemberHasProjectCapability, type TeamRole } from '../../src/main/team-workspace';
+
+const grant = { grant: true, expectedRoleRevision: 0, expectedCanStartAgent: false };
+const revoke = { grant: false, expectedRoleRevision: 0, expectedCanStartAgent: true };
+const startPath = (memberId: string) => `members/${memberId}/agent-start`;
+const publish = { kind: 'commit', commit: 'a'.repeat(40), expectedRevision: 0 };
+
+async function fixture() {
+  const data = mkdtempSync(join(tmpdir(), 'branchloom-agent-setup-'));
+  const file = join(data, 'team.sqlite');
+  let store = new StudioStore(file);
+  let server: TeamCoordinatorHttp;
+  let address: string;
+  onTestFinished(async () => {
+    await server?.close();
+    store.close();
+    rmSync(data, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const { projectId, workspaceId, credentialFile } = bootstrapHostedWorkspace(store, {
+    dataDirectory: data, workspaceName: 'Synthetic team', ownerName: 'Owner', projectName: 'Project' });
+  const owner = readFileSync(credentialFile, 'utf8').trim();
+  const path = store.project(projectId).path;
+  const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id,
+    title: 'Synthetic task', description: 'Check the base' });
+  async function open(hosted = true) {
+    server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, hosted);
+    address = await server.start();
+  }
+  async function restart(hosted = true) {
+    await server.close();
+    store.close();
+    store = new StudioStore(file);
+    await open(hosted);
+  }
+  await open();
+  function member(role: Exclude<TeamRole, 'owner'>, hosted = true) {
+    const inviteSecret = createTeamMemberInvite(store.db, owner, workspaceId, role).secret;
+    const credential = randomBytes(32).toString('base64url');
+    const input = { credential, inviteSecret, requestId: randomUUID(), displayName: role };
+    const target = hosted ? claimHostedTeamInvite(store.db, input).member : claimTeamMemberInvite(store.db, input);
+    return { id: target.id, credential };
+  }
+  async function request(credential: string, route: string, payload?: unknown, project = projectId) {
+    const response = await fetch(`${address}/v1/projects/${project}/${route}`, {
+      method: payload === undefined ? 'GET' : 'POST',
+      headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test',
+    '-c', 'user.email=test@example.invalid', ...args], { cwd: path, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+  const reservation = { deviceId: randomUUID(), mutationId: randomUUID(), expectedRevision: 0 };
+  const reserve = (credential: string, payload = reservation) => request(credential, `cards/${card.id}/member-runs`, payload);
+  const claim = (credential: string, id: string) => request(credential, `member-runs/${id}/claim`, { deviceId: reservation.deviceId });
+  return { data, projectId, path, get db() { return store.db; }, get store() { return store; },
+    owner, member, restart, request, git, reserve, claim, reservation };
+}
+
+it('publishes only the project-specific empty SHA and persists it without touching project files', async () => {
+  const f = await fixture();
+  const viewer = f.member('viewer');
+  const admin = f.member('admin');
+  const sentinel = join(f.path, 'sample.txt');
+  writeFileSync(sentinel, 'synthetic local file');
+  const commit = emptyTeamCommit(f.projectId);
+  const initial = { kind: 'unset', commit: null, revision: 0, canManage: true };
+  expect(await f.request(f.owner, 'agent-base')).toEqual({ status: 200, body: initial });
+  expect((await f.reserve(f.owner)).status).toBe(409);
+  expect((await f.request(admin.credential, 'agent-base', publish)).status).toBe(403);
+  expect((await f.request(viewer.credential, 'agent-base', publish)).status).toBe(403);
+  expect((await f.request(f.owner, 'agent-base?path=x')).status).toBe(400);
+  for (const fields of [{ kind: 'host' }, { kind: 'empty', commit: emptyTeamCommit(randomUUID()) },
+    { path: '/private' }, { commit: 'f'.repeat(41) }, { commit: '0'.repeat(40) }, { commit: null },
+    { expectedRevision: '0' }, { expectedRevision: -1 }, { expectedRevision: 0.1 }]) {
+    expect((await f.request(f.owner, 'agent-base', { ...publish, ...fields })).status).toBe(400);
+  }
+  const body = { kind: 'empty', commit, revision: 1, canManage: true };
+  expect(await f.request(f.owner, 'agent-base', { kind: 'empty', commit, expectedRevision: 0 })).toEqual({ status: 200, body });
+  expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(409);
+  await f.restart();
+  expect(await f.request(viewer.credential, 'agent-base')).toEqual({ status: 200, body: { ...body, canManage: false } });
+  setTeamProjectAccess(f.db, f.owner, f.projectId, viewer.id, 'none');
+  expect((await f.request(viewer.credential, 'agent-base')).status).toBe(403);
+  expect(readdirSync(f.path)).toEqual(['sample.txt']);
+  expect(readFileSync(sentinel, 'utf8')).toBe('synthetic local file');
+});
+
+it('locks the hosted base from reservation through dispatch and execution, then permits a reviewed change', async () => {
+  const f = await fixture();
+  const developer = f.member('developer');
+  const credential = developer.credential;
+  const commit = emptyTeamCommit(f.projectId);
+  const update = () => f.request(f.owner, 'agent-base', { ...publish, expectedRevision: 1 });
+  const withdraw = () => f.request(f.owner, startPath(developer.id), revoke);
+  const locked = { status: 423, body: { error: 'Team agent start permission is locked while this member has an active run.' } };
+  await f.request(f.owner, 'agent-base', { kind: 'empty', commit, expectedRevision: 0 });
+  expect((await f.reserve(credential)).status).toBe(403);
+  expect(await f.request(f.owner, startPath(developer.id), grant)).toEqual({
+    status: 200, body: { memberId: developer.id, canStartAgent: true } });
+  const reserved = await f.reserve(credential);
+  expect(reserved).toMatchObject({ status: 201, body: { run: { baseCommit: commit, state: 'reserved' } } });
+  const id = reserved.body.run.id;
+  expect((await update()).status).toBe(423);
+  expect(await withdraw()).toEqual(locked);
+  await f.restart();
+  expect(await f.reserve(credential)).toMatchObject({ status: 200, body: { repeated: true, run: { id, baseCommit: commit } } });
+  expect(await f.claim(credential, id)).toMatchObject({ status: 200, body: { claimed: true, run: { baseCommit: commit } } });
+  expect((await update()).status).toBe(423);
+  expect(await withdraw()).toEqual(locked);
+  const report = (state: string) => f.request(credential, `member-runs/${id}/report`,
+    { deviceId: f.reservation.deviceId, state, ...(state === 'succeeded' && { exitCode: 0 }) });
+  expect((await report('running')).status).toBe(200);
+  expect((await update()).status).toBe(423);
+  const other = f.member('editor');
+  expect((await f.request(f.owner, startPath(other.id), grant)).status).toBe(200);
+  expect((await f.request(f.owner, startPath(other.id), revoke)).status).toBe(200);
+  expect(await withdraw()).toEqual(locked);
+  expect((await report('succeeded')).status).toBe(200);
+  expect(await withdraw()).toEqual({ status: 200, body: { memberId: developer.id, canStartAgent: false } });
+  expect((await f.reserve(credential, { ...f.reservation, mutationId: randomUUID() })).status).toBe(403);
+  expect(await update()).toEqual({ status: 200, body: { kind: 'commit', commit: publish.commit, revision: 2, canManage: true } });
+  expect(await f.reserve(f.owner, { ...f.reservation, mutationId: randomUUID() }))
+    .toMatchObject({ status: 201, body: { run: { baseCommit: publish.commit } } });
+});
+
+it('allows revocation in another project and after expiry without limiting immediate membership revocation', async () => {
+  const f = await fixture();
+  const member = f.member('developer');
+  const route = startPath(member.id);
+  const otherPath = join(f.data, 'other');
+  mkdirSync(otherPath);
+  const other = f.store.createProject({ name: 'Other', path: otherPath });
+  addTeamProject(f.db, f.owner, other.id);
+  await f.request(f.owner, 'agent-base', publish);
+  expect((await f.request(f.owner, route, grant)).status).toBe(200);
+  const reserved = await f.reserve(member.credential);
+  expect(reserved.status).toBe(201);
+  expect((await f.request(f.owner, route, grant, other.id)).status).toBe(200);
+  expect((await f.request(f.owner, route, revoke, other.id)).status).toBe(200);
+  expect((await f.request(f.owner, route, revoke)).status).toBe(423);
+  f.db.prepare('UPDATE team_member_runs SET expires_at = ? WHERE id = ?').run(new Date(0).toISOString(), reserved.body.run.id);
+  expect((await f.request(f.owner, route, revoke)).status).toBe(200);
+  expect(f.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').get(reserved.body.run.id)).toEqual({ state: 'expired' });
+  expect((await f.request(f.owner, route, grant)).status).toBe(200);
+  const fresh = await f.reserve(member.credential, { ...f.reservation, mutationId: randomUUID() });
+  expect(fresh.status).toBe(201);
+  revokeTeamMember(f.db, f.owner, member.id);
+  expect((await f.claim(member.credential, fresh.body.run.id)).status).toBe(401);
+});
+
+it('checks owner, target role, effective edit access, active account and both comparisons for a narrow grant', async () => {
+  const f = await fixture();
+  const editor = f.member('editor');
+  const admin = f.member('admin');
+  const route = startPath(editor.id);
+  expect((await f.request(admin.credential, route, grant)).status).toBe(403);
+  for (const target of [admin, f.member('viewer'), f.member('developer', false)]) {
+    expect((await f.request(f.owner, startPath(target.id), grant)).status).toBe(403);
+  }
+  for (const fields of [{ grant: 1 }, { expectedRoleRevision: -1 }, { expectedCanStartAgent: 'false' },
+    { capability: 'share_result' }, { projectId: f.projectId }]) {
+    expect((await f.request(f.owner, route, { ...grant, ...fields })).status).toBe(400);
+  }
+  setTeamProjectAccess(f.db, f.owner, f.projectId, editor.id, 'read');
+  expect((await f.request(f.owner, route, grant)).status).toBe(403);
+  setTeamProjectAccess(f.db, f.owner, f.projectId, editor.id, 'edit');
+  changeTeamMemberRole(f.db, { credential: f.owner, memberId: editor.id, role: 'developer',
+    expectedRevision: 0, mutationId: randomUUID() });
+  expect((await f.request(f.owner, route, grant)).status).toBe(409);
+  const current = { ...grant, expectedRoleRevision: 1 };
+  expect((await f.request(f.owner, route, current)).status).toBe(200);
+  expect((await f.request(f.owner, route, current)).status).toBe(409);
+  expect(f.db.prepare('SELECT project_id, member_id, capability FROM team_project_capability_grants').all())
+    .toEqual([{ project_id: f.projectId, member_id: editor.id, capability: 'start_agent' }]);
+  expect(teamMemberHasProjectCapability(f.db, editor.id, f.projectId, 'share_result')).toBe(false);
+  const otherPath = join(f.data, 'other');
+  mkdirSync(otherPath);
+  const other = f.store.createProject({ name: 'Other', path: otherPath });
+  addTeamProject(f.db, f.owner, other.id);
+  expect(teamMemberHasProjectCapability(f.db, editor.id, other.id, 'start_agent')).toBe(false);
+  expect((await f.request(f.owner, 'agent-base', publish, other.id)).status).toBe(403);
+  expect(await f.request(f.owner, route, { ...revoke, expectedRoleRevision: 1 }))
+    .toEqual({ status: 200, body: { memberId: editor.id, canStartAgent: false } });
+  revokeTeamMember(f.db, f.owner, editor.id);
+  expect((await f.request(f.owner, route, current)).status).toBe(403);
+  expect((await f.request(editor.credential, 'agent-base')).status).toBe(401);
+  const disabled = f.member('developer');
+  f.db.prepare('UPDATE hosted_accounts SET disabled_at = ? WHERE id = (SELECT hosted_account_id FROM team_members WHERE id = ?)')
+    .run(new Date().toISOString(), disabled.id);
+  expect((await f.request(f.owner, startPath(disabled.id), grant)).status).toBe(403);
+});
+
+it('expires abandoned reservations before a base change and rejects stale claims without reopening the old slot', async () => {
+  const f = await fixture();
+  await f.request(f.owner, 'agent-base', publish);
+  const id = (await f.reserve(f.owner)).body.run.id;
+  f.db.prepare('UPDATE team_member_runs SET expires_at = ? WHERE id = ?').run(new Date(0).toISOString(), id);
+  const next = { ...publish, commit: 'c'.repeat(64), expectedRevision: 1 };
+  expect((await f.request(f.owner, 'agent-base', next)).status).toBe(200);
+  expect(await f.claim(f.owner, id)).toMatchObject({ status: 200, body: { claimed: false, run: { state: 'expired' } } });
+  const fresh = await f.reserve(f.owner, { ...f.reservation, mutationId: randomUUID() });
+  expect(fresh).toMatchObject({ status: 201, body: { run: { baseCommit: next.commit } } });
+  f.db.prepare('UPDATE team_project_agent_bases SET base_commit = ? WHERE project_id = ?').run(publish.commit, f.projectId);
+  expect((await f.claim(f.owner, fresh.body.run.id)).status).toBe(409);
+});
+
+it('migrates a pre-setup database, retaining a genuine Git reservation and checking live HEAD on each claim', async () => {
+  const f = await fixture();
+  f.git('init', '-q');
+  f.git('commit', '--allow-empty', '-qm', 'initial');
+  const commit = f.git('rev-parse', 'HEAD');
+  const host = { kind: 'host', commit, revision: 0, canManage: false };
+  expect(await f.request(f.owner, 'agent-base')).toEqual({ status: 200, body: host });
+  expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(403);
+  const first = await f.reserve(f.owner);
+  expect(first).toMatchObject({ status: 201, body: { run: { baseCommit: commit } } });
+  f.db.exec('DROP TABLE team_project_agent_bases; ALTER TABLE team_member_runs DROP COLUMN base_revision');
+  await f.restart(false);
+  expect(f.db.prepare('SELECT * FROM team_project_agent_bases').all()).toEqual([]);
+  expect(f.db.prepare('SELECT base_revision FROM team_member_runs').get()).toEqual({ base_revision: 0 });
+  expect(await f.request(f.owner, 'agent-base')).toEqual({ status: 200, body: host });
+  expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(403);
+  const id = first.body.run.id;
+  f.git('commit', '--allow-empty', '-qm', 'changed');
+  expect((await f.claim(f.owner, id)).status).toBe(409);
+  f.git('checkout', '--detach', '-q', commit);
+  expect(await f.claim(f.owner, id)).toMatchObject({ status: 200, body: { claimed: true, run: { baseCommit: commit } } });
+  await f.restart();
+  expect(f.db.pragma('foreign_key_check')).toEqual([]);
+});
+
+it('keeps an existing hosted base disabled for local coordinators, unborn repositories, gitfiles and dangling links', async () => {
+  const f = await fixture();
+  await f.request(f.owner, 'agent-base', publish);
+  const assertLocked = async () => {
+    expect(await f.request(f.owner, 'agent-base'))
+      .toEqual({ status: 200, body: { kind: 'unset', commit: null, revision: 0, canManage: false } });
+    expect((await f.request(f.owner, 'agent-base', { ...publish, expectedRevision: 1 })).status).toBe(403);
+    expect((await f.reserve(f.owner)).status).toBe(409);
+  };
+  await f.restart(false);
+  await assertLocked();
+  await f.restart();
+  const marker = join(f.path, '.git');
+  writeFileSync(marker, 'gitdir: ./missing');
+  await assertLocked();
+  unlinkSync(marker);
+  f.git('init', '-q');
+  await assertLocked();
+  const target = join(f.data, 'old-repository');
+  renameSync(marker, target);
+  symlinkSync(target, marker, 'junction');
+  renameSync(target, join(f.data, 'moved'));
+  await assertLocked();
+});
+
+it('rejects a parent Git checkout and resolves only the project root even with inherited Git overrides', async () => {
+  const f = await fixture();
+  f.git('-C', f.data, 'init', '-q');
+  f.git('-C', f.data, 'commit', '--allow-empty', '-qm', 'parent');
+  const parent = f.git('-C', f.data, 'rev-parse', 'HEAD');
+  const unavailable = { kind: 'unset', commit: null, revision: 0, canManage: false };
+  expect((await f.request(f.owner, 'agent-base')).body).toEqual(unavailable);
+  expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(403);
+  expect((await f.reserve(f.owner)).status).toBe(409);
+  await f.restart(false);
+  expect((await f.request(f.owner, 'agent-base')).body).toEqual(unavailable);
+  expect((await f.reserve(f.owner)).status).toBe(409);
+  f.git('init', '-q');
+  f.git('commit', '--allow-empty', '-qm', 'project');
+  const commit = f.git('rev-parse', 'HEAD');
+  expect(commit).not.toBe(parent);
+  onTestFinished(() => vi.unstubAllEnvs());
+  vi.stubEnv('GIT_DIR', join(f.data, '.git'));
+  vi.stubEnv('GIT_WORK_TREE', f.path);
+  vi.stubEnv('GIT_OBJECT_DIRECTORY', join(f.data, '.git', 'objects'));
+  expect((await f.request(f.owner, 'agent-base')).body).toEqual({ kind: 'host', commit, revision: 0, canManage: false });
+  const reserved = await f.reserve(f.owner);
+  expect(reserved).toMatchObject({ status: 201, body: { run: { baseCommit: commit } } });
+  await f.restart();
+  expect(await f.claim(f.owner, reserved.body.run.id)).toMatchObject({ status: 200, body: { claimed: true, run: { baseCommit: commit } } });
+});
+
+it('never accepts a new host repository in place of a hosted reservation even when the commit matches', async () => {
+  const f = await fixture();
+  f.git('init', '-q');
+  f.git('commit', '--allow-empty', '-qm', 'same commit');
+  const commit = f.git('rev-parse', 'HEAD');
+  const marker = join(f.path, '.git');
+  const saved = join(f.data, 'repository');
+  renameSync(marker, saved);
+  expect((await f.request(f.owner, 'agent-base', { ...publish, commit })).status).toBe(200);
+  const id = (await f.reserve(f.owner)).body.run.id;
+  renameSync(saved, marker);
+  expect((await f.request(f.owner, 'agent-base')).body).toEqual({ kind: 'host', commit, revision: 0, canManage: false });
+  expect((await f.claim(f.owner, id)).status).toBe(409);
+});

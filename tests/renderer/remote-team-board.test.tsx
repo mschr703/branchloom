@@ -620,6 +620,26 @@ it('keeps the failed team context check visible when a worker never started', as
   } finally { await view.cleanup(); }
 });
 
+it('lets a member select a Codex model for a single card without changing the saved agent', async () => {
+  const view = setup(false, true);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const field = view.host.querySelector<HTMLInputElement>('.remote-worker-model input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'test-model');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+      expectedRevision: 0, agentId: uuid('000000000098'), model: 'test-model' });
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.querySelector<HTMLInputElement>('.remote-worker-model input')!.value).toBe('');
+  } finally { await view.cleanup(); }
+});
+
 it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
   const view = setup(false, true);
   try {

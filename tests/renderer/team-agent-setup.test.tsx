@@ -1,0 +1,260 @@
+// @vitest-environment jsdom
+import { act, type ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { TeamProjectMember } from '../../src/main/team-remote-client';
+import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
+import { TeamAgentSetupPanel } from '../../src/renderer/components/TeamAgentSetupPanel';
+import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
+
+vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: () => null }));
+
+const scope = { workspaceId: 'team', projectId: 'project' };
+const commit = 'a'.repeat(40);
+const checkoutPath = 'C:\\synthetic\\project';
+const unset: TeamAgentSetup = {
+  kind: 'unset', commit: null, revision: 0, canManage: true, checkoutPath: null, localCommit: null, ready: false,
+};
+const empty: TeamAgentSetup = { ...unset, kind: 'empty', revision: 1, commit };
+const ready: TeamAgentSetup = { ...empty, checkoutPath, localCommit: commit, ready: true };
+const owner: TeamProjectMember = {
+  id: 'owner', displayName: 'Jo', role: 'owner', roleRevision: 0, projectAccess: 'edit',
+  canStartAgent: true, canEditDraft: true, canManageTask: true,
+};
+const developer: TeamProjectMember = {
+  ...owner, id: 'dev', displayName: 'Kim', role: 'developer', roleRevision: 4, canStartAgent: false, canManageTask: false,
+};
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.unstubAllGlobals();
+});
+
+function setup(initial = unset, me = owner) {
+  const api = {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: me, projects: [{ ...me, id: scope.projectId, name: 'Project' }] }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [] }),
+    teamProjectPresence: vi.fn().mockResolvedValue([]),
+    teamProjectMembers: vi.fn().mockResolvedValue([owner, me.id === owner.id ? developer : me]),
+    hostedTeamProject: vi.fn().mockResolvedValue(null),
+    teamAgentSetup: vi.fn().mockResolvedValue(initial),
+    chooseTeamAgentFolder: vi.fn().mockResolvedValue(null),
+    publishTeamAgentBase: vi.fn().mockResolvedValue(ready),
+    prepareTeamAgentCheckout: vi.fn().mockResolvedValue({ ...ready, canManage: false }),
+    setTeamAgentStart: vi.fn().mockImplementation(async ({ memberId, grant }) => ({ memberId, canStartAgent: grant })),
+    teamMemberCheckout: vi.fn().mockResolvedValue(checkoutPath),
+    chooseTeamMemberCheckout: vi.fn().mockResolvedValue(null),
+  };
+  vi.stubGlobal('studio', api);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
+  const render = (element: ReactElement = <TeamWorkspaceView {...scope} />) => act(async () => root.render(element));
+  const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === text);
+  const click = async (text: string) => {
+    const target = button(text);
+    expect(target, text).toBeDefined();
+    await act(async () => target!.click());
+  };
+  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agentenstart für Kim"]');
+  return { api, host, render, click, button, toggle };
+}
+
+it('requires confirmation for an empty project and keeps subsequent changes behind Ändern', async () => {
+  const { api, host, render, click, button } = setup();
+  await render();
+  expect(host.querySelector('[aria-label="Gemeinsamer Projektstand"]')).not.toBeNull();
+  await click('Ohne Code beginnen');
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+  await click('Abbrechen');
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+  await click('Ohne Code beginnen');
+  await click('Leeren Start bestätigen');
+  expect(api.publishTeamAgentBase).toHaveBeenCalledExactlyOnceWith({ ...scope, kind: 'empty', commit: null, expectedRevision: 0 });
+  expect(host.textContent).toContain('Arbeitskopie auf diesem Gerät bereit');
+  expect(button('Git-Ordner wählen')).toBeUndefined();
+  await click('Ändern');
+  expect(button('Git-Ordner wählen')).toBeDefined();
+  await click('Abbrechen');
+  expect(button('Git-Ordner wählen')).toBeUndefined();
+  expect(api.prepareTeamAgentCheckout).not.toHaveBeenCalled();
+});
+
+it('shares only the displayed commit ID after confirmation, never the chosen folder', async () => {
+  const { api, host, render, click } = setup(ready);
+  const next = 'b'.repeat(40);
+  api.chooseTeamAgentFolder.mockResolvedValue({ ...ready, localCommit: next, ready: false });
+  api.publishTeamAgentBase.mockResolvedValue({ ...ready, kind: 'commit', revision: 2, commit: next, localCommit: next });
+  await render();
+  await click('Ändern');
+  await click('Git-Ordner wählen');
+  expect(api.chooseTeamAgentFolder).toHaveBeenCalledExactlyOnceWith({ ...scope, forPublication: true });
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(next);
+  expect(host.textContent).toContain('Dateien und Ordnerpfad bleiben auf diesem Gerät');
+  expect(host.textContent).toContain('für das ganze Team');
+  await click('Commit teilen');
+  expect(api.publishTeamAgentBase).toHaveBeenCalledExactlyOnceWith({ ...scope, kind: 'commit', commit: next, expectedRevision: 1 });
+  expect(host.textContent).toContain('Arbeitskopie bereit in project');
+});
+
+it('only lets the owner toggle start for editors and developers with edit access, then refreshes the roster', async () => {
+  const { api, host, render, toggle } = setup();
+  let members: TeamProjectMember[] = [owner, developer,
+    { ...developer, id: 'editor', displayName: 'Ari', role: 'editor' },
+    { ...developer, id: 'viewer', role: 'viewer' },
+    { ...developer, id: 'read', projectAccess: 'read', canEditDraft: false },
+    { ...owner, id: 'admin', role: 'admin' }];
+  api.teamProjectMembers.mockImplementation(async () => members);
+  await render();
+  expect([...host.querySelectorAll('[role="switch"]')].map((item) => item.getAttribute('aria-label')).sort())
+    .toEqual(['Agentenstart für Ari', 'Agentenstart für Kim']);
+  for (const grant of [true, false]) {
+    expect(toggle()?.getAttribute('aria-checked')).toBe(String(!grant));
+    members = members.map((member) => member.id === developer.id ? { ...member, canStartAgent: grant } : member);
+    await act(async () => toggle()!.click());
+    expect(api.setTeamAgentStart).toHaveBeenLastCalledWith({
+      ...scope, memberId: developer.id, grant, expectedRoleRevision: 4, expectedCanStartAgent: !grant,
+    });
+    expect(toggle()?.getAttribute('aria-checked')).toBe(String(grant));
+  }
+  expect(api.teamProjectMembers).toHaveBeenCalledTimes(3);
+  expect(api.teamAgentSetup).toHaveBeenCalledTimes(1);
+});
+
+it('does not silently clear a refused grant on a background roster refresh', async () => {
+  const { api, host, render, toggle } = setup();
+  api.setTeamAgentStart.mockRejectedValue(new Error('Bitte neu laden.'));
+  await render();
+  await act(async () => toggle()!.click());
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(api.teamProjectMembers).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Bitte neu laden.');
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+});
+
+it('keeps local hosting unchanged and directs unapproved members to the team owner', async () => {
+  const local = setup();
+  await local.render(<TeamWorkspaceView {...scope} localOwner />);
+  expect(local.host.querySelector('.team-agent-setup, [role="switch"]')).toBeNull();
+  expect(local.api.teamAgentSetup).not.toHaveBeenCalled();
+  const member = setup(unset, developer);
+  await member.render();
+  expect(member.host.textContent).toContain('Frag den Team-Owner');
+  expect(member.host.querySelector('.team-agent-setup, [role="switch"]')).toBeNull();
+  expect(member.api.teamAgentSetup).not.toHaveBeenCalled();
+});
+
+it('allows a member to create a local working copy without changing the shared base', async () => {
+  const { api, host, render, click } = setup({ ...empty, canManage: false }, { ...developer, canStartAgent: true });
+  await render();
+  await click('Arbeitskopie anlegen');
+  expect(api.prepareTeamAgentCheckout).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(host.textContent).toContain('Arbeitskopie auf diesem Gerät bereit');
+  expect(host.textContent).not.toContain('Ändern');
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('reveals setup after a live grant and removes it on revocation without leaving Members', async () => {
+  const { api, host, render, click, button } = setup({ ...empty, canManage: false }, developer);
+  const folderId = 'c0d1780b-578e-4354-a573-ba26151761aa';
+  api.prepareTeamAgentCheckout.mockResolvedValue({ ...ready, checkoutPath: folderId, canManage: false });
+  await render();
+  const membersTab = host.querySelector('[data-area="members"]');
+  expect(host.textContent).toContain('Frag den Team-Owner');
+  for (const canStartAgent of [true, false]) {
+    const member = { ...developer, canStartAgent };
+    api.teamWorkspace.mockResolvedValue({ member, projects: [{ ...member, id: scope.projectId, name: 'Project' }] });
+    api.teamProjectMembers.mockResolvedValue([owner, member]);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(host.querySelector('[data-area="members"]')).toBe(membersTab);
+    if (canStartAgent) {
+      expect(button('Arbeitskopie anlegen')).toBeDefined();
+      expect(host.textContent).not.toContain('Frag den Team-Owner');
+      await click('Arbeitskopie anlegen');
+      expect(host.textContent).toContain('Arbeitskopie auf diesem Gerät bereit');
+      expect(host.textContent).not.toContain(folderId);
+    } else {
+      expect(host.querySelector('.team-agent-setup')).toBeNull();
+      expect(host.textContent).toContain('Frag den Team-Owner');
+    }
+  }
+  // The mounted panel also rechecks its base on the visibility event that refreshes rights.
+  expect(api.teamAgentSetup.mock.calls).toEqual([[scope], [scope]]);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(api.teamAgentSetup).toHaveBeenCalledTimes(2);
+});
+
+it('leaves host repositories immutable and reports only a matching checkout to the card', async () => {
+  const base = { ...empty, kind: 'host' as const, canManage: false, revision: 0 };
+  const { api, render, click, button } = setup(base);
+  const onCheckoutChange = vi.fn();
+  await render();
+  expect(button('Ändern')).toBeUndefined();
+  expect(button('Agentenstart')).toBeDefined();
+  expect(button('Ordner wählen')).toBeDefined();
+  await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
+  api.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath, localCommit: 'c'.repeat(40) })
+    .mockResolvedValueOnce({ ...base, checkoutPath, localCommit: commit, ready: true });
+  await click('Ordner wählen');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  await click('Ordner wählen');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  await click('Ordner wählen'); // cancelled
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('discards a pending folder selection when the project changes', async () => {
+  const { api, render, click, button } = setup();
+  let finish!: (value: TeamAgentSetup) => void;
+  api.chooseTeamAgentFolder.mockReturnValue(new Promise<TeamAgentSetup>((resolve) => { finish = resolve; }));
+  await render(<TeamAgentSetupPanel {...scope} owner />);
+  await click('Git-Ordner wählen');
+  await render(<TeamAgentSetupPanel {...scope} projectId="other" owner />);
+  await act(async () => finish({ ...unset, checkoutPath, localCommit: commit }));
+  expect(button('Commit teilen')).toBeUndefined();
+  expect(button('Git-Ordner wählen')?.disabled).toBe(false);
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('requires a new change action if the shared base changes while the picker is open', async () => {
+  const { api, render, click, button } = setup();
+  api.chooseTeamAgentFolder.mockResolvedValue({ ...empty, checkoutPath, localCommit: 'c'.repeat(40) });
+  await render();
+  await click('Git-Ordner wählen');
+  expect(button('Commit teilen')).toBeUndefined();
+  expect(button('Ändern')).toBeDefined();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('limits the legacy checkout fallback to the card and the explicit server upgrade response', async () => {
+  const { api, host, render, click } = setup();
+  api.teamAgentSetup.mockRejectedValue(new Error("Error invoking remote method 'setup': Error: Bitte den Teamserver aktualisieren."));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Bitte den Teamserver aktualisieren.');
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(api.teamMemberCheckout).not.toHaveBeenCalled();
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
+  expect(api.teamMemberCheckout).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  await click('Ordner wählen');
+  expect(api.chooseTeamMemberCheckout).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+});
+
+it.each([['Kein Zugriff.', 'Kein Zugriff.'], ['Coordinator is unavailable.', 'Der Teamserver ist nicht erreichbar.']])(
+  'never falls back to saved paths after %s', async (message, visible) => {
+  const { api, host, render } = setup();
+  api.teamAgentSetup.mockRejectedValue(new Error(message));
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(visible);
+  expect(api.teamMemberCheckout).not.toHaveBeenCalled();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+});

@@ -940,7 +940,7 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(card.title)})).click()`);
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-member-worker-agent option')]
     .find((option) => option.value === ${JSON.stringify(fakeAgent.id)})) &&
-    document.querySelector('.remote-member-worker-checkout')?.textContent.includes('member-code') &&
+    document.querySelector('.remote-member-worker .team-agent-setup')?.textContent.includes('member-code') &&
     !document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
   'member-owned CLI and checkout after authorization', 20_000);
   await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');

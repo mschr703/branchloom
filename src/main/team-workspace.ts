@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
-import { spawnSync } from 'node:child_process';
+import { resolveTeamAgentBase, validTeamAgentBase } from './team-agent-base';
+import type { TeamAgentBase, TeamAgentStartResult } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../shared/team-member-color';
@@ -155,6 +156,11 @@ export function installTeamWorkspaces(db: Database.Database): void {
     member_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
     capability TEXT NOT NULL, PRIMARY KEY (project_id, member_id, capability)
   );
+  CREATE TABLE IF NOT EXISTS team_project_agent_bases (
+    project_id TEXT PRIMARY KEY REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('empty','commit')),
+    base_commit TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0)
+  );
   CREATE TABLE IF NOT EXISTS team_member_invites (
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK(role IN ('admin','editor','developer','viewer')), secret_hash TEXT NOT NULL UNIQUE,
@@ -213,6 +219,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     actor_id TEXT NOT NULL REFERENCES team_members(id), device_id TEXT NOT NULL,
     mutation_id TEXT NOT NULL, card_revision INTEGER NOT NULL, base_commit TEXT NOT NULL,
+    base_revision INTEGER NOT NULL DEFAULT 0,
     card_title TEXT NOT NULL, card_brief TEXT NOT NULL, card_plan_context TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL CHECK(state IN ('reserved','dispatching','running','succeeded','failed','cancelled','expired')),
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -361,6 +368,9 @@ export function installTeamWorkspaces(db: Database.Database): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_team_draft_mutations_member_change
     ON team_card_draft_mutations(project_id, actor_id, applied_at DESC) WHERE changed = 1`);
   const runColumns = db.pragma('table_info(team_member_runs)') as Array<{ name: string }>;
+  // Every reservation created before hosted bases was bound to host HEAD.
+  if (!runColumns.some((column) => column.name === 'base_revision'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN base_revision INTEGER NOT NULL DEFAULT 0');
   if (!runColumns.some((column) => column.name === 'stop_requested_at'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_requested_at TEXT');
   if (!runColumns.some((column) => column.name === 'stop_requested_by'))
@@ -383,7 +393,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
 }
 
 type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
-  actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string;
+  actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string; base_revision: number;
   card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
   stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null };
@@ -514,9 +524,45 @@ function expireMemberReservations(db: Database.Database, now: string): void {
   }).immediate();
 }
 
+export function readTeamAgentBase(store: StudioStore, credential: string, projectId: string, hosted: boolean): TeamAgentBase {
+  const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
+  return resolveTeamAgentBase(store, projectId, hosted, actor.role === 'owner');
+}
+
+/** Serialize base changes against both member reservation and claim. No project files are written. */
+export function changeTeamAgentBase(store: StudioStore, credential: string, projectId: string,
+  hosted: boolean, value: Record<string, unknown>): TeamAgentBase {
+  const { kind, commit, expectedRevision } = value;
+  if (Object.keys(value).some((key) => !['kind', 'commit', 'expectedRevision'].includes(key)) ||
+    (kind !== 'empty' && kind !== 'commit') || typeof commit !== 'string' || !validTeamAgentBase(projectId, kind, commit) ||
+    typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+    expectedRevision === Number.MAX_SAFE_INTEGER) throw new Error('Invalid request body');
+  return store.db.transaction((): TeamAgentBase => {
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'manage_members');
+    if (!hosted || actor.role !== 'owner') throw new Error('Team agent base change is not permitted.');
+    const current = resolveTeamAgentBase(store, projectId, hosted, true);
+    if (!current.canManage) throw new Error('Team agent base change is not permitted.');
+    if (expectedRevision !== current.revision) throw new Error('Team agent base changed. Reload before saving.');
+    expireMemberReservations(store.db, new Date().toISOString());
+    if (store.db.prepare(`SELECT 1 FROM team_member_runs WHERE project_id = @projectId AND state IN ('reserved','dispatching','running')
+      UNION ALL SELECT 1 FROM team_agent_launches WHERE project_id = @projectId AND state IN ('pending','dispatching')
+      UNION ALL SELECT 1 FROM sessions WHERE project_id = @projectId AND state = 'running'
+      UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state IN ('running','paused')
+      UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId AND state = 'running' LIMIT 1`)
+      .get({ projectId }))
+      throw new Error('Team agent base is locked while a run is active.');
+    const revision = current.revision + 1;
+    store.db.prepare(`INSERT INTO team_project_agent_bases (project_id, kind, base_commit, revision) VALUES (?, ?, ?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET kind = excluded.kind, base_commit = excluded.base_commit, revision = excluded.revision`)
+      .run(projectId, kind, commit, revision);
+    return { kind, commit, revision, canManage: true };
+  }).immediate();
+}
+
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number }, now = new Date()):
+  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number },
+  now = new Date(), hosted = false):
   { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
@@ -558,17 +604,15 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     if (store.db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(card.id))
       throw new Error('Another team member has reserved this card.');
     const confirmedBinding = binding();
-    const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
-      encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    const baseCommit = git.status === 0 ? git.stdout.trim() : '';
-    if (!/^[0-9a-f]{40,64}$/i.test(baseCommit)) throw new Error('Host project has no readable Git HEAD.');
+    const base = resolveTeamAgentBase(store, input.projectId, hosted);
+    if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
-      mutation_id, card_revision, base_commit, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
+      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      baseCommit, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
+      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false, ...confirmedBinding };
@@ -592,7 +636,7 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string; coordination?: TeamCoordinationRef }): { run: TeamMemberRun; claimed: boolean } {
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef }, hosted = false): { run: TeamMemberRun; claimed: boolean } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
@@ -610,9 +654,9 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     if (card.projectId !== input.projectId || card.archivedAt ||
       savedCardPlanningContext(card) !== row.card_plan_context)
       throw new Error('Card changed. Reload before applying this team action.');
-    const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: store.project(input.projectId).path,
-      encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    if (git.status !== 0 || git.stdout.trim() !== row.base_commit) throw new Error('Host Git base changed. Reserve again after review.');
+    const base = resolveTeamAgentBase(store, input.projectId, hosted);
+    if (base.commit !== row.base_commit || base.revision !== row.base_revision)
+      throw new Error('Host Git base changed. Reserve again after review.');
     const now = new Date().toISOString();
     store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")
       .run(now, row.id);
@@ -1326,6 +1370,38 @@ export function changeTeamMemberRole(db: Database.Database, input: {
       .run(actor.workspaceId, input.mutationId, actor.id, input.memberId, input.role,
         target.role_revision, revision, new Date().toISOString());
     return { memberId: input.memberId, role: input.role, revision, repeated: false };
+  }).immediate();
+}
+
+/** The remote control changes one privilege only, against the roster state the owner actually saw. */
+export function changeTeamAgentStart(db: Database.Database, credential: string, projectId: string,
+  memberId: string, hosted: boolean, value: Record<string, unknown>): TeamAgentStartResult {
+  const { grant, expectedRoleRevision, expectedCanStartAgent } = value;
+  if (Object.keys(value).some((key) => !['grant', 'expectedRoleRevision', 'expectedCanStartAgent'].includes(key)) ||
+    typeof grant !== 'boolean' || typeof expectedCanStartAgent !== 'boolean' || typeof expectedRoleRevision !== 'number' ||
+    !Number.isSafeInteger(expectedRoleRevision) || expectedRoleRevision < 0) throw new Error('Invalid request body');
+  return db.transaction(() => {
+    const actor = requireTeamProjectCapability(db, credential, projectId, 'manage_members');
+    if (actor.role !== 'owner') throw new Error('Team agent grant is not permitted.');
+    const target = db.prepare(`SELECT role, role_revision, hosted_account_id FROM team_members
+      WHERE id = ? AND workspace_id = ? AND revoked_at IS NULL`).get(memberId, actor.workspaceId) as
+      { role: TeamRole; role_revision: number; hosted_account_id: string | null } | undefined;
+    // Both eligible roles have edit_draft exactly when the effective project access is edit.
+    if (!target || (target.role !== 'developer' && target.role !== 'editor') || (hosted && !target.hosted_account_id) ||
+      !teamMemberHasProjectCapability(db, memberId, projectId, 'edit_draft'))
+      throw new Error('Team agent grant is not permitted.');
+    if (target.role_revision !== expectedRoleRevision || storeGrant(db, projectId, memberId, 'start_agent') !== expectedCanStartAgent)
+      throw new Error('Team agent permission changed. Reload before saving.');
+    // The device still needs start_agent to cancel or report completion. A full
+    // membership revocation remains a separate, immediate security action.
+    if (!grant) {
+      expireMemberReservations(db, new Date().toISOString());
+      if (db.prepare(`SELECT 1 FROM team_member_runs WHERE project_id = ? AND actor_id = ?
+        AND state IN ('reserved','dispatching','running') LIMIT 1`).get(projectId, memberId))
+        throw new Error('Team agent start permission is locked while this member has an active run.');
+    }
+    setTeamCapabilityGrant(db, credential, projectId, memberId, 'start_agent', grant);
+    return { memberId, canStartAgent: grant };
   }).immediate();
 }
 

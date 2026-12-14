@@ -18,6 +18,7 @@ import { TeamReviewHttp } from './team-review-http';
 import { createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardCardComments, teamBoardComments, teamBoardInvites } from './team-board';
 import { TeamBoardHttp } from './team-board-http';
 import { TeamConnectionStore, checkedCoordinatorUrl } from './team-connection-store';
+import { TeamAgentSetupService } from './team-agent-setup-service';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
@@ -449,6 +450,16 @@ function installIpc(): void {
     teamRemoteClient.teamManagerReplySource(input));
   bind('requestTeamManagerReply', (input: Parameters<StudioAPI['requestTeamManagerReply']>[0]) =>
     teamRemoteClient.requestTeamManagerReply(input));
+  const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, async () => {
+    if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
+    const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
+    return choice.canceled ? null : choice.filePaths[0] ?? null;
+  });
+  bind('teamAgentSetup', (input: Parameters<StudioAPI['teamAgentSetup']>[0]) => agentSetup.read(input));
+  bind('chooseTeamAgentFolder', (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => agentSetup.choose(input));
+  bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
+  bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
+  bind('setTeamAgentStart', (input: Parameters<StudioAPI['setTeamAgentStart']>[0]) => teamRemoteClient.setTeamAgentStart(input));
   bind('teamMemberCheckout', (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     teamMemberDevice.checkout(input.workspaceId, input.projectId));
   bind('chooseTeamMemberCheckout', async (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) => {
@@ -505,8 +516,11 @@ function installIpc(): void {
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     const checkoutPath = teamMemberDevice.checkout(input.workspaceId, input.projectId);
     if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
-    const agent = db.agent(input.agentId);
-    if (!agent.enabled) throw new Error('This local agent is disabled.');
+    const preset = db.agent(input.agentId);
+    if (!preset.enabled) throw new Error('This local agent is disabled.');
+    if (input.model !== undefined && (preset.kind !== 'codex' || typeof input.model !== 'string'
+      || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
+    const agent = input.model ? { ...preset, model: input.model } : preset;
     const controller = new AbortController();
     memberWorkerControllers.set(key, controller);
     try {

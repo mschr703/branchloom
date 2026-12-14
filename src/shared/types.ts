@@ -1,3 +1,4 @@
+import type { TeamAgentScope, TeamAgentSetup, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from './team-agent-setup';
 import type { ConflictRadarResult, ProjectConflictRadarResult } from './conflict-radar';
 import type { CardMemoryRequest, CardMemoryPreview, CardMemorySelection } from './card-memory';
 import type { DraftTurn, TaskDraftReply } from './task-draft';
@@ -136,6 +137,11 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
   | { watchId: string; type: 'error' | 'connected'; message?: string };
 
 export interface StudioAPI {
+  teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
+  prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;
+  setTeamAgentStart(input: TeamAgentStartGrant): Promise<TeamAgentStartResult>;
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
   hostedTeamMemberActivity(projectId: string): Promise<import('../main/team-local-service').HostedTeamMemberActivity | null>;
   hostedProjectMembers(projectId: string): Promise<import('../main/team-remote-client').TeamProjectMember[] | null>;
@@ -233,7 +239,7 @@ export interface StudioAPI {
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string;
-    expectedRevision: number; agentId: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+    expectedRevision: number; agentId: string; model?: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
   openTeamMemberWorktree(input: { projectId: string; runId: string }): Promise<string | null>;
   onTeamMemberWorkerEvent(callback: (event: { workspaceId: string; projectId: string; cardId: string;

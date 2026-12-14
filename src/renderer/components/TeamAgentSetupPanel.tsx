@@ -1,0 +1,218 @@
+import { useEffect, useLayoutEffect, useState } from 'react';
+import type { TeamProjectMember } from '../../main/team-remote-client';
+import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
+import './team-agent-setup.css';
+
+const updateRequired = 'Bitte den Teamserver aktualisieren.';
+function messageOf(reason: unknown) {
+  const message = (reason instanceof Error ? reason.message : String(reason))
+    .replace(/^Error invoking remote method '[^']+': Error: /u, '');
+  return message === 'Coordinator is unavailable.' ? 'Der Teamserver ist nicht erreichbar.' : message;
+}
+
+type Checkout = TeamAgentSetup | { kind: 'legacy'; checkoutPath: string | null };
+type Step = 'overview' | 'change' | 'empty' | 'commit';
+interface Props extends TeamAgentScope {
+  owner?: boolean;
+  compact?: boolean;
+  disabled?: boolean;
+  onCheckoutChange?: (path: string | null) => void;
+  onGrantsAvailable?: (available: boolean) => void;
+}
+
+async function readSetup(scope: TeamAgentScope, compact: boolean): Promise<Checkout> {
+  if (window.studio.teamAgentSetup) {
+    try { return await window.studio.teamAgentSetup(scope); }
+    catch (reason) {
+      // Older coordinators can still run against a host checkout. Never downgrade on access or network errors.
+      if (messageOf(reason) !== updateRequired) throw reason;
+    }
+  }
+  if (!compact || !window.studio.teamMemberCheckout) throw new Error(updateRequired);
+  return { kind: 'legacy', checkoutPath: await window.studio.teamMemberCheckout(scope) };
+}
+
+function folderName(path: string) {
+  return <strong title={path}>{path.split(/[\\/]/).at(-1) || path}</strong>;
+}
+
+function checkoutStatus(setup: Checkout, manage: boolean, step: Step) {
+  if (manage && step === 'empty') return 'Das Team beginnt mit einem leeren Git-Projekt. Branchloom legt deine Arbeitskopie auf diesem Gerät an.';
+  if (manage && step === 'commit' && setup.kind !== 'legacy') {
+    return <>{setup.checkoutPath && folderName(setup.checkoutPath)} · <code>{setup.localCommit}</code><br />
+      Du teilst nur die Commit-Kennung. Dateien und Ordnerpfad bleiben auf diesem Gerät.</>;
+  }
+  if (setup.kind === 'unset') return manage ? 'Wähle, mit welchem Stand das Team beginnt.'
+    : setup.canManage ? 'Lege zuerst unter Team → Mitglieder den Projektstand fest.'
+    : 'Bitte den Team-Owner, den gemeinsamen Projektstand einzurichten.';
+  if (setup.kind === 'legacy') return setup.checkoutPath ? <>Lokaler Ordner · {folderName(setup.checkoutPath)}</>
+    : 'Wähle deine lokale Kopie des Git-Projekts.';
+  const base = setup.kind === 'empty' ? 'Leerer Start' : <>{setup.kind === 'host' ? 'Host' : 'Commit'}{' '}
+    <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 10)}</code></>;
+  if (setup.ready && setup.checkoutPath) {
+    if (setup.kind === 'empty') return <span title={setup.checkoutPath}>Arbeitskopie auf diesem Gerät bereit</span>;
+    return <>{base} · Arbeitskopie bereit in {folderName(setup.checkoutPath)}</>;
+  }
+  if (setup.kind === 'empty') return 'Leerer Start · Du brauchst eine Arbeitskopie auf diesem Gerät.';
+  return <>{base} · {setup.checkoutPath ? 'Dein Ordner passt nicht zum Projektstand.' : 'Wähle einen Git-Ordner mit diesem Stand.'}</>;
+}
+
+export function TeamAgentSetupPanel(props: Props) {
+  // A pending folder choice or confirmation belongs to exactly one project.
+  return <ProjectSetup key={`${props.workspaceId}:${props.projectId}`} {...props} />;
+}
+
+function ProjectSetup({ workspaceId, projectId, compact = false, owner, disabled, onCheckoutChange, onGrantsAvailable }: Props) {
+  const scope = { workspaceId, projectId };
+  const [setup, setSetup] = useState<Checkout | null>(null);
+  const [step, setStep] = useState<Step>('overview');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const canGrant = Boolean(owner && !compact && setup && setup.kind !== 'legacy');
+  const manage = Boolean(canGrant && setup && setup.kind !== 'legacy' && setup.kind !== 'host' && setup.canManage);
+  const path = setup && (setup.kind === 'legacy' || (setup.ready && setup.kind !== 'unset')) ? setup.checkoutPath : null;
+  const locked = Boolean(disabled || busy);
+
+  useLayoutEffect(() => {
+    onCheckoutChange?.(busy || error ? null : path);
+    return () => onCheckoutChange?.(null);
+  }, [path, busy, error, onCheckoutChange]);
+  useLayoutEffect(() => {
+    onGrantsAvailable?.(canGrant);
+    return () => onGrantsAvailable?.(false);
+  }, [canGrant, onGrantsAvailable]);
+
+  useEffect(() => {
+    let active = true;
+    setSetup(null); setStep('overview'); setError('');
+    void readSetup({ workspaceId, projectId }, compact).then((value) => {
+      if (active) setSetup(value);
+    }).catch((reason) => { if (active) setError(messageOf(reason)); });
+    return () => { active = false; };
+  }, [workspaceId, projectId, compact, refresh]);
+
+  // A different device can change the project base. Never replace an open confirmation.
+  useEffect(() => {
+    if (step !== 'overview' || locked || !setup || setup.kind === 'legacy' || error) return;
+    let active = true;
+    let reading = false;
+    const check = () => {
+      if (document.hidden || reading) return;
+      reading = true;
+      void readSetup({ workspaceId, projectId }, compact).then((next) => {
+        if (active) setSetup(next);
+      }).catch((reason) => {
+        if (active) { setSetup(null); setError(messageOf(reason)); }
+      }).finally(() => { reading = false; });
+    };
+    const timer = setInterval(check, 15_000);
+    document.addEventListener('visibilitychange', check);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, [workspaceId, projectId, compact, step, locked, setup, error]);
+
+  async function run(label: string, operation: () => Promise<Checkout | null>, share = false) {
+    if (locked || !setup) return;
+    setBusy(label);
+    try {
+      const next = await operation();
+      if (!next) return;
+      setSetup(next);
+      // A newer base discovered during folder selection needs its own explicit change action.
+      const confirm = share && next.kind !== 'legacy' && setup.kind !== 'legacy' &&
+        next.revision === setup.revision && next.localCommit && next.localCommit !== next.commit;
+      setStep(confirm ? 'commit' : 'overview');
+    } catch (reason) {
+      setError(messageOf(reason)); setSetup(null); setStep('overview');
+    } finally { setBusy(''); }
+  }
+
+  function chooseLocal() {
+    void run('Ordner wird geprüft…', async () => {
+      if (setup?.kind !== 'legacy') return window.studio.chooseTeamAgentFolder(scope);
+      const checkoutPath = await window.studio.chooseTeamMemberCheckout(scope);
+      return checkoutPath ? { kind: 'legacy', checkoutPath } : null;
+    });
+  }
+
+  function publish() {
+    if (!manage || !setup || setup.kind === 'legacy' || (step !== 'empty' && step !== 'commit')) return;
+    const commit = step === 'commit' ? setup.localCommit : null;
+    if (step === 'commit' && !commit) return;
+    void run('Projektstand wird gespeichert…', () => window.studio.publishTeamAgentBase({
+      ...scope, kind: step, commit, expectedRevision: setup.revision,
+    }));
+  }
+
+  const confirming = manage && (step === 'empty' || step === 'commit');
+  function actions() {
+    if (error || (setup?.kind === 'unset' && !manage)) {
+      return <button type="button" className="secondary-button" disabled={locked}
+        onClick={() => setRefresh((value) => value + 1)}>{error ? 'Erneut prüfen' : 'Aktualisieren'}</button>;
+    }
+    if (!setup) return null;
+    const cancel = <button type="button" className="text-button" disabled={locked} onClick={() => {
+      if (step === 'commit') setRefresh((value) => value + 1);
+      setStep('overview');
+    }}>Abbrechen</button>;
+    if (confirming) return <>
+      <button type="button" className="primary-button" disabled={locked} onClick={publish}>
+        {step === 'empty' ? 'Leeren Start bestätigen' : 'Commit teilen'}</button>
+      {cancel}
+    </>;
+    if (manage && (setup.kind === 'unset' || step === 'change')) return <>
+      {setup.kind !== 'empty' && <button type="button" className="secondary-button" disabled={locked}
+        onClick={() => setStep('empty')}>Ohne Code beginnen</button>}
+      <button type="button" className="secondary-button" disabled={locked}
+        onClick={() => void run('Ordner wird geprüft…', () => window.studio.chooseTeamAgentFolder({ ...scope, forPublication: true }), true)}>Git-Ordner wählen</button>
+      {step === 'change' && cancel}
+    </>;
+    return <>
+      {setup.kind === 'empty' && !path && <button type="button" className="secondary-button" disabled={locked}
+        onClick={() => void run('Arbeitskopie wird angelegt…', () => window.studio.prepareTeamAgentCheckout(scope))}>
+        Arbeitskopie anlegen</button>}
+      {setup.kind !== 'empty' && <button type="button" className={path ? 'text-button' : 'secondary-button'} disabled={locked}
+        onClick={chooseLocal}>Ordner wählen</button>}
+      {manage && <button type="button" className="text-button" disabled={locked} onClick={() => setStep('change')}>Ändern</button>}
+    </>;
+  }
+
+  return <section className="team-agent-setup" data-compact={compact}
+    aria-label={compact ? 'Lokale Arbeitskopie' : 'Gemeinsamer Projektstand'}>
+    <div className="team-agent-summary">
+      {!compact && <h3>Gemeinsamer Projektstand</h3>}
+      {error ? <p className="inline-error" role="alert">{error}</p> :
+        <p role="status">{busy || (setup ? checkoutStatus(setup, manage, step) : 'Projektstand wird geprüft…')}</p>}
+      {confirming && setup?.kind !== 'unset' && <p>Damit ersetzt du den bisherigen Projektstand für das ganze Team.</p>}
+      {canGrant && !confirming && <p>Jedes Mitglied startet den eigenen Agenten selbst auf seinem Gerät.</p>}
+    </div>
+    <div className="team-agent-options">{actions()}</div>
+  </section>;
+}
+
+export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved }: TeamAgentScope & {
+  member: TeamProjectMember;
+  onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const granted = member.canStartAgent;
+
+  async function toggle() {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      await window.studio.setTeamAgentStart({ workspaceId, projectId, memberId: member.id,
+        grant: !granted, expectedRoleRevision: member.roleRevision, expectedCanStartAgent: granted });
+      onSaved();
+    } catch (reason) { setError(messageOf(reason)); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="team-agent-start" role="switch" aria-checked={granted}
+      aria-label={`Agentenstart für ${member.displayName}`} aria-busy={busy} disabled={busy}
+      title={`Agentenstart auf dem eigenen Gerät für ${member.displayName} ${granted ? 'sperren' : 'erlauben'}`}
+      onClick={() => void toggle()}><span aria-hidden="true" />{busy ? 'Speichert…' : 'Agentenstart'}</button>
+    {error && <span className="inline-error" role="alert">{error}</span>}
+  </>;
+}

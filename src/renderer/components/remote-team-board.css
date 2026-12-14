@@ -31,6 +31,10 @@
 .remote-member-worker-heading{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.remote-member-worker-heading strong{font-size:14px}.remote-member-worker-heading span,.remote-member-worker p,.remote-member-worker-checkout span{color:var(--muted)}
 .remote-member-worker-checkout,.remote-member-worker-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}.remote-member-worker-checkout span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .remote-member-worker-agent{display:grid;gap:5px}.remote-member-worker-agent select{width:100%;min-height:36px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
+.remote-worker-model{margin-top:8px;color:var(--muted);overflow-wrap:anywhere}
+.remote-worker-model summary{cursor:pointer;padding:6px 0}
+.remote-worker-model label{display:grid;gap:4px;color:var(--text)}
+.remote-worker-model input{min-width:0;width:100%;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit}
 .remote-member-worker-output{max-height:180px;overflow:auto;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
 .team-card-assignee{padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid var(--border);font-size:13px}
 .team-card-assignee-current{display:flex;justify-content:space-between;gap:12px;align-items:baseline}

@@ -1,4 +1,5 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -77,6 +78,7 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
+  const [modelOverride, setModelOverride] = useState('');
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
@@ -270,19 +272,21 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
   }, [workspaceId, projectId, ownMemberId]);
 
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const profile = agents.find((agent) => agent.id === selectedAgentId);
+  useEffect(() => { setModelOverride(''); }, [workspaceId, projectId, ownMemberId, selectedId, selectedAgentId, rights?.canStartAgent]);
   useEffect(() => {
     if (!selectedId || !selected || !ownMemberId) return;
     let live = true;
     setMemberRun(null); setCollisionAssessment(null);
     const load = async () => {
       try {
-        const [checkout, available, run, pending] = await Promise.all([
-          window.studio.teamMemberCheckout({ workspaceId, projectId }), window.studio.agents(),
+        const [available, run, pending] = await Promise.all([
+          window.studio.agents(),
           window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
           window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
         ]);
         if (!live) return;
-        setCheckoutPath(checkout); setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
+        setAgents(available.filter((agent) => agent.enabled)); setMemberRun(run);
         setPendingReports((current) => ({ ...current, [selectedId]: pending }));
         if (run) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
@@ -534,13 +538,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
           <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
-        <p>Dein eigener CLI-Agent arbeitet in einem separaten Git-Worktree. Der Projekt-Checkout bleibt auf diesem Gerät.</p>
-        <div className="remote-member-worker-checkout"><span title={checkoutPath ?? undefined}>{checkoutPath ? `Checkout: ${checkoutPath.split(/[\\/]/).at(-1)}` : 'Kein Checkout gewählt'}</span>
-          <button type="button" className="text-button" disabled={workerBusy || offline} onClick={async () => {
-            try { setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
-              setCheckoutPath(await window.studio.chooseTeamMemberCheckout({ workspaceId, projectId })); }
-            catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
-          }}>Ordner wählen</button></div>
+        <TeamAgentSetupPanel key={`${workspaceId}:${projectId}:${ownMemberId}`} workspaceId={workspaceId}
+          projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} />
         <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
           const agentId = event.currentTarget.value;
           setSelectedAgentId(agentId);
@@ -551,6 +550,12 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
         }}>
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select>
           {agents.filter((item) => item.id === selectedAgentId).map((agent) => <AgentIdentity key={agent.id} agent={agent} />)}</label>
+        {profile?.kind === 'codex' && <details className="remote-worker-model" key={selected.id + profile.id}>
+          <summary>Modell · {modelOverride.trim() || profile.model || 'CLI-Standard'}</summary>
+          <label>Modell für diesen Lauf<input maxLength={96} disabled={workerBusy || offline}
+            value={modelOverride} placeholder={profile.model || 'CLI-Standard'} autoComplete="off" spellCheck={false}
+            onChange={(event) => setModelOverride(event.currentTarget.value)} /></label>
+        </details>}
         <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId) return;
           const actorIdAtStart = ownMemberId;
@@ -558,7 +563,8 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
           setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
-              expectedRevision: selected.revision, agentId: selectedAgentId });
+              expectedRevision: selected.revision, agentId: selectedAgentId,
+              ...(profile?.kind === 'codex' && modelOverride.trim() ? { model: modelOverride.trim() } : {}) });
             setWorkerActivity((current) => {
               const previous = current[selected.id];
               const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId

@@ -8,7 +8,7 @@ import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } fr
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites, teamInviteWorkspaceId,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember, revokeTeamMemberInvite,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
-  changeTeamMemberColor, type TeamMemberColor,
+  changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
@@ -260,6 +260,21 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      const agentBase = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-base$/.exec(path);
+      if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = agentBase[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, request.method === 'GET'
+          ? readTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired)
+          : changeTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired, await body(request)));
+      }
+      const agentStart = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/agent-start$/.exec(path);
+      if (agentStart && request.method === 'POST') {
+        const projectId = agentStart[1]!, memberId = agentStart[2]!;
+        if (!UUID.test(projectId) || !UUID.test(memberId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, changeTeamAgentStart(this.store.db, actorCredential, projectId, memberId,
+          this.hostedAccountsRequired, await body(request)));
+      }
       if (path === '/v1/workspace/manager' && request.method === 'GET') {
         return reply(response, 200, { ...readTeamManagerSettings(this.store, actorCredential),
           repliesSupported: this.managerExecutor !== null });
@@ -719,7 +734,7 @@ export class TeamCoordinatorHttp {
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
-          coordinationVersion: value.coordinationVersion as number | undefined });
+          coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const coordination = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/coordination(?:\/(read|messages))?$/.exec(path);
@@ -827,7 +842,8 @@ export class TeamCoordinatorHttp {
         const input = { credential: actorCredential, projectId: memberRunAction[1]!,
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
         if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
-          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined }));
+          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined },
+          this.hostedAccountsRequired));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           managerProof: value.managerProof as TeamManagerProof | undefined,
@@ -1096,12 +1112,15 @@ export class TeamCoordinatorHttp {
         message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {
         reply(response, 409, { error: message });
-      } else if (message.includes('reserved this card') ||
+      } else if (message.includes('reserved this card') || message === 'Team agent base is locked while a run is active.' ||
+        message === 'Team agent start permission is locked while this member has an active run.' ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team coordination needs review.') {
         reply(response, 409, { error: message });
       } else if (message === 'Host Git base changed. Reserve again after review.' ||
+        message === 'Team agent base is unavailable.' || message === 'Host project has no readable Git HEAD.' ||
+        message === 'Team agent base changed. Reload before saving.' || message === 'Team agent permission changed. Reload before saving.' ||
         message === 'Team member run state changed. Reload before reporting.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team agent worker is unavailable.') {

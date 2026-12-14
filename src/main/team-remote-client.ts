@@ -1,3 +1,5 @@
+import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
+import { emptyTeamCommit } from './team-agent-seed';
 import { createHash } from 'node:crypto';
 import type { SavedTeamConnection } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
@@ -107,6 +109,28 @@ const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
 const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
+
+function checkSetupScope(input: TeamAgentScope): void {
+  if (typeof input?.workspaceId !== 'string' || !UUID.test(input.workspaceId)
+    || typeof input.projectId !== 'string' || !UUID.test(input.projectId)) throw new Error('Ungültiges Teamprojekt.');
+}
+
+function validBaseId(value: unknown): value is string {
+  return typeof value === 'string' && COMMIT.test(value) && value === value.toLowerCase() && !/^0+$/.test(value);
+}
+
+function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
+  const item = record(value);
+  const kind = item?.kind;
+  if (!item || (kind !== 'unset' && kind !== 'empty' && kind !== 'commit' && kind !== 'host')
+    || typeof item.canManage !== 'boolean' || !Number.isSafeInteger(item.revision) || Number(item.revision) < 0
+    || (kind === 'unset' ? item.commit !== null : !validBaseId(item.commit))
+    || (kind === 'empty' && item.commit !== emptyTeamCommit(projectId))
+    || (kind === 'host' && item.canManage)) {
+    throw new Error('Der Teamserver hat einen ungültigen Projektstand gemeldet.');
+  }
+  return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage };
+}
 
 /** An authenticated coordinator response, distinct from an unavailable transport. */
 export class TeamRemoteAccessDeniedError extends Error {
@@ -1787,6 +1811,41 @@ export class TeamRemoteClient {
       { clientId: input.clientId, view: input.view, ...(input.cardId ? { cardId: input.cardId } : {}) }));
   }
 
+  async teamAgentBase(input: TeamAgentScope): Promise<TeamAgentBase> {
+    checkSetupScope(input);
+    return checkedAgentBase(input.projectId, await this.authenticated(input.workspaceId,
+      `/v1/projects/${input.projectId}/agent-base`, undefined, 2048));
+  }
+
+  async saveTeamAgentBase(input: PublishTeamAgentBase & { commit: string }): Promise<TeamAgentBase> {
+    checkSetupScope(input);
+    const { workspaceId, projectId, kind, commit, expectedRevision } = input;
+    if ((kind !== 'empty' && kind !== 'commit') || !validBaseId(commit)
+      || (kind === 'empty' && commit !== emptyTeamCommit(projectId))
+      || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Ungültiger Projektstand.');
+    const saved = checkedAgentBase(projectId, await this.authenticated(workspaceId,
+      `/v1/projects/${projectId}/agent-base`, { kind, commit, expectedRevision }, 2048));
+    if (saved.commit !== commit || saved.kind !== kind || !saved.canManage || saved.revision < expectedRevision) {
+      throw new Error('Der Server hat die Änderung des Projektstands nicht bestätigt.');
+    }
+    return saved;
+  }
+
+  async setTeamAgentStart(input: TeamAgentStartGrant): Promise<TeamAgentStartResult> {
+    checkSetupScope(input);
+    const { workspaceId, projectId, memberId, grant, expectedRoleRevision, expectedCanStartAgent } = input;
+    if (typeof memberId !== 'string' || !UUID.test(memberId) || typeof grant !== 'boolean'
+      || typeof expectedCanStartAgent !== 'boolean' || !Number.isSafeInteger(expectedRoleRevision)
+      || expectedRoleRevision < 0) throw new Error('Ungültige Startberechtigung.');
+    const result = record(await this.authenticated(workspaceId,
+      `/v1/projects/${projectId}/members/${memberId}/agent-start`,
+      { grant, expectedRoleRevision, expectedCanStartAgent }, 2048));
+    if (result?.memberId !== memberId || result.canStartAgent !== grant) {
+      throw new Error('Der Teamserver hat die Startberechtigung nicht bestätigt.');
+    }
+    return { memberId, canStartAgent: grant };
+  }
+
   async projectMembers(input: { workspaceId: string; projectId: string }): Promise<TeamProjectMember[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     const value = record(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/members`));
@@ -2265,6 +2324,15 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {
+      if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver aktualisieren.');
+      if (response.status === 403) throw new Error('Deine Berechtigung für dieses Projekt reicht nicht aus.');
+      if (response.status === 409) throw new Error('Der Stand hat sich geändert. Bitte neu laden und erneut prüfen.');
+      if (response.status === 423) throw new Error(path.endsWith('/agent-start')
+        ? 'Bitte zuerst den Lauf anhalten und auf den Abschluss warten.'
+        : 'Ein Agent arbeitet noch. Warte vor dem Wechsel, bis alle Läufe beendet sind.');
+      if (response.status === 400) throw new Error('Der Teamserver hat die Änderung abgelehnt. Bitte prüfe die Auswahl.');
+    }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
     if (!response.ok && /\/coordination(?:\/(?:read|messages))?$/.test(path)) {
       if ([404, 405, 501].includes(response.status))
