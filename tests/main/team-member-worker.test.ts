@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { localMemberWorktreePath } from '../../src/main/team-member-device';
+import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
+import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -48,6 +51,22 @@ function fixture() {
   };
   return { root, input, run, calls, remote };
 }
+
+it.each([108, 147])('launches and reopens a worker with a %i character profile', async length => {
+  const f = fixture();
+  const profile = join(f.root, 'p'.repeat(Math.max(8, length - 1 - f.root.length)));
+  mkdirSync(profile);
+  const { workspaceId, projectId } = f.input;
+  const checkoutPath = await prepareEmptyTeamCheckout(profile, workspaceId, projectId);
+  f.run.baseCommit = emptyTeamCommit(projectId);
+  const worktreeBase = join(profile, 'worktrees');
+  const result = await runTeamMemberWorker({ ...f.input, checkoutPath, worktreeBase, remote: f.remote });
+  expect(result.state).toBe('succeeded');
+  expect(result.changedPaths).toEqual(['src/member.txt']);
+  expect(f.calls).toContain('claim');
+  expect(f.calls).not.toContain('cancel');
+  expect(localMemberWorktreePath(worktreeBase, projectId, f.run.id)).toBe(result.worktreePath);
+}, 30_000);
 
 function coordinatedFixture() {
   const f = fixture();

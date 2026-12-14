@@ -35,7 +35,7 @@ it('prepares a single empty main branch concurrently and supports the member wor
   const paths = await Promise.all(Array.from({ length: 5 }, () => prepareEmptyTeamCheckout(root, workspace, project)));
   const checkout = paths[0]!;
   expect(new Set(paths).size).toBe(1);
-  expect(readdirSync(dirname(checkout))).toEqual([project]);
+  expect(readdirSync(dirname(checkout))).toEqual([basename(checkout)]);
   expect(readdirSync(checkout)).toEqual(['.git']);
   if (process.platform !== 'win32') expect(statSync(checkout).mode & 0o077).toBe(0);
   expect(git(checkout, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/main');
@@ -137,14 +137,19 @@ it('rejects invalid IDs, path redirects and junctions before writing', async () 
   const checkout = await prepareEmptyTeamCheckout(root, workspace, project);
   const linkedParent = join(root, 'linked-parent');
   symlinkSync(dirname(checkout), linkedParent, 'junction');
-  await expect(readTeamCheckoutHead(join(linkedParent, project))).rejects.toThrow(/Verknüpfung/);
+  await expect(readTeamCheckoutHead(join(linkedParent, basename(checkout)))).rejects.toThrow(/Verknüpfung/);
   const moved = join(root, 'moved');
   renameSync(checkout, moved);
   symlinkSync(moved, checkout, 'junction');
   await expect(readTeamCheckoutHead(checkout)).rejects.toThrow(/Verknüpfung/);
   await expect(prepareEmptyTeamCheckout(root, workspace, project)).rejects.toThrow(/Verknüpfung/);
   const redirectedWorkspace = randomUUID();
-  symlinkSync(outside, join(dirname(dirname(checkout)), redirectedWorkspace), 'junction');
+  if (basename(checkout) === project) symlinkSync(outside, join(dirname(dirname(checkout)), redirectedWorkspace), 'junction');
+  else {
+    const target = await prepareEmptyTeamCheckout(root, redirectedWorkspace, project);
+    renameSync(target, join(root, 'displaced'));
+    symlinkSync(outside, target, 'junction');
+  }
   await expect(prepareEmptyTeamCheckout(root, redirectedWorkspace, project)).rejects.toThrow(/Verknüpfung/);
   expect(readdirSync(outside)).toEqual([]);
 });

@@ -2,7 +2,7 @@ import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetu
 import type { TeamMemberDevice } from './team-member-device';
 import type { TeamRemoteClient } from './team-remote-client';
 import { emptyTeamCommit } from './team-agent-seed';
-import { prepareEmptyTeamCheckout, readTeamCheckoutHead } from './team-agent-checkout';
+import { needsShortCheckout, prepareEmptyTeamCheckout, readTeamCheckoutHead } from './team-agent-checkout';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'teamAgentBase' | 'saveTeamAgentBase'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
@@ -29,7 +29,10 @@ export class TeamAgentSetupService {
     const checkoutPath = this.device.checkout(scope.workspaceId, scope.projectId);
     // A moved or deleted folder must not prevent choosing a replacement.
     const localCommit = checkoutPath ? await readTeamCheckoutHead(checkoutPath).catch(() => null) : null;
-    return { ...base, checkoutPath, localCommit, ready: Boolean(base.commit && localCommit === base.commit) };
+    // Older deep managed folders are left intact. Offer explicit re-preparation on this device.
+    const reprepare = checkoutPath && base.kind === 'empty' &&
+      needsShortCheckout(this.userDataDirectory, checkoutPath, scope.workspaceId, scope.projectId);
+    return { ...base, checkoutPath, localCommit, ready: Boolean(!reprepare && base.commit && localCommit === base.commit) };
   }
 
   async read(scope: TeamAgentScope): Promise<TeamAgentSetup> {

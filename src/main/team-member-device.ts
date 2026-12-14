@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -48,13 +48,23 @@ export class TeamMemberDevice {
   }
 }
 
+/** Bound the linked worktree's own path too, without renaming any previous run. */
+export function memberWorktreeDestination(base: string, projectId: string, runId: string): string {
+  if (!UUID.test(projectId) || !UUID.test(runId) || !isAbsolute(base)) throw new Error('Invalid local member worktree.');
+  if (process.platform !== 'win32' || base.length <= 135) return join(base, projectId, runId);
+  const key = createHash('sha256').update((projectId + '/' + runId).toLowerCase()).digest('hex').slice(0, 24);
+  return join(base, 'm-' + key);
+}
+
 /** Reopen only a worktree under this device's app-data root, never a host-supplied path. */
 export function localMemberWorktreePath(worktreeBase: string, projectId: string, runId: string): string | null {
   if (!UUID.test(projectId) || !UUID.test(runId) || !isAbsolute(worktreeBase)) throw new Error('Invalid local member worktree.');
   const parent = resolve(worktreeBase);
-  const candidate = join(parent, projectId, runId);
-  if (!existsSync(candidate)) return null;
+  if (!existsSync(parent)) return null;
   const root = realpathSync.native(parent);
+  const current = memberWorktreeDestination(root, projectId, runId);
+  const candidate = existsSync(current) ? current : join(root, projectId, runId);
+  if (!existsSync(candidate)) return null;
   const actual = realpathSync.native(candidate);
   const child = relative(root, actual);
   if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Member worktree escaped the local app-data root.');

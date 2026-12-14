@@ -1,6 +1,7 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, relative } from 'node:path';
+import { memberWorktreeDestination } from './team-member-device';
 import { StringDecoder } from 'node:string_decoder';
 import type { AgentPreset } from '../shared/types';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
@@ -57,9 +58,14 @@ export interface TeamMemberWorkerResult {
 }
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000,
+  const options = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  const result = spawnSync('git', [...options, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
     maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  if (result.error || result.status !== 0) throw new Error('Local Git command failed. Inspect the selected checkout.');
+  if (result.error || result.status !== 0) {
+    if (process.platform === 'win32' && /filename too long|git_dir too big/i.test(result.stderr ?? ''))
+      throw new Error('Der Git-Pfad ist für Windows zu lang. Wähle einen kürzeren Projektpfad.');
+    throw new Error('Local Git command failed. Inspect the selected checkout.');
+  }
   return result.stdout.trim();
 }
 
@@ -236,10 +242,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     mkdirSync(input.worktreeBase, { recursive: true });
     const base = realpathSync.native(input.worktreeBase);
     if (within(root, base) || within(base, root)) throw new Error('Member worktree directory must be outside the selected checkout.');
-    const parent = resolve(base, input.projectId);
+    const path = memberWorktreeDestination(base, input.projectId, run.id);
+    const parent = dirname(path);
     mkdirSync(parent, { recursive: true });
     if (!within(base, realpathSync.native(parent))) throw new Error('Member worktree directory was redirected.');
-    const path = join(parent, run.id);
     if (existsSync(path)) throw new Error('A local worktree already exists for this run. Review it before any new start.');
     const branch = `branchloom/member-${run.id}`;
     git(root, ['worktree', 'add', '-b', branch, path, run.baseCommit]);

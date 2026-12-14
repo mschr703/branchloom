@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -90,8 +91,15 @@ async function privateChild(parent: string, name: string): Promise<string> {
   return directory;
 }
 
-async function prepare(parent: string, projectId: string): Promise<string> {
-  const target = join(parent, projectId);
+// Git for Windows creates extra lock and worktree metadata under .git. Passing
+// core.longpaths alone cannot protect its child processes from MAX_PATH.
+const useShortName = (root: string) => process.platform === 'win32' && root.length > 75;
+
+export function needsShortCheckout(root: string, path: string, workspaceId: string, projectId: string): boolean {
+  return useShortName(root) && relative(join(root, 'team-agent-checkouts', workspaceId, projectId), path) === '';
+}
+
+async function prepare(parent: string, projectId: string, target: string): Promise<string> {
   const expected = emptyTeamCommit(projectId);
   const marker = join('.git', 'branchloom-team');
   if (!await entry(target)) {
@@ -128,12 +136,17 @@ export async function prepareEmptyTeamCheckout(userDataDirectory: string, worksp
   }
   try {
     const root = await realDirectory(userDataDirectory);
-    const base = await privateChild(root, 'team-agent-checkouts');
-    const parent = await privateChild(base, workspaceId.toLowerCase());
-    const key = join(parent, projectId.toLowerCase());
+    const short = useShortName(root);
+    const workspace = workspaceId.toLowerCase();
+    const project = projectId.toLowerCase();
+    const base = await privateChild(root, short ? 'blgit' : 'team-agent-checkouts');
+    const parent = short ? base : await privateChild(base, workspace);
+    const key = join(parent, short
+      ? createHash('sha256').update(workspace + '/' + project).digest('hex').slice(0, 24)
+      : project);
     const active = pending.get(key);
     if (active) return await active;
-    const promise = prepare(parent, projectId.toLowerCase());
+    const promise = prepare(parent, project, key);
     pending.set(key, promise);
     try { return await promise; }
     finally { pending.delete(key); }
