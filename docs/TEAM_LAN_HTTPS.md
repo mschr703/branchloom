@@ -1,6 +1,6 @@
 # Local network team preview through HTTPS
 
-Branchloom can connect two computers on the same private network while one owner laptop remains on. The owner app keeps its coordinator on `127.0.0.1`; an explicitly configured HTTPS reverse proxy accepts the other computer. This setup does not use Tailscale. The owner must keep Branchloom and the proxy running. It does not provide discovery, cloud sync, a server worker, or a tested two-device release yet.
+Branchloom can connect two computers on the same private network while one owner laptop remains on. The owner app keeps its coordinator on `127.0.0.1`; an explicitly configured HTTPS reverse proxy accepts the other computer. The owner must keep Branchloom and the proxy running. It does not provide discovery, cloud sync, a server worker, or a tested two-device release yet.
 
 ## Owner setup
 

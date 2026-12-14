@@ -8,7 +8,7 @@ For a broad planning question, the host reads the current catalog of all project
 
 This is the implementation direction for the first real team release. It describes intended behavior, not a shipped service. The [current guest board](TEAM_BOARD.md) remains a short-lived view hosted by one running desktop app.
 
-The VPS-hosted direction and the boundary between the current loopback preview and a future managed service are detailed in [TEAM_HOSTING.md](TEAM_HOSTING.md).
+VPS-hosted coordination remains future work. The current local-network setup and its limits are described in [TEAM_LOCAL_PREVIEW.md](TEAM_LOCAL_PREVIEW.md).
 
 The [local two-client preview](TEAM_LOCAL_PREVIEW.md) has concrete startup steps and limits. Its S03e foundation, live presence, and revisioned card controls are in `main`.
 
