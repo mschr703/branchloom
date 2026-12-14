@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { prepareEmptyTeamCheckout, readTeamCheckoutHead } from '../../src/main/team-agent-checkout';
 import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
@@ -216,6 +217,28 @@ it('expires abandoned reservations before a base change and rejects stale claims
   expect(fresh).toMatchObject({ status: 201, body: { run: { baseCommit: next.commit } } });
   f.db.prepare('UPDATE team_project_agent_bases SET base_commit = ? WHERE project_id = ?').run(publish.commit, f.projectId);
   expect((await f.claim(f.owner, fresh.body.run.id)).status).toBe(409);
+});
+
+it('recognizes a real checkout through the Windows short path and the native Git root', async () => {
+  const f = await fixture();
+  // Windows runners often provide an 8.3 TEMP. Ask Windows for the alias of this fixture only.
+  const alias = process.platform === 'win32'
+    ? execFileSync('cmd.exe', ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'],
+      { cwd: f.data, windowsHide: true, encoding: 'utf16le' }).trim()
+    : f.data;
+  const workspace = randomUUID(); const project = randomUUID();
+  const checkout = await prepareEmptyTeamCheckout(alias, workspace, project);
+  expect(await prepareEmptyTeamCheckout(f.data, workspace, project)).toBe(checkout);
+  const original = join(alias, relative(realpathSync.native(f.data), checkout));
+  expect(await readTeamCheckoutHead(original)).toBe(emptyTeamCommit(project));
+  const local = f.store.createProject({ name: 'Local', path: original });
+  addTeamProject(f.db, f.owner, local.id);
+  expect((await f.request(f.owner, 'agent-base', undefined, local.id)).body)
+    .toEqual({ kind: 'host', commit: emptyTeamCommit(project), revision: 0, canManage: false });
+  symlinkSync(join(checkout, '.git'), join(f.path, '.git'), 'junction');
+  await expect(readTeamCheckoutHead(f.path)).rejects.toThrow(/Verknüpfung/);
+  expect((await f.request(f.owner, 'agent-base')).body)
+    .toEqual({ kind: 'unset', commit: null, revision: 0, canManage: false });
 });
 
 it('migrates a pre-setup database, retaining a genuine Git reservation and checking live HEAD on each claim', async () => {

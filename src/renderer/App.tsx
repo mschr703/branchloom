@@ -586,7 +586,14 @@ export function App() {
     <Suspense fallback={<div className="content-message" role="status">Projekt wird geladen…</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
         workspaceId={selectedWorkspace} projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? undefined}
-        localOwner={Boolean(projectId && selectedWorkspace)} onConnected={connectedToTeam} onCreateProject={() => setCreatingProject(true)}
+        localOwner={Boolean(projectId && selectedWorkspace)} onConnected={connectedToTeam} onSignedOut={(id) => {
+          setTeamEpoch(value => value + 1);
+          if (activeRemoteBoard.current?.workspaceId !== id) return;
+          teamRequest.current++;
+          setTeamFocusDiscussion(null); setTeamReviewFocus(null); setPendingGlobalItem(null);
+          setRemoteBoard(null); setChatDockOpen(false);
+          currentView.current = 'team'; setCurrentView('team');
+        }} onCreateProject={() => setCreatingProject(true)}
         onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} registerLeaveGuard={registerWhiteboardLeaveGuard}
         onOpenCalendar={showCalendar} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion}
         focusCalendar={teamCalendarFocus} focusWhiteboard={teamWhiteboardFocus}

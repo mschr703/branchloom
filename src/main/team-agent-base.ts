@@ -34,7 +34,8 @@ function hostCommit(path: string): string | null {
   try {
     if (!isAbsolute(path) || !lstatSync(path).isDirectory() ||
       lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isSymbolicLink()) return null;
-    const root = realpathSync(path);
+    // Both sides must expand Windows 8.3 aliases, including an alias in TEMP.
+    const root = realpathSync.native(path);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
     const emptyConfig = process.platform === 'win32' ? 'NUL' : '/dev/null';
     const git = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
@@ -45,7 +46,7 @@ function hostCommit(path: string): string | null {
     });
     if (git.status !== 0) return null;
     const [top, commit, extra] = git.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
-    if (!top || !isAbsolute(top) || relative(root, realpathSync(top)) || extra !== undefined) return null;
+    if (!top || !isAbsolute(top) || relative(root, realpathSync.native(top)) || extra !== undefined) return null;
     return fullCommit(commit) ? commit : null;
   } catch { return null; }
 }

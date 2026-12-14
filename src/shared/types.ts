@@ -174,6 +174,9 @@ export interface StudioAPI {
   setTeamCapabilityGrant(input: { projectId: string; memberId: string; capability: import('../main/team-workspace').TeamCapability; grant: boolean }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
+  cloudAccountOrigin(): Promise<string | null>;
+  connectCloudAccount(input: import('../main/cloud-account-client').CloudAccountInput): Promise<import('../main/team-connection-store').SavedTeamConnection>;
+  disconnectCloudAccount(workspaceId: string): Promise<void>;
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;

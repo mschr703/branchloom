@@ -1,0 +1,36 @@
+.team-workspace-settings .team-workspace-join .team-cloud-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.team-cloud-switch .text-button {
+  font-size: 13px;
+  font-weight: 560;
+  padding: 4px;
+}
+.team-workspace-code-join[data-cloud="true"] small {
+  max-width: 62ch;
+  font-size: 12px;
+  font-weight: 420;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.team-workspace-code-join[data-cloud="true"] .primary-button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.team-workspace-code-join[data-cloud="true"] :disabled, .team-cloud-switch button:disabled {
+  cursor: not-allowed;
+  opacity: .65;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-cloud-switch .text-button:active:not(:disabled) { transform: scale(.97); }
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .team-workspace-page .team-workspace-settings .team-workspace-code-join[data-cloud="true"] :is(button[type], input),
+  .team-cloud-switch .text-button { min-height: 44px; }
+}

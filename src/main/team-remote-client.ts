@@ -2324,6 +2324,11 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    // Keep polling for remote stop requests through temporary gateway outages.
+    if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error('Coordinator is unavailable.');
+    }
     if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {
       if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver aktualisieren.');
       if (response.status === 403) throw new Error('Deine Berechtigung für dieses Projekt reicht nicht aus.');

@@ -135,6 +135,9 @@ it('rejects invalid IDs, path redirects and junctions before writing', async () 
   symlinkSync(outside, redirect, 'junction');
   await expect(prepareEmptyTeamCheckout(redirect, workspace, project)).rejects.toThrow(/Verknüpfung/);
   const checkout = await prepareEmptyTeamCheckout(root, workspace, project);
+  const linkedParent = join(root, 'linked-parent');
+  symlinkSync(dirname(checkout), linkedParent, 'junction');
+  await expect(readTeamCheckoutHead(join(linkedParent, project))).rejects.toThrow(/Verknüpfung/);
   const moved = join(root, 'moved');
   renameSync(checkout, moved);
   symlinkSync(moved, checkout, 'junction');

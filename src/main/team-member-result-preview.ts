@@ -94,11 +94,11 @@ export function previewTeamMemberResult(input: {
   let changedPaths: string[] = [];
   let pathsTruncated = false;
   if (baseAvailable && !blockers.some((item) => item.startsWith('The result does not descend'))) {
-    const count = Number(git(path, ['rev-list', '--count', `${run.baseCommit}..${headCommit}`]).output.trim());
+    const count = Number(git(path, ['rev-list', '--count', `${run.baseCommit}..${headCommit}`, '--']).output.trim());
     if (!Number.isSafeInteger(count) || count < 0) throw new Error('Could not count member commits.');
     commitCount = count;
     const lines = git(path, ['log', '--format=%H%x09%s', '-n', String(MAX_COMMITS),
-      `${run.baseCommit}..${headCommit}`]).output.trimEnd().split('\n').filter(Boolean);
+      `${run.baseCommit}..${headCommit}`, '--']).output.trimEnd().split('\n').filter(Boolean);
     commits = lines.map((line) => {
       const split = line.indexOf('\t');
       const hash = line.slice(0, split);

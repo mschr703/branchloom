@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { emptyTeamCommit, emptyTeamCommitBody } from './team-agent-seed';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -41,12 +41,18 @@ async function realDirectory(path: string): Promise<string> {
     throw new CheckoutError('Bitte wähle einen absoluten lokalen Ordnerpfad.');
   }
   const directory = resolve(path);
-  const info = await entry(directory);
-  if (!info) throw new CheckoutError('Der lokale Ordner wurde nicht gefunden.');
-  if (!info.isDirectory() || info.isSymbolicLink() || relative(directory, await realpath(directory))) {
-    throw new CheckoutError('Bitte wähle einen echten lokalen Ordner ohne Verknüpfungen.');
+  // Windows can expand an 8.3 alias without following a link. Check each segment
+  // before resolving the canonical name used by Git and concurrent setup calls.
+  let current = parse(directory).root;
+  for (const part of directory.slice(current.length).split(sep)) {
+    current = join(current, part);
+    const info = await entry(current);
+    if (!info) throw new CheckoutError('Der lokale Ordner wurde nicht gefunden.');
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new CheckoutError('Bitte wähle einen echten lokalen Ordner ohne Verknüpfungen.');
+    }
   }
-  return directory;
+  return realpath(directory);
 }
 
 /** Read only the local Git root and commit. Do not fetch objects, inspect files or return Git diagnostics. */
@@ -57,7 +63,7 @@ export async function readTeamCheckoutHead(directory: string): Promise<string> {
       throw new CheckoutError('Der Git-Ordner darf keine Verknüpfung sein.');
     }
     const top = await git(root, ['rev-parse', '--show-toplevel'], 'Der Ordner ist keine lesbare Git-Arbeitskopie.');
-    if (!isAbsolute(top) || relative(root, top)) {
+    if (!isAbsolute(top) || relative(root, await realDirectory(top))) {
       throw new CheckoutError('Bitte wähle den Stammordner der Git-Arbeitskopie statt eines Unterordners.');
     }
     const missing = 'Die Git-Arbeitskopie hat noch keinen lesbaren Commit (HEAD).';

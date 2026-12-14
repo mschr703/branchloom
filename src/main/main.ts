@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
+import { CloudAccountClient, cloudAccountOrigin, cloudCode } from './cloud-account-client';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
@@ -270,6 +271,7 @@ function installIpc(): void {
   const userDataDirectory = app.getPath('userData');
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
+  const cloudAccounts = new CloudAccountClient(teamConnections);
   const teamRemoteClient = new TeamRemoteClient(teamConnections,
     new TeamJoinAttemptStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-join-attempt')), fetch,
@@ -403,9 +405,17 @@ function installIpc(): void {
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
-  bind('inspectTeamInviteCode', (inviteCode: string) => ({
-    coordinatorUrl: checkedCoordinatorUrl(readTeamInviteCode(inviteCode).coordinatorUrl),
-  }));
+  bind('cloudAccountOrigin', () => cloudAccountOrigin());
+  bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => cloudAccounts.connect(input));
+  bind('disconnectCloudAccount', (workspaceId: string) => {
+    if ([...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':'))) throw new Error('CLOUD_ACTIVE');
+    return cloudAccounts.disconnect(workspaceId);
+  });
+  bind('inspectTeamInviteCode', (inviteCode: string) => {
+    const origin = cloudAccountOrigin();
+    if (origin && cloudCode.test(inviteCode)) return { coordinatorUrl: origin };
+    return { coordinatorUrl: checkedCoordinatorUrl(readTeamInviteCode(inviteCode).coordinatorUrl) };
+  });
   bind('joinTeam', (input: Parameters<StudioAPI['joinTeam']>[0]) => teamRemoteClient.beginJoin(
     'inviteCode' in input ? { ...readTeamInviteCode(input.inviteCode), displayName: input.displayName } : input));
   bind('connectHostedOwner', (input: Parameters<StudioAPI['connectHostedOwner']>[0]) => teamRemoteClient.connectHostedOwner(input));

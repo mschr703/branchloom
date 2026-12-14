@@ -37,9 +37,18 @@ export function checkedCoordinatorUrl(value: string): string {
   return url.origin;
 }
 
+// Permit one fixed subpath in saved connections. Invite-supplied origins stay origin-only.
+function savedEndpoint(value: string): string {
+  if (value.startsWith('https://') && value.endsWith('/cloud')) {
+    const origin = checkedCoordinatorUrl(value.slice(0, -6));
+    if (value === origin + '/cloud') return value;
+  }
+  return checkedCoordinatorUrl(value);
+}
+
 /** Distinguish an on-device preview from an HTTPS coordinator without trusting a saved label. */
 export function teamCoordinatorTransport(value: string): 'loopback' | 'tailnet' | 'remote-https' {
-  const origin = checkedCoordinatorUrl(value);
+  const origin = savedEndpoint(value);
   if (origin.startsWith('http://127.0.0.1:')) return 'loopback';
   return origin.startsWith('http://') ? 'tailnet' : 'remote-https';
 }
@@ -55,7 +64,7 @@ function checked(value: unknown): TeamConnectionSecret {
     /[\x00-\x1f\x7f]/.test(row.displayName) ||
     typeof row.coordinatorUrl !== 'string') throw new Error('Saved team connection is invalid.');
   return { workspaceId: row.workspaceId, memberId: row.memberId, credential: row.credential,
-    role: row.role, displayName: row.displayName, coordinatorUrl: checkedCoordinatorUrl(row.coordinatorUrl) };
+    role: row.role, displayName: row.displayName, coordinatorUrl: savedEndpoint(row.coordinatorUrl) };
 }
 
 /** Team credentials remain in Electron userData, encrypted with the OS storage provider. */

@@ -10,7 +10,7 @@ const files = stagedInventory.toString('utf8').split('\0').filter(Boolean).map((
   if (!match || match[3] !== '0') throw new Error('Invalid or unmerged Git index entry');
   return { hash: match[2], file: entry.slice(separator + 1) };
 });
-const forbiddenPath = /(^|\/)(?:\.env(?:\..*)?|\.kangentic|\.claude|\.codex|data|browser-profile|transcripts?)(\/|$)|\.(?:sqlite(?:-wal|-shm)?|pem|p12|key|log)$/i;
+const forbiddenPath = /(^|\/)(?:\.env(?:\..*)?|\.kangentic|\.claude|\.codex|data|browser-profile|transcripts?|team-[^/]+\.bin(?:\.[^/]+\.tmp)?)(\/|$)|\.(?:secret|bundle|sqlite(?:-wal|-shm)?|pem|p12|key|log)$/i;
 const forbiddenText = [
   { category: 'private key', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
   { category: 'credential token', pattern: /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/g },

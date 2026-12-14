@@ -291,6 +291,7 @@ interface Props {
   area?: ProjectArea;
   onCreateProject?: () => void;
   onConnected?: (workspaceId: string, linkedProject?: string) => void;
+  onSignedOut?: (workspaceId: string) => void;
   onOpenCard?: (cardId: string, requestId?: string) => void;
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCalendar?: (event?: { id: string; startsAt: string }) => void;
@@ -313,11 +314,37 @@ export function TeamWorkspaceView(props: Props) {
     {...props} workspaceId={props.workspaceId} projectId={props.projectId ?? ''} />;
 }
 
-function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team', onConnected,
+function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team', onConnected, onSignedOut,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
   focusCalendar, focusWhiteboard, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
+  const [cloud, setCloud] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  useEffect(() => {
+    if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
+    let active = true;
+    void window.studio.cloudAccountOrigin().then(async origin => {
+      if (!origin || !active) return;
+      const list = await window.studio.teamConnections();
+      if (active) setCloud(list.some(row => row.workspaceId === workspaceId && row.coordinatorUrl === origin + '/cloud'));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [workspaceId, localOwner, area, Boolean(onSignedOut)]);
+
+  async function signOut() {
+    if (signingOut || !cloud) return;
+    setSigningOut(true); setSignOutError('');
+    try {
+      await window.studio.disconnectCloudAccount(workspaceId);
+      onSignedOut?.(workspaceId);
+    } catch (reason) {
+      setSignOutError(String(reason).includes('CLOUD_ACTIVE')
+        ? 'Beende zuerst deinen laufenden Team-Agenten.'
+        : 'Abmelden fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.');
+    } finally { setSigningOut(false); }
+  }
   const [workspace, setWorkspace] = useState<RemoteWorkspace | null>(null);
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
@@ -449,6 +476,9 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           {selectedProject && <div className="team-workspace-switches"><span>{selectedProject.name}</span></div>}
         </div>
         <div className="team-workspace-header-actions">
+          {cloud && <button type="button" className="text-button team-cloud-logout" disabled={signingOut}
+            title="Cloud-Konto auf diesem Gerät abmelden" onClick={() => void signOut()}>
+            {signingOut ? 'Abmelden…' : 'Abmelden'}</button>}
           <button type="button" className="text-button team-add-access" title="Einladung einlösen" aria-label="Einladung einlösen"
             onClick={() => setAccess('start')}><KeyRound size={16} /><span>Einladung einlösen</span></button>
           {owner && selectedProject ? <button type="button" className="icon-button" title="Zugriff verwalten" aria-label="Zugriff verwalten"
@@ -456,6 +486,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           {owner && selectedProject ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />Einladen</button> : null}
         </div>
       </header>
+      {signOutError && <p className="inline-error" role="alert">{signOutError}</p>}
       {status}
       {workspace && selectedProject && <>
         <nav className="team-work-area-switch" aria-label="Team">

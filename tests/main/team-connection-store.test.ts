@@ -17,6 +17,19 @@ const secure = {
   },
 };
 
+it('roundtrips the fixed HTTPS account endpoint while rejecting arbitrary coordinator paths', async () => {
+  const root = fixture();
+  const store = new TeamConnectionStore(root, secure);
+  const base = { workspaceId: randomUUID(), memberId: randomUUID(), role: 'developer' as const,
+    displayName: 'Member', credential: randomBytes(32).toString('base64url') };
+  const value = { ...base, coordinatorUrl: 'https://service.example.org/cloud' };
+  await store.save(value);
+  expect(await new TeamConnectionStore(root, secure).get(base.workspaceId)).toEqual(value);
+  for (const coordinatorUrl of ['https://service.example.org/r/cloud', 'http://127.0.0.1:4010/cloud', 'https://service.example.org/path']) {
+    await expect(store.save({ ...base, coordinatorUrl })).rejects.toThrow();
+  }
+});
+
 it('saves a team credential encrypted outside the repository and restores it after restart', async () => {
   const root = fixture();
   const input = { workspaceId: randomUUID(), memberId: randomUUID(), displayName: 'Colleague',

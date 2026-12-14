@@ -4,6 +4,7 @@ import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from 
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { ActiveTeamInvitation } from '../../main/team-workspace';
 import { makeTeamInviteCode } from '../../shared/team-invite-code';
+import { TeamCloudAccountFields, cloudAccountError, cloudInvite, readCloudCredentials, useCloudOrigin } from './TeamCloudAccount';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
@@ -44,6 +45,14 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [inviteCode, setInviteCode] = useState('');
   const [invitePreview, setInvitePreview] = useState<{ code: string; coordinatorUrl: string } | null>(null);
   const [inviteCodeError, setInviteCodeError] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const cloudOrigin = useCloudOrigin(start);
+  const cloud = signingIn || inviteCode.trim().startsWith('BLC1.');
+  const reviewedOrigin = invitePreview?.code === inviteCode.trim() ? invitePreview.coordinatorUrl : null;
+  const cloudProblem = !cloud || signingIn ? null
+    : !cloudInvite.test(inviteCode.trim()) || inviteCodeError ? 'Bitte füge den vollständigen Cloud-Einladungscode ein.'
+    : !reviewedOrigin ? 'Einladung wird geprüft…'
+    : reviewedOrigin !== cloudOrigin ? 'Die Einladung passt nicht zum eingerichteten Cloud-Server.' : null;
   const [displayName, setDisplayName] = useState('');
   const [ownerCoordinatorUrl, setOwnerCoordinatorUrl] = useState('');
   const [ownerCredential, setOwnerCredential] = useState('');
@@ -131,6 +140,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     setInvitePreview(null); setInviteCodeError(false);
     if (!inviteCode.trim()) return;
     const code = inviteCode.trim();
+    if (code.startsWith('BLC1.') && !cloudInvite.test(code)) return;
     void Promise.resolve().then(() => window.studio.inspectTeamInviteCode(code)).then((result) => {
       if (active) setInvitePreview({ code, coordinatorUrl: result.coordinatorUrl });
     }).catch(() => { if (active) setInviteCodeError(true); });
@@ -234,7 +244,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
 
   async function join(event: FormEvent<HTMLFormElement>, legacy = false) {
     event.preventDefault();
-    if (busy || (!legacy && invitePreview?.code !== inviteCode.trim())) return;
+    if (busy || cloud || (!legacy && invitePreview?.code !== inviteCode.trim())) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const joined = await window.studio.joinTeam(legacy
@@ -246,6 +256,32 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     } catch (reason) {
       setError(messageOf(reason));
       setPendingJoin(await window.studio.pendingTeamJoin().catch(() => null));
+    } finally { setBusy(false); }
+  }
+
+  function resetJoin(login = false) {
+    setSigningIn(login); setInviteCode(''); setDisplayName(''); setInviteSecret('');
+    setOwnerCredential(''); setError(''); setNotice('');
+  }
+
+  async function connectAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !cloud || !cloudOrigin || cloudProblem) return;
+    const form = event.currentTarget;
+    const credentials = readCloudCredentials(form);
+    if ('error' in credentials) { setError(credentials.error); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const saved = await window.studio.connectCloudAccount({
+        ...credentials, ...(signingIn ? {} : { inviteCode: inviteCode.trim() }),
+      });
+      resetJoin(); setPendingJoin(null);
+      onConnectionChange?.(saved.workspaceId);
+      setNotice(signingIn ? 'Angemeldet.' : 'Konto angelegt und Team beigetreten.');
+    } catch (reason) {
+      setError(cloudAccountError(reason, signingIn));
+      const password = form.querySelector<HTMLInputElement>('input[name="password"]');
+      if (password) password.value = '';
     } finally { setBusy(false); }
   }
 
@@ -312,7 +348,6 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     finally { setBusy(false); }
   }
 
-  const reviewedOrigin = invitePreview?.code === inviteCode.trim() ? invitePreview.coordinatorUrl : null;
   const roleLabel: Record<InviteRole, string> = { admin: 'Admin', editor: 'Mitglied',
     developer: 'Entwicklung', viewer: 'Ansicht' };
   function invitationList(rows: ActiveTeamInvitation[], workspaceId: string) {
@@ -335,7 +370,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           setEntry('join'); setError(''); setNotice('');
         }}><KeyRound size={16} />Beitreten</button>
         <button type="button" aria-pressed={entry === 'create'} disabled={busy} onClick={() => {
-          setEntry('create'); setError(''); setNotice('');
+          setEntry('create'); resetJoin();
         }}><UsersRound size={17} />Team erstellen</button>
       </nav>}
       {!loading && entryError[entry] ? <p className="inline-error" role="alert">{entryError[entry]}</p> : null}
@@ -343,17 +378,30 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       {pendingJoin ? <div className="team-workspace-pending"><p>Eine Einladung von {pendingJoin.coordinatorUrl} für {pendingJoin.displayName} wartet auf Wiederholung.</p>
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void resume()}>Erneut verbinden</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => void cancel()}>Verwerfen</button></div>
-        : <><form className="team-workspace-form team-workspace-code-join" onSubmit={(event) => void join(event)}>
-          <label>Einladungscode<input value={inviteCode} onChange={(event) => setInviteCode(event.currentTarget.value)}
-            required maxLength={500} autoComplete="off" spellCheck={false} placeholder="BL1.… einfügen" /></label>
-          <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)}
-            maxLength={80} required autoComplete="name" placeholder="So sieht dich dein Team" /></label>
-          {reviewedOrigin ? <p className="team-workspace-code-destination">Verbindung zu <strong>{reviewedOrigin}</strong>. Prüfe die Adresse, bevor du beitrittst.</p>
-            : inviteCodeError ? <p className="team-workspace-code-error">Code nicht erkannt. Bitte vollständig einfügen.</p> : null}
-          <button type="submit" className="primary-button" disabled={busy || !reviewedOrigin || !displayName.trim()}>Team beitreten <ArrowRight size={16} /></button>
+        : <><form className="team-workspace-form team-workspace-code-join" data-cloud={cloud} method="post"
+          noValidate={cloud} onSubmit={(event) => void (cloud ? connectAccount(event) : join(event))}>
+          {!signingIn && <label>Einladungscode<input value={inviteCode} disabled={busy} onChange={(event) => {
+            const value = event.currentTarget.value;
+            setInviteCode(value); setError(''); setNotice('');
+            if (value.trim().startsWith('BLC1.')) { setOwnerCredential(''); setInviteSecret(''); setDisplayName(''); }
+          }} required maxLength={500} autoComplete="off" spellCheck={false} placeholder="Code einfügen" /></label>}
+          {cloud ? <TeamCloudAccountFields key={signingIn ? 'login' : inviteCode.trim()} origin={cloudOrigin}
+            signingIn={signingIn} busy={busy} problem={cloudProblem} /> : <>
+            <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)}
+              maxLength={80} required autoComplete="name" placeholder="So sieht dich dein Team" /></label>
+            {reviewedOrigin ? <p className="team-workspace-code-destination">Verbindung zu <strong>{reviewedOrigin}</strong>. Prüfe die Adresse, bevor du beitrittst.</p>
+              : inviteCodeError ? <p className="team-workspace-code-error">Code nicht erkannt. Bitte vollständig einfügen.</p> : null}
+            <button type="submit" className="primary-button" disabled={busy || !reviewedOrigin || !displayName.trim()}>Team beitreten <ArrowRight size={16} /></button>
+          </>}
         </form>
-        <p className="team-workspace-muted">Der Code gilt einmal. Prüfe vor dem Beitritt die Serveradresse.</p>
-        <details className="team-workspace-legacy"><summary>Ältere Einladung mit Adresse und Code</summary>
+        {!cloud && <p className="team-workspace-muted">Der Code gilt einmal. Prüfe vor dem Beitritt die Serveradresse.</p>}
+        {cloudOrigin && <p className="team-cloud-switch">{!signingIn && 'Schon ein Konto? '}
+          <button type="button" className="text-button" disabled={busy} aria-label={signingIn ? undefined : 'Mit Konto anmelden'}
+            onClick={() => resetJoin(!signingIn)}>
+            {signingIn ? 'Mit Einladung beitreten' : 'Anmelden'}
+          </button>
+        </p>}
+        {!cloud && <details className="team-workspace-legacy"><summary>Ältere Einladung mit Adresse und Code</summary>
           <form className="team-workspace-form" onSubmit={(event) => void join(event, true)}>
             <label>Koordinator-Adresse<input value={coordinatorUrl} onChange={(event) => setCoordinatorUrl(event.currentTarget.value)}
               required placeholder="https://team.example.org" autoComplete="url" /></label>
@@ -363,7 +411,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
               maxLength={80} required autoComplete="name" /></label>
             <button type="submit" className="secondary-button" disabled={busy}>Mit älterer Einladung verbinden</button>
           </form>
-        </details></>}
+        </details>}</>}
       </div> : null}
       {entry === 'create' && !loading && !entryError.create ? <>
       {!projectId ? <div className="team-entry-note"><p>Öffne zuerst ein Projekt, das du mit deinem Team teilen möchtest.</p>
@@ -389,7 +437,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       </span> : <button type="button" className="secondary-button" disabled={busy} onClick={() => void addToWorkspace()}>Projekt hinzufügen</button>}
     </div></details> : null}
     </> : null}
-    <details className="team-workspace-join team-workspace-owner-connect"><summary>Eigenen Teamserver verbinden</summary>
+    {!cloud && <details className="team-workspace-join team-workspace-owner-connect"><summary>Eigenen Teamserver verbinden</summary>
       <form className="team-workspace-form" onSubmit={(event) => void connectOwner(event)}>
         <label>HTTPS-Adresse<input value={ownerCoordinatorUrl} onChange={(event) => setOwnerCoordinatorUrl(event.currentTarget.value)}
           required maxLength={300} placeholder="https://team.example.org" autoComplete="url" /></label>
@@ -398,7 +446,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         <small>Nur mit deinem eigenen Koordinator verbinden. Der Schlüssel wird auf diesem Gerät verschlüsselt gespeichert.</small>
         <button type="submit" className="secondary-button" disabled={busy}>Owner-Zugang verbinden</button>
       </form>
-    </details>
+    </details>}
     </> : null}
     {loading ? <p className="team-workspace-muted" role="status">Teamzugang wird geladen…</p> : null}
     {mode === 'rights' && hosted && hosted.workspaceId === workspaceId ? <div className="team-workspace-hosted">
@@ -489,7 +537,9 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         <div className="team-workspace-code-row"><label>Einladungscode<input readOnly value={invitation.code}
           onFocus={(event) => event.currentTarget.select()} /></label>
           <button type="button" className="secondary-button" onClick={() => void copyInvitation(invitation.code)}>Code kopieren</button></div>
-        <small>Der Code enthält die Serveradresse und berechtigt einmalig zum Beitritt. Gib ihn nur der eingeladenen Person. {remote ? '' : inviteTransport === 'tailnet'
+        <small>{cloudInvite.test(invitation.code)
+          ? 'Mit diesem Code kann die eingeladene Person ein Cloud-Konto anlegen und dem Team beitreten.'
+          : 'Der Code enthält die Serveradresse und berechtigt einmalig zum Beitritt.'} Gib ihn nur der eingeladenen Person. {remote ? '' : inviteTransport === 'tailnet'
           ? 'Der Tailscale-Zugang muss auf beiden Geräten aktiv bleiben.' : inviteTransport === 'lan'
             ? 'Das HTTPS-Zertifikat muss auf dem zweiten Gerät vertrauenswürdig sein.' : 'Dieser Code funktioniert nur auf diesem Rechner.'}</small>
       </div> : null}

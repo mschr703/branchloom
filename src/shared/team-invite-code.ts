@@ -6,6 +6,7 @@ const ORIGIN = /^[A-Za-z0-9_-]{1,400}$/;
 export function makeTeamInviteCode(coordinatorUrl: string, inviteSecret: string): string {
   if (!SECRET.test(inviteSecret) || !coordinatorUrl || coordinatorUrl.length > 300 ||
     !/^[\x21-\x7e]+$/.test(coordinatorUrl)) throw new Error('Team invitation is invalid.');
+  if (coordinatorUrl.startsWith('https://') && coordinatorUrl.endsWith('/cloud')) return 'BLC1.' + inviteSecret;
   const encoded = btoa(coordinatorUrl).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${PREFIX}.${encoded}.${inviteSecret}`;
 }

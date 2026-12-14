@@ -17,3 +17,7 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 trello-public-app.json
+*.secret
+team-*.bin
+team-*.bin.*.tmp
+*.bundle
