@@ -29,8 +29,10 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
   const resume = vi.fn().mockResolvedValue(0);
   const draft = vi.fn().mockResolvedValue({ update: '', revision: 0 });
   const pending = vi.fn().mockResolvedValue([]);
+  const stage = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamCardDraftUpdates: pending, teamCardDraft: draft,
+    stageTeamCardDraftUpdate: stage,
     updateTeamCardDraft: update, resumeTeamCardDraftUpdates: resume,
     onTeamDraftEvent: (callback: (event: TeamDraftWindowEvent) => void) => { onEvent = callback; return () => { onEvent = null; }; },
     startTeamDraftWatch: start, stopTeamDraftWatch: vi.fn().mockResolvedValue(undefined),
@@ -43,7 +45,7 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
     if (!watchId || !onEvent) throw new Error('Team watch was not started.');
     onEvent({ watchId, ...payload } as TeamDraftWindowEvent);
   };
-  return { host, root, update, resume, draft, pending, emit,
+  return { host, root, update, resume, draft, pending, stage, emit,
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
@@ -102,6 +104,78 @@ it('keeps an unconfirmed local edit visible and retries the original mutation wi
     expect(input.value).toBe('Shared plan');
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
     expect(view.host.textContent).toContain('Synchronisiert · Stand 1');
+  } finally { await view.cleanup(); }
+});
+
+it('persists successive keystrokes before a stalled upload returns, even if the card is closed', async () => {
+  const view = setup(vi.fn(() => new Promise(() => {})));
+  const restored = new Y.Doc();
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      for (const text of ['A', 'AB', 'ABC', 'AC', 'AC!']) setInput(field, text);
+    });
+    await act(async () => { view.root.render(null); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+    expect(view.stage).toHaveBeenCalledTimes(4);
+    const first = view.update.mock.calls[0]![0];
+    const last = view.stage.mock.calls.at(-1)![0];
+    expect(last).toMatchObject({ workspaceId: 'workspace', projectId: 'project', cardId: 'card',
+      supersedes: view.stage.mock.calls.at(-2)![0].mutationId });
+    expect(last.predecessors).toEqual([{ mutationId: first.mutationId, update: first.update }]);
+    expect(last.mutationId).not.toBe(first.mutationId);
+    Y.applyUpdate(restored, decoded(first.update));
+    Y.applyUpdate(restored, decoded(last.update));
+    expect(restored.getText('body').toString()).toBe('AC!');
+  } finally { restored.destroy(); await view.cleanup(); }
+});
+
+it('retries the original and a compact tail once each after an offline typing burst', async () => {
+  const update = vi.fn().mockRejectedValueOnce(new Error('Coordinator unavailable'))
+    .mockResolvedValue({ update: '', revision: 2, repeated: false });
+  const view = setup(update);
+  const restored = new Y.Doc();
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { setInput(field, 'A'); });
+    await act(async () => {
+      for (const letter of 'abcd'.repeat(32)) setInput(field, field.value + letter);
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(view.stage).toHaveBeenCalledTimes(128);
+    await act(async () => { view.emit({ type: 'connected' }); });
+    expect(update).toHaveBeenCalledTimes(3);
+    expect(update.mock.calls[0]![0]).toEqual(update.mock.calls[1]![0]);
+    expect(update.mock.calls[2]![0].mutationId).toBe(view.stage.mock.calls.at(-1)![0].mutationId);
+    for (const [sent] of update.mock.calls) Y.applyUpdate(restored, decoded(sent.update));
+    expect(restored.getText('body').toString()).toBe('A' + 'abcd'.repeat(32));
+    expect(view.host.textContent).toContain('Synchronisiert · Stand 2');
+  } finally { restored.destroy(); await view.cleanup(); }
+});
+
+it('waits for pending updates from an earlier editor before accepting new changes', async () => {
+  const view = setup();
+  const offline = new Y.Doc();
+  offline.getText('body').insert(0, 'Saved locally');
+  const queued = encoded(offline);
+  offline.destroy();
+  let release!: () => void;
+  view.pending.mockResolvedValue([{ mutationId: 'saved', update: queued }]);
+  view.resume.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />); });
+    const field = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(field.value).toBe('Saved locally');
+    expect(field.disabled).toBe(true);
+    await act(async () => { release(); });
+    expect(field.disabled).toBe(false);
+    expect(field.value).toBe('Saved locally');
+    expect(view.update).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
 

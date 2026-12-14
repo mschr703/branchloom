@@ -28,7 +28,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
-import { TeamDraftOutboxStore, type PendingTeamDraftUpdate } from './team-draft-outbox';
+import { TeamDraftOutboxStore, type PendingTeamDraftUpdate, type StagedTeamDraftUpdate } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
@@ -2071,6 +2071,10 @@ export class TeamRemoteClient {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
       typeof input.update !== 'string' || input.update.length > 90_000) throw new Error('Invalid team draft update.');
     await this.outbox?.enqueue(input);
+    return this.sendCardDraftUpdate(input);
+  }
+
+  private async sendCardDraftUpdate(input: PendingTeamDraftUpdate): Promise<TeamCardDraft & { repeated: boolean }> {
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/draft`,
       { mutationId: input.mutationId, update: input.update }));
@@ -2080,13 +2084,18 @@ export class TeamRemoteClient {
     return { ...checked, repeated: value.repeated };
   }
 
+  async stageCardDraftUpdate(input: StagedTeamDraftUpdate): Promise<void> {
+    if (!this.outbox) throw new Error('Protected team draft storage is unavailable.');
+    await this.outbox.stage(input);
+  }
+
   async pendingCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingTeamDraftUpdate[]> {
     return this.outbox?.list(input) ?? [];
   }
 
   async resumeCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<number> {
-    const pending = await this.outbox?.list(input) ?? [];
-    for (const update of pending) await this.updateCardDraft(update);
+    const pending = await this.outbox?.list(input, true) ?? [];
+    for (const update of pending) await this.sendCardDraftUpdate(update);
     return pending.length;
   }
 

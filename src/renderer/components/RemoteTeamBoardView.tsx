@@ -325,16 +325,44 @@ function RemoteProjectBoard({ workspaceId, projectId, projectName, onTeam, onOpe
     const generation = ++boardRead.current;
     boardPending.current = true;
     try {
-      const [next, workspace] = await Promise.all([
-        window.studio.teamBoard({ workspaceId, projectId, focusCardId: target }), window.studio.teamWorkspace(workspaceId),
+      // Show an outage immediately, but let either read reject access before the other finishes.
+      const keepOffline = (reason: unknown) => {
+        const message = errorText(reason);
+        if (!isTransportOutage(message)) throw reason;
+        if (generation === boardRead.current && boardPending.current) setError(message);
+        return reason instanceof Error ? reason : new Error(message);
+      };
+      const [next, access] = await Promise.all([
+        window.studio.teamBoard({ workspaceId, projectId, focusCardId: target }).catch(keepOffline),
+        window.studio.teamWorkspace(workspaceId).then((workspace) => {
+          const project = workspace.projects.find((item) => item.id === projectId);
+          if (!project) throw new Error('Kein Zugriff auf dieses Projekt.');
+          const admin = workspace.member.role === 'owner' || workspace.member.role === 'admin';
+          const canCreateCard = admin && project.canAcceptPlan;
+          const canManageAsAdmin = admin && project.canManageTask;
+          // A workspace read alone can narrow cached permissions. Grants need a fresh board too.
+          if (generation === boardRead.current && boardPending.current) {
+            setRights((current) => current && {
+              canEditDraft: current.canEditDraft && project.canEditDraft,
+              canManageTask: current.canManageTask && project.canManageTask,
+              canStartAgent: current.canStartAgent && project.canStartAgent,
+              canShareResult: current.canShareResult && project.canShareResult,
+              canProposePlan: current.canProposePlan && project.canProposePlan,
+              canAcceptPlan: current.canAcceptPlan && project.canAcceptPlan,
+              canCreateCard: current.canCreateCard && canCreateCard,
+            });
+            if (!canManageAsAdmin) { setCanRequestStop(false); setCanApplyPlanning(false); }
+          }
+          return { workspace, project, canCreateCard, canManageAsAdmin };
+        }).catch(keepOffline),
       ]);
       if (generation !== boardRead.current) return null;
-      const project = workspace.projects.find((item) => item.id === projectId);
-      if (!project) throw new Error('Kein Zugriff auf dieses Projekt.');
-      const admin = workspace.member.role === 'owner' || workspace.member.role === 'admin';
-      setBoard(next); setRights({ ...project, canCreateCard: admin && project.canAcceptPlan });
-      setCanRequestStop(project.canManageTask && admin);
-      setCanApplyPlanning(project.canManageTask && admin);
+      if (next instanceof Error) throw next;
+      if (access instanceof Error) throw access;
+      const { workspace, project, canCreateCard, canManageAsAdmin } = access;
+      setBoard(next); setRights({ ...project, canCreateCard });
+      setCanRequestStop(canManageAsAdmin);
+      setCanApplyPlanning(canManageAsAdmin);
       setOwnMemberId(workspace.member.id); setError('');
       if (target && focusedCard.current === target && !next.cards.some((card) => card.id === target)) {
         selectCard(null); setFocusNotice('Die angeforderte Karte ist nicht mehr verfügbar.');

@@ -315,6 +315,7 @@ export interface StudioAPI {
   stopTeamWhiteboardWatch(watchId: string): Promise<void>;
   onTeamWhiteboardEvent(callback: (event: import('./team-whiteboard').TeamWhiteboardWindowEvent) => void): () => void;
   updateTeamCardDraft(input: { workspaceId: string; projectId: string; cardId: string; mutationId: string; update: string }): Promise<import('../main/team-card-draft').TeamCardDraft & { repeated: boolean }>;
+  stageTeamCardDraftUpdate(input: import('../main/team-draft-outbox').StagedTeamDraftUpdate): Promise<void>;
   pendingTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-draft-outbox').PendingTeamDraftUpdate[]>;
   resumeTeamCardDraftUpdates(input: { workspaceId: string; projectId: string; cardId: string }): Promise<number>;
   startTeamDraftWatch(input: { watchId: string; workspaceId: string; projectId: string; cardId: string }): Promise<void>;

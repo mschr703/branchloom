@@ -171,7 +171,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
           if (!active) return;
           pending.shift();
           applyRemote(saved.update);
-          setRevision(saved.revision); if (!conflictRef.current) setError('');
+          setRevision((value) => Math.max(value, saved.revision)); if (!conflictRef.current) setError('');
         } catch (reason) {
           if (active && !conflictRef.current) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); }
           break;
@@ -180,29 +180,53 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       sending = false;
       if (active && !pending.length && !conflictRef.current) setStatus('Synchronisiert');
     };
-    retrySyncRef.current = () => {
-      if (!active || recovering) return;
+    retrySyncRef.current = async () => {
+      if (!active || recovering || sending || polling) return;
       recovering = true;
       setStatus('Synchronisiere…');
-      void window.studio.resumeTeamCardDraftUpdates(source)
-        .then(() => window.studio.teamCardDraft(source))
-        .then(async (draft) => {
-          if (!active) return;
-          applyRemote(draft.update);
-          setRevision((value) => Math.max(value, draft.revision));
-          setError('');
-          await flush();
-          if (active && !pending.length) setStatus('Synchronisiert');
-        })
-        .catch((reason: unknown) => { if (active) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); } })
-        .finally(() => { recovering = false; });
+      try {
+        await flush();
+        if (!active || pending.length) return;
+        await window.studio.resumeTeamCardDraftUpdates(source);
+        if (!active) return;
+        const draft = await window.studio.teamCardDraft(source);
+        if (!active || pending.length || conflictRef.current) return;
+        applyRemote(draft.update);
+        setRevision((value) => Math.max(value, draft.revision));
+        setError(''); setStatus('Synchronisiert');
+      } catch (reason) {
+        if (active && !conflictRef.current) { setStatus('Nicht synchronisiert'); setError(messageOf(reason)); }
+      } finally { recovering = false; }
     };
     const onUpdate = (update: Uint8Array, origin: unknown) => {
       if (origin === 'remote') return;
+      // The first mutation may already be committed remotely. Keep its exact bytes and ID.
+      // Later keystrokes need durable storage even while that request is waiting for a reply.
+      const tail = pending.length > 1 ? pending.at(-1) : undefined;
+      let supersedes: string | undefined;
+      if (tail) {
+        const merged = Y.mergeUpdates([Uint8Array.from(atob(tail.update), (c) => c.charCodeAt(0)), update]);
+        if (merged.byteLength <= 64 * 1024) {
+          supersedes = tail.mutationId;
+          pending.pop();
+          update = merged;
+        }
+      }
       let binary = '';
       for (const byte of update) binary += String.fromCharCode(byte);
-      pending.push({ mutationId: crypto.randomUUID(), update: btoa(binary) });
-      setStatus('Synchronisiere…');
+      const next = { mutationId: crypto.randomUUID(), update: btoa(binary) };
+      pending.push(next);
+      if (pending.length > 1) {
+        void window.studio.stageTeamCardDraftUpdate({ ...source, ...next, supersedes,
+          predecessors: pending.slice(0, -1) }).catch((reason: unknown) => {
+          if (active && pending.includes(next) && !conflictRef.current) {
+            setStatus('Nicht synchronisiert'); setError(messageOf(reason));
+          }
+        });
+        // The active upload drains the queue. After a failure, retry on reconnect or poll,
+        // rather than issuing another network request for every offline keystroke.
+        return;
+      }
       void flush();
     };
     ydoc.on('update', onUpdate);
@@ -215,14 +239,17 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         if (!active || visibleScopeRef.current !== documentScope) return;
         applyRemote(draft.update);
         for (const item of pendingOnDisk) applyRemote(item.update);
-        setRevision((current) => Math.max(current, draft.revision)); loaded = true; setReady(true);
+        setRevision((current) => Math.max(current, draft.revision));
         setStatus(pendingOnDisk.length ? 'Wiederhole ausstehende Änderungen…' : 'Synchronisiert');
         if (pendingOnDisk.length) {
           await window.studio.resumeTeamCardDraftUpdates(source);
           if (!active) return;
           const current = await window.studio.teamCardDraft(source);
-          applyRemote(current.update); setRevision((value) => Math.max(value, current.revision)); setStatus('Synchronisiert');
+          if (!active) return;
+          applyRemote(current.update); setRevision((value) => Math.max(value, current.revision));
+          setStatus('Synchronisiert');
         }
+        loaded = true; setReady(true);
         setError('');
       } catch (reason) {
         if (active) { setStatus('Nicht verbunden'); setError(messageOf(reason)); }
@@ -232,7 +259,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     const timer = setInterval(() => {
       if (!active) return;
       if (!loaded) { void loadInitial(); return; }
-      if (polling) return;
+      if (polling || sending || recovering) return;
+      if (pending.length) { void flush(); return; }
       polling = true;
       void window.studio.resumeTeamCardDraftUpdates(source).then(() => window.studio.teamCardDraft(source)).then((draft) => {
         if (!active) return;

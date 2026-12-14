@@ -625,6 +625,7 @@ function installIpc(): void {
     teamWhiteboardWatches.delete(watchId);
   });
   bind('updateTeamCardDraft', (input: Parameters<StudioAPI['updateTeamCardDraft']>[0]) => teamRemoteClient.updateCardDraft(input));
+  bind('stageTeamCardDraftUpdate', (input: Parameters<StudioAPI['stageTeamCardDraftUpdate']>[0]) => teamRemoteClient.stageCardDraftUpdate(input));
   bind('pendingTeamCardDraftUpdates', (input: Parameters<StudioAPI['pendingTeamCardDraftUpdates']>[0]) => teamRemoteClient.pendingCardDraftUpdates(input));
   bind('resumeTeamCardDraftUpdates', (input: Parameters<StudioAPI['resumeTeamCardDraftUpdates']>[0]) => teamRemoteClient.resumeCardDraftUpdates(input));
   bind('startTeamDraftWatch', (input: Parameters<StudioAPI['startTeamDraftWatch']>[0]) => {

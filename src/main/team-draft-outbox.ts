@@ -16,6 +16,11 @@ export interface PendingTeamDraftUpdate {
   update: string;
 }
 
+export interface StagedTeamDraftUpdate extends PendingTeamDraftUpdate {
+  supersedes?: string;
+  predecessors?: Pick<PendingTeamDraftUpdate, 'mutationId' | 'update'>[];
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_OUTBOX = 100;
 const MAX_FILE = 1_500_000;
@@ -39,28 +44,71 @@ function checked(value: unknown): PendingTeamDraftUpdate {
 export class TeamDraftOutboxStore {
   private readonly file: string;
   private mutation: Promise<void> = Promise.resolve();
+  private readonly staged = new Set<string>();
 
   constructor(userDataDirectory: string, private readonly secure: Encryptor) {
     this.file = join(userDataDirectory, 'team-draft-outbox.bin');
   }
 
-  async list(filter?: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingTeamDraftUpdate[]> {
-    const items = await this.read();
-    return filter ? items.filter((item) => item.workspaceId === filter.workspaceId &&
-      item.projectId === filter.projectId && item.cardId === filter.cardId) : items;
+  async list(filter?: { workspaceId: string; projectId: string; cardId: string }, forReplay = false): Promise<PendingTeamDraftUpdate[]> {
+    // A card can be reopened while the previous editor's last write is still being sealed.
+    return this.mutate(async () => {
+      const items = await this.read();
+      const selected = filter ? items.filter((item) => item.workspaceId === filter.workspaceId &&
+        item.projectId === filter.projectId && item.cardId === filter.cardId) : items;
+      if (forReplay) for (const item of selected) this.staged.delete(item.mutationId);
+      return selected;
+    });
   }
 
-  async enqueue(input: PendingTeamDraftUpdate): Promise<void> {
+  enqueue(input: PendingTeamDraftUpdate): Promise<void> {
+    return this.save(input, false);
+  }
+
+  /** The editor can compact its own queued tail, never the mutation awaiting a network reply. */
+  stage(input: StagedTeamDraftUpdate): Promise<void> {
+    return this.save(input, true);
+  }
+
+  private async save(input: StagedTeamDraftUpdate, stage: boolean): Promise<void> {
     await this.mutate(async () => {
       const item = checked(input);
+      const supersedes = stage ? input.supersedes : undefined;
+      if (supersedes !== undefined && (!UUID.test(supersedes) || supersedes === item.mutationId)) {
+        throw new Error('Invalid previous draft mutation.');
+      }
       const items = await this.read();
+      // If the first write failed locally, the next incremental Yjs update alone cannot
+      // restore the text. Seal every missing predecessor in the same atomic replacement.
+      if (stage && input.predecessors !== undefined) {
+        if (!Array.isArray(input.predecessors) || input.predecessors.length >= MAX_OUTBOX) {
+          throw new Error('Invalid draft update chain.');
+        }
+        for (const delta of input.predecessors) {
+          const prior = checked({ ...item, mutationId: delta.mutationId, update: delta.update });
+          const saved = items.find((entry) => entry.mutationId === prior.mutationId);
+          if (prior.mutationId === item.mutationId || prior.mutationId === supersedes ||
+            (saved && JSON.stringify(saved) !== JSON.stringify(prior))) throw new Error('Invalid draft update chain.');
+          if (!saved) items.push(prior);
+        }
+      }
       const previous = items.find((saved) => saved.mutationId === item.mutationId);
       if (previous) {
         if (JSON.stringify(previous) !== JSON.stringify(item)) throw new Error('Team draft mutation ID was already queued for another update.');
+        if (!stage) this.staged.delete(item.mutationId);
         return;
+      }
+      const replaced = supersedes && items.find((saved) => saved.mutationId === supersedes);
+      if (replaced && this.staged.has(replaced.mutationId)) {
+        if (replaced.workspaceId !== item.workspaceId || replaced.projectId !== item.projectId || replaced.cardId !== item.cardId) {
+          throw new Error('Cannot replace a draft update for another card.');
+        }
+        items.splice(items.indexOf(replaced), 1);
       }
       if (items.length >= MAX_OUTBOX) throw new Error('Team draft outbox is full. Reconnect before editing more.');
       await this.write([...items, item]);
+      if (supersedes) this.staged.delete(supersedes);
+      if (stage) this.staged.add(item.mutationId);
     });
   }
 
@@ -69,12 +117,13 @@ export class TeamDraftOutboxStore {
       if (!UUID.test(mutationId)) throw new Error('Invalid team draft mutation ID.');
       const items = await this.read();
       await this.write(items.filter((item) => item.mutationId !== mutationId));
+      this.staged.delete(mutationId);
     });
   }
 
-  private mutate(operation: () => Promise<void>): Promise<void> {
+  private mutate<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.mutation.then(operation, operation);
-    this.mutation = result.catch(() => undefined);
+    this.mutation = result.then(() => undefined, () => undefined);
     return result;
   }
 

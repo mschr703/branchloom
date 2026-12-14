@@ -130,6 +130,7 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:team-whiteboard-event', listener);
   },
   updateTeamCardDraft: (input) => invoke('updateTeamCardDraft', input),
+  stageTeamCardDraftUpdate: (input) => invoke('stageTeamCardDraftUpdate', input),
   pendingTeamCardDraftUpdates: (input) => invoke('pendingTeamCardDraftUpdates', input),
   resumeTeamCardDraftUpdates: (input) => invoke('resumeTeamCardDraftUpdates', input),
   startTeamDraftWatch: (input) => invoke('startTeamDraftWatch', input),

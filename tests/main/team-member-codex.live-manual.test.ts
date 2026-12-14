@@ -44,7 +44,7 @@ it.skipIf(process.env.BRANCHLOOM_RUN_LIVE_TEAM_MEMBER !== '1')(
       const project = host.createProject({ name: 'Disposable shared project', path: hostRepo });
       memberLocal.createProject({ name: 'Disposable member checkout', path: memberRepo });
       const agent = memberLocal.saveAgent({ name: 'Member Codex CLI', kind: 'codex',
-        command: 'codex', args: [], model: null, enabled: true });
+        command: 'codex', args: ['--ignore-user-config'], model: null, enabled: true });
       const columnId = host.snapshot(project.id).columns[0]!.id;
       const lostClaimCard = host.createCard({ projectId: project.id, columnId,
         title: 'Uncertain claim fixture', description: 'No process must start for this card.' });

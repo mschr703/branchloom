@@ -964,6 +964,81 @@ it('drops a cached board when the coordinator rejects a later access check', asy
   } finally { await view.cleanup(); }
 });
 
+it.each(['teamBoard', 'teamWorkspace'] as const)('honors a delayed %s rejection after the parallel read went offline', async (denied) => {
+  const view = setup(false, false, false, 'developer');
+  view.teamWorkspace.mockResolvedValueOnce({ member: { id: uuid('000000000097'), role: 'developer' },
+    projects: [{ id: projectId, canEditDraft: true }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    let rejectAccess!: (reason: Error) => void;
+    view[denied].mockReturnValueOnce(new Promise<never>((_, reject) => { rejectAccess = reject; }));
+    view[denied === 'teamBoard' ? 'teamWorkspace' : 'teamBoard'].mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).toContain('Verbindung unterbrochen');
+    expect(view.host.textContent).toContain('Editable shared draft');
+
+    await act(async () => { rejectAccess(new Error('Team access was revoked or is unavailable.')); });
+    expect(view.host.textContent).toContain('Team access was revoked');
+    expect(view.host.textContent).not.toContain('Build sign-in');
+    expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+    expect(boardCardLocation(projectId)).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('clears a removed project while the board read is pending and ignores its later outage', async () => {
+  const view = setup(false);
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    let rejectBoard!: (reason: Error) => void;
+    view.teamBoard.mockReturnValueOnce(new Promise<never>((_, reject) => { rejectBoard = reject; }));
+    view.teamWorkspace.mockResolvedValueOnce({ projects: [] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('[role="dialog"]')).toBeNull();
+    expect(view.host.textContent).toContain('Kein Zugriff auf dieses Projekt.');
+    await act(async () => { rejectBoard(new Error('Coordinator is unavailable.')); });
+    expect(view.host.textContent).toContain('Kein Zugriff auf dieses Projekt.');
+    expect(view.host.textContent).not.toContain('Build sign-in');
+  } finally { await view.cleanup(); }
+});
+
+it('restricts a cached draft before the board responds and waits for both reads before restoring permissions', async () => {
+  const view = setup(false);
+  const access = (allowed: boolean) => ({ member: { id: uuid('000000000097'), role: 'developer' },
+    projects: [{ id: projectId, canEditDraft: allowed, canStartAgent: allowed, canManageTask: false,
+      canShareResult: false, canProposePlan: allowed, canAcceptPlan: false }] });
+  view.teamWorkspace.mockResolvedValue(access(true));
+  const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Editable shared draft');
+    expect(view.host.querySelector('.remote-member-worker')).not.toBeNull();
+
+    let rejectBoard!: (reason: Error) => void;
+    view.teamBoard.mockReturnValueOnce(new Promise<never>((_, reject) => { rejectBoard = reject; }));
+    view.teamWorkspace.mockResolvedValueOnce(access(false));
+    await refresh();
+    expect(view.host.textContent).toContain('Read-only shared draft');
+    expect(view.host.querySelector('.remote-member-worker')).toBeNull();
+    await act(async () => { rejectBoard(new Error('Coordinator is unavailable.')); });
+    expect(view.host.textContent).toContain('Verbindung unterbrochen');
+    expect(view.host.textContent).toContain('Read-only shared draft');
+
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await refresh();
+    expect(view.host.textContent).toContain('Read-only shared draft');
+    expect(view.host.querySelector('.remote-member-worker')).toBeNull();
+    await refresh();
+    expect(view.host.textContent).toContain('Editable shared draft');
+    expect(view.host.querySelector('.remote-member-worker')).not.toBeNull();
+  } finally { await view.cleanup(); }
+});
+
 it('restores only this member’s local worker transcript after returning to the board', async () => {
   const view = setup(false);
   view.localTeamMemberActivity.mockResolvedValue({ [cardId]: {
