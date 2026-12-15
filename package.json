@@ -12,6 +12,7 @@
     "team:coordinator:maintenance": "npm run build:main && node scripts/team-coordinator-maintenance.mjs",
     "build": "npm run build:main && vite build",
     "package:win": "npm run build && electron-forge package --platform=win32",
+    "package:win:cloud": "npm run build && electron-forge package --platform=win32",
     "make:win": "node scripts/prepare-trello-public-app.mjs && npm run build && electron-forge make --platform=win32",
     "make:installer": "node scripts/prepare-trello-public-app.mjs && npm run build && electron-builder --win nsis --publish never",
     "smoke:source": "npm run build && node scripts/smoke-electron.mjs",

@@ -4,7 +4,9 @@ import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from 
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { ActiveTeamInvitation } from '../../main/team-workspace';
 import { makeTeamInviteCode } from '../../shared/team-invite-code';
+import { CloudPasswordReset } from './CloudPasswordReset';
 import { TeamCloudAccountFields, cloudAccountError, cloudInvite, readCloudCredentials, useCloudOrigin } from './TeamCloudAccount';
+import { InvitationCodeField, InvitationSummary, CheckInvitationButton, useInvitationCheck } from './TeamInvitationCheck';
 import { CopyInvite, InvitationCapacity, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
 import { TeamAccountButton } from './TeamAccountDialog';
 import './team-workspace-settings.css';
@@ -49,6 +51,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [invitePreview, setInvitePreview] = useState<{ code: string; coordinatorUrl: string } | null>(null);
   const [inviteCodeError, setInviteCodeError] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [rejoin, setRejoin] = useState(false);
   const seats = useInvitationCapacity(workspaceId, remote && mode === 'invite');
   const validUntil = (expiry: string) => new Date(Math.min(Date.parse(expiry),
@@ -71,6 +74,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     : !cloudInvite.test(inviteCode.trim()) || inviteCodeError ? 'Bitte füge den vollständigen Cloud-Einladungscode ein.'
     : !reviewedOrigin ? 'Einladung wird geprüft…'
     : reviewedOrigin !== cloudOrigin ? 'Die Einladung passt nicht zum eingerichteten Cloud-Server.' : null;
+  const check = useInvitationCheck(inviteCode.trim(), cloud && !signingIn && !cloudProblem ? reviewedOrigin : null);
   const [displayName, setDisplayName] = useState('');
   const [ownerCoordinatorUrl, setOwnerCoordinatorUrl] = useState('');
   const [ownerCredential, setOwnerCredential] = useState('');
@@ -316,13 +320,17 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   function resetJoin(login = false) {
-    setSigningIn(login); setRejoin(false); setInviteCode(''); setDisplayName(''); setInviteSecret('');
+    setRecovering(false); setSigningIn(login); setRejoin(false); setInviteCode(''); setDisplayName(''); setInviteSecret('');
     setOwnerCredential(''); setError(''); setNotice('');
   }
 
   async function connectAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !cloud || !cloudOrigin || cloudProblem) return;
+    if (busy || !cloud || !cloudOrigin || cloudProblem || check.busy) return;
+    if (!signingIn && !check.preview) { await check.inspect(); return; }
+    if (!signingIn && (!check.preview || Date.parse(check.preview.expiresAt) <= Date.now())) {
+      setError('Diese Einladung ist abgelaufen. Bitte um einen neuen Code.'); return;
+    }
     const form = event.currentTarget;
     const credentials = readCloudCredentials(form);
     if ('error' in credentials) { setError(credentials.error); return; }
@@ -433,21 +441,27 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       {savedCloud && !busy && <div className="team-saved-account">
         <span>Auf diesem Gerät gespeichert · <strong>{savedCloud.displayName}</strong></span>
         <TeamAccountButton {...savedCloud} onReconnected={onConnectionChange} onSignedOut={id => {
-          setSavedCloud(null); setError(''); setNotice('Auf diesem Gerät abgemeldet.'); onSignedOut?.(id);
+          resetJoin(); setSavedCloud(null); setNotice('Auf diesem Gerät abgemeldet.'); onSignedOut?.(id);
         }} />
       </div>}
       {pendingJoin ? <div className="team-workspace-pending"><p>Eine Einladung von {pendingJoin.coordinatorUrl} für {pendingJoin.displayName} wartet auf Wiederholung.</p>
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void resume()}>Erneut verbinden</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => void cancel()}>Verwerfen</button></div>
+        : recovering && cloudOrigin ? <CloudPasswordReset onBusy={setBusy} onBack={() => resetJoin(true)}
+          onDone={() => { resetJoin(true); setNotice('Passwort geändert. Melde dich mit deinem neuen Passwort an.'); }} />
         : <><form className="team-workspace-form team-workspace-code-join" data-cloud={cloud} method="post"
           noValidate={cloud} onSubmit={(event) => void (cloud ? connectAccount(event) : join(event))}>
-          {!signingIn && <label>Einladungscode<input value={inviteCode} disabled={busy} onChange={(event) => {
-            const value = event.currentTarget.value;
+          {!signingIn && !check.preview && <InvitationCodeField key={savedCloud?.workspaceId ?? 'no-account'} value={inviteCode} busy={busy} canPaste={Boolean(cloudOrigin)} onChange={value => {
             setInviteCode(value); setRejoin(false); setError(''); setNotice('');
             if (value.trim().startsWith('BLC1.')) { setOwnerCredential(''); setInviteSecret(''); setDisplayName(''); }
-          }} required maxLength={500} autoComplete="off" spellCheck={false} placeholder="Code einfügen" /></label>}
-          {cloud ? <TeamCloudAccountFields key={signingIn ? 'login' : inviteCode.trim() + String(rejoin)} origin={cloudOrigin}
-            rejoin={rejoin} onRejoin={value => { setRejoin(value); setError(''); }} signingIn={signingIn} busy={busy} problem={cloudProblem} /> : <>
+          }} />}
+          {cloud ? !signingIn && !check.preview ? <CheckInvitationButton origin={cloudOrigin}
+            blocked={Boolean(cloudProblem)} problem={cloudProblem || check.problem} busy={busy || check.busy} /> : <>
+            {check.preview && <InvitationSummary preview={check.preview} onChange={() => resetJoin()} busy={busy} />}
+            <TeamCloudAccountFields key={signingIn ? 'login' : String(rejoin)} origin={cloudOrigin}
+              activation={check.preview?.role === 'owner'} rejoin={rejoin}
+              onRejoin={value => { setRejoin(value); setError(''); }} signingIn={signingIn} busy={busy} problem={cloudProblem} />
+          </> : !inviteCode.trim() && cloudOrigin ? null : <>
             <label>Dein Name<input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)}
               maxLength={80} required autoComplete="name" placeholder="So sieht dich dein Team" /></label>
             {reviewedOrigin ? <p className="team-workspace-code-destination">Verbindung zu <strong>{reviewedOrigin}</strong>. Prüfe die Adresse, bevor du beitrittst.</p>
@@ -461,6 +475,8 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
             onClick={() => resetJoin(!signingIn)}>
             {signingIn ? 'Mit Einladung beitreten' : 'Anmelden'}
           </button>
+          {signingIn && <button type="button" className="text-button" disabled={busy}
+            onClick={() => { setError(''); setNotice(''); setRecovering(true); }}>Passwort vergessen?</button>}
         </p>}
         {!cloud && <details className="team-workspace-legacy"><summary>Ältere Einladung mit Adresse und Code</summary>
           <form className="team-workspace-form" onSubmit={(event) => void join(event, true)}>

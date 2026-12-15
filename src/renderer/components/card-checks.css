@@ -88,3 +88,37 @@ dialog.card-check-dialog {
 @media (prefers-reduced-motion:no-preference) {
   .card-check-dialog button:active:not(:disabled) { transform: scale(.97); transition: transform 75ms ease-out; }
 }
+
+.card-check-dialog .card-question-delivery {
+  display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--border); padding-block: 12px;
+}
+.card-question-delivery > div, .card-question-delivery .text-button {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-self: start;
+}
+.card-question-delivery .text-button { font-size: 13px; padding: 4px 0; }
+
+.card-check-dialog .card-disclosure-panel,
+.card-check-dialog .card-disclosure-report {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+}
+.card-check-dialog .card-disclosure-report { padding-block: 14px; border-block: 1px solid var(--border); gap: 6px; }
+.card-disclosure-report ul { margin: 4px 0; padding: 0; }
+.card-disclosure-report li { display: flex; justify-content: space-between; gap: 12px; }
+.card-disclosure-report code { font-size: 13px; font-variant-numeric: tabular-nums; }
+.card-check-dialog .card-design-notices {
+  display: flex; gap: 10px; align-items: start; font-size: 13px; cursor: pointer;
+  padding-top: 12px; border-top: 1px solid var(--border);
+}
+.card-check-dialog .card-design-notices input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 1px 0 0; }
+.card-check-dialog .card-design-notices small { margin-top: 3px; }
+@media (min-width: 960px) {
+  .card-check-dialog[data-comparison=true] .card-design-notices { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .card-check-dialog .card-check-tabs button[data-check] svg { display: none; }
+  .card-check-dialog .card-check-tabs { gap: 10px; }
+}
+@media (min-height: 820px) {
+  dialog.card-check-dialog { max-height: min(94dvh, 950px); }
+}

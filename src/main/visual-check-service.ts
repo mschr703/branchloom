@@ -6,9 +6,8 @@ import type { StudioStore } from './store';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { isVisualReviewer, runVisualReview } from './visual-review-cli';
+import { visualAttemptLimit as limit, visualAttemptWindow as day, visualSourceKey } from './visual-check-storage';
 
-const limit = 3;
-const day = 86_400_000;
 const stale = 'Die Aufnahme, die Karte oder das Profil hat sich geändert. Öffne die Prüfung erneut.';
 type Capture = {
   projectId: string; png: Buffer; revision: number | null; currentRevision: number;
@@ -25,23 +24,7 @@ export class VisualCheckService {
   private active?: Active;
 
   constructor(private readonly store: StudioStore, private readonly run = runVisualReview,
-    private readonly now: () => number = Date.now) {
-    store.db.exec(`CREATE TABLE IF NOT EXISTS visual_check_attempts (
-      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-      started_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS visual_check_budget ON visual_check_attempts(project_id, started_at);
-    CREATE TABLE IF NOT EXISTS visual_check_reservations (
-      source_key TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES visual_check_attempts(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS visual_check_results (
-      source_key TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES card_qa_reports(id) ON DELETE CASCADE,
-      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-      reviewer_id TEXT NOT NULL, reviewer_name TEXT NOT NULL, model TEXT,
-      observation TEXT NOT NULL, question TEXT, finished_at TEXT NOT NULL
-    );`);
-  }
+    private readonly now: () => number = Date.now) {}
 
   private capture({ cardId, reportId }: VisualCheckSource) {
     if (!cardId || !reportId || typeof cardId !== 'string' || typeof reportId !== 'string') throw new Error(stale);
@@ -55,9 +38,7 @@ export class VisualCheckService {
       WHERE r.id = ? AND r.card_id = ? AND c.archived_at IS NULL`).get(reportId, cardId) as Capture | undefined;
     if (!row || !Buffer.isBuffer(row.png) || !row.png.length || row.png.length > 1_000_000)
       throw new Error('Die gespeicherte QA-Aufnahme ist nicht mehr verfügbar.');
-    // Same pixels at the same viewport and card revision need only one opinion, even after recapture.
-    const key = createHash('sha256').update(JSON.stringify([row.projectId, cardId, row.revision, row.width, row.height]))
-      .update(row.png).digest('hex');
+    const key = visualSourceKey(row.projectId, cardId, row.revision, row.width, row.height, row.png);
     const obsolete = row.revision === null || row.revision !== row.currentRevision || Boolean(row.superseded);
     return { row, key, obsolete };
   }
@@ -72,6 +53,13 @@ export class VisualCheckService {
     return this.store.db.prepare(`SELECT reviewer_id reviewerId, reviewer_name reviewerName, model,
       observation, question, finished_at finishedAt FROM visual_check_results WHERE source_key = ?`)
       .get(key) as VisualCheckResult | undefined;
+  }
+
+  /** Recheck the exact review for local delivery without converting or sharing the image. */
+  deliverySource(input: VisualCheckSource) {
+    const { row, key, obsolete } = this.capture(input);
+    return { key, obsolete, projectId: row.projectId, revision: row.revision, endedAt: row.endedAt,
+      result: this.result(key) };
   }
 
   preview({ cardId, reportId }: VisualCheckSource): VisualCheckPreview {

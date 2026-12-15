@@ -13,6 +13,8 @@ import './team-manager-coordination.css';
 interface Props extends TeamManagerScope {
   board: CollaborativeTeamBoard;
   offline: boolean;
+  deviceSuggestions?: TeamManagerProposal[];
+  standalone?: boolean;
   refresh: number;
   cardEditing: boolean;
   onEditing: (value: boolean) => void;
@@ -47,10 +49,11 @@ function running(item: Item, cards: Map<string, Card>) {
   return ('groupId' in item && item.locked) || item.cardIds.some(id => cards.get(id)?.runningSince || cards.get(id)?.memberRun);
 }
 
-function proposalsFor(report: TeamManagerCoordinationOverview, suggestions: TeamManagerProposal[], cards: Map<string, Card>) {
+function proposalsFor(report: TeamManagerCoordinationOverview, suggestions: TeamManagerProposal[], cards: Map<string, Card>, preferLocal: boolean) {
   const claimed = new Set(report.groups.flatMap(group => group.cardIds));
   const distinct = new Map<string, TeamManagerProposal>();
-  for (const item of [...report.proposals, ...suggestions]) {
+  const candidates = preferLocal ? [...suggestions, ...report.proposals] : [...report.proposals, ...suggestions];
+  for (const item of candidates) {
     const key = identity(item);
     if (!distinct.has(key) && !item.cardIds.some(id => claimed.has(id)) && !unavailable(item, cards)) distinct.set(key, item);
   }
@@ -156,9 +159,10 @@ export function TeamManagerCoordination(props: Props) {
 }
 
 function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied }: Props) {
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, standalone = false }: Props) {
   const panelId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(standalone);
+  useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
   const [more, setMore] = useState(false);
   const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'offline' | 'failed' | 'unsupported'>('loading');
@@ -175,7 +179,7 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
   const writing = useRef(false);
   const scope = { workspaceId, projectId };
   const ready = state === 'ready' && !offline;
-  const canAnalyze = report?.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
+  const canAnalyze = !standalone && report?.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
     && typeof window.studio.teamManagerSettings === 'function';
   const canManage = report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
 
@@ -244,7 +248,7 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
   }, [workspaceId, canAnalyze, expanded, ready]);
 
   const cards = new Map(board.cards.map(card => [card.id, card]));
-  const proposals = report ? proposalsFor(report, results ?? [], cards) : [];
+  const proposals = report ? proposalsFor(report, deviceSuggestions ?? results ?? [], cards, standalone) : [];
   const groups = report?.groups ?? [];
   const entries = [...proposals, ...groups];
   const row = draft?.item;
@@ -293,7 +297,7 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
       if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.cardId !== cardId || !next.group)
         throw new Error('Unconfirmed change');
       analysis.current++; setAnalyzing(false); setResults(null);
-      setDraft(null); setReport(null); setState('loading'); setExpanded(false);
+      setDraft(null); setReport(null); setState('loading'); setExpanded(standalone);
       onSaved(cardId);
     } catch (reason) {
       if (request !== writes.current) return;
@@ -329,7 +333,7 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
           <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : stateLabel}</small>
         </div>
         <div className="manager-actions">
-          {inspect && <button className="text-button" type="button" disabled={cardEditing || !ready}
+          {inspect && !standalone && <button className="text-button" type="button" disabled={cardEditing || !ready}
             onClick={() => { onSelect(inspect); setExpanded(false); }}>Verlauf</button>}
           {canManage && (!group || item.cardIds.length === 2) &&
             <button type="button" className="secondary-button small" disabled={!ready || cardEditing || busy || unavailable(item, cards)}
@@ -348,10 +352,10 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
     : draft ? 'Entwurf' : !entries.length ? 'Keine Beziehungen erkannt'
     : [proposals.length && proposals.length + (proposals.length === 1 ? ' Vorschlag' : ' Vorschläge'),
       groups.length && groups.length + (groups.length === 1 ? ' Absprache' : ' Absprachen')].filter(Boolean).join(' · ');
-  return <section className="team-manager-coordination" aria-label="Team-Manager">
+  return <section className="team-manager-coordination" aria-label={standalone ? 'Kartenabsprachen' : 'Team-Manager'}>
     <button className="manager-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}
       disabled={Boolean(draft)} onClick={() => setExpanded(!expanded)}>
-      <ChevronRight size={14} aria-hidden="true" /><Network size={16} aria-hidden="true" />Team-Manager
+      <ChevronRight size={14} aria-hidden="true" /><Network size={16} aria-hidden="true" />{standalone ? 'Kartenabsprachen' : 'Team-Manager'}
       <span>{summary}</span>
     </button>
     <div id={panelId} hidden={!expanded}>
@@ -383,8 +387,8 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
             onClick={analyze}>{analyzing ? 'Analysiert…' : 'KI-Vorschläge anfordern'}</button>
         </div>}
         {results && !analyzing && !proposals.some(item => item.source === 'manager') && <p role="status">Keine zusätzlichen KI-Vorschläge.</p>}
-        {cardEditing && <p>Beende zuerst die Bearbeitung der Karte.</p>}
-        {report && !entries.length && <p>Du kannst Karten unten selbst über eine Absprache verbinden.</p>}
+        {cardEditing && !standalone && <p>Beende zuerst die Bearbeitung der Karte.</p>}
+        {report && !entries.length && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
         {report?.truncated && <p>Die Übersicht zeigt einen Ausschnitt des Projekts.</p>}
         {entries.length > 0 && <ul className="manager-items">{(more ? entries : entries.slice(0, 3)).map(showItem)}</ul>}
         {entries.length > 3 && <button className="text-button" type="button" aria-expanded={more}

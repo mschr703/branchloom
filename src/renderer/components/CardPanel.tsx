@@ -59,7 +59,7 @@ interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
@@ -72,7 +72,7 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -131,6 +131,8 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
   const [worktreeError, setWorktreeError] = useState('');
   const cleanupRequest = useRef(0);
   const [showDiffReview, setShowDiffReview] = useState(false);
+  const [directDesign, setDirectDesign] = useState<{ id: string; cardId: string; token: number } | null>(null);
+  useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token]);
   const [criterionQaFocus, setCriterionQaFocus] = useState<{ id: string; token: number } | null>(null);
   const [criterionReviewFocus, setCriterionReviewFocus] = useState<{ id: string; token: number } | null>(null);
   const [conflictRadar, setConflictRadar] = useState<ConflictRadarResult | null>(null);
@@ -439,6 +441,7 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
+            focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
             paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
             onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}
@@ -549,7 +552,7 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
           <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
             ? <form onSubmit={(event) => void send(event)}><input aria-label="Nachricht an Agent" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Nachricht an Agent senden…" /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label="Senden"><Send size={17} /></button></form>
-            : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? 'Dieser Codex-Durchlauf nimmt während der Ausführung keine weiteren Eingaben an. Für eine neue Anweisung starte nach Abschluss einen weiteren Lauf.' : 'Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt. Seine Ausgabe bleibt lesbar.'}</p>}
+            : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? 'Dieser Codex-Lauf nimmt keine direkte Terminaleingabe an. Über „Zweitmeinung“ kannst du bei unterstützten Läufen eine Designfrage zum Abruf bereitstellen.' : 'Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt. Seine Ausgabe bleibt lesbar.'}</p>}
             {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button> : null}</div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
             {session.codexEphemeral ? <p className="section-copy">Dieser Einzellauf bleibt mit seiner Ausgabe in Branchloom. Codex hat dafür kein fortsetzbares Gespräch gespeichert. Für weitere Arbeit starte oben einen neuen Lauf auf dieser Karte.</p> : <>
@@ -570,7 +573,8 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
         <div className="drawer-divider" />
-        <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview} focusReport={criterionQaFocus ?? focusQaReport} />
+        <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview}
+          onCheckDesign={id => setDirectDesign({ id, cardId: card.id, token: Date.now() })} focusReport={criterionQaFocus ?? focusQaReport} />
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
         <div className="drawer-divider" />
         <div className="section-heading"><h3>Git-Worktree prüfen</h3></div>

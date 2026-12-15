@@ -26,6 +26,9 @@ async function setup(configured: string | null = origin, saved?: { coordinatorUr
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue(configured),
     inspectTeamInviteCode: vi.fn(async (value: string) => ({ coordinatorUrl: value.startsWith('BLC1.') ? origin : ownServer })),
+    previewCloudInvitation: vi.fn().mockResolvedValue({ workspaceName: 'Atelier', projectName: 'Papierladen',
+      role: 'editor', expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+    recoverCloudPassword: vi.fn().mockResolvedValue(undefined),
     connectCloudAccount: vi.fn().mockResolvedValue({ workspaceId: 'cloud' }),
     joinTeam: vi.fn().mockResolvedValue({ workspaceId: 'self' }),
     connectHostedOwner: vi.fn(),
@@ -49,7 +52,13 @@ async function setup(configured: string | null = origin, saved?: { coordinatorUr
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value);
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const code = (value: string) => fill('input[autocomplete="off"]', value);
+  const code = async (value: string) => {
+    const replace = form().querySelector<HTMLButtonElement>('.team-invitation-change');
+    if (replace) await click(replace);
+    await fill('input[autocomplete="off"]', value);
+    const preview = form().querySelector<HTMLButtonElement>('.team-preview-invitation:not(:disabled)');
+    if (preview) await click(preview);
+  };
   const enter = async (user = username, secret = password) => {
     await fill('[name="username"]', user);
     await fill('[name="password"]', secret);
@@ -66,7 +75,7 @@ it.each([['/cloud', true], ['', false]])('offers account recovery on the entry s
 
 it('registers only on the configured cloud, preserves password spaces and clears the fields on success', async () => {
   const { api, changed, host, form, input, submit, click, code, enter } = await setup();
-  expect(input('[autocomplete="name"]')).not.toBeNull();
+  expect(input('[autocomplete="name"]')).toBeNull();
   const inviteCode = cloudCode();
   await code(' ' + inviteCode + ' ');
   expect(api.inspectTeamInviteCode).toHaveBeenCalledExactlyOnceWith(inviteCode);
@@ -85,7 +94,7 @@ it('registers only on the configured cloud, preserves password spaces and clears
   expect(user.value).toBe('');
   expect(secret.value).toBe('');
   expect(host.innerHTML).not.toContain(inviteCode);
-  expect(input('[autocomplete="name"]')).not.toBeNull();
+  expect(input('[autocomplete="name"]')).toBeNull();
 });
 
 it('requires explicit rejoin on a new code and never preserves the old password across that choice', async () => {
@@ -170,7 +179,7 @@ it.each([null, 'http://cloud.example.org', origin + '/other', 'https://other@clo
 it('blocks incomplete, stale and mismatched cloud invitations even on a direct form submit', async () => {
   const { api, form, input, code, submit } = await setup();
   await code('BLC1.');
-  expect(input('[name=password]')?.disabled).toBe(true);
+  expect(input('[name=password]')).toBeNull();
   expect(submit().disabled).toBe(true);
   expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
   let finish!: (value: { coordinatorUrl: string }) => void;
@@ -240,4 +249,197 @@ it.each([
   expect(input('[name=password]').value).toBe('');
   expect(changed).not.toHaveBeenCalled();
   expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it('previews the code only on request, before asking for credentials, without joining', async () => {
+  const { host, api, fill, input, submit, click } = await setup();
+  const value = cloudCode();
+  await fill('input[autocomplete=off]', value);
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  expect(input('[name=username]')).toBeNull();
+  expect(input('[name=password]')).toBeNull();
+  expect(submit().textContent).toContain('Einladung prüfen');
+  await click(submit());
+  expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(value);
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Atelier');
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Papierladen');
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Mitglied');
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Freigabe');
+  expect(document.activeElement).toBe(input('[name=username]'));
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it('ignores a delayed preview for the previous invitation and blocks duplicate requests', async () => {
+  const { host, api, fill, input, submit, click } = await setup();
+  let resolve!: (value: object) => void;
+  api.previewCloudInvitation.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const first = cloudCode();
+  await fill('input[autocomplete=off]', first);
+  await click(submit());
+  await click(submit());
+  expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(first);
+  await fill('input[autocomplete=off]', cloudCode());
+  await act(async () => resolve({ projectName: 'Old', workspaceName: 'Old', role: 'owner',
+    expiresAt: new Date(Date.now()+60_000).toISOString() }));
+  expect(host.querySelector('.team-code-summary')).toBeNull();
+  expect(input('[name=password]')).toBeNull();
+  await click(submit());
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Papierladen');
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+});
+
+it('clears the checked account when the invitation expires and never submits it', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host, api, code, input, enter, form } = await setup();
+    api.previewCloudInvitation.mockResolvedValueOnce({ workspaceName: 'A', projectName: 'B', role: 'viewer',
+      expiresAt: new Date(Date.now()+5000).toISOString() });
+    await code(cloudCode());
+    expect(host.querySelector('.team-code-summary')?.textContent).toContain('Ansicht');
+    await enter();
+    const previous = input('[name=password]');
+    await act(async () => { vi.advanceTimersByTime(5100); });
+    expect(previous.value).toBe('');
+    expect(form().textContent).toContain('abgelaufen');
+    expect(input('[name=password]')).toBeNull();
+    expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('presents the first owner activation separately and keeps registration explicit', async () => {
+  const { api, code, submit, input, host } = await setup();
+  api.previewCloudInvitation.mockResolvedValueOnce({ workspaceName: 'Atelier', projectName: 'Atelier', role: 'owner',
+    expiresAt: new Date(Date.now()+25000).toISOString() });
+  await code(cloudCode());
+  expect(input('input[type=checkbox]')).toBeNull();
+  expect(submit().textContent).toBe('Teamkonto einrichten');
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Owner');
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+});
+
+it('does not echo invalid clipboard text or send the clipboard contents without confirmation', async () => {
+  const { api, host, input, click } = await setup();
+  const value = cloudCode();
+  const readText = vi.fn().mockResolvedValueOnce('someone@example.invalid').mockResolvedValueOnce(value);
+  vi.stubGlobal('navigator', { clipboard: { readText } });
+  const button = host.querySelector<HTMLButtonElement>('.team-code-field button')!;
+  expect(readText).not.toHaveBeenCalled();
+  await click(button);
+  expect(input('[autocomplete=off]').value).toBe('');
+  expect(host.innerHTML).not.toContain('someone@example.invalid');
+  expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
+  await click(button);
+  expect(input('[autocomplete=off]').value).toBe(value);
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Code entfernen"]')!);
+  expect(input('[autocomplete=off]').value).toBe('');
+});
+
+it('never includes a server diagnostic or code in a failed preview', async () => {
+  const { api, input, host, code } = await setup();
+  const value = cloudCode();
+  api.previewCloudInvitation.mockRejectedValueOnce(new Error('Internal ' + value));
+  await code(value);
+  const warning = host.querySelector('[role=alert]')?.textContent;
+  expect(warning).toContain('nicht geprüft');
+  expect(warning).not.toContain(value);
+  expect(input('[name=password]')).toBeNull();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+});
+
+it('clears registration data on sign-out and removes access to the prior invitation preview', async () => {
+  const { api, host, click, code, input, enter } = await setup(origin, {
+    workspaceId:'old', coordinatorUrl:origin + '/cloud', displayName:'Ada',
+  });
+  const missing = !HTMLDialogElement.prototype.showModal;
+  if (missing) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
+  try {
+    const disconnectCloudAccount = vi.fn().mockResolvedValue(undefined);
+    Object.assign(api, { disconnectCloudAccount, cloudDeviceSessions:vi.fn().mockResolvedValue([]) });
+    await code(cloudCode());
+    await enter();
+    const previous = input('[name=password]');
+    expect(previous.value).toBe(password);
+    await click(host.querySelector<HTMLButtonElement>('.team-saved-account .team-account-button')!);
+    await click(host.querySelector<HTMLButtonElement>('.team-cloud-logout')!);
+    expect(disconnectCloudAccount).toHaveBeenCalledExactlyOnceWith('old');
+    expect(previous.value).toBe('');
+    expect(input('[autocomplete=off]').value).toBe('');
+    expect(input('[name=password]')).toBeNull();
+    expect(host.querySelector('.team-code-summary')).toBeNull();
+  } finally {
+    if (missing) {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+    }
+  }
+});
+
+it('keeps recovery separate from invitations, clears credentials and requires a normal sign-in afterwards', async () => {
+  const {api, host, switchMode, click, submit, changed} = await setup();
+  await switchMode();
+  const forgotten = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Passwort vergessen?')!;
+  await click(forgotten());
+  const reset = () => host.querySelector<HTMLFormElement>('form.cloud-password-reset')!;
+  const field = (name: string) => reset().querySelector<HTMLInputElement>('[name="' + name + '"]')!;
+  const send = () => click(reset().querySelector<HTMLButtonElement>('[type=submit]')!);
+  expect(document.activeElement).toBe(field('username'));
+  field('username').value = username;
+  field('recoveryCode').value = cloudCode();
+  await send();
+  expect(api.recoverCloudPassword).not.toHaveBeenCalled();
+  const proof = 'BLS1.' + randomBytes(32).toString('base64url');
+  field('recoveryCode').value = proof;
+  field('newPassword').value = password;
+  field('confirmation').value = 'other';
+  await send();
+  expect(api.recoverCloudPassword).not.toHaveBeenCalled();
+  field('confirmation').value = password;
+  const previous = field('recoveryCode');
+  await send();
+  expect(api.recoverCloudPassword).toHaveBeenCalledExactlyOnceWith({username, code:proof, newPassword:password});
+  expect(previous.value).toBe('');
+  expect(host.textContent).not.toContain(proof);
+  expect(submit().textContent).toBe('Anmelden');
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it('clears password fields on recovery failure and hides raw errors on back', async () => {
+  const {api, host, switchMode, click} = await setup();
+  await switchMode();
+  await click([...host.querySelectorAll('button')].find(button => button.textContent === 'Passwort vergessen?')!);
+  const form = host.querySelector<HTMLFormElement>('.cloud-password-reset')!;
+  const proof = 'BLS1.' + randomBytes(32).toString('base64url');
+  api.recoverCloudPassword.mockRejectedValueOnce(new Error('CLOUD_INVALID ' + proof));
+  form.querySelector<HTMLInputElement>('[name=username]')!.value = username;
+  const secrets = [...form.querySelectorAll<HTMLInputElement>('input[type=password]')];
+  for (const field of secrets) field.value = field.name === 'recoveryCode' ? proof : password;
+  await click(form.querySelector<HTMLButtonElement>('[type=submit]')!);
+  expect(form.textContent).toContain('Notfallcode');
+  expect(form.textContent).not.toContain(proof);
+  expect(secrets.every(field => field.value === '')).toBe(true);
+  await click(form.querySelector<HTMLButtonElement>('button[type=button]')!);
+  expect(host.querySelector('.cloud-password-reset')).toBeNull();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+});
+
+it('replaces the checked code field with the destination and clears credentials on switching codes', async () => {
+  const { host, api, click, code, input, enter } = await setup();
+  const first = cloudCode();
+  await code(first);
+  expect(input('[autocomplete=off]')).toBeNull();
+  expect(host.innerHTML).not.toContain(first);
+  await enter();
+  const old = input('[name=password]');
+  await click(host.querySelector<HTMLButtonElement>('.team-invitation-change')!);
+  expect(input('[autocomplete=off]').value).toBe('');
+  expect(old.value).toBe('');
+  expect(host.querySelector('.team-code-summary')).toBeNull();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
 });

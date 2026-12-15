@@ -1,4 +1,4 @@
-export type ReviewInboxSource = 'plan' | 'diff' | 'qa' | 'guest';
+export type ReviewInboxSource = 'plan' | 'diff' | 'qa' | 'design' | 'guest';
 
 export interface ReviewInboxItem {
   id: string;

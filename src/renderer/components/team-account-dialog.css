@@ -8,7 +8,7 @@
 .team-account-idle { margin: 0 0 15px; color: var(--muted); line-height: 1.5; font-size: 13px; }
 .team-account-dialog .team-reconnect { margin: 18px 0; }
 .team-account-dialog header { margin-bottom: 20px; }
-.team-account-dialog header h2 { font-size: 21px; font-weight: 580; }
+.team-account-dialog header h2 { font-size: 21px; font-weight: 580; overflow-wrap: anywhere; }
 .team-account-dialog .team-account-back { margin-bottom: 9px; gap: 3px; padding: 3px 4px 3px 0; font-size: 13px; }
 .team-account-dialog .team-account-note { color: var(--text); font-size: 13px; line-height: 1.45; }
 .team-account-sessions-heading { justify-content: space-between; }
@@ -38,12 +38,24 @@
 .team-password-form input { width: 100%; min-width: 0; min-height: 39px; }
 .team-password-form p { margin: 0; line-height: 1.5; font-size: 13px; }
 .team-password-form .primary-button { justify-content: center; min-height: 40px; }
+.team-account-dialog .team-recovery-code textarea {
+  width: 100%; min-width: 0; resize: none; word-break: break-all; white-space: pre-wrap;
+  letter-spacing: .03em; font: 15px/1.6 'Cascadia Mono', Consolas, monospace;
+}
+.team-account-dialog .team-recovery-code .secondary-button { justify-content: center; min-height: 40px; }
+.team-account-dialog :is(button, input, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-account-dialog .team-password-form .team-password-forgot { justify-self: start; padding-inline: 0; }
+@media (max-width: 520px) {
+  .team-account-dialog .team-password-form :is(button, input), .team-account-dialog .team-account-actions button,
+  .team-account-dialog header button { min-height: 44px; }
+}
 @container team (max-width: 600px) {
   .team-account-button span { display: none; }
   .team-account-button { justify-content: center; min-width: 34px; }
 }
 @media (max-width: 405px) {
   .team-account-dialog { padding: 18px; }
+  .team-account-dialog .team-recovery-code textarea { min-height: 6.5em; }
   .team-account-sessions li { column-gap: 9px; grid-template-columns: 18px minmax(0, 1fr); }
   .team-account-sessions .text-button { grid-column: 2; justify-self: start; padding-left: 0; }
 }

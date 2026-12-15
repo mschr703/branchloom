@@ -12,8 +12,8 @@ const MAX_FINDINGS = 20;
 const MAX_REPORTS = 20;
 const LOAD_TIMEOUT_MS = 15_000;
 const SETTLE_MS = 900;
-const MAX_SCREENSHOT_BYTES = 1_000_000;
-const MAX_SCREENSHOTS = 100;
+export const MAX_SCREENSHOT_BYTES = 1_000_000;
+export const MAX_SCREENSHOTS = 100;
 const MAX_ACTIVE_QA = 2;
 const VIEWPORTS: Record<CardQaViewport, { width: number; height: number }> = {
   desktop: { width: 1280, height: 800 },

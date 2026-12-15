@@ -14,6 +14,7 @@ import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamProjectDiscussion } from './TeamProjectDiscussion';
+import { DeviceTeamManager } from './DeviceTeamManager';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
@@ -288,6 +289,7 @@ interface Props {
   localOwner?: boolean;
   area?: ProjectArea;
   onCreateProject?: () => void;
+  onEntryBusyChange?: (busy: boolean) => void;
   onConnected?: (workspaceId: string, linkedProject?: string) => void;
   onSignedOut?: (workspaceId: string) => void;
   onOpenCard?: (cardId: string, requestId?: string) => void;
@@ -306,6 +308,7 @@ export function TeamWorkspaceView(props: Props) {
   if (!props.workspaceId) return props.area && props.area !== 'team' ? null :
     <div className="team-workspace-page standard-page">
       <TeamEntry key={props.projectId} projectId={props.projectId} projectName={props.projectName}
+        onBusyChange={props.onEntryBusyChange}
         onCreateProject={props.onCreateProject} onConnectionChange={props.onConnected} onSignedOut={props.onSignedOut} />
     </div>;
   return <ProjectCollaboration key={`${props.workspaceId}/${props.projectId}/${props.area}`}
@@ -317,7 +320,11 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   focusCalendar, focusWhiteboard, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
-  const [cloud, setCloud] = useState<{ memberId: string; displayName: string } | null>(null);
+  const [managerEditing, setManagerEditing] = useState(false);
+  const allowLeave = () => !managerEditing || window.confirm('Ungespeicherte Team-Absprache verwerfen?');
+  useLayoutEffect(() => area === 'team' && managerEditing ? registerLeaveGuard?.(allowLeave) : undefined,
+    [area, registerLeaveGuard, managerEditing]);
+  const [cloud, setCloud] = useState<{ memberId: string; displayName: string; onDevice?: boolean } | null>(null);
   useEffect(() => {
     if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
     let active = true;
@@ -325,7 +332,14 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       if (!origin || !active) return;
       const list = await window.studio.teamConnections();
       const saved = list.find(row => row.workspaceId === workspaceId && row.coordinatorUrl === origin + '/cloud');
-      if (active) setCloud(saved ? { memberId: saved.memberId, displayName: saved.displayName } : null);
+      if (!active || !saved) return;
+      const profile = { memberId: saved.memberId, displayName: saved.displayName };
+      setCloud(profile);
+      if (saved.role === 'owner' && window.studio.supportsDeviceManager?.()) {
+        const manager = await window.studio.teamManagerSettings(workspaceId);
+        if (active && manager.workspaceId === workspaceId && manager.repliesSupported === false)
+          setCloud({ ...profile, onDevice: true });
+      }
     }).catch(() => undefined);
     return () => { active = false; };
   }, [workspaceId, localOwner, area, Boolean(onSignedOut)]);
@@ -349,6 +363,13 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   const teamName = workspace?.workspaceName ?? hosted?.name ?? 'Team';
   const memberId = workspace?.member.id ?? '';
   const currentMember = members?.find((item) => item.id === memberId);
+  const managerOffline = Boolean(error || rosterError);
+  const ownerPermission = currentMember?.role === 'owner' && currentMember.projectAccess === 'edit'
+    && currentMember.canManageTask && currentMember.canStartAgent;
+  const deviceManager = owner && !localOwner && cloud?.onDevice && cloud.memberId === memberId
+    && selectedProject?.canAcceptPlan && selectedProject.canManageTask && selectedProject.canStartAgent
+    && (ownerPermission || (managerEditing && !currentMember && isTransportOutage(rosterError)))
+    && typeof window.studio.deviceManagerSettings === 'function';
   const agentAccess = localOwner || error || !currentMember || !selectedProject ? undefined
     : owner && currentMember.role === 'owner' ? 'owner'
     : selectedProject.canStartAgent && currentMember.canStartAgent && currentMember.projectAccess === 'edit' ? 'start'
@@ -357,13 +378,14 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
     target?.workspaceId === workspaceId && target.projectId === projectId;
 
   useEffect(() => {
-    if (isHere(focusDiscussion)) { setManagerRunFocus(null); setWorkArea('discussion'); }
+    if (isHere(focusDiscussion) && allowLeave()) { setManagerRunFocus(null); setWorkArea('discussion'); }
   }, [focusDiscussion?.token]);
 
   useEffect(() => {
     let active = true;
     let pending = false;
     let previousRoster = '';
+    const closeManagement = () => setAccess(value => value === 'start' ? value : null);
     const load = async () => {
       if (!active || pending) return;
       pending = true;
@@ -377,7 +399,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         }
         viewer.current = next.member;
         if (!next.projects.some((item) => item.id === projectId)) {
-          setWorkspace(next); setBoard(null); setMembers(null); setPresence([]); setHosted(null); setAccess(null);
+          setWorkspace(next); setBoard(null); setMembers(null); setPresence([]); setHosted(null); closeManagement();
           setPresenceState('loading'); previousRoster = '';
           setError(projectId ? 'Dieses Projekt ist nicht mehr für dich freigegeben.' : '');
           return;
@@ -415,7 +437,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         const message = messageOf(reason);
         setError(message); setPresence([]); setPresenceState('unavailable');
         if (!isTransportOutage(message)) {
-          setWorkspace(null); setBoard(null); setHosted(null); setMembers(null); setAccess(null); previousRoster = '';
+          setWorkspace(null); setBoard(null); setHosted(null); setMembers(null); closeManagement(); previousRoster = '';
         }
       } finally { pending = false; }
     };
@@ -485,7 +507,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       {workspace && selectedProject && <>
         <nav className="team-work-area-switch" aria-label="Team">
           {teamAreas.map(([item, label, Icon]) => <button key={item} type="button" data-area={item}
-            aria-current={workArea === item ? 'page' : undefined} onClick={() => setWorkArea(item)}>
+            aria-current={workArea === item ? 'page' : undefined} onClick={() => { if (item !== workArea && allowLeave()) setWorkArea(item); }}>
             <Icon aria-hidden="true" size={16} />{label}</button>)}
         </nav>
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
@@ -494,9 +516,14 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           canAssignColors={owner} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
         {workArea === 'manager' && <>
-          <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />
+          {deviceManager ? board && (!managerOffline || managerEditing)
+            ? <DeviceTeamManager key={memberId} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
+              offline={managerOffline} onEditing={setManagerEditing} />
+            : <p className="team-workspace-muted" role="status">Für den Manager wird der aktuelle Teamzugriff benötigt.</p>
+            : <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />}
           <TeamManagerActivity {...scoped} isOwner={owner} visibleCards={board?.cards.map((card) => card.id) ?? []}
             onOpenCard={openCard} onOpenRun={(cardId, runId) => {
+              if (!allowLeave()) return;
               setManagerRunFocus((current) => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));
               setWorkArea('discussion');
             }} onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
@@ -504,17 +531,20 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         {memberId && <div hidden={workArea !== 'discussion'}>
           <TeamProjectDiscussion {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
             canPropose={selectedProject.canProposePlan} canAskManager={owner} localOwner={Boolean(localOwner)}
+            onDeviceManager={deviceManager && !error && !rosterError ? () => setWorkArea('manager') : undefined}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?
               { cardId: focusDiscussion.topicCardId, runId: focusDiscussion.runId, token: focusDiscussion.token } : null)}
             active={workArea === 'discussion' && projectId !== chatOverlayProjectId} />
         </div>}
       </>}
-      {access && (access === 'start' || owner) ? <TeamAccessDialog key={access} mode={access} teamName={teamName}
-        {...(access === 'start' ? { onSignedOut, onConnectionChange: (id, project) => {
-          setAccess(null); onConnected?.(id, project);
-        } } : { workspaceId, projectId: selectedProject?.id, projectName: selectedProject?.name })}
+      {access && access !== 'start' && owner && selectedProject ? <TeamAccessDialog key={access} mode={access} teamName={teamName}
+        workspaceId={workspaceId} projectId={selectedProject.id} projectName={selectedProject.name}
         onDismiss={() => { if (access === 'rights') refreshMembers(); setAccess(null); }} /> : null}
     </div>
+    {/* A denied poll clears the member view but must not interrupt a new sign-in. */}
+    {access === 'start' && <TeamAccessDialog mode="start" teamName={teamName} onSignedOut={onSignedOut}
+      onConnectionChange={(id, project) => { setAccess(null); onConnected?.(id, project); }}
+      onDismiss={() => setAccess(null)} />}
   </div>;
 }

@@ -162,7 +162,7 @@ export function hasActionableUpdate(state: ReleaseUpdateState | null): boolean {
 
 const kindLabel: Record<GlobalInboxItem['kind'], string> = {
   workflow: 'Workflow', queue: 'Warteschlange', session: 'Agentenlauf', plan: 'Plan-Review',
-  diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback',
+  diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback', design: 'Designprüfung möglich',
 };
 
 export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,

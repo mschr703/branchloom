@@ -29,14 +29,19 @@ function SharedBoardIllustration() {
   </svg>;
 }
 
-export function TeamEntry(props: AccessProps) {
+export function TeamEntry({ onBusyChange, onConnectionChange, ...props }: AccessProps) {
+  useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
   return <div className="team-entry">
     <div className="team-entry-intro">
       <SharedBoardIllustration />
       <h2>Im Team arbeiten</h2>
       <p>Teilt Karten, plant am Whiteboard und besprecht eure Ideen im Teamchat.</p>
     </div>
-    <TeamWorkspaceSettings {...props} />
+    <TeamWorkspaceSettings {...props} onBusyChange={onBusyChange} onConnectionChange={(...args) => {
+      // The completed join can open its own workspace before the form's final render.
+      onBusyChange?.(false);
+      onConnectionChange?.(...args);
+    }} />
   </div>;
 }
 

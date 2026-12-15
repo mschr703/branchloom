@@ -49,6 +49,9 @@ async function setup(options: { focusReportId?: string; hasPrompt?: boolean } = 
     previewVisualCheck: vi.fn<StudioAPI['previewVisualCheck']>().mockResolvedValue(preview),
     startVisualCheck: vi.fn<StudioAPI['startVisualCheck']>().mockResolvedValue(reviewed),
     stopVisualCheck: vi.fn<StudioAPI['stopVisualCheck']>().mockResolvedValue(undefined),
+    previewDesignDelivery: vi.fn<StudioAPI['previewDesignDelivery']>().mockResolvedValue(null),
+    submitDesignDelivery: vi.fn<StudioAPI['submitDesignDelivery']>(),
+    cancelDesignDelivery: vi.fn<StudioAPI['cancelDesignDelivery']>(),
     startSession: vi.fn(), runCardQa: vi.fn(),
   };
   vi.stubGlobal('studio', api);
@@ -68,7 +71,7 @@ async function setup(options: { focusReportId?: string; hasPrompt?: boolean } = 
     if (stubDialog) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
   };
   const draft = vi.fn(), openQa = vi.fn();
-  const render = async (item = card) => act(async () => root.render(<CardChecks {...options} key={item.id} card={item}
+  const render = async (item = card, target?: { id: string; token: number }) => act(async () => root.render(<CardChecks {...options} key={item.id} card={item} focusDesignReview={target}
     agents={agents} agentId="first" paused={false} onDraft={draft} onOpenQa={openQa} />));
   const click = async (selector: string) => {
     const node = host.querySelector<HTMLElement>(selector);
@@ -214,6 +217,30 @@ it('offers only saved images for this card and clears consent when selecting ano
   expect(api.startVisualCheck).not.toHaveBeenCalled();
 });
 
+it('preserves a specific older capture across tab changes and clears consent without substituting a newer one', async () => {
+  const { api, click, render, host, choose, consent } = await setup();
+  const next = { ...report, id: 'later' };
+  api.cardQaReports.mockResolvedValue([next, report]);
+  await render(card, {id: source.reportId, token: 1});
+  await choose('second');
+  await click('dialog input');
+  expect(consent().checked).toBe(true);
+  await click('[data-check="disclosure"]');
+  await click('[data-check="design"]');
+  expect(api.previewVisualCheck).toHaveBeenLastCalledWith(source);
+  expect(host.querySelector('select')?.value).toBe(source.reportId);
+  expect(consent().checked).toBe(false);
+  api.cardQaReports.mockResolvedValue([next]);
+  for (let i=0; i<2; i++) {
+    await click('[data-check="proof"]');
+    await click('[data-check="design"]');
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('select')?.value).toBe('');
+  }
+  expect(api.previewVisualCheck).toHaveBeenCalledTimes(2);
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+});
+
 it('keeps the focused report selected and never substitutes another image if it disappears', async () => {
   const { api, design, click, host } = await setup({ focusReportId: source.reportId });
   const other = { ...report, id: 'alternative' };
@@ -315,4 +342,269 @@ it('does not replace a new image with a late preview after switching tabs', asyn
   await act(async () => earlier.resolve({ ...reviewed, image: 'data:image/png;base64,Qg==' }));
   expect(host.querySelector('img')?.src).toBe(preview.image);
   expect(host.textContent).not.toContain(result.observation);
+});
+
+const recipient = { ...source, sessionId: 'running-id', agentName: 'Ada', agentKind: 'codex' as const,
+  approval: 'single-question', question: result.question, finishedAt: stamp, receipt: null };
+const prepared = { ...source, sessionId: recipient.sessionId, agentName: recipient.agentName, id: 'notice-1',
+  state: 'pending' as const, createdAt: stamp, updatedAt: stamp };
+const deliveryButton = '.card-question-delivery button';
+
+it('requires explicit delivery and shows only a fetch receipt even after polling', async () => {
+  vi.useFakeTimers();
+  const { host, api, design, click, draft } = await setup();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValueOnce(recipient)
+    .mockResolvedValueOnce({ ...recipient, approval: null, receipt: prepared })
+    .mockResolvedValue({ ...recipient, approval: null, receipt: { ...prepared, state: 'fetched' } });
+  api.submitDesignDelivery.mockResolvedValue(prepared);
+  await design();
+  expect(api.previewDesignDelivery).toHaveBeenCalledExactlyOnceWith(source);
+  expect(host.querySelector('.card-question-delivery')?.textContent).toContain('Ada');
+  expect(api.submitDesignDelivery).not.toHaveBeenCalled();
+  await click(deliveryButton);
+  expect(api.submitDesignDelivery).toHaveBeenCalledExactlyOnceWith({ ...source,
+    sessionId: recipient.sessionId, approval: recipient.approval, confirmed: true });
+  expect(host.textContent).toContain('Bereit zum Abruf');
+  await act(async () => { vi.advanceTimersByTime(3100); });
+  expect(host.textContent).toContain('Abruf registriert');
+  expect(host.textContent).toContain('verarbeitet hat, ist offen');
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  const count = api.previewDesignDelivery.mock.calls.length;
+  await act(async () => { vi.advanceTimersByTime(10_000); });
+  expect(api.previewDesignDelivery).toHaveBeenCalledTimes(count);
+  expect(api.startSession).not.toHaveBeenCalled();
+  expect(draft).not.toHaveBeenCalled();
+});
+
+it('withdraws a pending question without letting an older read overwrite its final state', async () => {
+  vi.useFakeTimers();
+  const { host, api, design, click } = await setup();
+  const offered = { ...recipient, approval: null, receipt: prepared };
+  const old = pending<typeof offered>();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValueOnce(offered).mockReturnValueOnce(old.promise);
+  api.cancelDesignDelivery.mockResolvedValue({ ...prepared, state: 'cancelled' });
+  await design();
+  await act(async () => { vi.advanceTimersByTime(3100); });
+  await click(deliveryButton);
+  await act(async () => old.resolve(offered));
+  expect(api.cancelDesignDelivery).toHaveBeenCalledExactlyOnceWith({ ...source, sessionId: recipient.sessionId, id: prepared.id });
+  expect(host.textContent).toContain('Zurückgezogen');
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(api.submitDesignDelivery).not.toHaveBeenCalled();
+});
+
+it('never offers an unrelated target or silently retargets a pending question to a new run', async () => {
+  vi.useFakeTimers();
+  const { host, api, design, click } = await setup();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValueOnce({ ...recipient, question: 'Different question?' })
+    .mockResolvedValueOnce({ ...recipient, approval: null, receipt: prepared })
+    .mockResolvedValue({ ...recipient, sessionId: 'later-run', agentName: 'Grace' });
+  await design();
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  await click('.card-check-tabs button[aria-label]');
+  expect(host.textContent).toContain('Bereit zum Abruf');
+  await act(async () => { vi.advanceTimersByTime(3100); });
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(host.textContent).not.toContain('Grace');
+  expect(host.textContent).toContain('Status der Rückfrage unklar');
+});
+
+it('never forwards raw delivery errors and keeps a separate manual draft option', async () => {
+  const { host, api, design, click } = await setup();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValue(recipient);
+  api.submitDesignDelivery.mockRejectedValue(new Error('private-error'));
+  await design();
+  await click(deliveryButton);
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(host.textContent).not.toContain('private-error');
+  expect(host.querySelector('.card-check-draft .primary-button')).not.toBeNull();
+  expect(api.startSession).not.toHaveBeenCalled();
+});
+
+const consentReport = { state: 'warning' as const, fingerprint: 'digest', cardId: card.id, targetHead: '1'.repeat(40),
+  sourceHead: '2'.repeat(40), scannedBlobs: 3, checkedAt: stamp,
+  findings: [{ category: 'credential' as const, count: 2 }] };
+
+it('checks only after a click and hides a superseded local report without a second scan', async () => {
+  vi.useFakeTimers();
+  const { host, api, open, click } = await setup();
+  const checkCardDisclosure = vi.fn().mockResolvedValue(consentReport);
+  const cardDisclosureCurrent = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+  Object.assign(api, { checkCardDisclosure, cardDisclosureCurrent });
+  await open();
+  await click('[data-check=disclosure]');
+  expect(checkCardDisclosure).not.toHaveBeenCalled();
+  await click('.card-disclosure-panel button');
+  expect(checkCardDisclosure).toHaveBeenCalledExactlyOnceWith(card.id);
+  expect(cardDisclosureCurrent).toHaveBeenCalledExactlyOnceWith({ cardId: card.id, fingerprint: consentReport.fingerprint });
+  expect(host.textContent).toContain('Mögliche Zugangsdaten');
+  expect(host.textContent).toContain('3 Dateiversionen');
+  await act(async () => { vi.advanceTimersByTime(20_001); });
+  expect(host.textContent).toContain('haben sich geändert');
+  expect(host.querySelector('.card-disclosure-report')).toBeNull();
+  expect(checkCardDisclosure).toHaveBeenCalledTimes(1);
+  expect(api.startSession).not.toHaveBeenCalled();
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+});
+
+it('cancels the local scan on demand and again when leaving a running scan', async () => {
+  const { host, api, open, click } = await setup();
+  const first = pending<{state:'cancelled'}>();
+  const checkCardDisclosure = vi.fn().mockReturnValueOnce(first.promise).mockReturnValue(new Promise(()=>{}));
+  const stopCardDisclosure = vi.fn().mockResolvedValue(undefined);
+  Object.assign(api, { checkCardDisclosure, stopCardDisclosure });
+  await open();
+  await click('[data-check=disclosure]');
+  await click('.card-disclosure-panel .primary-button');
+  await click('.card-disclosure-panel .secondary-button');
+  expect(stopCardDisclosure).toHaveBeenCalledExactlyOnceWith(card.id);
+  await act(async () => first.resolve({ state: 'cancelled' }));
+  expect(host.textContent).toContain('Prüfung abgebrochen');
+  await click('.card-disclosure-panel .primary-button');
+  await click('[data-check=proof]');
+  expect(stopCardDisclosure).toHaveBeenCalledTimes(2);
+});
+
+it.each(['unavailable','failed','busy','stale'] as const)('never displays a positive result on %s', async state => {
+  const { host, api, open, click } = await setup();
+  Object.assign(api, { checkCardDisclosure: vi.fn().mockResolvedValue({ state }) });
+  await open();
+  await click('[data-check=disclosure]');
+  await click('.card-disclosure-panel .primary-button');
+  expect(host.querySelector('.card-disclosure-panel [role=status]')).not.toBeNull();
+  expect(host.querySelector('.card-disclosure-report')).toBeNull();
+});
+
+it('persists new screenshot notices separately from model consent', async () => {
+  const { api, click, host, design, consent, start } = await setup();
+  const setDesignInvitationsEnabled = vi.fn().mockResolvedValue(true);
+  Object.assign(api, { designInvitationsEnabled: vi.fn().mockResolvedValue(false), setDesignInvitationsEnabled });
+  await design();
+  const option = '.card-design-notices input';
+  expect(host.querySelector<HTMLInputElement>(option)?.checked).toBe(false);
+  await click(option);
+  expect(setDesignInvitationsEnabled).toHaveBeenCalledExactlyOnceWith({ projectId: card.projectId, enabled: true });
+  expect(host.querySelector<HTMLInputElement>(option)?.checked).toBe(true);
+  expect(consent().checked).toBe(false);
+  expect(start().disabled).toBe(true);
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+});
+
+it('opens an exact capture from a design notice, without sending it or falling back to the latest screenshot', async () => {
+  const { api, host, render, click, open } = await setup();
+  api.cardQaReports.mockResolvedValue([{ ...report, id: 'later' }, report]);
+  const target = { id: report.id, token: 173 };
+  await render(card, target);
+  expect(host.querySelector('[data-check=design]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(api.previewVisualCheck).toHaveBeenCalledExactlyOnceWith(source);
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+  await click('dialog header button');
+  await open();
+  expect(host.querySelector('[data-check=proof]')?.getAttribute('aria-pressed')).toBe('true');
+  await click('dialog header button');
+  await render(card, { id:'removed', token:174 });
+  expect(host.textContent).toContain('Die gewählte Aufnahme fehlt');
+  expect(api.previewVisualCheck).toHaveBeenCalledTimes(1);
+});
+
+function listenForRuns(api: object) {
+  const unsubscribe = vi.fn();
+  const subscribe = vi.fn<StudioAPI['onSessionEvent']>().mockReturnValue(unsubscribe);
+  Object.assign(api, { onSessionEvent: subscribe });
+  const state = { type: 'state' as const, sessionId: recipient.sessionId, cardId: card.id, data: 'Private session output' };
+  return { unsubscribe, subscribe, state };
+}
+
+it.each(['stopped', 'exited', 'failed'] as const)('removes just the unused offer for the exact %s session without retargeting', async state => {
+  vi.useFakeTimers();
+  const { host, api, design, click } = await setup();
+  const events = listenForRuns(api);
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValueOnce(recipient).mockResolvedValue({ ...recipient, sessionId: 'later-run', agentName: 'Grace' });
+  await design();
+  const emit = events.subscribe.mock.calls[0]![0];
+  const button = host.querySelector<HTMLButtonElement>(deliveryButton)!;
+  await act(async () => {
+    emit({ ...events.state, type: 'output' });
+    emit({ ...events.state, state: 'running' });
+    emit({ ...events.state, state, sessionId: 'another-run' });
+    emit({ ...events.state, state, cardId: 'another-card' });
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(host.querySelector(deliveryButton)).toBe(button);
+  expect(events.unsubscribe).not.toHaveBeenCalled();
+  await act(async () => {
+    emit({ ...events.state, state });
+    button.click(); // A queued click before React removes the old button must also be harmless.
+    emit({ ...events.state, state: 'running', sessionId: 'later-run' });
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(host.textContent).not.toContain('Grace');
+  expect(host.textContent).not.toContain(events.state.data);
+  expect(host.textContent).toContain('In Auftrag übernehmen');
+  expect(events.unsubscribe).toHaveBeenCalledOnce();
+  expect(api.previewDesignDelivery).toHaveBeenCalledExactlyOnceWith(source);
+  expect(api.submitDesignDelivery).not.toHaveBeenCalled();
+  await click('[data-check=proof]');
+  expect(events.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it('ignores a late offer after the process has exited during the preview read', async () => {
+  const { host, api, design } = await setup();
+  const events = listenForRuns(api);
+  const old = pending<typeof recipient>();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockReturnValueOnce(old.promise);
+  await design();
+  await act(async () => {
+    events.subscribe.mock.calls[0]![0]({ ...events.state, state: 'exited' });
+    old.resolve(recipient);
+  });
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(api.previewDesignDelivery).toHaveBeenCalledOnce();
+  expect(events.unsubscribe).toHaveBeenCalledOnce();
+  expect(api.submitDesignDelivery).not.toHaveBeenCalled();
+});
+
+it('keeps a confirmed receipt when the run finishes and releases the listener on ordinary navigation', async () => {
+  const { host, api, design, click } = await setup();
+  const events = listenForRuns(api);
+  const fetched = { ...recipient, approval: null, receipt: { ...prepared, state: 'fetched' as const } };
+  const old = pending<typeof fetched>();
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockReturnValueOnce(old.promise).mockResolvedValueOnce(recipient);
+  await design();
+  await act(async () => {
+    events.subscribe.mock.calls[0]![0]({ ...events.state, state: 'exited' });
+    old.resolve(fetched);
+  });
+  expect(host.textContent).toContain('Abruf registriert');
+  expect(events.unsubscribe).toHaveBeenCalledOnce();
+  await click('[data-check=proof]');
+  await click('[data-check=design]');
+  expect(host.querySelector(deliveryButton)).not.toBeNull();
+  await click('dialog header button');
+  expect(events.unsubscribe).toHaveBeenCalledTimes(2);
+  expect(api.submitDesignDelivery).not.toHaveBeenCalled();
+});
+
+it('stops listening as soon as the offer is submitted, even if the acknowledgement is lost', async () => {
+  const { api, design, click, host } = await setup();
+  const events = listenForRuns(api);
+  api.previewVisualCheck.mockResolvedValue(reviewed);
+  api.previewDesignDelivery.mockResolvedValue(recipient);
+  const request = pending<typeof prepared>();
+  api.submitDesignDelivery.mockReturnValueOnce(request.promise);
+  await design();
+  await click(deliveryButton);
+  expect(events.unsubscribe).toHaveBeenCalledOnce();
+  await act(async () => request.reject(new Error('private-error')));
+  expect(host.querySelector(deliveryButton)).toBeNull();
+  expect(api.submitDesignDelivery).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain('Status der Rückfrage unklar');
 });

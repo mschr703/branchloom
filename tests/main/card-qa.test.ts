@@ -333,6 +333,8 @@ describe('explicit local card QA', () => {
     const old = await runCardQa(store, { viewport: 'desktop', cardId: card.id, url: 'http://127.0.0.1:5173/old' });
     store.close();
     const legacy = new Database(file);
+    // The pre-capture schema also predates the partial index over that column.
+    legacy.exec('DROP INDEX IF EXISTS design_capture_project');
     legacy.exec('ALTER TABLE card_qa_reports DROP COLUMN screenshot_png');
     legacy.exec('ALTER TABLE card_qa_reports DROP COLUMN viewport_width');
     legacy.exec('ALTER TABLE card_qa_reports DROP COLUMN viewport_height');
@@ -341,6 +343,7 @@ describe('explicit local card QA', () => {
     legacy.exec('ALTER TABLE card_qa_reports DROP COLUMN git_evidence_json');
     legacy.close();
     const reopened = new StudioStore(file);
+    expect(reopened.db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='design_capture_project'").get()).toBeDefined();
     expect(cardQaReports(reopened, card.id).find((item) => item.id === old.id)).toMatchObject({ viewportWidth: 0, viewportHeight: 0, screenshotAvailable: false, pageCheck: 'not-run', pageObservations: [], gitEvidence: null });
     const report = await runCardQa(reopened, { viewport: 'desktop', cardId: card.id, url: 'http://127.0.0.1:5173/' });
     expect(report).toMatchObject({ screenshotAvailable: true, viewportWidth: 1280, viewportHeight: 800 });

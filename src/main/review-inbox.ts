@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { AcknowledgeGuestInboxComment, AcknowledgeQaInboxReport, AcknowledgeReviewInboxComment, ReviewInboxItem, ReviewInboxPage, ReviewInboxQuery, ReviewInboxSource } from '../shared/review-inbox';
 import type { StudioStore } from './store';
+import { designInvitationSources } from './design-invitations';
 
 const LIMIT = 100;
 type Row = { id: string; kind: ReviewInboxSource; project_id: string; source_id: string; source_title: string; location: string; body: string; created_at: string; qa_status: 'failed' | 'error' | null };
@@ -62,6 +63,10 @@ export function reviewInboxItems(store: StudioStore, input: ReviewInboxQuery): R
     LEFT JOIN qa_inbox_acknowledgements ack ON ack.project_id = q.project_id AND ack.report_id = q.id
     WHERE q.project_id = ? AND q.status IN ('failed','error') AND c.archived_at IS NULL AND ack.report_id IS NULL
     UNION ALL
+    SELECT d.id, 'design', d.project_id, d.card_id, d.title, 'Aufnahme · ' || d.dimensions,
+      'Design prüfen? Du entscheidest, ob du das Bild an ein Modell sendest.', d.ended_at, NULL
+    FROM (${designInvitationSources('project')}) d
+    UNION ALL
     SELECT tc.id, 'guest' AS kind, tc.project_id, c.id AS source_id,
       c.title AS source_title, 'Gastfeedback von ' || tc.display_name AS location,
       tc.body, tc.created_at, NULL AS qa_status
@@ -69,7 +74,8 @@ export function reviewInboxItems(store: StudioStore, input: ReviewInboxQuery): R
     LEFT JOIN guest_inbox_acknowledgements ack ON ack.project_id = tc.project_id AND ack.comment_id = tc.id
     WHERE tc.project_id = ? AND c.archived_at IS NULL AND ack.comment_id IS NULL
   ) WHERE (? = '' OR instr(review_search_fold(source_title), ?) > 0 OR instr(review_search_fold(location), ?) > 0 OR instr(review_search_fold(body), ?) > 0)
-    ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(projectId, projectId, projectId, projectId, query, query, query, query, LIMIT + 1, input.offset ?? 0) as Row[];
+    ORDER BY created_at DESC, id DESC, kind DESC LIMIT ? OFFSET ?`)
+    .all(projectId, projectId, projectId, projectId, projectId, query, query, query, query, LIMIT + 1, input.offset ?? 0) as Row[];
   return { items: rows.slice(0, LIMIT).map(fromRow), hasMore: rows.length > LIMIT };
 }
 

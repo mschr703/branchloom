@@ -22,9 +22,10 @@ function initials(name: string): string {
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 
 /** A human conversation in one authenticated team project. AI Project Chat is separate. */
-export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic }: {
+export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager }: {
   workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; localOwner?: boolean; active: boolean;
   topicCards?: Array<{ id: string; title: string }>;
+  onDeviceManager?: () => void;
   focusTopic?: { cardId: string | null; token: number; runId?: string | null } | null;
 }) {
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
@@ -116,7 +117,8 @@ export function TeamProjectDiscussion({ workspaceId, projectId, memberId, canPos
   const managerControl = active && !readError && <div className="team-discussion-manager">
     <span>Team-Manager</span>
     {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
-    {managerUnavailable ? <span>Auswahl nicht erreichbar</span> : !manager ? <span>Wird geladen…</span>
+    {managerHostDisabled && onDeviceManager ? <button type="button" onClick={onDeviceManager}>Privat auf diesem Gerät fragen</button>
+      : managerUnavailable ? <span>Auswahl nicht erreichbar</span> : !manager ? <span>Wird geladen…</span>
       : managerHostDisabled ? <span>Antworten auf diesem Server nicht verfügbar</span>
       : managerDisabled ? <span>Profil nicht verfügbar</span>
       : !manager.agentId && !canConfigure ? <span>Noch nicht eingerichtet</span>

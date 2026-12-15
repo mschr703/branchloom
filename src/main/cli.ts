@@ -338,7 +338,8 @@ export class SessionRunner {
       throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
     }
     const sharedContext = shared ? teamAgentContext(shared, card.id, input.readOnly, agent.kind === 'codex') : '';
-    const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId) ?? '';
+    const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
+    const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
     const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
@@ -399,7 +400,7 @@ export class SessionRunner {
           read: async () => readLocalCoordination(this.store, scope),
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
-      metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id) ?? {};
+      metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
       browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';

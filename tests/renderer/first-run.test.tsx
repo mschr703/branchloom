@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { randomBytes } from 'node:crypto';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 
 it('shows a clear start action and hides project-only controls until a project exists', async () => {
@@ -20,7 +21,10 @@ it('shows a clear start action and hides project-only controls until a project e
   try {
     await act(async () => { root.render(<App />); });
     expect(mount.querySelector('.topbar-title h1')?.textContent).toBe('Start');
-    expect(mount.querySelector('.empty-intro')?.textContent).toContain('Ideen als Aufgaben zu planen');
+    expect(mount.querySelector('.empty-intro')?.textContent).toContain('ohne eigenen Ordner');
+    expect(mount.querySelector('.first-run-detail')?.textContent).toContain('Coding-Agenten');
+    expect(mount.querySelector('.first-run-detail')?.textContent).toContain('prüfst seine Änderungen vor der Übernahme');
+    expect(mount.querySelector('.first-run-detail')?.textContent).toContain('Git-Repository');
     expect(mount.querySelector('.empty-intro button.primary-button')?.textContent).toContain('Codeordner auswählen');
     expect(mount.querySelector('.first-run-import')?.textContent).toContain('Branchloom-Paket importieren');
     expect(mount.querySelector('.side-nav')).toBeNull();
@@ -42,6 +46,142 @@ it('shows a clear start action and hides project-only controls until a project e
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     mount.remove();
   }
+});
+
+it('opens the existing invitation form from first run without creating a local project and can go back', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    projects: async () => [],
+    projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+    onBrowserSearchShortcut: () => () => undefined,
+    teamConnections: async () => [],
+    ownedTeamWorkspaces: async () => [],
+    pendingTeamJoin: async () => null,
+    cloudAccountOrigin: async () => null,
+  });
+  try {
+    await act(async () => { root.render(<App />); });
+    const join = mount.querySelector<HTMLButtonElement>('.first-run-actions .secondary-button')!;
+    expect(join.textContent).toBe('Einladung einlösen');
+    await act(async () => { join.click(); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(mount.querySelector('.topbar-title h1')?.textContent).toBe('Team');
+    expect(mount.querySelectorAll('.team-workspace-code-join')).toHaveLength(1);
+    expect(mount.querySelector('.team-workspace-code-join input')).not.toBeNull();
+    expect(mount.querySelector('#new-project-folder')).toBeNull();
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.first-run-settings-back button')!.click(); });
+    expect(mount.querySelector('.first-run-actions')).not.toBeNull();
+    expect(mount.querySelector('.team-workspace-code-join')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    vi.unstubAllGlobals();
+    mount.remove();
+  }
+});
+
+async function openCloudEntry() {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const api = {
+    projects: async () => [],
+    projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+    onBrowserSearchShortcut: () => () => undefined,
+    teamConnections: async () => [],
+    ownedTeamWorkspaces: async () => [],
+    pendingTeamJoin: async () => null,
+    cloudAccountOrigin: async () => 'https://cloud.example.test',
+    inspectTeamInviteCode: async () => ({ coordinatorUrl: 'https://cloud.example.test' }),
+    previewCloudInvitation: vi.fn().mockResolvedValue({ workspaceName: 'Testteam', projectName: 'Testprojekt',
+      role: 'viewer', expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+    recoverCloudPassword: vi.fn(),
+    connectCloudAccount: vi.fn(),
+    teamWorkspace: vi.fn().mockResolvedValue({
+      workspaceName: 'Testteam', member: { id: 'member', role: 'viewer' }, projects: [],
+    }),
+  };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', api);
+  const button = (selector: string) => mount.querySelector<HTMLButtonElement>(selector)!;
+  const field = (name: string) => mount.querySelector<HTMLInputElement>('input[name="' + name + '"]')!;
+  const click = (selector: string) => act(async () => { button(selector).click(); });
+  const close = async () => {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    mount.remove();
+  };
+  await act(async () => root.render(<App />));
+  await click('.first-run-actions .secondary-button');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  return { mount, api, button, field, click, close };
+}
+
+const back = '.first-run-settings-back button';
+const settings = '.topbar-actions button[aria-label="Einstellungen"]';
+
+it.each(['success', 'failure'])('keeps the first-run reset visible while a one-time code is submitted (%s)', async result => {
+  const { mount, api, button, field, click, close } = await openCloudEntry();
+  try {
+    let finish!: () => void;
+    api.recoverCloudPassword.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+      finish = () => result === 'success' ? resolve() : reject(new Error('CLOUD_INVALID'));
+    }));
+    await click('button[aria-label="Mit Konto anmelden"]');
+    await click('.team-cloud-switch button:last-child');
+    field('username').value = 'Ada';
+    field('recoveryCode').value = 'BLS1.' + randomBytes(32).toString('base64url');
+    field('newPassword').value = field('confirmation').value = crypto.randomUUID();
+    await click('.cloud-password-reset button[type=submit]');
+    expect(api.recoverCloudPassword).toHaveBeenCalledTimes(1);
+    for (const selector of [back, settings]) {
+      expect(button(selector).disabled).toBe(true);
+      await click(selector);
+      expect(mount.querySelector('.cloud-password-reset')).not.toBeNull();
+    }
+    await act(async () => finish());
+    expect(mount.textContent).toContain(result === 'success' ? 'Passwort geändert' : 'unbenutzten Notfallcode');
+    expect(api.connectCloudAccount).not.toHaveBeenCalled();
+    expect(button(settings).disabled).toBe(false);
+    expect(button(back).disabled).toBe(false);
+    await click(back);
+    expect(mount.querySelector('.first-run-actions')).not.toBeNull();
+  } finally { await close(); }
+});
+
+it.each(['login', 'invitation'])('opens the correct team immediately after a pending first-run %s succeeds', async flow => {
+  const { mount, api, button, field, click, close } = await openCloudEntry();
+  try {
+    let finish!: () => void;
+    api.connectCloudAccount.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ workspaceId: 'team' });
+    }));
+    if (flow === 'login') await click('button[aria-label="Mit Konto anmelden"]');
+    else {
+      const code = 'BLC1.' + randomBytes(32).toString('base64url');
+      const input = mount.querySelector<HTMLInputElement>('.team-code-field input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, code);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await click('.team-preview-invitation');
+      expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(code);
+    }
+    field('username').value = 'Ada';
+    field('password').value = crypto.randomUUID();
+    if (flow === 'invitation') field('confirmPassword').value = field('password').value;
+    await click('.team-workspace-code-join button[type=submit]');
+    expect(api.connectCloudAccount).toHaveBeenCalledTimes(1);
+    expect(button(back).disabled).toBe(true);
+    await click(back);
+    await act(async () => finish());
+    expect(api.teamWorkspace).toHaveBeenCalledWith('team');
+    expect(mount.querySelector('.team-workspace-code-join')).toBeNull();
+    expect(mount.querySelector('.topbar-title h1')?.textContent).toContain('Testteam');
+    expect(button(settings).disabled).toBe(false);
+  } finally { await close(); }
 });
 
 it('restores project actions after a saved project loads', async () => {

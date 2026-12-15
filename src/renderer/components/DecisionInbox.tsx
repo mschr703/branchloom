@@ -20,7 +20,7 @@ interface Props {
   onOpenSession: (id: string) => void;
   onOpenCard: (id: string) => void;
   onOpenDiffComment: (cardId: string, commentId: string) => void;
-  onOpenQaReport: (cardId: string, reportId: string) => void;
+  onOpenQaReport: (cardId: string, reportId: string, intent?: 'design') => void;
   onAcknowledgeSession: (id: string) => void;
   onOpenPlan: (id: string) => void;
   onOpenGlobalItem?: (item: GlobalInboxItem) => void;
@@ -35,15 +35,32 @@ const messageOfTeamRequest = (reason: unknown) => reason instanceof Error ? reas
 
 export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan, onOpenDiffComment, onOpenQaReport, onOpenCard, onAcknowledge, onLoadMore }: {
   items: ReviewInboxItem[]; hasMore: boolean; busy: string | null; loadingMore: boolean;
-  onOpenPlan: (id: string) => void; onOpenDiffComment: (cardId: string, commentId: string) => void; onOpenQaReport: (cardId: string, reportId: string) => void; onOpenCard: (id: string) => void;
+  onOpenPlan: (id: string) => void; onOpenDiffComment: (cardId: string, commentId: string) => void; onOpenQaReport: Props['onOpenQaReport']; onOpenCard: (id: string) => void;
   onAcknowledge: (item: ReviewInboxItem) => void; onLoadMore: () => void;
 }) {
-  return <section className="decision-review-section" aria-label="Reviews und Feedback"><h3>Reviews und Feedback</h3><p>Gespeicherte Review-Kommentare, Gastfeedback und fehlgeschlagene Seitenprüfungen. Einträge als gelesen zu markieren gibt keinen Schritt frei.</p>
-    <div className="decision-list">{items.map((item) => <article className="decision-item decision-review-item" data-qa-report-id={item.kind === 'qa' ? item.id : undefined} key={`${item.kind}:${item.id}`}>
-      <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">{item.kind === 'plan' ? 'Plan-Review' : item.kind === 'diff' ? 'Code-Review' : item.kind === 'guest' ? 'Gastfeedback' : item.qaStatus === 'failed' ? 'Browser-QA · Fehler' : 'Browser-QA · Abbruch'}</span><time dateTime={item.createdAt}>{pauseTime(item.createdAt)}</time></div>
+  const actions = {
+    plan: { label: 'Plan-Review', action: 'Plan öffnen', open: (item: ReviewInboxItem) => onOpenPlan(item.sourceId) },
+    diff: { label: 'Code-Review', action: 'Kommentar öffnen', open: (item: ReviewInboxItem) => onOpenDiffComment(item.sourceId, item.id) },
+    guest: { label: 'Gastfeedback', action: 'Karte öffnen', open: (item: ReviewInboxItem) => onOpenCard(item.sourceId) },
+    qa: { label: 'Browser-QA', action: 'Bericht öffnen', open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id) },
+    design: { label: 'Designprüfung möglich', action: 'Aufnahme ansehen', open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id, 'design') },
+  };
+  return <section className="decision-review-section" aria-label="Reviews und Feedback"><h3>Reviews und Feedback</h3><p>Eine Bestätigung hier gibt keinen Arbeitsschritt frei.</p>
+    <div className="decision-list">{items.map((item) => <article className="decision-item decision-review-item"
+      data-qa-report-id={item.kind === 'qa' ? item.id : undefined} data-design-report-id={item.kind === 'design' ? item.id : undefined} key={`${item.kind}:${item.id}`}>
+      <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">
+        {actions[item.kind].label}{item.kind === 'qa' && (item.qaStatus === 'failed' ? ' · Fehler' : ' · Abbruch')}
+      </span><time dateTime={item.createdAt}>{pauseTime(item.createdAt)}</time></div>
         <h4>{item.sourceTitle}</h4><p className="decision-context">{item.location}</p><p>{item.body}</p></div>
-      <div className="decision-actions"><button className="secondary-button" type="button" onClick={() => item.kind === 'plan' ? onOpenPlan(item.sourceId) : item.kind === 'diff' ? onOpenDiffComment(item.sourceId, item.id) : item.kind === 'guest' ? onOpenCard(item.sourceId) : onOpenQaReport(item.sourceId, item.id)}>{item.kind === 'plan' ? 'Plan öffnen' : item.kind === 'diff' ? 'Kommentar öffnen' : item.kind === 'guest' ? 'Karte öffnen' : 'Bericht öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>
-        <button className="decision-subaction" type="button" aria-label={`${item.kind === 'plan' ? 'Plan' : item.kind === 'diff' ? 'Diff' : item.kind === 'guest' ? 'Gastfeedback' : 'Browser-QA'}: ${item.location} als ${item.kind === 'guest' ? 'gelesen' : 'geprüft'} markieren`} disabled={Boolean(busy)} onClick={() => onAcknowledge(item)}>{busy === item.id ? 'Speichert…' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}</button></div>
+      <div className="decision-actions">
+        <button className="secondary-button" type="button" onClick={() => actions[item.kind].open(item)}>{actions[item.kind].action} <ArrowRight size={15} aria-hidden="true" /></button>
+        <button className="decision-subaction" type="button"
+          aria-label={item.kind === 'design' ? `Hinweis für ${item.sourceTitle} ausblenden`
+            : `${actions[item.kind].label} · ${item.location} als ${item.kind === 'guest' ? 'gelesen' : 'geprüft'} markieren`}
+          disabled={Boolean(busy)} onClick={() => onAcknowledge(item)}>
+          {busy === `${item.kind}:${item.id}` ? 'Speichert…' : item.kind === 'design' ? 'Hinweis ausblenden' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}
+        </button>
+      </div>
     </article>)}</div>{hasMore ? <div className="decision-review-more"><p>Weitere passende Einträge sind vorhanden.</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Lade…' : 'Ältere Einträge laden'}</button></div> : null}
   </section>;
 }
@@ -160,13 +177,22 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
     const projectId = snapshot.project.id;
     const revision = ++reviewRevision.current;
     setReviewLoadingMore(false);
-    setReviewBusy(item.id); setReviewError(''); setReviewNotice('');
+    setReviewBusy(`${item.kind}:${item.id}`); setReviewError(''); setReviewNotice('');
     try {
       if (item.kind === 'guest') await window.studio.acknowledgeGuestInboxComment({ projectId, commentId: item.id });
       else if (item.kind === 'qa') await window.studio.acknowledgeQaInboxReport({ projectId, reportId: item.id });
+      else if (item.kind === 'design') await window.studio.dismissDesignInvitation({ projectId, cardId: item.sourceId, reportId: item.id });
       else await window.studio.acknowledgeReviewInboxComment({ projectId, kind: item.kind, commentId: item.id });
       const page = await window.studio.reviewInboxItems({ projectId, query: query.trim() });
-      if (activeProject.current === projectId && activeReviewKey.current === reviewKey && reviewRevision.current === revision) { setReviewResult({ key: reviewKey, page }); setReviewUpdateAvailable(false); setReviewNotice(item.kind === 'qa' ? 'QA-Hinweis als geprüft markiert. Der Kartenbericht bleibt erhalten.' : item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt in den Projekteinstellungen erhalten.' : 'Kommentar als geprüft markiert. Der Originalkommentar bleibt an seiner Quelle.'); notifyInboxChanged(); }
+      if (activeProject.current === projectId && activeReviewKey.current === reviewKey && reviewRevision.current === revision) {
+        setReviewResult({ key: reviewKey, page });
+        setReviewUpdateAvailable(false);
+        setReviewNotice(item.kind === 'design' ? 'Hinweis ausgeblendet. Die Aufnahme bleibt auf der Karte.'
+          : item.kind === 'qa' ? 'QA-Hinweis als geprüft markiert. Der Kartenbericht bleibt erhalten.'
+          : item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt in den Projekteinstellungen erhalten.'
+          : 'Kommentar als geprüft markiert. Der Originalkommentar bleibt an seiner Quelle.');
+        notifyInboxChanged();
+      }
     } catch (reason) { if (activeProject.current === projectId) setReviewError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (activeProject.current === projectId) setReviewBusy(null); }
   }

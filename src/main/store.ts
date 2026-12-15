@@ -60,6 +60,8 @@ import { installPlanReview } from './plan-review';
 import { installMilestones } from './milestones';
 import { installReviewRules } from './review-rules';
 import { installReviewInbox } from './review-inbox';
+import { installVisualChecks } from './visual-check-storage';
+import { installDesignInvitations } from './design-invitations';
 import { installAgentQuestions } from './agent-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
@@ -319,6 +321,8 @@ export class StudioStore {
     installDevAccounts(this.db);
     installParallelRuns(this.db);
     installProjectRunPause(this.db);
+    installVisualChecks(this.db);
+    installDesignInvitations(this.db);
     installApiContracts(this.db);
     installRequirementConflicts(this.db);
     installAgentQuestions(this.db);

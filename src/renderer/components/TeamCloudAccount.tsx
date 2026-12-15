@@ -60,7 +60,8 @@ export function readCloudCredentials(form: HTMLFormElement): { error: string } |
   return { username: username.value, password: password.value };
 }
 
-export function TeamCloudAccountFields({ origin, signingIn, rejoin, onRejoin, busy, problem }: {
+export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem }: {
+  activation?: boolean;
   rejoin: boolean;
   onRejoin: (value: boolean) => void;
   origin: string | null | undefined;
@@ -77,7 +78,7 @@ export function TeamCloudAccountFields({ origin, signingIn, rejoin, onRejoin, bu
     const user = username.current;
     const secret = password.current;
     const second = confirm.current;
-    if (signingIn) user?.focus();
+    user?.focus();
     return () => {
       if (user) user.value = '';
       if (secret) secret.value = '';
@@ -91,7 +92,7 @@ export function TeamCloudAccountFields({ origin, signingIn, rejoin, onRejoin, bu
   return <>
     <p className="team-workspace-code-destination">Cloud-Konto bei <strong>{origin}</strong></p>
     {problem && <p className="team-workspace-muted" role="status">{problem}</p>}
-    {!signingIn && <label className="team-rejoin"><input type="checkbox" checked={rejoin}
+    {!signingIn && !activation && <label className="team-rejoin"><input type="checkbox" checked={rejoin}
       disabled={disabled} onChange={(event) => onRejoin(event.currentTarget.checked)} />Ich war schon in diesem Team</label>}
     {rejoin && <small className="team-return-hint">Verwende dein bisheriges Passwort. Deine neue Einladung bestimmt die Rolle und den Projektzugriff.</small>}
     <label>Benutzername<input ref={username} name="username" required autoComplete="username"
@@ -107,7 +108,7 @@ export function TeamCloudAccountFields({ origin, signingIn, rejoin, onRejoin, bu
     {!signingIn && !rejoin && <label>Passwort wiederholen<input ref={confirm} name="confirmPassword"
       type="password" autoComplete="new-password" maxLength={256} required disabled={disabled} /></label>}
     <button type="submit" className="primary-button" disabled={disabled}>
-      {busy ? 'Verbindung wird hergestellt…' : signingIn ? 'Anmelden' : rejoin ? 'Erneut beitreten' : 'Konto anlegen und beitreten'}
+      {busy ? 'Verbindung wird hergestellt…' : signingIn ? 'Anmelden' : rejoin ? 'Erneut beitreten' : activation ? 'Teamkonto einrichten' : 'Konto anlegen und beitreten'}
     </button>
   </>;
 }

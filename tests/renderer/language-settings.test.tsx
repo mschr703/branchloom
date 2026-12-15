@@ -52,7 +52,8 @@ describe('application language', () => {
     try {
       await act(async () => { root.render(<App />); });
       await act(async () => { await Promise.resolve(); });
-      expect(host.textContent).toContain('Dein Projekt beginnt mit einem Ordner.');
+      expect(host.textContent).toContain('Wie möchtest du starten?');
+      expect(host.textContent).toContain('Einladung einlösen');
       await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen"]')!.click(); });
       expect(host.textContent).toContain('Weitere Projektansichten werden noch übersetzt.');
       await act(async () => { host.querySelector<HTMLInputElement>('input[value="en"]')!.click(); });
@@ -64,7 +65,10 @@ describe('application language', () => {
       root = createRoot(host);
       await act(async () => { root.render(<App />); });
       await act(async () => { await Promise.resolve(); });
-      expect(host.textContent).toContain('Start with your project folder.');
+      expect(host.textContent).toContain('How would you like to start?');
+      expect(host.textContent).toContain('Choose code folder');
+      expect(host.textContent).toContain('Redeem invitation');
+      expect(host.textContent).toContain('review its changes');
       expect(document.documentElement.lang).toBe('en');
     } finally {
       await act(async () => { root.unmount(); }); host.remove(); localStorage.removeItem(LANGUAGE_STORAGE_KEY);

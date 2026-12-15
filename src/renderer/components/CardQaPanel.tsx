@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { notifyInboxChanged } from '../decision-navigation';
 import { FlaskConical } from 'lucide-react';
 import type { Card, CardQaBatchResult, CardQaPageObservation, CardQaReport, CardQaViewport } from '../../shared/types';
 import { CardQaComparison } from './CardQaComparison';
@@ -41,7 +42,7 @@ function CardQaScreenshot({ cardId, reportId }: { cardId: string; reportId: stri
   </div>;
 }
 
-function CardQaReportItem({ card, report, initiallyOpen }: { card: Card; report: CardQaReport; initiallyOpen: boolean }) {
+function CardQaReportItem({ card, report, initiallyOpen, onCheckDesign }: { card: Card; report: CardQaReport; initiallyOpen: boolean; onCheckDesign?: (id: string) => void }) {
   const [open, setOpen] = useState(initiallyOpen);
   useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen]);
   return <details className="card-qa-report" id={"card-qa-report-" + report.id} tabIndex={-1} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -57,12 +58,14 @@ function CardQaReportItem({ card, report, initiallyOpen }: { card: Card; report:
       </>}
     </div>
     {open && report.screenshotAvailable ? <CardQaScreenshot cardId={card.id} reportId={report.id} /> : null}
+    {open && report.screenshotAvailable && onCheckDesign && !card.archivedAt &&
+      <button type="button" className="text-button" onClick={() => onCheckDesign(report.id)}>Design dieser Aufnahme prüfen</button>}
     {open && report.screenshotAvailable ? <TeamReviewPanel card={card} report={report} /> : null}
     {open && report.status !== 'passed' ? <CardQaFixCard sourceCard={card} report={report} /> : null}
   </details>;
 }
 
-export function CardQaPanel({ card, focusReport, onOpenDesignOverview }: { card: Card; onOpenDesignOverview?: () => void; focusReport?: { id: string; token: number } | null }) {
+export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDesign }: { card: Card; onCheckDesign?: (id: string) => void; onOpenDesignOverview?: () => void; focusReport?: { id: string; token: number } | null }) {
   const [url, setUrl] = useState('');
   const [extraRoutes, setExtraRoutes] = useState('');
   const [viewport, setViewport] = useState<CardQaViewport>('desktop');
@@ -104,11 +107,13 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview }: { card:
     try {
       if (additional.length) {
         const result = await window.studio.runCardQaBatch({ cardId: card.id, urls: [url, ...additional], viewport });
+        if (result.reports.length) notifyInboxChanged();
         setBatchResult(result);
         setReports(await window.studio.cardQaReports(card.id));
         if (result.reports.length) setShowLatest(true);
       } else {
         const report = await window.studio.runCardQa({ cardId: card.id, url, viewport });
+        notifyInboxChanged();
         setReports((items) => [report, ...items.filter((item) => item.id !== report.id)].slice(0, 20));
         setShowLatest(true);
       }
@@ -135,7 +140,7 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview }: { card:
     </p>}
     {!loading && !showLatest && focusReport && !reports.some((item) => item.id === focusReport.id) ? <p className="inline-note" role="status">Dieser QA-Bericht ist nicht mehr gespeichert.</p> : null}
     {loading ? <p className="section-copy" role="status">Gespeicherte Prüfungen werden geladen…</p> : reports.length === 0 ? <p className="section-copy">Für diese Karte liegt noch kein Browser-QA-Bericht vor.</p> : <div className="card-qa-reports">
-      {reports.map((report) => <CardQaReportItem key={report.id} card={card} report={report} initiallyOpen={report.id === (showLatest ? reports[0]?.id : focusReport?.id ?? reports[0]?.id)} />)}
+      {reports.map((report) => <CardQaReportItem key={report.id} card={card} report={report} onCheckDesign={onCheckDesign} initiallyOpen={report.id === (showLatest ? reports[0]?.id : focusReport?.id ?? reports[0]?.id)} />)}
     </div>}
     {!loading ? <CardQaComparison cardId={card.id} reports={reports} /> : null}
     {!loading ? <CardQaViewportMatrix cardId={card.id} reports={reports} /> : null}

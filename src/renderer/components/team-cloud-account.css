@@ -46,3 +46,45 @@
   .team-workspace-page .team-workspace-settings .team-workspace-code-join[data-cloud="true"] :is(button[type], input),
   .team-cloud-switch .text-button { min-height: 44px; }
 }
+
+.team-workspace-form .team-code-field {
+  display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0;
+}
+.team-workspace-form .team-code-field label:first-child { flex: 1 1 140px; min-width: 0; max-width: none; }
+.team-workspace-form .team-code-field input:not(:placeholder-shown):not(:focus) { -webkit-text-security: disc; }
+.team-workspace-form .team-code-field button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+.team-workspace-form .team-code-field .icon-button { min-width: 38px; min-height: 38px; }
+.team-code-summary {
+  flex: 1 0 100%; min-width: 0; display: grid; gap: 4px; padding: 14px 0; overflow-wrap: anywhere;
+  border-block: 1px solid var(--border); font-size: 13px; line-height: 1.5; color: var(--muted);
+}
+.team-code-summary > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.team-code-summary > div bdi { color: var(--text); font-weight: 580; font-size: 17px; }
+.team-code-summary > div span { color: var(--text); font-weight: 480; }
+.team-workspace-code-join .team-preview-invitation { display: inline-flex; align-items: center; gap: 8px; justify-content: center; }
+@media (max-width: 600px) {
+  .team-workspace-form .team-code-field label:first-child { flex-basis: 110px; }
+  .team-workspace-form .team-code-field .icon-button { min-width: 44px; min-height: 44px; }
+}
+
+/* Once the code has been checked, keep the destination and the account fields together. */
+.team-entry:has(.team-code-summary, .cloud-password-reset) { margin-block: 10px 24px; }
+.team-entry:has(.team-code-summary) .team-workspace-settings { padding-block: 20px; }
+.team-entry:has(.team-code-summary) .team-entry-switch { margin-bottom: 4px; }
+.team-workspace-settings .team-workspace-form:has(.team-code-summary) { margin-top: 6px; gap: 11px; }
+.team-workspace-settings .team-workspace-form .team-code-summary {
+  border-top: 0;
+  padding-block: 3px 11px;
+  line-height: 1.4;
+}
+.team-workspace-settings .team-workspace-form .team-invitation-change[type] {
+  margin-left: auto;
+  min-height: 30px;
+  padding-inline: 0;
+  font-size: 13px;
+}
+.team-workspace-settings .team-workspace-form:has(.team-code-summary) label { gap: 4px; }
+@container team (max-width: 760px) {
+  .team-entry:has(.team-code-summary, .cloud-password-reset) .team-entry-intro { display: none; }
+  .team-entry .team-workspace-form .team-invitation-change[type] { min-height: 44px; }
+}

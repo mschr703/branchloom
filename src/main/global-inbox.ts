@@ -1,5 +1,6 @@
 import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shared/global-inbox';
 import type { StudioStore } from './store';
+import { designInvitationSources } from './design-invitations';
 
 const PAGE_SIZE = 100;
 const MAX_OFFSET = 9_900;
@@ -82,6 +83,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       JOIN projects p ON p.id = q.project_id
     LEFT JOIN qa_inbox_acknowledgements ack ON ack.project_id = p.id AND ack.report_id = q.id
     WHERE q.status IN ('failed','error') AND c.archived_at IS NULL AND ack.report_id IS NULL
+    UNION ALL
+    SELECT 'design:' || d.id, 'design', 'review', p.id, p.name, d.card_id, substr(d.title, 1, 160),
+      'Neue Aufnahme · ' || d.dimensions || ' · Designprüfung optional', d.ended_at, NULL
+    FROM (${designInvitationSources('all')}) d JOIN projects p ON p.id = d.project_id
     UNION ALL
     SELECT 'guest:' || tc.id, 'guest', 'review',
       p.id, p.name, c.id, substr(c.title, 1, 160),

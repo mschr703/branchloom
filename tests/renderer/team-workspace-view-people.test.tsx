@@ -30,18 +30,75 @@ async function setup() {
     teamProjectMembers: vi.fn().mockResolvedValue([owner, teammate]),
     teamProjectPresence: vi.fn().mockResolvedValue(presence),
     teamAgentSetup: vi.fn().mockResolvedValue({ kind: 'unset', canManage: true, revision: 0, ready: false }),
+    pendingTeamJoin: vi.fn().mockResolvedValue(null),
+    ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
+    cloudAccountOrigin: vi.fn().mockResolvedValue('https://service.example.org'),
+    teamConnections: vi.fn().mockResolvedValue([]),
+    connectCloudAccount: vi.fn(),
   };
   vi.stubGlobal('studio', api);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
+  const missing = !HTMLDialogElement.prototype.showModal;
+  if (missing) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
+  cleanup = async () => {
+    await act(async () => root.unmount()); host.remove();
+    if (missing) {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+    }
+  };
   const open = vi.fn();
   await act(async () => root.render(<TeamWorkspaceView {...scope} onOpenCard={open} />));
   const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
   const refresh = () => click('.team-members-controls [aria-label="Mitglieder aktualisieren"]');
   return { api, host, click, refresh, open };
 }
+
+const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+it('keeps only the independent join form through repeated denied reads and clears it on a membership switch', async () => {
+  const { host, api, click } = await setup();
+  await click('[aria-label="Einladung einlösen"]');
+  await click('[aria-label="Mit Konto anmelden"]');
+  const username = host.querySelector<HTMLInputElement>('dialog input[name=username]')!;
+  const password = host.querySelector<HTMLInputElement>('dialog input[type=password]')!;
+  username.value = 'ReturningMember';
+  password.value = crypto.randomUUID();
+  api.teamWorkspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.'));
+  await poll();
+  await poll();
+  expect(host.querySelector('dialog input[name=username]')).toBe(username);
+  expect(username.value).toBe('ReturningMember');
+  expect(host.textContent).not.toContain('Bea');
+  expect(host.textContent).not.toContain('Shared work');
+  expect(host.querySelector('.team-work-area-switch, [aria-label="Zugriff verwalten"], .team-agent-setup')).toBeNull();
+  api.teamWorkspace.mockResolvedValueOnce({ ...workspace, projects: [] });
+  await poll();
+  expect(host.querySelector('dialog input[name=username]')).toBe(username);
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  api.teamWorkspace.mockResolvedValueOnce({ ...workspace, member: teammate, projects: [] });
+  await poll();
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(password.value).toBe('');
+});
+
+it('dismisses the owner controls on denial and never reopens them on a later successful read', async () => {
+  const { api, host, click } = await setup();
+  await click('[aria-label="Zugriff verwalten"]');
+  expect(host.querySelector('dialog h2')?.textContent).toBe('Zugriff verwalten');
+  api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  await poll();
+  expect(host.querySelector('dialog, [aria-label="Zugriff verwalten"], .team-member-actions')).toBeNull();
+  expect(host.textContent).not.toContain('Bea');
+  await poll();
+  expect(host.querySelector('[aria-label="Zugriff verwalten"]')).not.toBeNull();
+  expect(host.querySelector('dialog')).toBeNull();
+});
 
 it('keeps the existing project navigation and links a member report to the canonical card', async () => {
   const { host, click, open } = await setup();

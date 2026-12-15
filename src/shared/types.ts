@@ -178,9 +178,12 @@ export interface StudioAPI {
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
   cloudAccountOrigin(): Promise<string | null>;
+  previewCloudInvitation(code: string): Promise<import('./cloud-account').CloudInvitationPreview>;
   cloudTeamCapacity(workspaceId: string): Promise<import('./cloud-account').CloudCapacity | null>;
   cloudDeviceSessions(workspaceId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokeCloudSession(input: import('./cloud-account').CloudSessionRevoke): Promise<void>;
+  issueCloudRecovery(input: import('./cloud-account').CloudRecoveryIssue): Promise<{ code: string }>;
+  recoverCloudPassword(input: import('./cloud-account').CloudRecoveryReset): Promise<void>;
   changeCloudPassword(input: import('./cloud-account').CloudPasswordChange): Promise<void>;
   connectCloudAccount(input: import('../main/cloud-account-client').CloudAccountInput): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   disconnectCloudAccount(workspaceId: string): Promise<void>;
@@ -213,6 +216,12 @@ export interface StudioAPI {
   teamCalendarEvents(input: { workspaceId: string; projectId: string }): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: { workspaceId: string; projectId: string } &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;
+  supportsDeviceManager(): boolean;
+  deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
+  saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
+  previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;
+  startDeviceManager(input: import('./device-manager').StartDeviceManager): Promise<import('./device-manager').DeviceManagerAnswer>;
+  stopDeviceManager(input: import('./device-manager').DeviceManagerScope): Promise<void>;
   teamManagerSettings(workspaceId: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
@@ -696,6 +705,15 @@ export interface StudioAPI {
   bugScenarios(cardId: string): Promise<import('./bug-replay').BugScenario[]>;
   bugScenarioRuns(scenarioId: string): Promise<import('./bug-replay').BugReplayResult[]>;
   runBugScenario(scenarioId: string): Promise<import('./bug-replay').BugReplayResult>;
+  designInvitationsEnabled(projectId: string): Promise<boolean>;
+  setDesignInvitationsEnabled(input: { projectId: string; enabled: boolean }): Promise<boolean>;
+  dismissDesignInvitation(input: { projectId: string; cardId: string; reportId: string }): Promise<void>;
+  checkCardDisclosure(cardId: string): Promise<import('./card-disclosure-check').CardDisclosureCheck>;
+  cardDisclosureCurrent(input: import('./card-disclosure-check').CardDisclosureSource): Promise<boolean>;
+  stopCardDisclosure(cardId: string): Promise<void>;
+  previewDesignDelivery(input: import('./card-checks').VisualCheckSource): Promise<import('./card-check-delivery').CardCheckDeliveryPreview | null>;
+  submitDesignDelivery(input: import('./card-check-delivery').SubmitCardCheckDelivery): Promise<import('./card-check-delivery').CardCheckDeliveryReceipt>;
+  cancelDesignDelivery(input: import('./card-check-delivery').CancelCardCheckDelivery): Promise<import('./card-check-delivery').CardCheckDeliveryReceipt>;
   cardProofReview(cardId: string): Promise<import('./card-checks').CardProofCheck>;
   previewVisualCheck(input: import('./card-checks').VisualCheckSource): Promise<import('./card-checks').VisualCheckPreview>;
   startVisualCheck(input: import('./card-checks').StartVisualCheck): Promise<import('./card-checks').VisualCheckPreview>;

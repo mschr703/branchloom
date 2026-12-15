@@ -7,9 +7,10 @@ import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
 const label: Record<GlobalInboxItem['kind'], string> = {
   workflow: 'Workflow', queue: 'Warteschlange', session: 'Agentenlauf',
-  plan: 'Plan-Review', diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback',
+  plan: 'Plan-Review', diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback', design: 'Designprüfung möglich',
 };
-const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' => kind === 'plan' || kind === 'diff' || kind === 'qa' || kind === 'guest';
+const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' | 'design' =>
+  kind === 'plan' || kind === 'diff' || kind === 'qa' || kind === 'guest' || kind === 'design';
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 /** A separate, explicitly selected view. Every row carries its actual project identity. */
@@ -87,12 +88,16 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     try {
       if (item.kind === 'guest') await window.studio.acknowledgeGuestInboxComment({ projectId: item.projectId, commentId: item.id.slice(6) });
       else if (item.kind === 'qa') await window.studio.acknowledgeQaInboxReport({ projectId: item.projectId, reportId: item.id.slice(3) });
+      else if (item.kind === 'design') await window.studio.dismissDesignInvitation({
+        projectId: item.projectId, cardId: item.sourceId, reportId: item.id.slice('design:'.length),
+      });
       else await window.studio.acknowledgeReviewInboxComment({ projectId: item.projectId, kind: item.kind, commentId: item.id.slice(item.kind.length + 1) });
       const next = await window.studio.globalInboxItems({ query: query.trim(), category });
       if (generation.current === current) {
         setPage(next); setResultKey(currentKey);
         setUpdateAvailable(false);
-        setNotice(item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt an der Karte.' : 'Eintrag lokal als geprüft markiert. Quelle und Workflow bleiben erhalten.');
+        setNotice(item.kind === 'design' ? 'Hinweis ausgeblendet. Die Aufnahme bleibt auf der Karte.'
+          : item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt an der Karte.' : 'Eintrag lokal als geprüft markiert. Quelle und Workflow bleiben erhalten.');
         notifyInboxChanged();
       }
     } catch (reason) { if (generation.current === current) setError(errorText(reason)); }
@@ -117,8 +122,10 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
         <h3>{item.title}</h3><p>{item.detail}</p>
       </div>
       <div className="decision-actions">
-        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>Quelle öffnen <ArrowRight size={15} aria-hidden="true" /></button>
-        {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>{busy === item.id ? 'Speichert…' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}</button> : null}
+        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? 'Aufnahme ansehen' : 'Quelle öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>
+        {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>
+          {busy === item.id ? 'Speichert…' : item.kind === 'design' ? 'Hinweis ausblenden' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}
+        </button> : null}
       </div>
     </article>)}</div> : null}
     {visiblePage?.hasMore ? <div className="decision-review-more"><p>Weitere passende Einträge sind vorhanden.</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Lade…' : 'Ältere Einträge laden'}</button></div> : null}

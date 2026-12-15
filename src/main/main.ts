@@ -8,12 +8,16 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
-import { CloudAccountClient, cloudAccountOrigin, cloudCode } from './cloud-account-client';
+import { CloudAccountClient, cloudCode } from './cloud-account-client';
+import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
 import { cardProofReview } from './card-proof-review';
+import { CardDisclosureCheckService } from './card-disclosure-check';
+import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
+import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
 import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRevision, teamReviewRooms } from './team-review';
@@ -37,6 +41,7 @@ import { previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
+import { DeviceManagerService } from './device-manager';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice } from './team-member-device';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
@@ -217,6 +222,7 @@ const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
 const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeIdeaSelection || smokeCardLifecycle || smokeChatCanvas || smokeChatIdea || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
 const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
+const cloudOrigin = resolveCloudAccountOrigin(app);
 const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
   !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
@@ -244,9 +250,10 @@ if (smokeDataDirectory) {
 } else {
   // Keep the existing Jarvis Studio profile when upgrading to Branchloom.
   // Changing the Electron/package name must not make projects appear to vanish.
-  const dataDirectory = join(app.getPath('appData'), 'jarvis-studio');
+  const dataDirectory = profileForDistribution(app.getPath('appData'), app.isPackaged, cloudOrigin);
   mkdirSync(dataDirectory, { recursive: true });
   app.setPath('userData', dataDirectory);
+  if (app.isPackaged && cloudOrigin) app.setPath('sessionData', dataDirectory);
 }
 
 // A second normal app process must not reopen the live SQLite profile and
@@ -271,12 +278,18 @@ function mustStore(): StudioStore {
 function installIpc(): void {
   const db = mustStore();
   const visualChecks = new VisualCheckService(db);
-  app.once('before-quit', () => visualChecks.dispose());
+  const designDelivery = new CardCheckDeliveryService(db, visualChecks, sessionId =>
+    runner?.hasLiveProcess(sessionId) === true && agentCardMetadataBridge?.hasDesignGrant(sessionId) === true);
+  agentCardMetadataBridge?.setDesignDelivery(designDelivery);
+  const disclosures = new CardDisclosureCheckService(db);
+  app.once('before-quit', () => { visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
   app.on('browser-window-created', (_event, candidate) => {
+    const cancelReview = () => {
+      if (candidate === window) { visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); }
+    };
     candidate.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-      if (candidate === window && isMainFrame && !isInPlace) visualChecks.dispose();
+      if (isMainFrame && !isInPlace) cancelReview();
     });
-    const cancelReview = () => { if (candidate === window) visualChecks.dispose(); };
     candidate.webContents.on('render-process-gone', cancelReview);
     candidate.on('close', cancelReview);
   });
@@ -284,7 +297,7 @@ function installIpc(): void {
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
-  const cloudAccounts = new CloudAccountClient(teamConnections, cloudAccountOrigin(), fetch, workspaceId =>
+  const cloudAccounts = new CloudAccountClient(teamConnections, cloudOrigin, fetch, workspaceId =>
     [...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':')));
   const teamRemoteClient = new TeamRemoteClient(teamConnections,
     new TeamJoinAttemptStore(userDataDirectory,
@@ -298,6 +311,7 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -378,6 +392,11 @@ function installIpc(): void {
       .get(projectId) as { workspaceId: string } | undefined;
     return row ?? null;
   });
+  bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
+  bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
+  bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
+  bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
+  bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
   bind('teamManagerCoordination', (input: Parameters<StudioAPI['teamManagerCoordination']>[0]) => teamRemoteClient.teamManagerCoordination(input));
   bind('analyzeTeamCoordination', (input: Parameters<StudioAPI['analyzeTeamCoordination']>[0]) => teamRemoteClient.analyzeTeamCoordination(input));
   bind('teamCoordination', (input: Parameters<StudioAPI['teamCoordination']>[0]) => teamRemoteClient.teamCoordination(input));
@@ -418,16 +437,27 @@ function installIpc(): void {
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
-  bind('cloudAccountOrigin', () => cloudAccountOrigin());
+  bind('cloudAccountOrigin', () => cloudOrigin);
+  bind('previewCloudInvitation', (code: string) => cloudAccounts.previewInvitation(code));
   bind('cloudTeamCapacity', (workspaceId: string) => cloudAccounts.capacity(workspaceId));
   bind('cloudDeviceSessions', (workspaceId: string) => cloudAccounts.sessions(workspaceId));
   bind('revokeCloudSession', (input: Parameters<StudioAPI['revokeCloudSession']>[0]) => cloudAccounts.revoke(input));
+  bind('issueCloudRecovery', (input: Parameters<StudioAPI['issueCloudRecovery']>[0]) => cloudAccounts.issueRecovery(input));
+  bind('recoverCloudPassword', async (input: Parameters<StudioAPI['recoverCloudPassword']>[0]) => {
+    await cloudAccounts.recover(input);
+    deviceManager.cancel();
+  });
   bind('changeCloudPassword', (input: Parameters<StudioAPI['changeCloudPassword']>[0]) => cloudAccounts.password(input));
-  bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => cloudAccounts.connect(input));
-  bind('disconnectCloudAccount', (workspaceId: string) => cloudAccounts.disconnect(workspaceId));
+  bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => {
+    deviceManager.cancel();
+    return cloudAccounts.connect(input);
+  });
+  bind('disconnectCloudAccount', (workspaceId: string) => {
+    deviceManager.cancel(workspaceId);
+    return cloudAccounts.disconnect(workspaceId);
+  });
   bind('inspectTeamInviteCode', (inviteCode: string) => {
-    const origin = cloudAccountOrigin();
-    if (origin && cloudCode.test(inviteCode)) return { coordinatorUrl: origin };
+    if (cloudOrigin && cloudCode.test(inviteCode)) return { coordinatorUrl: cloudOrigin };
     return { coordinatorUrl: checkedCoordinatorUrl(readTeamInviteCode(inviteCode).coordinatorUrl) };
   });
   bind('joinTeam', (input: Parameters<StudioAPI['joinTeam']>[0]) => teamRemoteClient.beginJoin(
@@ -1086,7 +1116,7 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) visualChecks.cancelReviewer(input.id);
+    if (input.id) { visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
@@ -1161,6 +1191,8 @@ function installIpc(): void {
     const state = setProjectRunPause(db, input);
     if (input.paused) {
       visualChecks.cancelProject(input.projectId);
+      disclosures.cancelProject(input.projectId);
+      deviceManager.cancelProject(input.projectId);
       queueEngine.cancelProjectRetry(input.projectId);
     }
     return state;
@@ -1431,6 +1463,15 @@ function installIpc(): void {
   bind('bugScenarios', (cardId: string) => bugScenarios(db, cardId));
   bind('bugScenarioRuns', (scenarioId: string) => bugScenarioRuns(db, scenarioId));
   bind('runBugScenario', (scenarioId: string) => runBugScenario(db, devRunner, scenarioId));
+  bind('designInvitationsEnabled', (projectId: string) => designInvitationsEnabled(db, projectId));
+  bind('setDesignInvitationsEnabled', (input: Parameters<StudioAPI['setDesignInvitationsEnabled']>[0]) => setDesignInvitationsEnabled(db, input));
+  bind('dismissDesignInvitation', (input: Parameters<StudioAPI['dismissDesignInvitation']>[0]) => dismissDesignInvitation(db, input));
+  bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));
+  bind('cardDisclosureCurrent', (input: Parameters<StudioAPI['cardDisclosureCurrent']>[0]) => disclosures.current(input));
+  bind('stopCardDisclosure', (cardId: string) => disclosures.cancelCard(cardId));
+  bind('previewDesignDelivery', (input: Parameters<StudioAPI['previewDesignDelivery']>[0]) => designDelivery.preview(input));
+  bind('submitDesignDelivery', (input: Parameters<StudioAPI['submitDesignDelivery']>[0]) => designDelivery.submit(input));
+  bind('cancelDesignDelivery', (input: Parameters<StudioAPI['cancelDesignDelivery']>[0]) => designDelivery.cancel(input));
   bind('cardProofReview', (cardId: string) => cardProofReview(db, cardId));
   bind('previewVisualCheck', (input: Parameters<StudioAPI['previewVisualCheck']>[0]) => visualChecks.preview(input));
   bind('startVisualCheck', (input: Parameters<StudioAPI['startVisualCheck']>[0]) => visualChecks.start(input));
@@ -5995,7 +6036,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
 function configureReleaseUpdater(): void {
   // Forge ZIPs and source runs have no NSIS update feed. Only an installed
   // package containing electron-builder's update configuration can update.
-  const supported = process.platform === 'win32' && app.isPackaged && !smoke && !devDataDirectory
+  const supported = process.platform === 'win32' && app.isPackaged && !cloudOrigin && !smoke && !devDataDirectory
     && existsSync(join(process.resourcesPath, 'app-update.yml'));
   if (supported) {
     autoUpdater.autoDownload = false;
