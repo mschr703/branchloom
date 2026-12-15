@@ -114,12 +114,17 @@ it('exposes the same assignee through the authenticated shared board and rejects
 it('adds the nullable assignee field when opening a pre-assignment database', () => {
   const f = fixture();
   try {
-    f.store.db.exec('ALTER TABLE cards DROP COLUMN assignee_member_id');
+    // The old schema predates both the field and the trigger which revokes a follow-up on reassignment.
+    f.store.db.exec('DROP TRIGGER follow_on_assignment; ALTER TABLE cards DROP COLUMN assignee_member_id');
   } finally { f.store.close(); }
   const reopened = new StudioStore(f.file);
   try {
     expect(reopened.card(f.card.id).assigneeMemberId).toBeNull();
     expect((reopened.db.pragma('table_info(cards)') as Array<{ name: string }>).some((row) => row.name === 'assignee_member_id')).toBe(true);
+    expect(reopened.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'follow_on_assignment'").get())
+      .toBeDefined();
+    expect(assignTeamCard(reopened, { credential: f.owner.credential, projectId: f.project.id, cardId: f.card.id,
+      expectedRevision: 0, mutationId: randomUUID(), assigneeMemberId: f.member.member.id }).assigneeMemberId).toBe(f.member.member.id);
   } finally { reopened.close(); }
 });
 
