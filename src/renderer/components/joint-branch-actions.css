@@ -1,0 +1,17 @@
+.joint-branch {
+  margin-top: 18px;
+  padding-block: 15px 3px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.joint-branch-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.joint-branch-heading span { margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+.joint-branch-heading strong { font-size: 14px; font-weight: 550; }
+.joint-branch p { color: var(--muted); margin: 6px 0 9px; max-width: 76ch; }
+.joint-branch ul { margin-block: 5px; padding-left: 20px; max-height: 150px; overflow: auto; }
+.joint-branch code { color: var(--text); font-size: 0.96em; }
+.joint-branch :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.joint-branch-ready svg { vertical-align: middle; margin-right: 5px; }

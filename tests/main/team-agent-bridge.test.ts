@@ -104,6 +104,78 @@ it('reads from zero and follows next without replaying old notes, keeping open p
   expect(grant.read).toHaveBeenCalledTimes(4);
 });
 
+it('audits only character and source counts, including paired answers, without expanding the launch context', () => {
+  const { group, grant } = fixture();
+  const peer = group.messages[0]!;
+  const own = { ...peer, id: randomUUID(), cardId: grant.cardId, runId: grant.runId, text: 'Which date?' };
+  const answer = { ...peer, id: randomUUID(), kind: 'answer' as const, replyTo: own.id, text: 'Monday.' };
+  group.messages.push(own, answer);
+  const note = (text: string) => ({ ...peer, kind: 'note' as const, id: randomUUID(), text });
+  group.messages.push(note('Old'), note('a'.repeat(480)), note('b'), note('c'));
+  const audit = vi.fn();
+  const context = teamAgentContext(group, grant.cardId, false, true, audit);
+  expect(context).toBe(teamAgentContext(group, grant.cardId, false, true));
+  expect(context).toContain(own.text);
+  expect(context).toContain(answer.text);
+  expect(context).not.toContain('Old');
+  expect(audit).toHaveBeenCalledExactlyOnceWith({ addedCharacters: context.length + 2,
+    sourceCount: 6, omittedSources: 1, omittedCharacters: 3 + 480 - 200 });
+});
+
+it('starts with zero messages, deduplicates only a proven own title and follows updates without replay', async () => {
+  const { group, access, grant } = fixture();
+  const peer = group.messages.pop()!;
+  const own = group.cards.find(card => card.id === grant.cardId)!;
+  const other = group.cards.find(card => card.id === peer.cardId)!;
+  const full = teamAgentContext(group, grant.cardId, false, true);
+  const prompt = teamAgentContext(group, grant.cardId, false, true, undefined, own.title);
+  expect(prompt).not.toContain(own.title);
+  expect(prompt).toContain(other.title);
+  expect(prompt).toContain('"yourCard":"' + grant.cardId + '"');
+  expect(prompt.length).toBe(full.length - JSON.stringify({ title: own.title }).length + 1);
+  expect(teamAgentContext(group, grant.cardId, false, true, undefined, 'Different')).toBe(full);
+  expect(teamAgentContext(group, grant.cardId, true, true, undefined, own.title)).toContain(own.title);
+  expect(prompt).toContain('without a startup read');
+  expect(prompt).toContain('First update via team_read({"after":0})');
+  expect(prompt).toContain('Use next as after');
+  expect(prompt).toContain('Never poll');
+  expect(grant.read).not.toHaveBeenCalled();
+  group.messages.push({ ...peer, kind: 'note', text: 'Use UTC' });
+  const first = await toolResult(toolRead(access, 0));
+  expect(first).toMatchObject({ next: 1, messages: [{ text: 'Use UTC' }] });
+  expect(await toolResult(toolRead(access, first.next))).toMatchObject({ next: 1, messages: [] });
+  expect(grant.read).toHaveBeenCalledTimes(2);
+});
+
+it('uses one full read for 19 earlier messages, then only updates and open questions, including the final check', async () => {
+  const { group, access, grant } = fixture();
+  const peer = group.messages[0]!;
+  for (let i = 0; i < 18; i++) group.messages.push({ ...peer, id: randomUUID(), kind: 'note',
+    text: ('Earlier ' + i + '. ').padEnd(480, 'x') });
+  const audit = vi.fn();
+  const prompt = teamAgentContext(group, grant.cardId, false, true, audit, group.cards[0]!.title);
+  expect(prompt).toContain('Excerpt only');
+  expect(prompt).toContain('team_read({}) once');
+  expect(prompt).not.toContain('{"after":0}');
+  expect(prompt).toContain('Use next as after');
+  expect(prompt).toContain(peer.text);
+  expect(prompt).not.toContain('Earlier 0.');
+  expect(audit).toHaveBeenCalledExactlyOnceWith({ sourceCount: 4, omittedSources: 15,
+    omittedCharacters: 18 * 480 - 3 * 200, addedCharacters: prompt.length + 2 });
+  const full = await toolResult(call({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' }, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_read' } }),
+  }));
+  expect(full.messages).toHaveLength(19);
+  expect(full.cards).toEqual(group.cards.map(({ id, title, active }) => ({ id, title, active })));
+  const delta = await toolResult(toolRead(access, full.next));
+  expect(delta).toMatchObject({ next: 19, messages: [{ id: peer.id, text: peer.text }] });
+  expect(delta.messages).toHaveLength(1);
+  await toolResult(toolPost(access, { kind: 'answer', replyTo: peer.id, text: 'Use UTC.' }));
+  expect(await toolResult(toolRead(access, delta.next))).toMatchObject({ next: 20, messages: [] });
+  expect(grant.read).toHaveBeenCalledTimes(3);
+});
+
 it('retains the full path for omitted or clipped context and can continue from a complete read', async () => {
   const { group, access, grant } = fixture();
   const prompt = () => teamAgentContext(group, grant.cardId, false, true);

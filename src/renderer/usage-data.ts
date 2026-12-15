@@ -1,12 +1,13 @@
 import type { AgentPreset } from '../shared/types';
 import type { UsageOrigin, UsageSession, UsageSessionPage } from '../shared/usage';
+import { includeTokens, type TokenTotals } from './token-usage';
 
 export type UsagePeriod = 7 | 30;
 
 export interface UsageDay { key: string; label: string; runs: number }
 export interface AgentUsage { id: string; name: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; completed: number; stopped: number; unknownOutcome: number }
 export interface WorkflowUsage { id: string; name: string; origin: 'workflow' | 'queue'; runs: number; durationMs: number; failed: number }
-export interface CardUsage { id: string; title: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; agents: number }
+export interface CardUsage { id: string; title: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; agents: number; tokens?: TokenTotals }
 export interface ProjectUsage {
   truncated: boolean;
   runs: number;
@@ -22,6 +23,7 @@ export interface ProjectUsage {
   workflows: WorkflowUsage[];
   cards: CardUsage[];
   days: UsageDay[];
+  tokens?: TokenTotals;
 }
 
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
@@ -85,13 +87,16 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
   let knownDurationMs = 0;
   let unknownDurationCount = 0;
   let runs = 0;
+  let tokens: TokenTotals | undefined;
+  const seen = new Set<string>();
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   for (const session of page.sessions) {
     const started = new Date(session.startedAt);
     const startMs = started.getTime();
     if (!Number.isFinite(startMs) || startMs < first.getTime() || startMs > now) continue;
     const day = byDay.get(localDay(started));
-    if (!day) continue;
+    if (!day || seen.has(session.id)) continue;
+    seen.add(session.id);
     day.runs += 1;
     runs += 1;
     const origin = usageOrigin(session);
@@ -128,6 +133,10 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
       byCard.set(session.cardId, card);
     }
     card.runs += 1;
+    if (session.tokens) {
+      tokens = includeTokens(tokens, session.tokens);
+      card.tokens = includeTokens(card.tokens, session.tokens);
+    }
     card.agentIds.add(session.agentId);
     card.agents = card.agentIds.size;
     if (duration === null) card.unknownDurationCount += 1;
@@ -151,7 +160,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     origins, workflows: [...byWorkflow.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     cards: [...byCard.values()].map(({ agentIds: _agentIds, ...card }) => card)
       .sort((a, b) => b.runs - a.runs || a.title.localeCompare(b.title, 'de')),
-    days };
+    days, ...(tokens ? { tokens } : {}) };
 }
 
 export function formatUsageDuration(ms: number): string {

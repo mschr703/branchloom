@@ -65,7 +65,7 @@ describe('real CLI process transports', () => {
     const { store, card } = fixture();
     const script = join(roots[roots.length - 1]!, 'codex-fixture.cjs');
     const shim = join(roots[roots.length - 1]!, 'codex.cmd');
-    writeFileSync(script, 'console.log(JSON.stringify({type:"turn.started",private_prompt:"synthetic secret"})); console.log(JSON.stringify({type:"item.completed",item:{type:"command_execution",command:"synthetic command",exit_code:0,aggregated_output:""}})); console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Visible result"}})); console.log(JSON.stringify({type:"turn.completed"}));');
+    writeFileSync(script, 'console.log(JSON.stringify({type:"turn.started",private_prompt:"synthetic secret"})); console.log(JSON.stringify({type:"item.completed",item:{type:"command_execution",command:"synthetic command",exit_code:0,aggregated_output:""}})); console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Visible result"}})); process.stdout.write(JSON.stringify({type:"turn.completed",usage:{input_tokens:500,cached_input_tokens:400,output_tokens:15}}));');
     writeFileSync(shim, '@ECHO off\r\n"%_prog%" "%dp0%\\codex-fixture.cjs" %*\r\n');
     const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: shim, args: [], model: null, enabled: true });
     let finish!: (id: string) => void;
@@ -80,6 +80,10 @@ describe('real CLI process transports', () => {
       expect(saved.output).not.toContain('synthetic secret');
       expect(raw.text).toContain('synthetic secret');
       expect(raw.truncatedCharacters).toBe(0);
+      const usage = store.usageSessions({ projectId: card.projectId, since: new Date(Date.now() - 3_600_000).toISOString() });
+      expect(usage.sessions[0]?.tokens).toEqual({ inputTokens: 500, cachedInputTokens: 400, outputTokens: 15 });
+      expect(sessionRunEvidence(store, { projectId: card.projectId, sessionId: session.id }).tokens).toEqual(usage.sessions[0]?.tokens);
+      expect(JSON.stringify(usage)).not.toContain('synthetic secret');
       const observed = store.db.prepare('SELECT kind, result, exit_code, file_count FROM codex_observed_events WHERE session_id = ? ORDER BY id').all(session.id);
       expect(observed).toEqual([
         { kind: 'turn-started', result: null, exit_code: null, file_count: null },

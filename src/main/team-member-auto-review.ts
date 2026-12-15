@@ -1,3 +1,4 @@
+import { hasSupersededInput } from './team-run-handoff';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type Database from 'better-sqlite3';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
@@ -77,7 +78,7 @@ function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, gr
     .get({ runId, projectId, alreadyReported: Number(runId !== reporting.id), reportedAt: reporting.updatedAt,
       ownerId: route.ownerId, revision: route.revision, ...route.columns,
       groupId: group?.id ?? null, groupRevision: group?.revision ?? null }) as Candidate | undefined;
-  if (!row || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
+  if (!row || hasSupersededInput(store.db, runId) || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
     || (!group && !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'manage_task'))
     || (store.latestSession(row.card_id)?.id ?? null) !== row.latest_session_id
     || savedCardPlanningContext(store.card(row.card_id)) !== row.card_plan_context) return null;

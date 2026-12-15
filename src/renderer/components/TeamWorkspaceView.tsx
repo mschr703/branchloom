@@ -18,6 +18,8 @@ import { DeviceTeamManager } from './DeviceTeamManager';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
 import { TeamJointResults, TeamShareSwitch } from './TeamJointResults';
+import { LocalTeamUsage } from './LocalTeamUsage';
+import { ManagerRunOrder } from './TeamRunDependencies';
 import { TeamMemberReviewRoutePanel } from './TeamMemberReviewRoutePanel';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
@@ -540,8 +542,14 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">Für den Manager wird der aktuelle Teamzugriff benötigt.</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />}
+          {board && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
+            onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}
           {owner && memberId && !localOwner && typeof window.studio.teamMemberReviewRoute === 'function' &&
             <TeamMemberReviewRoutePanel key={memberId} {...scoped} memberId={memberId} offline={managerOffline} />}
+          {board && memberId && !localOwner && !managerOffline && currentMember?.canStartAgent && selectedProject.canStartAgent &&
+            typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={memberId} {...scoped}
+              expectedMemberId={memberId} cardTitles={new Map(board.cards.map(item => [item.id, item.title]))}
+              refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
           <TeamManagerActivity {...scoped} isOwner={owner} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
             onOpenCard={openCard} onOpenRun={(cardId, runId) => {
               if (!allowLeave()) return;

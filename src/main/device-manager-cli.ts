@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deviceManagerErrors as codes } from '../shared/device-manager';
+import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 import type { DeviceManagerCard, DeviceManagerInput, DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexPipeProcess } from './codex-pipe-process';
 import { checkedCoordinationText } from './team-coordination';
@@ -90,6 +91,8 @@ function advice(value: unknown) {
   return text;
 }
 
+export { advice as checkedReviewProse };
+
 /** Validate independently of the CLI schema, including references and cross-proposal exclusivity. */
 export function checkedDeviceManagerResult(value: unknown, cards: DeviceManagerCard[]): DeviceManagerResult {
   try {
@@ -134,10 +137,12 @@ function parse(source: string) {
   return value;
 }
 
-function receive(child: CodexPipeProcess, signal: AbortSignal, cards: DeviceManagerCard[]): Promise<DeviceManagerResult> {
+function receive<T>(child: CodexPipeProcess, signal: AbortSignal, validate: (value: unknown) => T,
+  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void): Promise<T> {
   return new Promise((resolve, reject) => {
     let phase: 'thread' | 'turn' | 'items' | 'end' = 'thread';
-    let answer: DeviceManagerResult | undefined;
+    let answer: T | undefined;
+    let tokens: CodexTokenUsage | null = null;
     let pending = '', stopped = '', bytes = 0, finished = false;
     let grace: NodeJS.Timeout | undefined;
     const timeout = setTimeout(() => stop('DEVICE_MANAGER_TIMEOUT'), 90_000);
@@ -148,8 +153,14 @@ function receive(child: CodexPipeProcess, signal: AbortSignal, cards: DeviceMana
       clearTimeout(timeout);
       clearTimeout(grace);
       signal.removeEventListener('abort', abort);
-      if (!stopped && exitCode === 0 && phase === 'end' && answer && !pending.trim()) resolve(answer);
-      else reject(new Error(stopped || failure));
+      if (stopped || exitCode !== 0 || phase !== 'end' || answer === undefined || pending.trim()) {
+        reject(new Error(stopped || failure));
+        return;
+      }
+      try {
+        if (tokens) onUsage?.(tokens);
+        resolve(answer);
+      } catch { reject(new Error(failure)); }
     }
     function stop(reason: string) {
       if (stopped || finished) return;
@@ -165,16 +176,24 @@ function receive(child: CodexPipeProcess, signal: AbortSignal, cards: DeviceMana
         (event.item && !event.type.startsWith('item.')) ||
         (event.type === 'turn.completed' && event.status != null && event.status !== 'completed')) throw new Error();
       if (phase === 'thread' && event.type === 'thread.started') { phase = 'turn'; return; }
-      if (phase === 'turn' && event.type === 'turn.started') { phase = 'items'; return; }
+      if (phase === 'turn' && event.type === 'turn.started') {
+        phase = 'items';
+        try { onStarted?.(); } catch { /* Optional local metering. */ }
+        return;
+      }
       if (phase !== 'items') throw new Error();
-      if (event.type === 'turn.completed' && answer) { phase = 'end'; return; }
-      if (answer || !['item.started', 'item.updated', 'item.completed'].includes(event.type)) throw new Error();
+      if (event.type === 'turn.completed' && answer !== undefined) {
+        tokens = codexTokenUsage(event.usage?.input_tokens, event.usage?.cached_input_tokens, event.usage?.output_tokens);
+        phase = 'end';
+        return;
+      }
+      if (answer !== undefined || !['item.started', 'item.updated', 'item.completed'].includes(event.type)) throw new Error();
       if (event.item.type === 'reasoning') return;
       if (event.item.type !== 'agent_message') throw new Error();
       if (event.type === 'item.completed') {
         if (typeof event.item.text !== 'string') throw new Error();
         const value = parse(event.item.text);
-        try { answer = checkedDeviceManagerResult(value, cards); }
+        try { answer = validate(value); }
         catch { stop(codes.invalidAnswer); }
       }
     }
@@ -212,15 +231,24 @@ export async function runDeviceManager({ agent, signal, question, cards }: Devic
   if (signal.aborted) throw new Error(cancelled);
   if (!isVisualReviewer(agent)) throw new Error(failure);
   const input = context(question, cards);
+  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + input.text, value =>
+    checkedDeviceManagerResult(value, input.rows));
+}
+
+/** Callers supply a fixed schema and revalidate the answer against their own confirmed projection. */
+export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
+  prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
+  onStarted?: () => void): Promise<T> {
+  if (signal.aborted) throw new Error(cancelled);
   let cwd: string | undefined;
   let child: CodexPipeProcess;
   try {
     try {
       cwd = mkdtempSync(join(tmpdir(), 'branchloom-advice-'));
       writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema), { mode: 0o600, flag: 'wx' });
-      child = launchIsolatedCodexReview(agent, cwd, instructions + '\n' + input.text, 'text');
+      child = launchIsolatedCodexReview(agent, cwd, prompt, 'text');
     } catch { throw new Error(failure); }
-    return await receive(child, signal, input.rows);
+    return await receive(child, signal, validate, onUsage, onStarted);
   } finally {
     try { if (cwd) rmSync(cwd, { force: true, recursive: true, maxRetries: 3 }); }
     catch { throw new Error('DEVICE_MANAGER_CLEANUP'); }

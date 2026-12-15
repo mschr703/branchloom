@@ -1,5 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import type { StudioStore } from './store';
+import { CodexJsonlOutput } from './codex-jsonl';
+import { recordCodexObservedEvents } from './codex-observed-events';
 
 /** Visible Usage acceptance with synthetic SQLite data and no provider call. */
 export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
@@ -8,6 +10,10 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   const agentId = store.agents()[0]!.id;
   const card = (title: string) => store.createCard({ projectId: project.id, columnId, title });
   const direct = store.createSession({ cardId: card('Direct run').id, agentId });
+  const decoder = new CodexJsonlOutput();
+  const receipt = JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200, cached_input_tokens: 960, output_tokens: 35 } });
+  decoder.feed(receipt + '\n' + receipt + '\n');
+  recordCodexObservedEvents(store, direct.id, decoder.drainEvents());
   store.finishSession(direct.id, 'exited', 0);
   const flowCard = card('Workflow run');
   const flow = store.createWorkflow({ projectId: project.id, name: 'Usage route', cardIds: [flowCard.id], steps: [
@@ -62,8 +68,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
       || !rows.includes('Ohne Workflow1') || !rows.includes('Historisch ungeklärt1'))
       throw new Error('Usage source counts differ from stored run origins: ' + JSON.stringify(rows));
     const tokens = document.querySelector('.usage-telemetry')?.textContent ?? '';
-    if (!tokens.includes('Kein verifizierter Wert') || document.querySelector('.usage-panel')?.textContent?.includes('0 Token'))
-      throw new Error('Missing honest token and cost state.');
+    if (!tokens.includes('1.235 Token') || !tokens.includes('1 von 4') || !tokens.includes('960 aus Cache')
+      || !tokens.includes('240 ohne Cache') || !tokens.includes('Kosten sind unbekannt'))
+      throw new Error('Missing provider usage, coverage or cache details.');
     const outcomes = document.querySelector('.usage-outcomes')?.textContent ?? '';
     if (!outcomes.includes('2 erfolgreich beendet') || !outcomes.includes('1 gestoppt') || !outcomes.includes('0 ungeklärt'))
       throw new Error('Stored run outcomes are not shown accurately.');
@@ -74,6 +81,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const taskLinks = [...document.querySelectorAll('.usage-card-list button')];
     if (taskLinks.length !== 4 || !taskLinks.some((item) => item.textContent?.includes('Workflow run')))
       throw new Error('Stored task run breakdown is not visible.');
+    if (!taskLinks.some(item => item.textContent.includes('Direct run') && item.textContent.includes('1.235 Token'))
+      || !taskLinks.some(item => item.textContent.includes('Workflow run') && item.textContent.includes('Tokenverbrauch unbekannt')))
+      throw new Error('Per-card token coverage does not match the stored receipts.');
     if (!taskLinks.some((item) => item.textContent?.includes('Historical run') && item.textContent?.includes('Laufzeit nicht belegt')))
       throw new Error('Unknown task duration must not be displayed as zero.');
     taskLinks[0].focus();

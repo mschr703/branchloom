@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { hasSupersededInput } from './team-run-handoff';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT, type TeamCoordinationGroup,
   type TeamCoordinationLink, type TeamCoordinationMessage, type TeamCoordinationPost, type TeamCoordinationRef, type TeamCoordinationSave,
   type TeamCoordinationSnapshot, type TeamCoordinationTarget, type TeamRunCoordinationTarget } from '../shared/team-coordination';
@@ -77,6 +78,15 @@ export function installTeamCoordination(db: Database.Database): void {
     owner_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
     fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, checked_at TEXT NOT NULL,
     shared_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('assembled','fields-passed','fields-failed'))
+  );
+  CREATE TABLE IF NOT EXISTS team_joint_branch_reports (
+    group_id TEXT PRIMARY KEY REFERENCES team_joint_reports(group_id) ON DELETE CASCADE,
+    result_commit TEXT NOT NULL, fingerprint TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS team_joint_branch_consents (
+    run_id TEXT PRIMARY KEY REFERENCES team_joint_contributions(run_id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, revision INTEGER NOT NULL,
+    granted INTEGER NOT NULL CHECK(granted IN (0, 1))
   );
   CREATE TABLE IF NOT EXISTS team_joint_versions (
     run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
@@ -501,6 +511,7 @@ function memberSnapshot(store: StudioStore, input: TeamRunCoordinationTarget & A
     WHERE id = ? AND workspace_id = ? AND project_id = ? AND card_id = ? AND actor_id = ? AND device_id = ?
     AND state IN ('dispatching','running') AND stop_requested_at IS NULL`)
     .get(input.runId, scope.workspaceId, scope.projectId, scope.cardId, actor.id, input.deviceId)) throw new Error(DENIED);
+  if (hasSupersededInput(store.db, input.runId)) throw new Error(CHANGED);
   const snapshot = teamCoordination(store, input);
   if (!snapshot.group || snapshot.group.id !== input.groupId || snapshot.group.revision !== input.revision || snapshot.group.stale)
     throw new Error(CHANGED);

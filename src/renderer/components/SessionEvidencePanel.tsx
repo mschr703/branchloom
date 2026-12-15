@@ -2,6 +2,8 @@ import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { CardQaReport, Session } from '../../shared/types';
 import type { RunSource, SessionRunEvidence } from '../../shared/session-evidence';
+import { cardMemoryLabels } from '../../shared/card-memory';
+import { includeTokens, tokenDetails } from '../token-usage';
 import './session-evidence.css';
 
 const sourceLabel: Record<RunSource, string> = {
@@ -48,7 +50,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
       .then(([run, qa]) => { if (active) { setEvidence(run); setReports(qa); setLoading(false); } })
       .catch((reason) => { if (active) { setError(errorText(reason)); setLoading(false); } });
     return () => { active = false; };
-  }, [session.id, session.projectId, session.cardId]);
+  }, [session.id, session.projectId, session.cardId, session.state]);
 
   async function apply(action: () => Promise<SessionRunEvidence>) {
     if (busy) return;
@@ -61,7 +63,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
 
   const linked = new Set(evidence?.linkedQa.map((item) => item.reportId) ?? []);
   const available = archived ? [] : reports.filter((item) => item.startedAt >= session.startedAt && !linked.has(item.id));
-  const launch = evidence?.launch;
+  const launch = evidence?.sessionId === session.id ? evidence.launch : null;
   return <details className="session-evidence">
     <summary>Laufbeleg <span>{evidence?.linkedQa.length ?? 0} zugeordnete Browser-QA</span></summary>
     <div className="session-evidence-body">
@@ -69,6 +71,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
       <label className="session-evidence-select">Agentenlauf<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString('de-DE')} · {item.state}</option>)}</select></label>
       {loading ? <p role="status">Laufbeleg wird geladen…</p> : launch ? <><dl className="session-evidence-facts">
         <div><dt>Agent beim Start</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>
+        <div><dt>Verbrauch</dt><dd>{tokenDetails(includeTokens(undefined, evidence?.tokens), 1)}</dd></div>
         <div><dt>CLI-Version</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? 'Prüfung erfolgreich, keine Versionsangabe' : launch.versionCheck === 'timeout' ? 'Versionsprüfung: Zeitlimit' : launch.versionCheck === 'error' ? 'Versionsprüfung fehlgeschlagen' : 'Nicht geprüft'}</dd></div>
         <div><dt>Startmodus</dt><dd>{launch.mode === 'one-shot' ? 'Einzelschritt' : launch.mode === 'resume' ? 'Codex fortsetzen' : 'Interaktiv'} · {launch.promptDelivery === 'argv' ? 'Starttext beim Prozessstart als CLI-Argument übergeben' : launch.promptDelivery === 'pty-written' ? 'Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft' : launch.promptDelivery === 'pty-delayed' ? 'Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft' : launch.promptDelivery === 'resume' ? 'Alter Auftrag nicht erneut gesendet' : launch.promptDelivery === 'none' ? 'Kein Starttext übergeben' : 'Promptübergabe ungeprüft'}</dd></div>
         <div><dt>Konfiguration</dt><dd>Modell: {launch.configuredModel ?? 'CLI-/Profilstandard, nicht ermittelt'} · Effort: {launch.configuredEffort ?? 'Standard, nicht ermittelt'} · {launch.profileArgumentCount} Profilargumente (Inhalt hier nicht gespeichert)</dd></div>
@@ -76,7 +79,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
         {launch.memory?.length ? <div>
           <dt>{launch.memory.length === 1 ? '1 Auszug' : `${launch.memory.length} Auszüge`} aus dem Projektwissen</dt>
           <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>
-            {item.kind === 'note' ? 'Notiz' : 'Voraussetzung'} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {item.characters} Zeichen
+            {cardMemoryLabels[item.kind]} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {item.characters} Zeichen
           </div>)}</dd>
         </div> : null}
         <div><dt>Git vor Start</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? 'Arbeitsbaumstatus unbekannt' : launch.git.dirty ? 'Änderungen vorhanden' : 'sauber'}</> : 'Kein verifizierter Git-HEAD'} · {launch.git.scope === 'card-worktree' ? 'Karten-Worktree' : 'Projektordner'}</dd></div>

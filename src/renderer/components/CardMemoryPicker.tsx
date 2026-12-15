@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import {
-  CARD_MEMORY_MAX_CHARACTERS, CARD_MEMORY_MAX_SOURCES, formatCardMemory,
+  CARD_MEMORY_MAX_CHARACTERS, CARD_MEMORY_MAX_SOURCES, CARD_MEMORY_DECISION_LIMIT, cardMemoryLabels, formatCardMemory,
   type CardMemoryItem, type CardMemoryPreview, type CardMemoryRequest, type CardMemorySelection,
 } from '../../shared/card-memory';
 import './card-memory-picker.css';
@@ -88,7 +88,7 @@ function MemoryChoices({ request, onChange }: Props) {
       <form className="card-memory-search" role="search" aria-label="Projektwissen"
         onSubmit={(event) => { event.preventDefault(); runSearch(search.trim()); }}>
         <input ref={searchInput} type="search" value={search} maxLength={120} aria-label="Memory durchsuchen"
-          placeholder="Notizen suchen" onChange={(event) => { setSearch(event.currentTarget.value); setPending(null); }} />
+          placeholder="Notizen und Entscheidungen suchen" onChange={(event) => { setSearch(event.currentTarget.value); setPending(null); }} />
         <button type="submit" className="secondary-button small" disabled={search.trim() === query && !failed}>
           {query && !search.trim() ? 'Vorschläge' : 'Suchen'}
         </button>
@@ -119,7 +119,7 @@ function MemoryChoices({ request, onChange }: Props) {
               <span>
                 <strong id={id}>{item.title}</strong>
                 <span id={`${id}-info`} className="card-memory-description">
-                  <span>{item.kind === 'note' ? 'Notiz' : 'Voraussetzung'} · {Number.isFinite(stamp)
+                  <span>{cardMemoryLabels[item.kind]} · {Number.isFinite(stamp)
                     ? <time dateTime={item.updatedAt}>{date.format(stamp)}</time> : 'Datum unbekannt'}
                     {item.truncated ? ' · Auszug gekürzt' : ''}</span>
                   <span>{item.reason}</span>
@@ -132,7 +132,7 @@ function MemoryChoices({ request, onChange }: Props) {
           })}
         </div> : <p>{query ? 'Keine passenden Quellen gefunden.' : 'Keine passenden Vorschläge für diesen Auftrag. Suche nach einer Notiz oder nenne sie im Auftrag mit [[Notiztitel]].'}</p>}
         {atLimit && <p role="status">Für eine andere Quelle zuerst eine abwählen.</p>}
-        {preview.limited && <p>Die Vorschau ist begrenzt. Bis zu sechs Treffer aus den letzten 512 Notizen (max. 2 MB) und direkten Voraussetzungen. Weitere Quellen können fehlen.</p>}
+        {preview.limited && <p>Die Vorschau ist begrenzt. Bis zu sechs Treffer aus 512 Notizen (max. 2 MB), direkten Voraussetzungen und {CARD_MEMORY_DECISION_LIMIT} beantworteten Agentenfragen. Weitere Quellen können fehlen.</p>}
         {preview.blocked > 0 && <p>{preview.blocked} {preview.blocked === 1 ? 'Quelle ausgeschlossen' : 'Quellen ausgeschlossen'} wegen möglicher sensibler Inhalte oder ungültiger Daten.</p>}
       </>}
       {chosen.length > 0 && <details className="card-memory-preview">

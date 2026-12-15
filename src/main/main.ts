@@ -15,6 +15,8 @@ import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
 import { cardProofReview } from './card-proof-review';
+import { CardSpecialistService } from './card-specialist-service';
+import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
@@ -47,7 +49,8 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice } from './team-member-device';
 import { TeamJointService } from './team-joint-service';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
-import { runTeamMemberWorker } from './team-member-worker';
+import { runTeamMemberWorker, type MemberCorrection } from './team-member-worker';
+import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
@@ -284,16 +287,17 @@ function installIpc(): void {
     runner?.hasLiveProcess(sessionId) === true && agentCardMetadataBridge?.hasDesignGrant(sessionId) === true);
   agentCardMetadataBridge?.setDesignDelivery(designDelivery);
   const disclosures = new CardDisclosureCheckService(db);
+  const specialists = new CardSpecialistService(db, visualChecks, disclosures);
   const disclosureTimer = setInterval(() => {
     if (!window || window.isDestroyed() || window.webContents.isCrashed()) return;
     void disclosures.runNext().catch(() => console.error('[Branchloom] Lokale Datenschutzprüfung nicht verfügbar.'));
   }, 5_000);
   disclosureTimer.unref();
   app.once('before-quit', () => clearInterval(disclosureTimer));
-  app.once('before-quit', () => { visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
+  app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
-      if (candidate === window) { visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); }
+      if (candidate === window) { specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); }
     };
     candidate.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
       if (isMainFrame && !isInPlace) cancelReview();
@@ -517,6 +521,8 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   });
+  const repairPilot = new TeamRepairPilot(teamRemoteClient, teamMemberDevice, db.worktreeBase, id => db.agent(id), startMemberWorker);
+  app.once('before-quit', () => repairPilot.dispose());
   const jointResults = new TeamJointService(db.db, teamRemoteClient, teamMemberDevice, db.worktreeBase,
     userDataDirectory, path => shell.openPath(path));
   const jointTimer = setInterval(() => { void jointResults.watch.tick(); }, 10_000);
@@ -532,6 +538,20 @@ function installIpc(): void {
   bind('withdrawTeamJointShare', (input: Parameters<StudioAPI['withdrawTeamJointShare']>[0]) => jointResults.withdraw(input));
   bind('prepareTeamJointResult', (input: Parameters<StudioAPI['prepareTeamJointResult']>[0]) => jointResults.build(input));
   bind('publishTeamJointReport', (input: Parameters<StudioAPI['publishTeamJointReport']>[0]) => jointResults.publish(input));
+  bind('previewTeamJointProject', (input: Parameters<StudioAPI['previewTeamJointProject']>[0]) => jointResults.projectPreview(input));
+  bind('cardSpecialists', (cardId: string) => specialists.preview(cardId));
+  bind('setCardSpecialists', (input: Parameters<StudioAPI['setCardSpecialists']>[0]) => specialists.setRoles(input));
+  bind('startCardSpecialists', (input: Parameters<StudioAPI['startCardSpecialists']>[0]) => specialists.start(input));
+  bind('stopCardSpecialists', (cardId: string) => specialists.stop(cardId));
+  bind('localTeamUsage', (input: Parameters<StudioAPI['localTeamUsage']>[0]) => readLocalTeamUsage(db, teamRemoteClient, teamMemberDevice.deviceId(), input));
+  bind('teamRepairView', (input: Parameters<StudioAPI['teamRepairView']>[0]) => repairPilot.read(input));
+  bind('setTeamRepairWindow', (input: Parameters<StudioAPI['setTeamRepairWindow']>[0]) => repairPilot.window(input));
+  bind('authorizeTeamRepair', (input: Parameters<StudioAPI['authorizeTeamRepair']>[0]) => repairPilot.authorize(input));
+  bind('cancelTeamRepair', (input: Parameters<StudioAPI['cancelTeamRepair']>[0]) => repairPilot.stop(input));
+  bind('setJointBranchConsent', (input: Parameters<StudioAPI['setJointBranchConsent']>[0]) => jointResults.branchConsent(input));
+  bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
+  bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
+  bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('openTeamJointResult', (input: Parameters<StudioAPI['openTeamJointResult']>[0]) => jointResults.open(input));
   bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
   bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));
@@ -584,15 +604,15 @@ function installIpc(): void {
     if (!connection) return {};
     return memberActivity.forMember({ ...input, actorId: connection.memberId });
   });
-  bind('startTeamMemberAgent', async (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => {
+  async function startMemberWorker(input: Parameters<StudioAPI['startTeamMemberAgent']>[0],
+    correction?: MemberCorrection, controller = new AbortController()) {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
-    const preset = db.agent(input.agentId);
-    if (!preset.enabled) throw new Error('This local agent is disabled.');
-    if (input.model !== undefined && (preset.kind !== 'codex' || typeof input.model !== 'string'
+    const preset = correction?.localOnly ? null : db.agent(input.agentId);
+    if (preset && !preset.enabled) throw new Error('This local agent is disabled.');
+    if (input.model !== undefined && (preset?.kind !== 'codex' || typeof input.model !== 'string'
       || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
-    const agent = input.model ? { ...preset, model: input.model } : preset;
-    const controller = new AbortController();
+    const agent = preset && input.model ? { ...preset, model: input.model } : preset;
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     memberWorkerControllers.set(key, controller);
     try {
@@ -600,11 +620,12 @@ function installIpc(): void {
       if (actor.memberId !== input.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert. Bitte neu laden.');
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
+        onUsage: (run, usage, context) => recordLocalTeamUsage(db, run, usage, context),
         onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {
           memberActivity.append({ workspaceId: input.workspaceId, projectId: input.projectId,
@@ -616,7 +637,8 @@ function installIpc(): void {
       await assertCurrent();
       return result;
     } finally { memberWorkerControllers.delete(key); }
-  });
+  }
+  bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
     const controller = memberWorkerControllers.get(`${input.workspaceId}:${input.projectId}:${input.cardId}`);
     if (!controller) return false;
@@ -1143,7 +1165,7 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) { visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
+    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
@@ -1217,6 +1239,7 @@ function installIpc(): void {
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
     if (input.paused) {
+      specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);

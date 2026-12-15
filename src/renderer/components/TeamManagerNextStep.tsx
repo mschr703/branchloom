@@ -42,8 +42,8 @@ function suggest(group: TeamManagerGroupStatus, label: (id: string) => string): 
   }
   if (check?.kind === 'json-fields' && check.mappingCardId !== check.recordsCardId &&
     cardIds.includes(check.mappingCardId) && cardIds.includes(check.recordsCardId)) return {
-    text: `Vergleiche Feldnamen und Datentypen der Zuordnung aus ${label(check.mappingCardId)} mit den Datensätzen aus ${label(check.recordsCardId)}.`,
-    target: check.mappingCardId,
+    text: `Vergleiche Feldnamen und Datentypen der Zuordnung aus ${label(check.mappingCardId)} mit den Datensätzen aus ${label(check.recordsCardId)}. Auf der Datenkarte kannst du die automatische Nacharbeit prüfen.`,
+    target: check.recordsCardId,
   };
   return { text: `Vergleiche die Ergebnisse für ${pair} mit der Absprache. Halte fest, welcher Prüfschritt wiederholt werden muss.` };
 }

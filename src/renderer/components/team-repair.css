@@ -1,0 +1,33 @@
+.team-repair {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.team-repair summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 36px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+}
+.team-repair[open] summary > svg { transform: rotate(90deg); }
+.team-repair summary > span { margin-inline-start: auto; font-weight: 400; color: var(--muted); }
+.team-repair summary:hover { color: var(--focus); }
+.team-repair > div { padding: 2px 0 10px 19px; }
+.team-repair p { margin: 0 0 8px; max-width: 68ch; color: var(--muted); }
+.team-repair bdi { color: var(--text); font-family: var(--mono, monospace); }
+.team-repair-actions, .team-repair-actions label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.team-repair-actions select { width: auto; min-height: 32px; font-size: inherit; }
+.team-repair button { white-space: normal; }
+.team-repair :is(button, summary, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .team-repair :is(button, summary, select) { min-height: 44px; }
+  .team-repair > div { padding-left: 0; }
+}
+.team-repair .repair-model { display: flex; flex-flow: row wrap; gap: 7px; align-items: center; margin-block: 8px; }
+.team-repair .repair-model input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }

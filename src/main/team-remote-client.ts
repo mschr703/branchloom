@@ -1,4 +1,10 @@
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
+import { checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
+  TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
+import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
+import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
+import { checkedRepairStatus } from './team-repair-client';
+import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -149,7 +155,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
-    coordination?: TeamCoordinationLink;
+    coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
@@ -579,6 +585,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       throw new Error('Coordinator returned an invalid team board.');
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
+      ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
         ...(link.reportSharedAt ? { reportSharedAt: String(link.reportSharedAt) } : {}),
         ...(link.askedHere === undefined ? {} : { askedHere: Number(link.askedHere) }) } } : {}),
@@ -1762,12 +1769,14 @@ export class TeamRemoteClient {
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef }):
-    Promise<{ run: TeamMemberRun; claimed: boolean }> {
+    Promise<{ run: TeamMemberRun; claimed: boolean; handoff?: TeamRunHandoff }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId, coordination: input.coordination }));
     if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
-    return { run: checkedMemberRun(value.run, input.projectId, true), claimed: value.claimed };
+    const run = checkedMemberRun(value.run, input.projectId, true);
+    return { run, claimed: value.claimed, ...(value.handoff === undefined ? {}
+      : { handoff: checkedRunHandoff(value.handoff, run.cardId, input.coordination) }) };
   }
 
   async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
@@ -1861,6 +1870,42 @@ export class TeamRemoteClient {
     if (expected && (expected.memberId !== connection.memberId || expected.fingerprint !== fingerprint))
       throw new TeamRemoteAccessDeniedError(403);
     return { memberId: connection.memberId, fingerprint };
+  }
+
+  async changeTeamRunOrder(input: TeamRunOrderChange): Promise<TeamRunOrderResult> {
+    const change = checkedTeamRunOrderChange(input);
+    const { workspaceId, projectId, expectedMemberId } = change;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/manager/order`,
+      { ...change }, 2048, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedTeamRunOrderResult(result, change);
+  }
+
+  private async requestRepair(input: RepairRequest, session: { memberId: string; fingerprint: string }) {
+    checkSetupScope(input);
+    if (!UUID.test(input.cardId) || session.memberId !== input.memberId) throw new Error('Das Teamkonto hat sich geändert.');
+    const result = record(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/manager/repair`,
+      { ...input }, MAX_RESPONSE, input.memberId, 8_000, session));
+    await this.checkoutSession(input.workspaceId, session);
+    return result;
+  }
+
+  async repairStatus(input: Exclude<RepairRequest, RepairReservation>, session: { memberId: string; fingerprint: string }) {
+    const response = await this.requestRepair(input, session);
+    return checkedRepairStatus(response?.status, input);
+  }
+
+  async reserveRepair(input: RepairReservation, session: { memberId: string; fingerprint: string }) {
+    const response = record((await this.requestRepair(input, session))?.reservation);
+    const binding = record(response?.coordination);
+    const run = checkedMemberRun(response?.run, input.projectId, true);
+    if (response?.repeated !== false || binding?.id !== input.groupId || binding?.revision !== input.revision ||
+      run.actorId !== input.memberId || run.workspaceId !== input.workspaceId || run.cardId !== input.cardId ||
+      run.deviceId !== input.deviceId || run.mutationId !== input.mutationId || run.state !== 'reserved')
+      throw new Error('Die Korrektur konnte nicht bestätigt werden.');
+    return { run, coordination: { id: input.groupId, revision: input.revision }, repeated: false };
   }
 
   async teamMemberReviewRoute(input: TeamMemberReviewScope): Promise<TeamMemberReviewRoute> {
@@ -2475,6 +2520,12 @@ export class TeamRemoteClient {
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Coordinator is unavailable.');
+    }
+    if (!response.ok && path.endsWith('/manager/order')) {
+      if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
+      if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
+      if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
+      if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
     if (!response.ok && (path.endsWith('/result-sharing') || path.endsWith('/joint-results'))) {
       if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);

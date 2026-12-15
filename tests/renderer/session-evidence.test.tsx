@@ -15,11 +15,13 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
   const memory: RunLaunchEvidence['memory'] = [
     { id: '013abcff-1111-4444-8111-111111111111', kind: 'note', fingerprint: 'a'.repeat(64), characters: 41 },
     { id: 'beedddee-2222-4444-8111-111111111111', kind: 'dependency', fingerprint: 'b'.repeat(64), characters: 550 },
+    { id: '120abcff-1111-4444-8111-111111111111', kind: 'decision', fingerprint: 'c'.repeat(64), characters: 34 },
   ];
   const sessionRunEvidence: StudioAPI['sessionRunEvidence'] = async ({ sessionId, projectId }) => ({
     projectId, sessionId, cardId: 'card', linkedQa: [],
+    ...(sessionId === 'new' ? { tokens: { inputTokens: 650, cachedInputTokens: 500, outputTokens: 52 } } : {}),
     launch: {
-      sessionId, agentName: 'Local', agentKind: 'custom', mode: 'interactive', configuredModel: null,
+      sessionId, agentName: 'Local', agentKind: 'codex', mode: 'one-shot', configuredModel: null,
       configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'pty-delayed',
       git: { scope: 'project', head: null, dirty: null, checkedAt: startedAt }, recordedAt: startedAt,
       version: null, versionCheck: 'unchecked', versionCheckedAt: null,
@@ -34,7 +36,10 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
   try {
     await act(async () => { root.render(<SessionEvidencePanel sessions={sessions} archived={false} onOpenQa={vi.fn()} />); });
     expect(host.textContent).toContain('Ausgewähltes Projektwissen');
-    expect(host.textContent).toContain('2 Auszüge aus dem Projektwissen');
+    expect(host.textContent).toContain('3 Auszüge aus dem Projektwissen');
+    expect(host.textContent).toContain('Entscheidung #120abc · 34 Zeichen');
+    expect(host.textContent).toContain('702 Token');
+    expect(host.textContent).toContain('500 aus Cache');
     expect(host.textContent).toContain('Notiz #013abc · 41 Zeichen');
     expect(host.textContent).toContain('Voraussetzung #beeddd · 550 Zeichen');
     expect(host.textContent).toContain('Übergabe ungeprüft');
@@ -50,6 +55,8 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
     expect(host.textContent).toContain('Kartentitel und Beschreibung');
     expect(host.textContent).not.toContain('Projektwissen');
     expect(host.textContent).not.toContain('#013abc');
+    expect(host.textContent).not.toContain('702 Token');
+    expect(host.textContent).toContain('Tokenverbrauch unbekannt');
   } finally {
     await act(async () => { root.unmount(); });
     vi.unstubAllGlobals();

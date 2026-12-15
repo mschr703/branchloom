@@ -40,7 +40,8 @@ function snapshot(store: StudioStore, cardId: string) {
 }
 
 type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
-type Visible = { source: Snapshot; controller: AbortController; reading?: Promise<boolean> };
+type Visible = { source: Snapshot; controller: AbortController; reading?: Promise<boolean>;
+  result: Extract<CardDisclosureCheck, { fingerprint: string }> };
 
 type Range = { worktreePath: string; baseCommit: string; headCommit: string };
 function inspect(range: Range, signal: AbortSignal, timeout: number): Promise<CardDisclosureSummary | null> {
@@ -181,11 +182,21 @@ export class CardDisclosureCheckService {
       if (controller.signal.aborted) return { state: 'cancelled' };
       if (!summary) return { state: 'failed' };
       if (snapshot(this.store, cardId)?.fingerprint !== fingerprint) return { state: 'stale' };
-      this.visible = { source, controller };
-      return { ...summary, cardId, fingerprint, sourceHead: item.sourceHead, targetHead: item.targetHead,
+      const result = { ...summary, cardId, fingerprint, sourceHead: item.sourceHead, targetHead: item.targetHead,
         checkedAt: new Date().toISOString() };
+      this.visible = { source, controller, result };
+      return result;
     } catch { return { state: 'failed' }; }
     finally { this.active = undefined; }
+  }
+
+  /** Reuse the last manual summary in this process only, otherwise consult the opt-in monitor. */
+  async latest(cardId: string): Promise<CardDisclosureMonitor> {
+    const visible = this.visible;
+    if (!visible || visible.result.cardId !== cardId) return this.monitor({ cardId });
+    const valid = await this.current(visible.result);
+    return { enabled: valid && disclosureMonitorEnabled(this.store, visible.source.item.projectId),
+      pending: false, result: valid ? visible.result : { state: 'stale' } };
   }
 
   /** Recheck a displayed range without repeating the blob scan or preparing another integration. */

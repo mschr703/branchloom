@@ -1,0 +1,22 @@
+.local-team-usage {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding-block: 12px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.local-team-usage > strong { font-weight: 600; }
+.local-team-usage small, .local-team-usage dd { color: var(--muted); font-size: 12px; }
+.local-team-usage summary { cursor: pointer; padding-block: 8px; }
+.local-team-usage summary:hover { text-decoration: underline; }
+.local-team-usage summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.local-team-usage dl { margin: 0; max-height: 280px; overflow-y: auto; }
+.local-team-usage dl > div { padding-block: 8px; border-top: 1px solid var(--border); }
+.local-team-usage dd { margin: 0; }
+@media (max-width: 600px) {
+  .local-team-usage summary, .local-team-usage button { min-height: 44px; }
+}

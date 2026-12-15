@@ -2,6 +2,47 @@ import type { SessionState } from './types';
 
 export type UsageOrigin = 'direct' | 'workflow' | 'queue' | 'unknown';
 
+export const USAGE_PAGE_LIMIT = 10_000;
+
+/** Codex reports cached input as a subset of input, never a third billable total. */
+export interface CodexTokenUsage {
+  inputTokens: number;
+  cachedInputTokens: number | null;
+  outputTokens: number;
+}
+
+/** Validate on ingestion and when reading old databases. Keep even a full page's sum exact. */
+export function codexTokenUsage(input: unknown, cached: unknown, output: unknown): CodexTokenUsage | null {
+  const count = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  if (!count(input) || !count(output) || input + output > Math.floor(Number.MAX_SAFE_INTEGER / USAGE_PAGE_LIMIT)
+    || (cached != null && (!count(cached) || cached > input))) return null;
+  return { inputTokens: input, cachedInputTokens: cached ?? null, outputTokens: output };
+}
+
+/** Character counts are separate from provider-reported tokens, with no conversion or cost estimate. */
+export interface RunContextCounts {
+  addedCharacters: number;
+  /** Full length of an isolated follow-up task, never part of addedCharacters. */
+  promptCharacters?: number;
+  sourceCount?: number;
+  omittedCharacters?: number;
+  omittedSources?: number;
+}
+
+export interface LocalTeamUsageRequest {
+  workspaceId: string;
+  projectId: string;
+  expectedMemberId: string;
+  cardId?: string;
+  runId?: string;
+}
+
+export interface LocalTeamUsagePage {
+  runs: { cardId: string; runId: string; tokens: CodexTokenUsage | null; context: RunContextCounts | null }[];
+  truncated: boolean;
+}
+
 /** Small, output-free local record for usage summaries. No provider token data is inferred here. */
 export interface UsageSession {
   id: string;
@@ -15,6 +56,8 @@ export interface UsageSession {
   origin: UsageOrigin;
   workflowId: string | null;
   workflowName: string | null;
+  tokens?: CodexTokenUsage;
+  memory?: { sources: number; excerptCharacters: number };
 }
 
 export interface UsageSessionPage { sessions: UsageSession[]; truncated: boolean }

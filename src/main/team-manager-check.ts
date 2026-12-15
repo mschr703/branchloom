@@ -34,7 +34,7 @@ function sensitive(text: string): boolean {
     || /\bbearer\s+\S+|(?:password|passwort|kennwort|secret|token|x-amz-signature|x-goog-signature)\s*[:=]\s*\S/i.test(text);
 }
 
-function fields(bytes: Buffer, role: Role): string[] | Issue {
+export function checkedManagerFields(bytes: Buffer, role: Role): string[] | Issue {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const parsed: unknown = JSON.parse(text);
   const rows = role === 'mapping' ? [parsed] : parsed;
@@ -83,7 +83,7 @@ export function collectManagerProof(input: { check: TeamManagerCheck; groupId: s
   catch (error) { return failed(role, (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unsafe'); }
   if (typeof bytes === 'string') return failed(role, bytes);
   try {
-    const names = fields(bytes, role);
+    const names = checkedManagerFields(bytes, role);
     if (typeof names === 'string') return failed(role, names);
     return { role, issue: null, keys: names.map((name) => hash(JSON.stringify([groupId, revision, name]))).sort(),
       digest: hash(bytes) };

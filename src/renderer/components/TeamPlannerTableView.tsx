@@ -1,3 +1,4 @@
+import { TeamRunBlocker } from './TeamRunDependencies';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { CardPriority } from '../../shared/types';
@@ -14,6 +15,7 @@ export type TeamPlannerGrouping = 'area' | 'stage';
 
 interface Props {
   board: CollaborativeTeamBoard;
+  allCards?: TeamCard[];
   members: TeamProjectMember[] | null;
   groupBy: TeamPlannerGrouping;
   sortBy?: BoardTableSort;
@@ -85,7 +87,7 @@ function plannedDayLabel(value: string | null, language: LanguagePreference): st
   }).format(new Date(`${value}T00:00:00Z`));
 }
 
-export function TeamPlannerTableView({ board, members, groupBy, sortBy = 'board', language, onOpenCard,
+export function TeamPlannerTableView({ board, allCards = board.cards, members, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest }: Props) {
   const en = language === 'en';
@@ -109,7 +111,11 @@ export function TeamPlannerTableView({ board, members, groupBy, sortBy = 'board'
               const owner = memberLabel(card, members, en);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
-                <td className="team-planner-table-task"><button type="button" aria-describedby={card.coordination?.openQuestions ? `team-question-${card.id}` : undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                <td className="team-planner-table-task"><button type="button" aria-describedby={[
+                  card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
+                  card.coordination?.openQuestions ? 'team-question-' + card.id : null,
+                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                  <TeamRunBlocker card={card} cards={allCards} english={en} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} english={en} />
                 </button></td>
                 <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>

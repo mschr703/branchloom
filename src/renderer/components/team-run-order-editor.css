@@ -1,0 +1,18 @@
+.team-order-editor { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.team-order-editor summary {
+  display: flex; gap: 6px; min-height: 34px; align-items: center; cursor: pointer;
+  font-weight: 550; list-style: none;
+}
+.team-order-editor[open] summary > svg { transform: rotate(90deg); }
+.team-order-editor label, .team-order-direction { display: grid; gap: 5px; margin-block: 8px; }
+.team-order-editor select { max-width: 100%; min-width: 0; width: 100%; }
+.team-order-editor p, .team-order-direction span { color: var(--muted); line-height: 1.5; margin: 4px 0 8px; }
+.team-order-direction { padding-inline-start: 12px; border-inline-start: 2px solid var(--border); }
+.team-order-direction span, .team-order-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.team-order-direction span { margin: 0; }
+.team-order-editor .text-button { white-space: normal; text-align: left; }
+.team-order-editor :is(summary, select, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (max-width: 760px) {
+  .team-order-editor :is(summary,button,select) { min-height: 44px; }
+}
+.team-order-editor[open] { border-block-end: 1px solid var(--border); padding-block-end: 12px; margin-block-end: 14px; }

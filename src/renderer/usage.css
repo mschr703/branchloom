@@ -14,6 +14,10 @@
 .usage-numbers span { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .usage-telemetry { display: flex; align-items: baseline; gap: 16px; max-width: 88ch; margin: -14px 0 30px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .usage-telemetry strong { flex: none; color: var(--text); font-size: 12px; font-weight: 650; }
+.usage-token-summary { display: grid; gap: 4px; max-width: 100%; }
+.usage-token-summary strong, .usage-run-tokens { font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.usage-token-summary span { max-width: 75ch; }
+.usage-run-tokens { line-height: 1.5; color: var(--soft); }
 .usage-outcomes { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 18px; margin: -12px 0 28px; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-outcomes strong { color: var(--text); font-size: 12px; font-weight: 650; }
 .usage-outcomes small { color: var(--muted); font-size: 11px; }

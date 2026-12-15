@@ -58,6 +58,10 @@ describe('explicit memory for a single direct card run', () => {
       expect(selected.launch.sources).toEqual(['card-text', 'card-memory']);
       expect(selected.launch.memory).toEqual([{ ...memory.sources[0], kind: 'note', characters: first.body.length }]);
       expect(JSON.stringify(selected.launch)).not.toContain(first.body);
+      const usage = store.usageSessions({ projectId: request.projectId, since: new Date(Date.now() - 3_600_000).toISOString() });
+      expect(usage.sessions[0]?.memory).toEqual({ sources: 1, excerptCharacters: first.body.length });
+      expect(JSON.stringify(usage)).not.toContain(first.body);
+      expect(usage.sessions[0]?.tokens).toBeUndefined();
       const next = await run();
       expect(next.delivered + '\n\n' + extra).toBe(selected.delivered);
       expect(next.launch.sources).toEqual(['card-text']);

@@ -1,8 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { jointMessage } from '../../shared/team-joint-messages';
+import { JointBranchActions } from './JointBranchActions';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
+import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, RefreshCw, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { JointOverview, JointPart, JointProject, JointResult, JointScope, JointSharePreview, JointWatchState } from '../../shared/team-joint-result';
 import type { TeamManagerGroupStatus } from '../../shared/team-manager-coordination';
@@ -313,7 +315,8 @@ function ContributionReview(props: GroupProps) {
       next.groupId !== groupId || next.revision !== revision ||
       next.parts.map(p => [p.cardId, p.runId].join('/')).join('|') !== runs) throw Error();
     setStatus(next);
-    setResult(value => value && next.owner && value.fingerprint === next.fingerprint ? value : null);
+    setResult(value => value && next.owner && value.fingerprint === next.fingerprint &&
+      value.baseCommit === next.baseCommit ? value : null);
     setPreview(value => value && value.selection === next.selection &&
       next.parts.some(p => p.runId === value.runId && p.actorId === memberId && p.generation === value.generation && p.canShare && !p.digest) ? value : null);
     setWithdraw(value => value && value.selection === next.selection && next.parts.some(p =>
@@ -321,6 +324,11 @@ function ContributionReview(props: GroupProps) {
   }
   function invalidate(reason: unknown) {
     setStatus(null); setPreview(null); setResult(null); setWithdraw(null); setError(message(reason));
+  }
+  function rejectProject(reason: unknown) {
+    generation.current++;
+    actionError.current = true;
+    invalidate(reason);
   }
 
   useEffect(() => {
@@ -427,7 +435,8 @@ function ContributionReview(props: GroupProps) {
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setWithdraw(null)}>Abbrechen</button>
           </div>
         </div>}
-        {result && <ResultView key={String(paused)} result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
+        {result && <ResultView key={String(paused) + result.commit} scope={scope} invalidate={rejectProject}
+          result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
             ? () => void act('publishing') : undefined} />}
       </div> : null}
@@ -443,6 +452,8 @@ function ContributionReview(props: GroupProps) {
               onClick={() => { setResult(null); setWithdraw({ ...part, selection: status.selection }); }}>Zurückziehen</button>}
           </div>;
         }} />
+        <JointBranchActions status={status} scope={scope} paused={paused} disabled={!!busy}
+          viewed={Boolean(reportHere)} onApproved={next => { generation.current++; accept(next); }} onError={rejectProject} />
         {!result && <div className="joint-actions"><span className="joint-base">Git-Basis <code title={status.baseCommit}>{short(status.baseCommit)}</code></span>
           {status.fingerprint && status.owner && !activeCheck && <button className="primary-button joint-build" type="button" disabled={!!busy || paused}
             onClick={() => void act('building')}><GitMerge size={16} aria-hidden="true" />{prepared ? 'Prüfbericht ansehen' : 'Zusammenführen und prüfen'}</button>}
@@ -479,11 +490,16 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ result, open, disabled, publish, sharedAt }: {
+function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate }: {
+  scope: JointScope; invalidate: (reason: unknown) => void;
   result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; publish?: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const test = result.fieldTest;
+  const { project, loading, trigger, load, close } = useJointProject(scope, result, invalidate);
+  const disabled = blocked || loading;
+  const canPreview = typeof window.studio.previewTeamJointProject === 'function';
+  if (project) return <TeamJointProject project={project} loading={loading} load={load} close={close} />;
   return <section className="joint-result">
     <div className="joint-summary">
       <h3>Gemeinsamer Prüfstand</h3>
@@ -497,14 +513,20 @@ function ResultView({ result, open, disabled, publish, sharedAt }: {
         {test.passed ? 'JSON-Test bestanden · ' + test.rows + (test.rows === 1 ? ' Datensatz, ' : ' Datensätze, ') + test.fields + (test.fields === 1 ? ' zugeordnetes Feld' : ' zugeordnete Felder') : test.detail}
       </span></div>}
     </div>
-    <p>Es wurden keine Projektskripte gestartet. Prüfe die Funktionen in deiner Anwendung.</p>
-    <div className="joint-actions"><button type="button" className="primary-button joint-open" disabled={disabled}
+    <p>{canPreview ? 'Vergleiche die Dateien und statischen Webseiten mit der Git-Basis. Projektskripte bleiben deaktiviert.'
+      : 'Es wurden keine Projektskripte gestartet. Prüfe die Funktionen in deiner Anwendung.'}</p>
+    <div className="joint-actions">
+      {canPreview && <button className="primary-button joint-project-open" type="button" ref={trigger}
+        disabled={disabled} aria-busy={loading} onClick={() => { setConfirm(false); load(); }}>
+        <PanelsTopLeft size={16} aria-hidden="true" />Projekt öffnen</button>}
+      <button type="button" className={(canPreview ? 'secondary-button' : 'primary-button') + ' joint-open'} disabled={disabled}
       onClick={open}><FolderOpen size={16} aria-hidden="true" />Ordner öffnen</button>
       {sharedAt && <span className="joint-receipt" role="status"><Check size={15} aria-hidden="true" />
         Prüfbericht mit dem Team geteilt · {date(sharedAt)}</span>}
       {publish && !confirm && <button className="text-button joint-publish" type="button" disabled={disabled}
         onClick={() => setConfirm(true)}>Prüfbericht teilen …</button>}
     </div>
+    {loading && <p role="status">Die Kopie und ihre Git-Basis werden lokal verglichen …</p>}
     {publish && confirm && <div className="joint-publish-review">
       <p>Das Team sieht den Prüfstatus, den Commit und die Prüfzeit. Beim Teilen des Berichts werden keine weiteren Dateiinhalte gesendet.</p>
       <div className="joint-actions">

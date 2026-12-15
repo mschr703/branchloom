@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { TeamCoordinationGroup } from '../shared/team-coordination';
 import type { TeamManagerCheck, TeamManagerGroupStatus, TeamManagerProof, TeamManagerRunStatus } from '../shared/team-manager-coordination';
 import { collectManagerProof, compareManagerProofs, validManagerCheck, validManagerProof } from './team-manager-check';
+import { hasSupersededInput } from './team-run-handoff';
 import { combinedManagerTest } from './team-manager-combined';
 
 export function bindManagerRun(db: Database.Database, group: TeamCoordinationGroup, origin: 'local' | 'member',
@@ -69,24 +70,33 @@ export function recordMemberManagerResult(db: Database.Database, runId: string, 
 }
 
 type Row = { runId: string; state: string; at: string | null; code: number | null; base: string | null; member: number;
-  proof: string | null; paths: string | null };
+  proof: string | null; paths: string | null; revision: number | null };
 
 export function managerGroupResult(db: Database.Database, group: TeamCoordinationGroup):
   Pick<TeamManagerGroupStatus, 'runs' | 'state' | 'detail' | 'combinedTest'> {
   // Select the latest *start*, including failures. A later exit of a previous run can never replace it.
   const lookup = db.prepare(`SELECT b.run_id AS runId, b.origin = 'member' AS member, COALESCE(s.state, r.state) AS state,
     COALESCE(s.ended_at, s.started_at, r.updated_at) AS at, COALESCE(s.exit_code, r.exit_code) AS code,
-    COALESCE(e.git_head, r.base_commit) AS base, b.proof_json AS proof, b.path_hashes AS paths
+    COALESCE(e.git_head, r.base_commit) AS base, COALESCE(m.committed_revision, r.card_revision, v.content_revision) AS revision, b.proof_json AS proof, b.path_hashes AS paths
     FROM team_manager_runs b LEFT JOIN sessions s ON b.origin = 'local' AND s.id = b.run_id AND s.card_id = b.card_id
     LEFT JOIN session_run_evidence e ON e.session_id = s.id
+    LEFT JOIN session_card_revisions v ON v.session_id = s.id AND v.card_id = s.card_id
+    LEFT JOIN cards current ON current.id = b.card_id
     LEFT JOIN team_member_runs r ON b.origin = 'member' AND r.id = b.run_id AND r.card_id = b.card_id
+    LEFT JOIN team_member_review_candidates m ON m.run_id = r.id AND m.moved_at IS NOT NULL
+      AND m.group_id = b.group_id AND m.group_revision = b.revision AND m.committed_revision = r.card_revision + 1 AND m.target_column_id = current.column_id
     WHERE b.group_id = ? AND b.revision = ? AND b.card_id = ? ORDER BY b.rowid DESC LIMIT 1`);
   const receipts = new Map<string, TeamManagerProof>();
   const bases = new Set<string | null>(), files = new Set<string>();
-  let overlap = false, missingChanges = false, limited = false;
-  const runs = group.cards.map(({ id: cardId }): TeamManagerRunStatus => {
+  let overlap = false, missingChanges = false, limited = false, changed = false;
+  const runs = group.cards.map(({ id: cardId, revision }): TeamManagerRunStatus => {
     const row = lookup.get(group.id, group.revision, cardId) as Row | undefined;
     if (!row) return { cardId, runId: null, at: null, state: 'waiting' };
+    if ((row.revision !== null && revision !== undefined && row.revision !== revision)
+      || (row.member && hasSupersededInput(db, row.runId))) {
+      changed = true;
+      return { cardId, runId: null, at: null, state: 'waiting' };
+    }
     const { runId, at, state, code } = row;
     if (state === 'dispatching' || (row.member && state === 'running' && (!at || Date.now() - Date.parse(at) > 60_000)))
       return { cardId, runId, at, state: 'uncertain' };
@@ -107,6 +117,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   });
   const result = (state: TeamManagerGroupStatus['state'], detail: string) => ({ runs, state, detail });
   if (group.stale) return result('blocked', 'Die Karten haben sich geändert. Prüft die Absprache vor dem nächsten Lauf.');
+  if (changed) return result('waiting', 'Auftrag, Reihenfolge oder Vorgänger geändert. Startet die betroffene Karte erneut.');
   if (runs.some((r) => r.state === 'uncertain'))
     return result('blocked', 'Der Start oder die letzte Rückmeldung ist unbestätigt. Prüft den Lauf auf dem Gerät des Mitglieds.');
   const answers = new Map(group.messages.filter((m) => m.replyTo).map((m) => [m.replyTo, m]));

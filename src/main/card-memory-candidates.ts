@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { CARD_MEMORY_DECISION_LIMIT, type CardMemoryItem } from '../shared/card-memory';
 import { noteTitleKey, wikiLinkTitles } from '../shared/memory-links';
 import type { Card } from '../shared/types';
 import { scanModelContext } from './sensitive-content';
@@ -6,7 +7,7 @@ import type { StudioStore } from './store';
 
 export interface CardMemoryCandidate {
   id: string;
-  kind: 'note' | 'dependency';
+  kind: CardMemoryItem['kind'];
   title: string;
   excerpt: string;
   reason: string;
@@ -44,6 +45,25 @@ function clip(text: string, limit: number, focus = 0): string {
 interface NoteHeader { id: string; title: string; bytes: number; linked: number }
 interface GitSource { repository: string; commit_hash: string; subject: string; committed_at: string; attached_at: string }
 interface QaSummary { id: string; status: string; ended_at: string; content_revision: number | null }
+interface DecisionRow {
+  id: string; card_id: string; card_revision: number; title: string; question: string;
+  answer_id: string; answer: string; answered_at: string; delivered_at: string;
+}
+
+/** Only explicit human answers for this exact card revision or a direct prerequisite. No session text. */
+function decisions(store: StudioStore, card: Card, relations: ReturnType<typeof prerequisites>) {
+  const ids = [...new Set([card.id, ...relations.map(item => item.id)])];
+  return store.db.prepare(`SELECT q.id, q.card_id, q.card_revision, c.title, q.question, q.answer_id,
+      a.answer, a.created_at AS answered_at, q.delivered_at
+    FROM agent_questions q
+    JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id AND a.source = 'user'
+    JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id AND c.content_revision = q.card_revision
+    JOIN session_card_revisions r ON r.session_id = q.session_id AND r.card_id = q.card_id AND r.content_revision = q.card_revision
+    WHERE q.project_id = ? AND q.card_id IN (${ids.map(() => '?').join(', ')}) AND c.archived_at IS NULL
+      AND q.delivery = 'delivered' AND q.delivered_at IS NOT NULL
+    ORDER BY q.card_id = ? DESC, a.created_at DESC, q.id LIMIT ?`)
+    .all(card.projectId, ...ids, card.id, CARD_MEMORY_DECISION_LIMIT + 1) as DecisionRow[];
+}
 
 /** Read the three persisted kinds of direct prerequisite. A board column is not evidence of a successful run. */
 function prerequisites(store: StudioStore, card: Card) {
@@ -70,12 +90,39 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
   const ranked: Array<{ score: number; item: CardMemoryCandidate }> = [];
   let blocked = 0;
   let limited = false;
+  const relations = prerequisites(store, card);
+  const answers = decisions(store, card, relations);
+  if (answers.length > CARD_MEMORY_DECISION_LIMIT) { answers.pop(); limited = true; }
+  const seenAnswers = new Set<string>();
+  for (const row of answers) {
+    if (seenAnswers.has(row.answer_id)) continue;
+    const title = compact(row.title), question = compact(row.question), answer = compact(row.answer);
+    if (search && ![title, question, answer].some(text => noteTitleKey(text).includes(search))) continue;
+    if (!uuid.test(row.id) || !uuid.test(row.answer_id) || !title || !question || !answer
+      || !Number.isFinite(Date.parse(row.answered_at)) || !Number.isFinite(Date.parse(row.delivered_at))
+      || unsafe([row.title, row.question, row.answer, row.answered_at])) { blocked++; continue; }
+    // Keep room for explicitly linked notes and direct prerequisites. Search can surface older decisions.
+    if (!search && seenAnswers.size >= 2) { limited = true; break; }
+    const own = row.card_id === card.id;
+    const relation = own ? null : relations.find(item => item.id === row.card_id);
+    const short = (text: string, limit: number) => clip(text, limit, search ? noteTitleKey(text).indexOf(search) : 0);
+    const prefix = `Frage „${short(question, 160)}“\nAntwort „`;
+    const excerpt = prefix + short(answer, 550 - prefix.length - 1) + '“';
+    const truncated = question.length > 160 || answer.length > 550 - prefix.length - 1 || title.length > 120;
+    ranked.push({ score: (search ? 150 : own ? 530 : 380) - seenAnswers.size, item: {
+      id: row.id, kind: 'decision', title: clip(title, 120), excerpt, truncated,
+      reason: own ? 'Beantwortete Agentenfrage dieser Karte' : 'Beantwortete Agentenfrage einer direkten Voraussetzung',
+      warning: 'Frühere Nutzerantwort. Die Umsetzung ist ungeprüft.',
+      updatedAt: row.answered_at, revision: revision([row, relation]),
+    } });
+    seenAnswers.add(row.answer_id);
+  }
 
   if (!search) {
     const seen = new Set<string>();
     const lastQa = store.db.prepare(`SELECT id, status, ended_at, content_revision FROM card_qa_reports
       WHERE card_id = ? AND project_id = ? ORDER BY ended_at DESC, id DESC LIMIT 1`);
-    for (const relation of prerequisites(store, card)) {
+    for (const relation of relations) {
       if (seen.has(relation.id)) continue;
       seen.add(relation.id);
       const source = store.card(relation.id);

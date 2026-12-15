@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cardMemoryCandidates } from '../../src/main/card-memory-candidates';
+import { previewCardMemory, resolveCardMemory } from '../../src/main/card-memory';
+import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 
@@ -24,6 +26,85 @@ function fixture() {
   const find = (prompt = '', query = '') => cardMemoryCandidates(store, store.card(card.id), prompt, query);
   return { card, note, find, task, projectId, otherId };
 }
+
+function answer(cards: string[], text: string, question = 'Which field?', fail = false) {
+  const rows = cards.map(cardId => {
+    const run = store.createSession({ cardId, agentId: store.agents()[0]!.id });
+    store.db.prepare(`INSERT INTO session_card_revisions (session_id, card_id, content_revision)
+      SELECT ?, id, content_revision FROM cards WHERE id = ?`).run(run.id, cardId);
+    store.appendOutput(run.id, 'hidden terminal transcript');
+    return recordAgentQuestion(store, { sessionId: run.id, requestId: randomUUID(), question });
+  });
+  const answered = answerAgentQuestions(store, { projectId: rows[0]!.projectId, questionIds: rows.map(row => row.id),
+    expectedRevisions: Object.fromEntries(rows.map(row => [row.id, row.cardRevision])), answer: text },
+  () => { if (fail) throw new Error('Not delivered'); });
+  for (const row of rows) store.finishSession(row.sessionId, 'exited', 0);
+  return answered[0]!;
+}
+
+it('suggests delivered decisions on the current card or a direct prerequisite once, without reading sessions', () => {
+  const { card, task, find } = fixture();
+  const prior = task('Schema'), earlier = task('Earlier'), unrelated = task('Unrelated');
+  setCardRunDependencies(store, { cardId: prior.id, prerequisiteCardIds: [earlier.id] });
+  setCardRunDependencies(store, { cardId: card.id, prerequisiteCardIds: [prior.id] });
+  answer([earlier.id], 'Indirect');
+  answer([unrelated.id], 'Unrelated');
+  const own = answer([card.id, prior.id], 'Use inventory_key.');
+  const peer = answer([prior.id], 'Keep the alternate name.', 'Compatibility?');
+  answer([card.id], 'Not delivered', 'Failure?', true);
+  vi.spyOn(store, 'session').mockImplementation(() => { throw new Error('Unexpected transcript read'); });
+  vi.spyOn(store, 'latestSession').mockImplementation(() => { throw new Error('Unexpected transcript read'); });
+  const found = find().items.filter(item => item.kind === 'decision');
+  expect(found.map(item => item.id)).toEqual([own.id, peer.id]);
+  expect(found[0]?.excerpt).toContain(own.question);
+  expect(found[0]?.excerpt).toContain('inventory_key');
+  expect(found[1]?.reason).toContain('Voraussetzung');
+  expect(JSON.stringify(found)).not.toMatch(/hidden|Indirect|Unrelated|Not delivered/);
+  expect(find('', 'Compatibility').items.map(item => item.id)).toEqual([peer.id]);
+  expect(find('', 'Unrelated').items).toEqual([]);
+  store.updateCard({ id: prior.id, description: 'Different contract' });
+  expect(find().items.filter(item => item.kind === 'decision').map(item => item.id)).toEqual([own.id]);
+});
+
+it('revalidates the full answer, safe content and direct link before passing a decision to an agent', () => {
+  const { card, task, projectId } = fixture();
+  const prior = task('Schema');
+  setCardRunDependencies(store, { cardId: card.id, prerequisiteCardIds: [prior.id] });
+  const original = 'Description '.repeat(100);
+  const decision = answer([prior.id], original + 'tail');
+  answer([card.id], original + 'Password=hidden');
+  const request = { cardId: card.id, projectId, agentId: store.agents()[0]!.id };
+  const preview = previewCardMemory(store, request);
+  expect(preview.blocked).toBe(1);
+  const selected = preview.items.find(item => item.kind === 'decision')!;
+  expect(selected).toMatchObject({ id: decision.id, truncated: true });
+  expect(selected.excerpt.length).toBeLessThanOrEqual(550);
+  const pick = { sources: [selected], query: '' };
+  const result = resolveCardMemory(store, request, pick);
+  expect(result.text).toContain('Entscheidung');
+  expect(result.text).not.toContain('hidden');
+  expect(result.receipt).toEqual([{ id: decision.id, kind: 'decision', characters: selected.excerpt.length,
+    fingerprint: selected.fingerprint }]);
+  store.db.prepare('UPDATE agent_question_answers SET answer = ? WHERE id = ?').run(original + 'changed', decision.answerId);
+  expect(() => resolveCardMemory(store, request, pick)).toThrow(/erneut prüfen/);
+  const current = previewCardMemory(store, request).items.find(item => item.id === decision.id)!;
+  expect(current.excerpt).toEqual(selected.excerpt);
+  setCardRunDependencies(store, { cardId: card.id, prerequisiteCardIds: [] });
+  expect(() => resolveCardMemory(store, request, { sources: [current], query: '' })).toThrow(/erneut prüfen/);
+});
+
+it('reserves space for other sources, supports searching older decisions and drops stale answers after a change', () => {
+  const { card, note, find } = fixture();
+  note('Calendar', 'Wednesday');
+  for (const name of ['First', 'Second', 'Third']) answer([card.id], name);
+  const offered = find('[[Calendar]]');
+  expect(offered.items[0]?.kind).toBe('note');
+  expect(offered.items.filter(item => item.kind === 'decision')).toHaveLength(2);
+  expect(offered.limited).toBe(true);
+  expect(find('', 'First').items[0]?.excerpt).toContain('First');
+  store.updateCard({ id: card.id, description: 'New requirements' });
+  expect(find('', 'First').items).toEqual([]);
+});
 
 it('matches only unique explicit titles outside code, exact card links and the current project', () => {
   const { card, note, find, otherId } = fixture();

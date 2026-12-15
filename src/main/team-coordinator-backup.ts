@@ -71,6 +71,8 @@ export function prepareStagedCoordinatorCopy(db: Database.Database, phase: 'back
   db.pragma('wal_checkpoint(TRUNCATE)');
   if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
     throw new Error('Coordinator snapshot cannot be made self-contained.');
+  if (table('team_manager_repairs') && db.prepare('SELECT 1 FROM team_manager_repairs WHERE revoked = 0 LIMIT 1').get())
+    db.exec('UPDATE team_manager_repairs SET revoked = 1 WHERE revoked = 0');
   if (!joint) return;
 
   const versions = table('team_joint_versions');

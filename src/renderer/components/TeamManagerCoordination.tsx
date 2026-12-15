@@ -88,9 +88,14 @@ function waitingFor(group: TeamManagerGroupStatus, cards: Map<string, Card>) {
 function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards: Map<string, Card> }) {
   const waiting = waitingFor(group, cards);
   const check = group.check;
+  const blocked = group.runs.find(r => r.state === 'waiting' && cards.get(r.cardId)?.runGate?.canStart === false);
+  const predecessor = blocked && cards.get(blocked.cardId)?.runGate?.dependencies.find(d => d.status === 'blocked');
+  const next = blocked && predecessor && group.state === 'waiting' && !group.stale
+    ? 'Zuerst „' + label(predecessor.prerequisiteCardId, cards) + '“, danach „' + label(blocked.cardId, cards) + '“.'
+    : null;
   return <>
-    <p>{group.detail}</p>
-    {waiting && <p className="manager-wait">{waiting}</p>}
+    <p>{next ?? group.detail}</p>
+    {!next && waiting && <p className="manager-wait">{waiting}</p>}
     <details className="manager-evidence">
       <summary>Absprache und Belege · Version {group.revision}</summary>
       <p>{group.agreement}</p>

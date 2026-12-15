@@ -1,0 +1,41 @@
+.card-check-dialog .card-check-tabs { flex-wrap: wrap; gap: 4px 16px; }
+.card-check-dialog .card-specialists,
+.card-check-dialog .specialist-opinion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.card-specialists .specialist-row { border-top: 1px solid var(--border); padding-top: 12px; }
+.card-specialists .specialist-row .card-check-option { flex-wrap: wrap; gap: 4px 8px; }
+.card-specialists .specialist-row .card-check-option span { flex: 1 1 auto; }
+.card-specialists .specialist-row .card-check-option > small { margin: 0 0 0 auto; }
+.card-specialists .specialist-row .card-check-option:has(input:not(:checked)) { flex-wrap: nowrap; align-items: start; }
+.specialist-row > div { display: grid; gap: 4px; padding: 4px 0 0 24px; }
+.card-specialists .specialist-actions { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.card-specialists .specialist-actions:empty { display: none; }
+.card-specialists .text-button {
+  display: inline-flex; gap: 4px; align-items: center; padding: 4px 0;
+  white-space: normal; font-size: 13px;
+}
+.card-specialists .specialist-opinion { border-top: 1px solid var(--border); padding-top: 16px; gap: 8px; }
+.card-specialists details p { margin-top: 8px; }
+.card-specialists summary { cursor: pointer; }
+.card-specialists .specialist-contract { font-size: 13px; overflow-wrap: anywhere; }
+.card-specialists .specialist-contract summary { font-weight: 500; padding: 4px 0; }
+.card-specialists .specialist-contract dl { display: grid; gap: 4px; margin: 8px 0; }
+.card-specialists .specialist-contract dl div { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.card-specialists .specialist-contract dd { margin: 0; color: var(--muted); }
+.card-specialists .specialist-contract > code { display: block; margin: 4px 0 8px; }
+.card-specialists .specialist-contract .secondary-button { margin-bottom: 8px; max-width: 100%; }
+.card-specialists :is(summary,.text-button):hover { text-decoration: underline; text-underline-offset: 4px; }
+.card-specialists :is(button,input,summary,select,[tabindex]):focus-visible {
+  outline: 2px solid currentColor; outline-offset: 3px;
+}
+.card-specialists .card-check-option:has(input:disabled) { cursor: default; }
+@media (max-width: 540px) {
+  .card-check-dialog .card-check-tabs { gap: 0 10px; }
+  .card-specialists .card-check-option, .card-specialists summary { min-height: 44px; }
+  .card-specialists .specialist-contract summary { padding-top: 12px; }
+  .card-specialists .specialist-row .card-check-option { align-items: center; }
+  .card-specialists .specialist-row { padding-top: 4px; }
+}

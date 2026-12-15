@@ -78,7 +78,7 @@ it('suggests comparing mapping and records by role without echoing paths, diagno
   for (const privateText of [group.agreement, group.detail, 'catalog.json', 'offers.json'])
     expect(host.innerHTML).not.toContain(privateText);
   await act(async () => action()!.click());
-  expect(open).toHaveBeenCalledExactlyOnceWith(mapping);
+  expect(open).toHaveBeenCalledExactlyOnceWith(records);
   await render({}, cards, false);
   expect(host.textContent).toContain('Feldnamen und Datentypen');
   expect(action()).toBeNull();

@@ -1,0 +1,174 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { TeamJointService } from '../../src/main/team-joint-service';
+import { jointDigest, jointFiles, jointHash } from '../../src/main/team-joint-files';
+import { jointMessage } from '../../src/shared/team-joint-messages';
+import type { JointReceipt } from '../../src/main/team-joint-checkout';
+import type { JointOverview } from '../../src/shared/team-joint-result';
+import { JointProjectSnapshot } from '../../src/main/team-joint-project';
+import * as capture from '../../src/main/team-joint-project-capture';
+import { projectDiff, projectDiffBudget } from '../../src/main/team-joint-project-diff';
+
+const empty = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', ['-c', 'core.hooksPath=' + empty, '-c', 'core.autocrlf=false',
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+    cwd, windowsHide: true, timeout: 15_000, encoding: 'utf8',
+    env: { ...env, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
+      GIT_ATTR_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' },
+  }).trim();
+}
+
+function fixture() {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'bl-joint-project-'));
+  const db = new Database(':memory:');
+  onTestFinished(() => { db.close(); vi.restoreAllMocks(); rmSync(root, { force: true, recursive: true, maxRetries: 5 }); });
+  const checkout = join(root, 'owner'), home = join(root, 'profile');
+  mkdirSync(checkout); mkdirSync(home);
+  git(checkout, 'init', '-q', '--template=', '--initial-branch=main', '--object-format=sha1');
+  const sensitive = 'token' + ' = "synthetic-old-value"';
+  writeFileSync(join(checkout, 'index.html'), '<h1>Shop</h1>\n<p>old</p>\n');
+  writeFileSync(join(checkout, 'retired.html'), '<p>Sale</p>\r\n');
+  writeFileSync(join(checkout, 'old.txt'), sensitive);
+  writeFileSync(join(checkout, 'other.html'), sensitive);
+  writeFileSync(join(checkout, 'style.css'), 'body { color: green }');
+  writeFileSync(join(checkout, 'server.js'), 'throw Error()');
+  writeFileSync(join(checkout, 'invalid.png'), 'Not a picture');
+  git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'Initial', '--no-gpg-sign');
+  const baseCommit = git(checkout, 'rev-parse', 'HEAD');
+  writeFileSync(join(checkout, 'index.html'), 'uncommitted owner file');
+  writeFileSync(join(checkout, 'local.html'), 'private local file');
+  const scope = { workspaceId: randomUUID(), projectId: randomUUID(), memberId: randomUUID(), groupId: randomUUID(), revision: 1 };
+  const file = (path: string, text: string) => ({ path, data: Buffer.from(text).toString('base64') });
+  const contributions = [
+    { runId: randomUUID(), files: jointFiles([file('index.html', '<h1>Shop</h1>\n<p>new</p>\n'), { path: 'retired.html', data: null }]) },
+    { runId: randomUUID(), files: jointFiles([file('items.html', '<p>Seven</p>'), file('old.txt', 'replaced')]) },
+  ];
+  const parts = contributions.map(({ runId, files }) => {
+    const actorId = randomUUID(), cardId = randomUUID();
+    return { runId, cardId, actorId, generation: 1, canShare: true, fileCount: files.length,
+      digest: jointDigest(scope, baseCommit, cardId, runId, actorId, files), sharedAt: new Date().toISOString() };
+  });
+  const selection = jointHash([scope, baseCommit, parts.map(p => p.runId)]);
+  const fingerprint = jointHash([selection, parts.map(p => [p.generation, p.digest])]);
+  const overview: JointOverview = { ...scope, selection, owner: true, baseCommit, parts, fingerprint };
+  let live = overview;
+  const actor = { memberId: scope.memberId, fingerprint: jointHash([scope.memberId]) };
+  const remote = {
+    workspace: vi.fn(async () => ({ member: { role: 'owner', id: scope.memberId }, projects: [{ id: scope.projectId }] })),
+    checkoutSession: vi.fn(async () => actor),
+    jointResult: vi.fn(async (_scope: unknown, { action }: { action: string }) =>
+      action === 'collect' ? { overview: live, contributions } : live),
+  };
+  const open = vi.fn(async () => '');
+  const service = () => new TeamJointService(db, remote as unknown as ConstructorParameters<typeof TeamJointService>[1],
+    { deviceId: () => 'synthetic', checkout: () => checkout }, root, home, open);
+  const input = { ...scope, fingerprint, confirmed: true as const };
+  const withdraw = () => { live = { ...overview, fingerprint: null,
+    parts: parts.map(p => ({ ...p, digest: null, sharedAt: null, generation: 2 })) }; };
+  return { service, input, db, home, remote, checkout, open, withdraw, sensitive };
+}
+
+it('compares only a confirmed owner copy with its Git base, even after reopening, without collecting again', async () => {
+  const f = fixture();
+  const built = await f.service().build(f.input);
+  const service = f.service();
+  const request = { ...f.input, commit: built.commit };
+  const folder = join(f.home, 'joint-previews', readdirSync(join(f.home, 'joint-previews'))[0]!);
+  // Only the fresh checkout runs Git. Reopening must not parse this configuration.
+  writeFileSync(join(folder, '.git', 'config'), 'broken config [');
+  f.remote.jointResult.mockClear();
+  const captures = vi.spyOn(capture, 'captureJointPage').mockResolvedValue({ kind: 'failed' });
+  const preview = await service.projectPreview(request);
+  expect(preview).toMatchObject({ commit: built.commit, fingerprint: request.fingerprint, baseCommit: built.baseCommit,
+    pages: ['index.html', 'items.html', 'retired.html'], page: 'index.html', viewport: 'desktop' });
+  expect(captures).toHaveBeenCalledTimes(2);
+  const current = captures.mock.calls[0]![0], base = captures.mock.calls[1]![0];
+  expect([...current.keys()].sort()).toEqual(['index.html', 'items.html', 'style.css']);
+  expect([...base.keys()].sort()).toEqual(['index.html', 'retired.html', 'style.css']);
+  expect(current.get('index.html')?.bytes.toString()).toBe('<h1>Shop</h1>\n<p>new</p>\n');
+  expect(base.get('index.html')?.bytes.toString()).toBe('<h1>Shop</h1>\n<p>old</p>\n');
+  expect(base.get('retired.html')?.bytes.toString()).toBe('<p>Sale</p>\r\n');
+  expect(preview.changes[0]).toMatchObject({ change: 'modified', cardId: built.contributions[0]!.cardId, lines: [
+    { oldLine: 1, newLine: 1, kind: 'context', text: '<h1>Shop</h1>' },
+    { oldLine: 2, newLine: null, kind: 'removed', text: '<p>old</p>' },
+    { oldLine: null, newLine: 2, kind: 'added', text: '<p>new</p>' },
+  ] });
+  expect(preview.changes[1]).toMatchObject({ change: 'deleted', lines: [{ kind: 'removed' }] });
+  expect(preview.changes[2]).toMatchObject({ change: 'added', lines: [{ kind: 'added' }] });
+  expect(preview.changes[3]).toMatchObject({ state: 'unavailable', lines: [] });
+  expect(JSON.stringify(preview)).not.toContain(f.sensitive);
+  const row = f.db.prepare('SELECT receipt FROM local_joint_previews').get() as { receipt: string };
+  expect(row.receipt).not.toContain('Shop');
+  expect(row.receipt).not.toContain(f.sensitive);
+  const receipt = JSON.parse(row.receipt) as JointReceipt;
+  const cache = join(folder, '.git', 'branchloom-before');
+  expect(readdirSync(cache)).toHaveLength(2);
+  writeFileSync(join(cache, new Map(receipt.comparison!.before).get('index.html')!), 'tampered snapshot');
+  const edited = await service.projectPreview({ ...request, viewport: 'mobile', page: 'index.html' });
+  expect(edited.base.kind).toBe('unavailable');
+  expect(edited.changes[0]?.state).toBe('unavailable');
+  expect(JSON.stringify(edited)).not.toContain('tampered');
+  expect(captures.mock.calls.at(-1)?.[2]).toBe('mobile');
+  delete receipt.comparison;
+  f.db.prepare('UPDATE local_joint_previews SET receipt = ?').run(JSON.stringify(receipt));
+  const legacy = await service.projectPreview(request);
+  expect(legacy.base.kind).toBe('legacy');
+  expect(legacy.changes.every(c => c.state === 'legacy')).toBe(true);
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.remote.jointResult.mock.calls.every(([, action]) => action.action === 'verify')).toBe(true);
+  expect(readFileSync(join(f.checkout, 'index.html'), 'utf8')).toBe('uncommitted owner file');
+});
+
+it('does not render unselected files or return captures after withdrawal, role loss or a change to the checked tree', async () => {
+  const f = fixture(), service = f.service();
+  const built = await service.build(f.input);
+  const request = { ...f.input, commit: built.commit };
+  const capturePage = vi.spyOn(capture, 'captureJointPage').mockResolvedValue({ kind: 'failed' });
+  for (const page of ['../other.html', '/other.html', 'https://other.invalid/', '.git/config', 'other.html', 'local.html', 'server.js'])
+    await expect(service.projectPreview({ ...request, page })).rejects.toThrow();
+  await expect(service.projectPreview({ ...request, commit: built.baseCommit })).rejects.toThrow();
+  await expect(service.projectPreview({ ...request, memberId: randomUUID() })).rejects.toThrow();
+  await expect(service.projectPreview({ ...request, confirmed: false as true })).rejects.toThrow();
+  f.remote.workspace.mockResolvedValueOnce({ member: { role: 'developer', id: request.memberId }, projects: [{ id: request.projectId }] });
+  await expect(service.projectPreview(request)).rejects.toThrow();
+  expect(capturePage).not.toHaveBeenCalled();
+  const file = join(f.home, 'joint-previews', readdirSync(join(f.home, 'joint-previews'))[0]!, 'items.html');
+  const original = readFileSync(file);
+  capturePage.mockImplementationOnce(async () => { writeFileSync(file, 'changed'); return { kind: 'failed' }; });
+  await expect(service.projectPreview(request)).rejects.toThrow(jointMessage.modified);
+  writeFileSync(file, original);
+  capturePage.mockImplementationOnce(async () => { f.withdraw(); return { kind: 'failed' }; });
+  await expect(service.projectPreview(request)).rejects.toThrow(jointMessage.setup);
+  capturePage.mockClear();
+  await expect(service.projectPreview(request)).rejects.toThrow(jointMessage.setup);
+  expect(capturePage).not.toHaveBeenCalled();
+});
+
+it('offers a bounded plain-text diff without a website or a script entry point', async () => {
+  const fixture = { fingerprint: 'b'.repeat(64), commit: 'a'.repeat(40), baseCommit: 'c'.repeat(40),
+    contributions: [{ cardId: randomUUID(), runId: randomUUID(), commit: 'e'.repeat(40) }],
+    comparison: { before: [['main.js', null]] as [string, null][], unchanged: [], limited: false }, directory: '', builtAt: '', checkoutHash: '',
+    paths: [['main.js']] };
+  const snapshot = new JointProjectSnapshot(fixture);
+  snapshot.collect('main.js', Buffer.from('throw Error()\n'.repeat(2_000)));
+  const view = await snapshot.preview('', { ...fixture, projectId: '', memberId: '', workspaceId: '', revision: 1, groupId: '', confirmed: true });
+  expect(view).toMatchObject({ pages: [], page: null, current: { kind: 'missing' }, base: { kind: 'missing' } });
+  expect(view.changes[0]?.lines).toHaveLength(400);
+  expect(view.changes[0]?.state).toBe('truncated');
+});
+
+it('aligns separated edits, final newline and CRLF, and limits oversized lines', () => {
+  const diff = (from: string, to: string) => projectDiff('page.html', 'a', Buffer.from(from), Buffer.from(to), projectDiffBudget(), false);
+  expect(diff('a\nb\nc\n', 'x\nb\ny\n').lines.map(l => [l.kind, l.text])).toEqual([
+    ['removed', 'a'], ['added', 'x'], ['context', 'b'], ['removed', 'c'], ['added', 'y'],
+  ]);
+  expect(diff('a\r\n', 'a').lines.map(l => l.text)).toEqual(['a␍', 'a  ⟨ohne Zeilenumbruch⟩']);
+  expect(diff('old', 'x'.repeat(90_000)).state).toBe('truncated');
+});

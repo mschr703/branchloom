@@ -1,0 +1,156 @@
+import type Database from 'better-sqlite3';
+import { hasSupersededInput } from './team-run-handoff';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
+import { validManagerProof } from '../shared/team-manager-check-validation';
+import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
+import { cardRunDependencies, runDependencyRows } from './parallel-runs';
+import type { StudioStore } from './store';
+import { resolveTeamAgentBase } from './team-agent-base';
+import { coordinationForCard } from './team-coordination';
+import { teamMemberHasProjectCapability } from './team-workspace';
+
+export { TEAM_RUN_BLOCKED };
+
+/** Unlike team_manager_runs, this receipt must survive detaching a group. Never infer a historical
+ * ungrouped start from the absence of a manager binding. Grab the scope in the claim transaction. */
+export function installTeamRunGate(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS team_member_start_scopes (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    role_revision INTEGER NOT NULL, latest_session_id TEXT, group_id TEXT, group_revision INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_member_run_card_order ON team_member_runs(project_id, card_id, created_at DESC);
+  CREATE TRIGGER IF NOT EXISTS member_run_start_scope AFTER UPDATE OF state ON team_member_runs
+    WHEN OLD.state = 'reserved' AND NEW.state = 'dispatching' BEGIN
+    INSERT INTO team_member_start_scopes (run_id, role_revision, latest_session_id, group_id, group_revision)
+      SELECT NEW.id, m.role_revision, (SELECT id FROM sessions WHERE card_id = NEW.card_id
+        ORDER BY started_at DESC, rowid DESC LIMIT 1), g.id, g.revision
+      FROM team_members m LEFT JOIN team_coordination_cards link ON link.card_id = NEW.card_id
+      LEFT JOIN team_coordination_groups g ON g.id = link.group_id AND g.project_id = NEW.project_id
+      WHERE m.id = NEW.actor_id AND m.workspace_id = NEW.workspace_id;
+  END;`);
+}
+
+type MemberReceipt = {
+  id: string; actor_id: string; state: string; exit_code: number | null; created_at: string; expires_at: string;
+  base_commit: string; base_revision: number; card_plan_context: string;
+  attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
+  latest_session_id: string | null; group_id: string | null; group_revision: number | null;
+  bound: number; proof_json: string | null;
+};
+
+function latestMember(store: StudioStore, projectId: string, cardId: string) {
+  // Select the latest start first, even on failure. A later update to an older run must not revive it.
+  return store.db.prepare(`SELECT r.id, r.actor_id, r.state, r.exit_code, r.created_at, r.expires_at, r.base_commit, r.base_revision,
+      r.card_plan_context, p.run_id IS NOT NULL AS attributed, p.latest_session_id, p.group_id, p.group_revision,
+      p.role_revision = m.role_revision AND m.workspace_id = r.workspace_id AND t.workspace_id = r.workspace_id AS current_role,
+      c.content_revision = COALESCE(move.committed_revision, r.card_revision)
+        AND c.title = r.card_title AND c.description = r.card_brief AS current_revision,
+      r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
+      b.run_id IS NOT NULL AS bound, b.proof_json,
+      EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
+          ON ended.run_id = started.run_id AND ended.sequence > started.sequence
+        WHERE started.run_id = r.id AND started.kind = 'running' AND ended.kind = 'succeeded'
+          AND started.project_id = r.project_id AND ended.project_id = r.project_id
+          AND started.actor_id = r.actor_id AND ended.actor_id = r.actor_id
+          AND started.card_id = r.card_id AND ended.card_id = r.card_id) AS confirmed
+    FROM team_member_runs r
+    LEFT JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id
+    LEFT JOIN team_projects t ON t.project_id = r.project_id
+    LEFT JOIN team_members m ON m.id = r.actor_id
+    LEFT JOIN team_member_start_scopes p ON p.run_id = r.id
+    LEFT JOIN team_manager_runs b ON b.origin = 'member' AND b.run_id = r.id AND b.card_id = r.card_id
+      AND b.group_id = p.group_id AND b.revision = p.group_revision
+    LEFT JOIN team_member_review_candidates move ON move.run_id = r.id AND move.moved_at IS NOT NULL
+      AND move.committed_revision = r.card_revision + 1 AND move.target_column_id = c.column_id
+    WHERE r.project_id = ? AND r.card_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`)
+    .get(projectId, cardId) as MemberReceipt | undefined;
+}
+
+function memberCoordination(store: StudioStore, cardId: string, run: MemberReceipt): keyof typeof TEAM_RUN_WAITING | null {
+  const group = coordinationForCard(store, cardId);
+  if (!group) return run.group_id === null ? null : 'agreement';
+  if (!run.bound || group.stale || group.id !== run.group_id || group.revision !== run.group_revision) return 'agreement';
+  const questions = group.messages.filter(message => message.kind === 'question');
+  const answers = new Map(group.messages.filter(message => message.replyTo).map(answer => [answer.replyTo, answer]));
+  if (questions.some(question => !answers.has(question.id))) return 'question';
+  if (questions.some(question => question.cardId === cardId && question.runId === run.id
+    && !answers.get(question.id)?.fetchedAt)) return 'unfetched';
+  // Only check this producer's own evidence. The consumer must be able to start before a combined test.
+  if (group.check) {
+    let proof: unknown;
+    try { proof = JSON.parse(run.proof_json ?? 'null'); } catch { return 'proof'; }
+    if (!validManagerProof(proof) || proof.issue !== null ||
+      proof.role !== (cardId === group.check.mappingCardId ? 'mapping' : 'records')) return 'proof';
+  }
+  return null;
+}
+
+type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
+
+/** Null delegates to the existing host workflow and per-edge QA checks. */
+function producerEvidence(store: StudioStore, projectId: string, id: string,
+  base: () => ReturnType<typeof resolveTeamAgentBase>): Evidence | null {
+  const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
+    ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
+  const card = store.card(id);
+  if (card.projectId !== projectId) throw new Error(TEAM_RUN_BLOCKED);
+  if (card.archivedAt) return block('archived');
+  const local = store.db.prepare(`SELECT id, state, started_at FROM sessions
+    WHERE card_id = ? AND project_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
+    .get(id, projectId) as { id: string; state: string; started_at: string } | undefined;
+  const run = latestMember(store, projectId, id);
+  if (local?.state === 'running' || run && (['running', 'dispatching'].includes(run.state)
+    || run.state === 'reserved' && Date.parse(run.expires_at) > Date.now())
+    || store.db.prepare("SELECT 1 FROM team_agent_launches WHERE card_id = ? AND state IN ('pending','dispatching')").get(id))
+    return block('active');
+  const newerLocal = local && run && local.id !== run.latest_session_id &&
+    (local.started_at > run.created_at || run.attributed && local.started_at === run.created_at);
+  if (!run || newerLocal) return local ? null : block('missing');
+  if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
+  if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
+  if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
+  if (!run.current_revision || hasSupersededInput(store.db, run.id) || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  const current = base();
+  if (!current.commit || run.base_commit !== current.commit || run.base_revision !== current.revision) return block('base');
+  const reason = memberCoordination(store, id, run);
+  if (reason) return block(reason);
+  return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
+}
+
+/** Call only after project authorization. Reuse the local graph and its QA/workflow checks.
+ * The board needs at most one base lookup, and no Git or history reads for unrelated cards. */
+export function teamRunGates(store: StudioStore, projectId: string, cardIds: readonly string[], hosted = false): Map<string, TeamRunGate> {
+  return store.db.transaction(() => {
+    const gates = new Map<string, TeamRunGate>();
+    let current: ReturnType<typeof resolveTeamAgentBase> | undefined;
+    const base = () => current ??= resolveTeamAgentBase(store, projectId, hosted);
+    const rows = store.db.prepare(`SELECT id FROM cards WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))`)
+      .all(projectId, JSON.stringify(cardIds)) as { id: string }[];
+    for (const { id } of rows) gates.set(id, { cardId: id, canStart: true, dependencies: [] });
+    const producers = new Map<string, Evidence | null>();
+    for (const edge of runDependencyRows(store, [...gates.keys()])) {
+      const { child_card_id: child, prerequisite_id: id, source } = edge;
+      const gate = gates.get(child)!;
+      if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base));
+      let evidence = producers.get(id);
+      if (!evidence) {
+        // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
+        const { status } = cardRunDependencies(store, child, [edge]).items[0]!;
+        evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
+      }
+      gate.dependencies.push({ prerequisiteCardId: id, source, ...evidence });
+      if (evidence.status === 'blocked') gate.canStart = false;
+    }
+    return gates;
+  })();
+}
+
+export function teamRunGate(store: StudioStore, projectId: string, cardId: string, hosted = false): TeamRunGate {
+  const gate = teamRunGates(store, projectId, [cardId], hosted).get(cardId);
+  if (!gate) throw new Error(TEAM_RUN_BLOCKED);
+  return gate;
+}
+
+export function assertTeamRunReady(store: StudioStore, projectId: string, cardId: string, hosted = false): void {
+  if (!teamRunGate(store, projectId, cardId, hosted).canStart) throw new Error(TEAM_RUN_BLOCKED);
+}

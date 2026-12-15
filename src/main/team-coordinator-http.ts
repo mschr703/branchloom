@@ -18,6 +18,11 @@ import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
+import { changeTeamRunOrder, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
+  TEAM_ORDER_LOCKED } from './team-run-order';
+import { checkedTeamRunOrderChange } from '../shared/team-run-order';
+import { teamRunGates, TEAM_RUN_BLOCKED } from './team-run-gate';
+import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
@@ -273,6 +278,19 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      const order = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/order$/.exec(path);
+      if (order && request.method === 'POST') {
+        const input = checkedTeamRunOrderChange(await body(request, 4096));
+        if (!UUID.test(order[1]!) || requestUrl.search || order[1] !== input.projectId) throw Error(TEAM_ORDER_INVALID);
+        return reply(response, 200, changeTeamRunOrder(this.store, actorCredential, input));
+      }
+      const repair = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/repair$/.exec(path);
+      if (repair && request.method === 'POST') {
+        if (!UUID.test(repair[1]!) || requestUrl.search) throw new Error('Invalid request body');
+        const requestBody = await body(request, 4096);
+        return reply(response, 200, teamRepairRequest(this.store, actorCredential, repair[1]!,
+          requestBody as import('../shared/team-repair').RepairRequest, this.hostedAccountsRequired));
+      }
       const reviewRoute = /^\/v1\/projects\/([0-9a-f-]{36})\/member-review-route$/.exec(path);
       if (reviewRoute && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = reviewRoute[1]!;
@@ -724,6 +742,7 @@ export class TeamCoordinatorHttp {
           const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
             FROM cards WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
             .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }> : [];
+          const gates = teamRunGates(this.store, board[1]!, visibleCardIds, this.hostedAccountsRequired);
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
           const plannedDueDates = new Map(rows.map((row) => [row.id, row.planned_due_date]));
@@ -752,6 +771,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
+            ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
@@ -1051,7 +1071,11 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
-      } else if (message === 'Team coordination changed. Reload before retrying.' ||
+      } else if (message === TEAM_ORDER_INVALID || message === TEAM_ORDER_DENIED || message === TEAM_ORDER_CYCLE ||
+        message === TEAM_ORDER_CHANGED || message === TEAM_ORDER_LOCKED) {
+        reply(response, message === TEAM_ORDER_DENIED ? 403 : message === TEAM_ORDER_CYCLE ? 422
+          : message === TEAM_ORDER_CHANGED ? 409 : message === TEAM_ORDER_LOCKED ? 423 : 400, { error: message });
+      } else if (message === TEAM_RUN_BLOCKED || message === 'Team coordination changed. Reload before retrying.' ||
         message === 'Team coordination is locked by an active run.' ||
         message === 'Team coordination message limit reached.') {
         reply(response, 409, { error: message });

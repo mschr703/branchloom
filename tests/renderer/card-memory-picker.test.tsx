@@ -84,6 +84,19 @@ it('debounces automatic suggestions, reports counts while collapsed and never pr
   expect(read).toHaveBeenCalledOnce();
 });
 
+it('labels decision provenance and keeps the answer out of the launch until explicitly selected', async () => {
+  const decision = item('saved', { kind: 'decision', title: 'Calendar', excerpt: 'Choose Monday',
+    reason: 'Beantwortete Agentenfrage dieser Karte' });
+  const { host, onChange, click, open, source } = await setup(vi.fn().mockResolvedValue(preview(decision)));
+  await tick(); await open();
+  expect(host.textContent).toContain('Entscheidung');
+  expect(host.textContent).toContain(decision.reason);
+  expect(onChange).not.toHaveBeenCalled();
+  await click(source(0));
+  expect(host.querySelector('pre')?.textContent).toBe(formatCardMemory([decision]));
+  expect(onChange).toHaveBeenLastCalledWith({ sources: [{ id: decision.id, fingerprint: decision.fingerprint }], query: '' });
+});
+
 it('sends only ordered references, previews the exact text, and allows deselection at the source limit', async () => {
   const third = item('three');
   const read = vi.fn().mockResolvedValue(preview(first, second, third, item('four')));

@@ -1,13 +1,15 @@
 import { jointMessage } from '../shared/team-joint-messages';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, realpath, readdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JointOverview, JointResult, JointReport, JointResultFile } from '../shared/team-joint-result';
 import { readTeamCheckoutHead } from './team-agent-checkout';
 import { COMMIT, disjointPaths, jointInfo, portableTreePath, type JointContribution } from './team-joint-files';
 import { collectManagerProof, compareManagerProofs } from './team-manager-check';
 import { readTeamResultFile } from './team-result-file';
+import { recordJointBase, type JointBaseIndex } from './team-joint-project-base';
 
 const INVALID = jointMessage.git;
 const MOVED = jointMessage.modified;
@@ -17,24 +19,30 @@ const empty = process.platform === 'win32' ? 'NUL' : '/dev/null';
 
 type Contribution = JointResult['contributions'][number];
 export type JointReceipt = { directory: string; fingerprint: string; commit: string; baseCommit: string;
+  comparison?: JointBaseIndex; commitDate?: string;
   paths?: string[][]; builtAt: string; contributions: Contribution[]; checkoutHash: string; outcome?: JointReport['outcome'] };
 
 /** No checkout hooks, user configuration, credentials or implicit network fetches. */
-async function git(root: string, args: string[], input: Buffer | string = '', fetchBase = false) {
+async function gitBytes(root: string, args: string[], input: Buffer | string = '', fetchBase = false, commitDate?: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     /^(?:PATH|PATHEXT|SystemRoot|WINDIR|TMP|TEMP|TMPDIR|LANG|LC_ALL|COMSPEC)$/i.test(name)));
-  const result = await new Promise<Buffer>((accept, reject) => {
+  return new Promise<Buffer>((accept, reject) => {
     const child = execFile('git', ['-C', root, '-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false',
       '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'commit.gpgSign=false',
       '-c', 'core.protectNTFS=true', '-c', 'core.protectHFS=true', ...args], {
       windowsHide: true, timeout: 25_000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
-      env: { ...env, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
+      env: { ...env, ...(commitDate ? { GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate } : {}),
+        GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
         GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
         GIT_ALLOW_PROTOCOL: fetchBase ? 'file' : '', GIT_AUTHOR_NAME: 'Branchloom', GIT_COMMITTER_NAME: 'Branchloom',
         GIT_AUTHOR_EMAIL: 'preview@example.invalid', GIT_COMMITTER_EMAIL: 'preview@example.invalid' },
     }, (error, stdout) => error ? reject(new Error(INVALID)) : accept(stdout));
     child.stdin?.on('error', () => {}).end(input);
   });
+}
+
+async function git(root: string, args: string[], input: Buffer | string = '', fetchBase = false, commitDate?: string) {
+  const result = await gitBytes(root, args, input, fetchBase, commitDate);
   return new TextDecoder('utf-8', { fatal: true }).decode(result).replace(/\r?\n$/, '');
 }
 
@@ -62,13 +70,13 @@ async function readBase(root: string, base: string, checkout: string) {
     '--', checkout, base], '', true);
   if (await git(root, ['rev-parse', '--verify', base + '^{commit}']) !== base) throw Error(INVALID);
   const tree = await git(root, ['ls-tree', '-r', '-l', '-z', base]);
-  const entries = new Map<string, { mode: string; oid: string }>();
+  const entries = new Map<string, { mode: string; oid: string; size: number }>();
   let total = 0;
   for (const line of tree.split('\0').filter(Boolean)) {
     const match = /^(100644|100755) blob ([a-f0-9]+)\s+([0-9]+)\t(.+)$/u.exec(line);
     if (!match || !portableTreePath(match[4]!) || (total += Number(match[3])) > MAX_TREE_BYTES || entries.size >= MAX_ENTRIES)
       throw Error(jointMessage.paths);
-    entries.set(match[4]!, { mode: match[1]!, oid: match[2]! });
+    entries.set(match[4]!, { mode: match[1]!, oid: match[2]!, size: Number(match[3]) });
   }
   if (!disjointPaths([...entries.keys()])) throw Error(INVALID);
   return entries;
@@ -76,7 +84,7 @@ async function readBase(root: string, base: string, checkout: string) {
 
 /** Write ordinary Git objects from checked bytes. Each parent describes just one card against the same base. */
 async function compose(root: string, base: string, data: JointContribution[], overview: JointOverview,
-  entries: Awaited<ReturnType<typeof readBase>>, signal?: AbortSignal) {
+  entries: Awaited<ReturnType<typeof readBase>>, commitDate: string, signal?: AbortSignal) {
   const paths = data.flatMap(c => c.files.map(file => file.path));
   const names = new Set(entries.keys());
   if (!disjointPaths(paths) || !disjointPaths([...new Set([...names, ...paths])]))
@@ -103,7 +111,7 @@ async function compose(root: string, base: string, data: JointContribution[], ov
     await git(root, ['read-tree', base]);
     await git(root, ['update-index', '-z', '--index-info'], updates);
     const tree = await git(root, ['write-tree']);
-    const commit = await git(root, ['commit-tree', tree, '-p', base, '-m', 'Card ' + part.cardId + ' / Run ' + part.runId]);
+    const commit = await git(root, ['commit-tree', tree, '-p', base, '-m', 'Card ' + part.cardId + ' / Run ' + part.runId], '', false, commitDate);
     if (!COMMIT.test(commit)) throw Error(INVALID);
     parents.push({ cardId: part.cardId, runId: part.runId, commit });
     changes.push(updates);
@@ -112,7 +120,7 @@ async function compose(root: string, base: string, data: JointContribution[], ov
   await git(root, ['update-index', '-z', '--index-info'], changes.join(''));
   const tree = await git(root, ['write-tree']);
   const commit = await git(root, ['commit-tree', tree, ...parents.flatMap(row => ['-p', row.commit]),
-    '-m', 'Joint review ' + overview.fingerprint]);
+    '-m', 'Joint review ' + overview.fingerprint], '', false, commitDate);
   if (!COMMIT.test(commit)) throw Error(INVALID);
   const recorded = (await git(root, ['diff-tree', '--no-commit-id', '--no-renames', '-r', '-z',
     '--name-only', base, commit, '--'])).split('\0').filter(Boolean);
@@ -122,15 +130,17 @@ async function compose(root: string, base: string, data: JointContribution[], ov
   signal?.throwIfAborted();
   await git(root, ['checkout-index', '--all']);
   if (await git(root, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) throw Error(INVALID);
-  return { commit, contributions: parents };
+  const comparison = await recordJointBase(root, entries, paths, oids =>
+    gitBytes(root, ['cat-file', '--batch'], oids.join('\n') + '\n'));
+  return { commit, contributions: parents, comparison };
 }
 
+type FileVisitor = (name: string, bytes: Buffer) => void;
+
 /** Bind the displayed checkout to actual file contents. Never run Git inside a reopened review folder. */
-async function checkoutHash(root: string, commit: string) {
-  const meta = join(root, '.git');
-  if (!(await lstat(root)).isDirectory() || !(await lstat(meta)).isDirectory() ||
-    !(await lstat(join(meta, 'HEAD'))).isFile() || (await readFile(join(meta, 'HEAD'), 'utf8')).trim() !== commit)
-    throw Error(MOVED);
+async function checkoutHash(root: string, commit: string, file?: FileVisitor) {
+  const head = readTeamResultFile(root, '.git/HEAD');
+  if (!Buffer.isBuffer(head) || head.toString('utf8').trim() !== commit) throw Error(MOVED);
   const hash = createHash('sha256');
   let count = 0, bytes = 0;
   async function visit(dir: string, prefix: string): Promise<void> {
@@ -144,7 +154,16 @@ async function checkoutHash(root: string, commit: string) {
       else {
         if (!entry.isFile() || entry.nlink !== 1 || (bytes += entry.size) > MAX_TREE_BYTES + 5 * 1024 * 1024)
           throw Error(MOVED);
-        hash.update(createHash('sha256').update(await readFile(path)).digest());
+        const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const current = await handle.stat();
+          if (!current.isFile() || current.nlink !== 1 || current.dev !== entry.dev || current.ino !== entry.ino ||
+            current.size !== entry.size || !inside(root, await realpath(path))) throw Error(MOVED);
+          const content = await handle.readFile();
+          if (content.length !== entry.size) throw Error(MOVED);
+          hash.update(createHash('sha256').update(content).digest());
+          file?.(prefix + name, content);
+        } finally { await handle.close(); }
       }
     }
   }
@@ -193,10 +212,10 @@ function checkedFiles(root: string, data: JointContribution[], overview: JointOv
   }));
 }
 
-export async function confirmedJointFolder(appData: string, receipt: JointReceipt) {
+export async function confirmedJointFolder(appData: string, receipt: JointReceipt, file?: FileVisitor) {
   if (!/^result-[A-Za-z0-9]{6}$/.test(receipt.directory) || !COMMIT.test(receipt.commit)) throw Error(MOVED);
   const root = join(await privateRoot(appData), receipt.directory);
-  if (relative(root, await realpath(root)) || await checkoutHash(root, receipt.commit) !== receipt.checkoutHash)
+  if (relative(root, await realpath(root)) || await checkoutHash(root, receipt.commit, file) !== receipt.checkoutHash)
     throw Error(MOVED);
   return root;
 }
@@ -225,9 +244,14 @@ export async function prepareJointCheckout(input: {
     else {
       input.signal?.throwIfAborted();
       const entries = await readBase(root, baseCommit, baseFolder);
-      const built = await compose(root, baseCommit, data, overview, entries, input.signal);
-      receipt = { directory: relative(folder, root), fingerprint, baseCommit, builtAt: new Date().toISOString(),
-        ...built, paths: data.map(row => row.files.map(file => file.path)), checkoutHash: await checkoutHash(root, built.commit) };
+      // A replacement for a lost copy must match the published DAG, including the author time.
+      const builtAt = overview.report?.checkedAt ?? new Date().toISOString();
+      const commitDate = Math.floor(Date.parse(builtAt) / 1000) + ' +0000';
+      const built = await compose(root, baseCommit, data, overview, entries, commitDate, input.signal);
+      if (overview.report && overview.parts.every(p => p.branchConsent) && built.commit !== overview.report.commit)
+        throw Error(jointMessage.renew);
+      receipt = { directory: relative(folder, root), fingerprint, baseCommit, builtAt,
+        ...built, commitDate, paths: data.map(row => row.files.map(file => file.path)), checkoutHash: await checkoutHash(root, built.commit) };
       staged = receipt;
     }
     input.signal?.throwIfAborted();
@@ -250,4 +274,79 @@ export async function prepareJointCheckout(input: {
       (await lstat(root)).isDirectory() && !relative(root, await realpath(root)))
       await rm(root, { force: true, recursive: true, maxRetries: 3 });
   }
+}
+
+export function reviewBranch(commit: string): string {
+  if (!COMMIT.test(commit)) throw Error(INVALID);
+  return 'branchloom/review-' + commit.slice(0, 12);
+}
+
+/**
+ * The review directory can have been opened in an editor. Never fetch from it or run Git there.
+ * Reproduce the exact DAG from the approved bytes against the original base in a private directory.
+ * The only reference change is a compare-and-create in the owner's linked checkout.
+ */
+export async function createJointBranch({ appData, checkout, receipt, overview, data, revalidate }: {
+  appData: string; checkout: string; receipt: JointReceipt; overview: JointOverview;
+  data: JointContribution[]; revalidate: () => Promise<void>;
+}) {
+  const { commit, baseCommit, commitDate } = receipt;
+  if (!commitDate || !/^[0-9]{10,11} \+0000$/.test(commitDate) || receipt.fingerprint !== overview.fingerprint
+    || baseCommit !== overview.baseCommit || !overview.owner || !COMMIT.test(baseCommit) || !overview.fingerprint
+    || overview.report?.commit !== commit || overview.report.outcome === 'fields-failed'
+    || overview.parts.some(p => !p.branchConsent?.granted) || data.length !== overview.parts.length
+    || data.length < 2 || await readTeamCheckoutHead(checkout) !== baseCommit) throw Error(jointMessage.conflict);
+  const branch = reviewBranch(commit);
+  const ref = 'refs/heads/' + branch;
+  const target = await realpath(checkout);
+  const folder = await privateRoot(appData);
+  if (inside(target, folder) || inside(folder, target)) throw Error(INVALID);
+  const existing = () => git(target, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', '--count=2', '--ignore-case', ref]);
+  const match = ref + ' ' + commit + ' ';
+  // for-each-ref omits dangling symbolic refs. Never follow or replace one.
+  const unoccupied = async () => {
+    const file = await git(target, ['rev-parse', '--path-format=absolute', '--git-path', ref]);
+    if (!isAbsolute(file) || await existing()) throw Error(jointMessage.branch);
+    try { await lstat(file); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw Error(jointMessage.branch);
+    }
+    throw Error(jointMessage.branch);
+  };
+  const prior = await existing();
+  if (prior) {
+    if (prior !== match) throw Error(jointMessage.branch);
+    await revalidate();
+    if (target !== await realpath(checkout) || await readTeamCheckoutHead(target) !== baseCommit || await existing() !== match)
+      throw Error(jointMessage.branch);
+    return { branch, commit, alreadyPresent: true };
+  }
+  await unoccupied();
+  const root = await mkdtemp(join(folder, 'import-'));
+  let pack: Buffer;
+  try {
+    const entries = await readBase(root, baseCommit, target);
+    const fresh = await compose(root, baseCommit, data, overview, entries, commitDate);
+    if (fresh.commit !== commit || JSON.stringify(fresh.contributions) !== JSON.stringify(receipt.contributions)
+      || await checkoutHash(root, commit) !== receipt.checkoutHash) throw Error(MOVED);
+    pack = await gitBytes(root, ['pack-objects', '--stdout', '--revs', '--no-reuse-delta', '--no-reuse-object', '--window=0'],
+      commit + '\n^' + baseCommit + '\n');
+  } finally {
+    if (/^import-[A-Za-z0-9]{6}$/.test(relative(folder, root)) && (await lstat(root)).isDirectory()
+      && !relative(root, await realpath(root))) await rm(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+  if (target !== await realpath(checkout) || await readTeamCheckoutHead(target) !== baseCommit) throw Error(MOVED);
+  await unoccupied();
+  // Last network check precedes the first durable write to the destination object store.
+  await revalidate();
+  if (target !== await realpath(checkout) || await readTeamCheckoutHead(target) !== baseCommit) throw Error(MOVED);
+  await gitBytes(target, ['index-pack', '--stdin', '--strict'], pack);
+  if (await git(target, ['rev-parse', '--verify', commit + '^{commit}']) !== commit) throw Error(INVALID);
+  await unoccupied();
+  if (target !== await realpath(checkout) || await readTeamCheckoutHead(target) !== baseCommit) throw Error(MOVED);
+  await git(target, ['update-ref', '--stdin'],
+    'start\nverify HEAD ' + baseCommit + '\noption no-deref\ncreate ' + ref + ' ' + commit + '\nprepare\ncommit\n');
+  if (await existing() !== match) throw Error(jointMessage.branch);
+  return { branch, commit, alreadyPresent: false };
 }

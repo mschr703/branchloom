@@ -16,6 +16,9 @@ import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
+import { captureRunHandoff } from './team-run-handoff';
+import { teamRunGate, TEAM_RUN_BLOCKED, assertTeamRunReady } from './team-run-gate';
+import { checkTeamRepair } from './team-repair';
 import { reserveMemberReview, settleMemberReview, withdrawMemberReview } from './team-member-auto-review';
 import { assertProjectCanStart } from './project-pause';
 import { assertSafeModelContext, redactSensitiveText, sharedTeamTitle } from './sensitive-content';
@@ -613,6 +616,8 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
         previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
         throw new Error('Mutation ID was already used for another action.');
+      if (store.db.prepare('SELECT 1 FROM team_manager_repairs WHERE run_id = ?').get(previous.id))
+        throw new Error('Team coordination changed. Reload before retrying.');
       assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
       return { run: memberRun(previous), repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
     }
@@ -631,6 +636,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       throw new Error('Team card is active. Pause the queue and finish its run before starting another agent.');
     if (store.db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(card.id))
       throw new Error('Another team member has reserved this card.');
+    assertTeamRunReady(store, input.projectId, card.id, hosted);
     const confirmedBinding = binding();
     const base = resolveTeamAgentBase(store, input.projectId, hosted);
     if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
@@ -666,11 +672,14 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string; coordination?: TeamCoordinationRef }, hosted = false): { run: TeamMemberRun; claimed: boolean } {
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef }, hosted = false): { run: TeamMemberRun; claimed: boolean; handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false };
+    checkTeamRepair(store, row.id, new Date());
+    const gate = teamRunGate(store, input.projectId, row.card_id, hosted);
+    if (!gate.canStart) throw new Error(TEAM_RUN_BLOCKED);
     assertProjectCanStart(store, input.projectId);
     const current = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
       .get(row.card_id) as { revision: number } | undefined;
@@ -692,7 +701,8 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
       .run(now, row.id);
     recordMemberRunEvent(store.db, row, 'dispatching', now);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
-    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow), claimed: true };
+    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow),
+      claimed: true, ...captureRunHandoff(store, row.id, gate, group) };
   }).immediate();
 }
 
@@ -717,6 +727,7 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     const row = ownedMemberRun(store.db, input);
     if (store.db.prepare('SELECT 1 FROM team_member_run_resolutions WHERE run_id = ?').get(row.id))
       throw new Error('Owner resolved this uncertain member run. Review before reporting again.');
+    if (row.state === 'running' || row.state === 'dispatching') checkTeamRepair(store, row.id, now, input);
     if (row.stop_requested_at && input.state === 'succeeded')
       throw new Error('A stop-requested member run cannot report success. Review the local result.');
     if (row.state === input.state) {

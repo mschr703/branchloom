@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { AgentCapability, AgentCapabilityEvidence, AgentPreset, BulkCardAction, Card, CardAttachment, CardPriority, Column, ColumnEffort, ColumnTint, CommandShell, CommandTerminal, InterruptedSessionReview, MemoryNote, Project, ProjectOrganization, ProjectQueue, ProjectSnapshot, ProjectSort, QueueState, Session, SessionRawLog, SessionSearchHit, SessionState, TrelloImportPreview, TrelloImportResult, Workflow, WorkflowAgentSettings, WorkflowProposal, WorkflowState, WorkflowStep } from '../shared/types';
 import { AGENT_ROLES, type AgentRole } from '../shared/types';
 import { linkedIdsForBody, noteTitleKey, wikiLinkResolver } from '../shared/memory-links';
+import { readUsageSessions } from './usage-sessions';
 import type { UsageSessionPage } from '../shared/usage';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
@@ -45,6 +46,9 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installWhiteboardImages } from './whiteboard-images';
 import { installTeamWhiteboard } from './team-whiteboard';
+import { installTeamRunHandoff } from './team-run-handoff';
+import { installTeamRunGate } from './team-run-gate';
+import { installTeamRepairs } from './team-repair';
 import { installTeamCoordination } from './team-coordination';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
@@ -321,7 +325,10 @@ export class StudioStore {
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);
+    installTeamRunGate(this.db);
+    installTeamRunHandoff(this.db);
     installProjectRunPause(this.db);
+    installTeamRepairs(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installApiContracts(this.db);
@@ -523,23 +530,7 @@ export class StudioStore {
 
   /** A bounded metadata-only read, independent of the snapshot's recent 200-session limit. */
   usageSessions(input: { projectId: string; since: string }): UsageSessionPage {
-    if (!input || typeof input.projectId !== 'string' || typeof input.since !== 'string'
-      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(input.since)) throw new Error('Invalid usage request.');
-    const sinceMs = Date.parse(input.since);
-    if (!Number.isFinite(sinceMs) || sinceMs > Date.now() || Date.now() - sinceMs > 35 * 86_400_000) throw new Error('Usage range must be within 35 days.');
-    this.project(input.projectId);
-    const rows = this.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, s.agent_id, s.state, s.started_at, s.ended_at, s.exit_code,
-      COALESCE(u.origin, 'unknown') AS origin, u.workflow_id, u.workflow_name
-      FROM sessions s JOIN cards c ON c.id = s.card_id LEFT JOIN session_usage_origins u ON u.session_id = s.id
-      WHERE s.project_id = ? AND s.started_at >= ? ORDER BY s.started_at DESC, s.id DESC LIMIT 10001`)
-      .all(input.projectId, input.since) as Array<Pick<SessionRow, 'id' | 'card_id' | 'agent_id' | 'state' | 'started_at' | 'ended_at' | 'exit_code'> & {
-        card_title: string; origin: 'direct' | 'workflow' | 'queue' | 'unknown'; workflow_id: string | null; workflow_name: string | null;
-      }>;
-    return { truncated: rows.length > 10000, sessions: rows.slice(0, 10000).map((row) => ({
-      id: row.id, cardId: row.card_id, cardTitle: row.card_title, agentId: row.agent_id, state: row.state, startedAt: row.started_at,
-      endedAt: row.ended_at, exitCode: row.exit_code,
-      origin: row.origin, workflowId: row.workflow_id, workflowName: row.workflow_name,
-    })) };
+    return readUsageSessions(this, input);
   }
 
   projectQueue(projectId: string): ProjectQueue {

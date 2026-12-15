@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { approveCardDependency, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
+import { StudioStore } from '../../src/main/store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { bootstrapHostedWorkspace } from '../../src/main/team-hosted-accounts';
+import { checkedBoard } from '../../src/main/team-remote-client';
+import { postTeamCoordination, readTeamRunCoordination, saveTeamCoordination } from '../../src/main/team-coordination';
+import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
+import { assertTeamRunReady, teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
+import { acceptTeamMemberInvite, changeTeamAgentBase, claimTeamMemberRun, createTeamMemberInvite, createTeamWorkspace,
+  reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
+import { checkedTeamRunGate, TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-order-'));
+  const file = join(root, 'team.sqlite');
+  let store = new StudioStore(file);
+  onTestFinished(() => {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const path = join(root, 'project');
+  mkdirSync(path);
+  const projectId = store.createProject({ name: 'Hosted synthetic', path }).id;
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic', projectId, ownerName: 'Owner' });
+  const { workspaceId, credential } = owner;
+  const base = (expectedRevision = 0) => changeTeamAgentBase(store, credential, projectId, true,
+    { kind: 'commit', commit: 'a'.repeat(40), expectedRevision });
+  base();
+  const columns = store.snapshot(projectId).columns;
+  const columnId = columns.find(column => column.name === 'Executing')!.id;
+  const create = (title: string) => store.createCard({ title, projectId, columnId, description: 'private task' }).id;
+  const parent = create('Producer'), child = create('Consumer');
+  setCardRunDependencies(store, { cardId: child, prerequisiteCardIds: [parent] });
+  const revision = (id: string) => (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(id) as { revision: number }).revision;
+  const reserve = (cardId = parent, actor = credential) => {
+    const request = { credential: actor, projectId, cardId, deviceId: randomUUID(), mutationId: randomUUID(),
+      expectedRevision: revision(cardId), coordinationVersion: 1 };
+    const { run, coordination } = reserveTeamMemberRun(store, request, new Date(), true);
+    return { credential: actor, projectId, deviceId: run.deviceId, runId: run.id, coordination };
+  };
+  const begin = (cardId = parent, actor = credential, running = true) => {
+    const claim = reserve(cardId, actor);
+    expect(claimTeamMemberRun(store, claim, true).claimed).toBe(true);
+    if (running) reportTeamMemberRun(store, { ...claim, state: 'running' });
+    return claim;
+  };
+  const finish = (claim: ReturnType<typeof begin>, managerProof?: TeamManagerProof) =>
+    reportTeamMemberRun(store, { ...claim, state: 'succeeded', exitCode: 0, changedPaths: ['map.json'], managerProof });
+  const gate = (card = child) => teamRunGate(store, projectId, card, true);
+  const ready = () => assertTeamRunReady(store, projectId, child, true);
+  const group = { credential, workspaceId, projectId, cardId: parent, cardIds: [parent, child],
+    groupId: null, expectedRevision: 0, agreement: 'Use JSON.' };
+  return { get store() { return store; }, projectId, owner, parent, child, group, create, revision,
+    base, gate, ready, reserve, begin, finish, restart() { store.close(); store = new StudioStore(file); } };
+}
+
+it('blocks until the latest hosted producer succeeds, preserves that exact link on restart and invalidates a later failure', () => {
+  const f = fixture();
+  expect(f.gate(f.parent)).toEqual({ cardId: f.parent, canStart: true, dependencies: [] });
+  expect(f.ready).toThrow(TEAM_RUN_BLOCKED);
+  const run = f.begin();
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.active);
+  f.finish(run);
+  f.restart();
+  const gate = f.gate();
+  expect(gate).toEqual({ cardId: f.child, canStart: true, dependencies: [
+    { prerequisiteCardId: f.parent, runId: run.runId, source: 'manual', status: 'member', detail: TEAM_RUN_READY.member },
+  ] });
+  expect(checkedTeamRunGate(gate, f.child)).toEqual(gate);
+  expect(JSON.stringify(gate)).not.toMatch(/private|map.json|Producer/);
+  expect(f.ready).not.toThrow();
+  const replacement = f.begin();
+  reportTeamMemberRun(f.store, { ...replacement, state: 'failed', exitCode: 1 });
+  f.finish(run);
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.failed);
+  expect(f.ready).toThrow(TEAM_RUN_BLOCKED);
+});
+
+it('does not trust an isolated success, old unbound evidence or an edited card or planning date', () => {
+  const f = fixture();
+  f.finish(f.begin(f.parent, f.owner.credential, false));
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.unverified);
+  f.finish(f.begin());
+  f.store.db.prepare('DELETE FROM team_member_start_scopes').run();
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.unverified);
+  f.finish(f.begin());
+  f.store.updateCard({ id: f.parent, plannedDueDate: '2027-01-21' });
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.changed);
+  f.finish(f.begin());
+  expect(f.gate().canStart).toBe(true);
+  f.store.updateCard({ id: f.parent, title: 'Revised' });
+  expect(f.ready).toThrow(TEAM_RUN_BLOCKED);
+});
+
+it('rechecks the actual start right and base revision even if the same commit is chosen again', () => {
+  const f = fixture();
+  const member = acceptTeamMemberInvite(f.store.db,
+    createTeamMemberInvite(f.store.db, f.owner.credential, f.owner.workspaceId, 'developer').secret, 'Member');
+  const grant = (yes: boolean) => setTeamCapabilityGrant(f.store.db, f.owner.credential,
+    f.projectId, member.member.id, 'start_agent', yes);
+  grant(true);
+  f.finish(f.begin(f.parent, member.credential));
+  expect(f.gate().canStart).toBe(true);
+  grant(false);
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.access);
+  f.finish(f.begin());
+  f.base(1);
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.base);
+});
+
+it('requires this producer’s own field receipt without waiting for its consumer, then notices group removal', () => {
+  const f = fixture();
+  const check = { kind: 'json-fields' as const, mappingCardId: f.parent, mappingFile: 'map.json',
+    recordsCardId: f.child, recordsFile: 'records.json' };
+  const group = saveTeamCoordination(f.store, { ...f.group, check, expectedMessages: 0,
+    expectedCards: { [f.parent]: f.revision(f.parent), [f.child]: f.revision(f.child) } }).group!;
+  f.finish(f.begin());
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.proof);
+  f.finish(f.begin(), { role: 'mapping', issue: null, digest: 'c'.repeat(64), keys: ['a'.repeat(64)] });
+  expect(f.gate().canStart).toBe(true);
+  saveTeamCoordination(f.store, { ...f.group, groupId: group.id, expectedRevision: group.revision, remove: true,
+    agreement: '', cardIds: [] });
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.agreement);
+  f.finish(f.begin());
+  expect(f.gate().canStart).toBe(true);
+});
+
+it.each([false, true])('checks unanswered and unfetched questions for the exact run, fetch = %s', fetched => {
+  const f = fixture();
+  const peer = f.create('Peer');
+  const group = saveTeamCoordination(f.store, { ...f.group, cardIds: [f.parent, peer] }).group!;
+  const producer = f.begin(), partner = f.begin(peer);
+  const target = { ...producer, workspaceId: f.owner.workspaceId, cardId: f.parent, groupId: group.id, revision: group.revision };
+  const question = postTeamCoordination(f.store, { ...target, mutationId: randomUUID(), kind: 'question', text: 'Field?' });
+  postTeamCoordination(f.store, { ...target, ...partner, cardId: peer, kind: 'answer', text: 'Quantity.',
+    replyTo: question.group!.messages[0]!.id, mutationId: randomUUID() });
+  if (fetched) readTeamRunCoordination(f.store, target);
+  f.finish(producer);
+  expect(f.gate().canStart).toBe(fetched);
+  if (!fetched) expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.unfetched);
+  postTeamCoordination(f.store, { ...target, ...partner, cardId: peer, kind: 'question', text: 'Format?', mutationId: randomUUID() });
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.question);
+});
+
+it('provides a way out when the producer needs an answer from the blocked consumer', () => {
+  const f = fixture();
+  const group = saveTeamCoordination(f.store, f.group).group!;
+  const producer = f.begin();
+  postTeamCoordination(f.store, { ...producer, workspaceId: f.owner.workspaceId, cardId: f.parent,
+    groupId: group.id, revision: group.revision, mutationId: randomUUID(), kind: 'question', text: 'Which field?' });
+  f.finish(producer);
+  expect(f.gate().dependencies[0]?.detail).toContain('Absprache bearbeiten');
+  expect(() => f.reserve(f.child)).toThrow(TEAM_RUN_BLOCKED);
+  saveTeamCoordination(f.store, { ...f.group, groupId: group.id, expectedRevision: group.revision,
+    expectedMessages: 1, agreement: 'Use JSON. The consumer reads the quantity field.' });
+  expect(f.gate().canStart).toBe(false);
+  f.finish(f.begin());
+  expect(f.gate().canStart).toBe(true);
+  expect(f.reserve(f.child).runId).toBeTruthy();
+});
+
+it('gates reservations and rechecks the producer while the consumer prepares its checkout', () => {
+  const f = fixture();
+  expect(() => f.reserve(f.child)).toThrow(TEAM_RUN_BLOCKED);
+  f.finish(f.begin());
+  const consumer = f.reserve(f.child);
+  const secondProducer = f.begin();
+  expect(() => claimTeamMemberRun(f.store, consumer, true)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').get(consumer.runId)).toEqual({ state: 'reserved' });
+  f.finish(secondProducer);
+  expect(claimTeamMemberRun(f.store, consumer, true).claimed).toBe(true);
+});
+
+it('accepts a verified review move and never treats an arbitrary revision increment as that move', () => {
+  const f = fixture();
+  const route = readTeamMemberReviewRoute(f.store, f.owner.credential, f.projectId);
+  saveTeamMemberReviewRoute(f.store, f.owner.credential, f.projectId, { workspaceId: f.owner.workspaceId,
+    memberId: f.owner.owner.id, expectedRevision: route.revision, enabled: true, columns: route.columns });
+  f.finish(f.begin());
+  expect(f.revision(f.parent)).toBe(1);
+  expect(f.gate().canStart).toBe(true);
+  f.store.updateCard({ id: f.parent, nextStep: 'Changed' });
+  expect(f.gate().canStart).toBe(false);
+});
+
+it('reuses the local QA gate on a newer host session without disclosing notes or a local session ID', () => {
+  const f = fixture();
+  const sibling = f.create('Sibling');
+  setCardRunDependencies(f.store, { cardId: sibling, prerequisiteCardIds: [f.parent] });
+  f.finish(f.begin());
+  const session = reserveCardSession(f.store, { cardId: f.parent, agentId: f.store.agents()[0]!.id });
+  const ended = f.store.finishSession(session.id, 'exited', 0);
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.local);
+  const qaReportId = randomUUID();
+  const at = new Date(Date.parse(ended.endedAt!) + 1000).toISOString();
+  f.store.db.prepare(`INSERT INTO card_qa_reports
+    (id, project_id, card_id, status, content_revision, started_at, ended_at, requested_url, diagnostics_json)
+    VALUES (?, ?, ?, 'passed', ?, ?, ?, 'https://test.invalid', '[]')`)
+    .run(qaReportId, f.projectId, f.parent, f.revision(f.parent), at, at);
+  approveCardDependency(f.store, { cardId: f.child, prerequisiteCardId: f.parent, qaReportId, note: 'Private QA release' });
+  expect(f.gate().dependencies[0]).toMatchObject({ status: 'approved', runId: null });
+  const page = teamRunGates(f.store, f.projectId, [f.child, sibling], true);
+  expect(page.get(f.child)?.canStart).toBe(true);
+  expect(page.get(sibling)?.canStart).toBe(false);
+  expect(JSON.stringify(f.gate())).not.toContain('Private');
+});
+
+it('requires every directed edge, including splits, and never returns another project’s cards', () => {
+  const f = fixture();
+  const extra = f.create('Earlier'), root = f.create('Split');
+  f.store.db.prepare('INSERT INTO card_splits VALUES (?, ?, ?, ?, ?, ?)').run(randomUUID(), root, f.child, extra, 1, new Date().toISOString());
+  f.finish(f.begin());
+  expect(f.gate().canStart).toBe(false);
+  expect(f.gate().dependencies.map(item => item.source).sort()).toEqual(['manual', 'split']);
+  f.finish(f.begin(extra));
+  const cards = teamRunGates(f.store, f.projectId, [f.child, f.parent, f.child, randomUUID()], true);
+  expect(cards.size).toBe(2);
+  expect(cards.get(f.child)?.canStart).toBe(true);
+  expect(() => teamRunGate(f.store, randomUUID(), f.child, true)).toThrow(TEAM_RUN_BLOCKED);
+});
+
+it('resolves a shared prerequisite once for a full board page without caching a previous board response', () => {
+  const f = fixture();
+  const insert = f.store.db.prepare('INSERT INTO card_run_dependencies VALUES (?, ?, ?)');
+  const ids = f.store.db.transaction(() => Array.from({ length: 198 }, (_, index) => {
+    const id = f.create('Task ' + index);
+    insert.run(id, f.parent, new Date().toISOString());
+    return id;
+  }))();
+  f.finish(f.begin());
+  const cards = vi.spyOn(f.store, 'card');
+  const all = [f.child, f.parent, ...ids];
+  const page = () => teamRunGates(f.store, f.projectId, all, true);
+  expect([...page().values()].filter(gate => gate.canStart)).toHaveLength(200);
+  expect(cards.mock.calls.filter(([id]) => id === f.parent)).toHaveLength(1);
+  cards.mockRestore();
+  f.store.updateCard({ id: f.parent, title: 'Revised' });
+  expect([...page().values()].filter(gate => gate.canStart)).toHaveLength(1);
+});
+
+it('projects only typed order facts through an authenticated hosted board and protects both HTTP start stages', async () => {
+  const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-order-http-'));
+  const store = new StudioStore(join(dataDirectory, 'team.sqlite'));
+  const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
+  try {
+    const { projectId, credentialFile } = bootstrapHostedWorkspace(store, {
+      dataDirectory, workspaceName: 'Synthetic team', ownerName: 'Owner', projectName: 'Project' });
+    const credential = readFileSync(credentialFile, 'utf8').trim();
+    changeTeamAgentBase(store, credential, projectId, true,
+      { kind: 'commit', commit: 'a'.repeat(40), expectedRevision: 0 });
+    const columnId = store.snapshot(projectId).columns[0]!.id;
+    const create = (title: string) => store.createCard({ title, projectId, columnId, description: 'hidden brief' }).id;
+    const parent = create('Plan'), child = create('Build');
+    setCardRunDependencies(store, { cardId: child, prerequisiteCardIds: [parent] });
+    const url = await server.start();
+    const headers = { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' };
+    const request = (suffix: string, value?: object) => fetch(`${url}/v1/projects/${projectId}/${suffix}`, {
+      headers, method: value ? 'POST' : 'GET', body: value && JSON.stringify(value) });
+    const gate = async () => {
+      const board = checkedBoard(await (await request('board')).json());
+      const order = board.cards.find(item => item.id === child)!.runGate!;
+      expect(JSON.stringify(order)).not.toContain('hidden brief');
+      return order;
+    };
+    const deviceId = randomUUID();
+    const reserve = (cardId: string) => request(`cards/${cardId}/member-runs`,
+      { deviceId, mutationId: randomUUID(), expectedRevision: cardId === parent ? 0 : 1 });
+    expect((await gate()).canStart).toBe(false);
+    const blocked = await reserve(child);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: TEAM_RUN_BLOCKED });
+    const first = await reserve(parent);
+    const id = (await first.json()).run.id;
+    expect((await request(`member-runs/${id}/claim`, { deviceId })).status).toBe(200);
+    expect((await request(`member-runs/${id}/report`, { deviceId, state: 'running' })).status).toBe(200);
+    expect((await request(`member-runs/${id}/report`, { deviceId, state: 'succeeded', exitCode: 0 })).status).toBe(200);
+    expect((await gate()).dependencies[0]).toMatchObject({ prerequisiteCardId: parent, status: 'member', runId: id });
+    const consumer = await reserve(child);
+    expect(consumer.status).toBe(201);
+    const reservedId = (await consumer.json()).run.id;
+    expect((await reserve(parent)).status).toBe(201);
+    expect((await request(`member-runs/${reservedId}/claim`, { deviceId })).status).toBe(409);
+    expect((await gate()).canStart).toBe(false);
+  } finally {
+    await server.close();
+    store.close();
+    rmSync(dataDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+it('rejects forged identities, private fields, mismatched evidence, excess edges and contradictory summaries', () => {
+  const cardId = randomUUID();
+  const row = { prerequisiteCardId: randomUUID(), source: 'manual', status: 'member',
+    runId: randomUUID(), detail: TEAM_RUN_READY.member };
+  const gate = { cardId, canStart: true, dependencies: [row] };
+  expect(checkedTeamRunGate(gate, cardId)).toEqual(gate);
+  const edge = (changes: object) => ({ ...gate, dependencies: [{ ...row, ...changes }] });
+  for (const bad of [null, [], { ...gate, cardId: randomUUID() }, { ...gate, canStart: false }, { ...gate, extra: true },
+    edge({ prerequisiteCardId: cardId }), edge({ runId: null }), edge({ source: 'suggestion' }), edge({ approvalNote: 'private' }),
+    edge({ status: 'workflow', detail: TEAM_RUN_READY.workflow }), edge({ detail: 'private' }),
+    edge({ status: 'blocked', detail: TEAM_RUN_WAITING.failed, runId: null }), { ...gate, dependencies: [row, row] },
+    { ...gate, dependencies: Array.from({ length: 9 }, () => ({ ...row, runId: randomUUID(), prerequisiteCardId: randomUUID() })) }])
+    expect(() => checkedTeamRunGate(bad, cardId)).toThrow();
+});

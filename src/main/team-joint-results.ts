@@ -57,7 +57,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
   hosted: boolean, input: Request, now = Date.now()) {
   const scope = jointScope({ ...input, projectId } as JointScope);
   const { action } = input;
-  if (action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share' && action !== 'collect' && action !== 'withdraw')
+  if (action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share' && action !== 'collect' && action !== 'withdraw' && action !== 'branch-consent')
     throw Error(JOINT_INVALID);
   const db = store.db;
   return db.transaction(() => {
@@ -162,6 +162,8 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         db.prepare(`INSERT OR REPLACE INTO team_joint_reports
           (group_id,owner_id,fingerprint,result_commit,checked_at,shared_at,outcome) VALUES (?,?,?,?,?,?,?)`)
           .run(group.id, actor.id, fingerprint, commit, checkedAt, new Date(now).toISOString(), outcome);
+        if (input.reproducible === true) db.prepare(`INSERT OR REPLACE INTO team_joint_branch_reports
+          (group_id,result_commit,fingerprint) VALUES (?,?,?)`).run(group.id, commit, fingerprint);
       }
     }
     if (fingerprint) {
@@ -170,6 +172,34 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         AND m.workspace_id = ? AND m.role = 'owner' AND m.revoked_at IS NULL`).get(group.id, fingerprint, scope.workspaceId) as
         JointReport | undefined;
       if (report) overview.report = report;
+    }
+    if (overview.report && overview.report.outcome !== 'fields-failed' && fingerprint && db.prepare(
+      'SELECT 1 FROM team_joint_branch_reports WHERE group_id = ? AND result_commit = ? AND fingerprint = ?')
+      .get(group.id, overview.report.commit, fingerprint)) {
+      for (const part of parts) {
+        const consent = db.prepare(`SELECT revision, granted FROM team_joint_branch_consents
+          WHERE run_id = ? AND fingerprint = ? AND result_commit = ?`)
+          .get(part.runId, fingerprint, overview.report.commit) as { revision: number; granted: number } | undefined;
+        part.branchConsent = { granted: !!consent?.granted, revision: consent?.revision ?? 0 };
+      }
+    }
+    if (action === 'branch-consent') {
+      const index = parts.findIndex(p => p.cardId === input.cardId && p.runId === input.runId);
+      const part = parts[index];
+      if (!part || part.actorId !== actor.id || input.confirmed !== true || typeof input.grant !== 'boolean'
+        || (input.grant && runs[index]?.deviceId !== input.deviceId)) throw Error(JOINT_DENIED);
+      if (!part.branchConsent || !overview.report || !fingerprint || fingerprint !== input.fingerprint
+        || overview.report.commit !== input.commit || part.branchConsent.revision !== input.expectedRevision
+        || input.grant === part.branchConsent.granted) throw Error(JOINT_CHANGED);
+      if (input.grant) {
+        assertProjectCanStart(store, projectId);
+        requireTeamProjectCapability(db, credential, projectId, 'share_result');
+      }
+      const revision = part.branchConsent.revision + 1;
+      db.prepare(`INSERT OR REPLACE INTO team_joint_branch_consents
+        (run_id, fingerprint, result_commit, revision, granted) VALUES (?, ?, ?, ?, ?)`)
+        .run(part.runId, fingerprint, overview.report.commit, revision, Number(input.grant));
+      part.branchConsent = { revision, granted: input.grant };
     }
     if (action !== 'collect') return overview;
     if (!fingerprint || fingerprint !== input.fingerprint || input.confirmed !== true) throw Error(JOINT_CHANGED);

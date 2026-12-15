@@ -160,6 +160,20 @@ export interface StudioAPI {
     Promise<import('./team-joint-result').JointResult>;
   publishTeamJointReport(input: import('./team-joint-result').JointOpen):
     Promise<import('./team-joint-result').JointOverview>;
+  previewTeamJointProject(input: import('./team-joint-project').JointProjectRequest): Promise<import('./team-joint-project').JointProjectPreview>;
+  cardSpecialists(cardId: string): Promise<import('./card-specialists').CardSpecialistPreview>;
+  setCardSpecialists(input: import('./card-specialists').SetCardSpecialists): Promise<import('./card-specialists').CardSpecialistPreview>;
+  startCardSpecialists(input: import('./card-specialists').StartCardSpecialists): Promise<import('./card-specialists').CardSpecialistPreview>;
+  stopCardSpecialists(cardId: string): Promise<void>;
+  localTeamUsage(input: import('./usage').LocalTeamUsageRequest): Promise<import('./usage').LocalTeamUsagePage>;
+  teamRepairView(input: import('./team-repair').RepairScope): Promise<import('./team-repair').RepairView>;
+  setTeamRepairWindow(input: import('./team-repair').RepairWindow): Promise<import('./team-repair').RepairView>;
+  authorizeTeamRepair(input: import('./team-repair').RepairAuthorization): Promise<import('./team-repair').RepairView>;
+  cancelTeamRepair(input: import('./team-repair').RepairStop): Promise<boolean>;
+  setJointBranchConsent(input: import('./team-joint-result').JointBranchConsent): Promise<import('./team-joint-result').JointOverview>;
+  prepareJointBranch(input: import('./team-joint-result').JointOpen): Promise<import('./team-joint-result').JointBranchPreview>;
+  createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
+  changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
   openTeamJointResult(input: import('./team-joint-result').JointOpen):
     Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;

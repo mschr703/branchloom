@@ -1,4 +1,5 @@
-import type { CodexMachineEvent } from './codex-observed-events';
+import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
+import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
@@ -21,7 +22,13 @@ function toolResult(status: unknown): string {
 /** Only schema fields, never command text, output, file paths or error messages. */
 function observedEvent(record: Record<string, unknown>): CodexMachineEvent | null {
   if (record.type === 'turn.started') return { kind: 'turn-started' };
-  if (record.type === 'turn.completed') return { kind: 'turn-completed' };
+  if (record.type === 'turn.completed') {
+    if (record.error != null || (record.status != null && record.status !== 'completed'))
+      return { kind: 'error', result: 'failed' };
+    const usage = record.usage as Record<string, unknown> | undefined;
+    const tokens = codexTokenUsage(usage?.input_tokens, usage?.cached_input_tokens, usage?.output_tokens);
+    return { kind: 'turn-completed', ...(tokens ? { tokens } : {}) };
+  }
   if (record.type === 'turn.failed' || record.type === 'error') return { kind: 'error', result: 'failed' };
   const item = record.item && typeof record.item === 'object' ? record.item as Record<string, unknown> : null;
   if (!item) return null;
@@ -52,13 +59,22 @@ export class CodexJsonlOutput {
   private pending = '';
   private droppingOversizedLine = false;
   private threadId: string | null = null;
-  private observed: CodexMachineEvent[] = [];
+  private observed: CodexEventBatch = [];
+  private trimmedReceipt = false;
+  private usage: CodexTokenUsage | null | undefined;
 
   constructor(private readonly ephemeral = false) {}
 
+  /** One-shot worker receipt, independent of how often the bounded event history was drained. */
+  tokenUsage(): CodexTokenUsage | null {
+    return this.usage ? { ...this.usage } : null;
+  }
+
   /** Drain metadata after feed/flush; the readable transcript API stays unchanged. */
-  drainEvents(): CodexMachineEvent[] {
+  drainEvents(): CodexEventBatch {
     const events = this.observed;
+    if (this.trimmedReceipt) events.usageAfterTrim = this.tokenUsage();
+    this.trimmedReceipt = false;
     this.observed = [];
     return events;
   }
@@ -121,7 +137,14 @@ export class CodexJsonlOutput {
     const record = event as Record<string, unknown>;
     const observed = observedEvent(record);
     if (observed) {
-      if (this.observed.length >= 100) this.observed.shift();
+      if (observed.tokens) {
+        const next = observed.tokens;
+        if (this.usage === undefined) this.usage = { ...next };
+        else if (this.usage && (next.inputTokens !== this.usage.inputTokens
+          || next.cachedInputTokens !== this.usage.cachedInputTokens || next.outputTokens !== this.usage.outputTokens))
+          this.usage = null;
+      }
+      if (this.observed.length >= 100 && this.observed.shift()?.tokens) this.trimmedReceipt = true;
       this.observed.push(observed);
     }
     if (record.type === 'thread.started' && typeof record.thread_id === 'string' && UUID.test(record.thread_id)) {
@@ -133,7 +156,8 @@ export class CodexJsonlOutput {
         : `Codex-Gespräch: ${record.thread_id}\r\n`, threadId: record.thread_id };
     }
     if (record.type === 'turn.started') return { display: 'Codex bearbeitet den Auftrag.\r\n', threadId: null };
-    if (record.type === 'turn.completed') return { display: 'Codex-Durchlauf beendet.\r\n', threadId: null };
+    if (record.type === 'turn.completed') return {
+      display: observed?.kind === 'error' ? 'Codex-Durchlauf fehlgeschlagen.\r\n' : 'Codex-Durchlauf beendet.\r\n', threadId: null };
     if (record.type === 'item.started' && record.item && typeof record.item === 'object') {
       const item = record.item as Record<string, unknown>;
       if (item.type === 'command_execution' && typeof item.command === 'string') return { display: `> ${item.command.slice(0, 2_000)}\r\n`, threadId: null };

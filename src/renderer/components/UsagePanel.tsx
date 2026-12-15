@@ -2,6 +2,7 @@ import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { UsageSession, UsageSessionPage } from '../../shared/usage';
+import { includeTokens, tokenDetails } from '../token-usage';
 import { formatUsageDuration, projectUsage, recentUsageSessions, usageOrigin, usageOutcome, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
 import '../usage.css';
 
@@ -54,14 +55,17 @@ export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpe
       const outcome = usageOutcome(session);
       const agent = agentsById.get(session.agentId);
       const duration = usageRunDurationMs(session, now);
+      const details = tokenDetails(includeTokens(undefined, session.tokens), 1);
+      const memory = session.memory ? `Memory · ${session.memory.sources} ${session.memory.sources === 1 ? 'Quelle' : 'Quellen'} · ${session.memory.excerptCharacters.toLocaleString('de-DE')} Zeichen im Auszug` : '';
       const content = <>
         <time dateTime={session.startedAt}>{new Date(session.startedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
-        <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{agent ? <AgentIdentity agent={agent} /> : 'Entfernter Agent'} · {originLabel[usageOrigin(session)]}</small></span>
+        <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{agent ? <AgentIdentity agent={agent} /> : 'Entfernter Agent'} · {originLabel[usageOrigin(session)]}</small>
+          <span className="usage-run-tokens">{details}</span>{memory && <small>{memory}</small>}</span>
         <span className={`usage-recent-state is-${outcome}`}>{outcomeLabel[outcome]}</span>
         <span className="usage-recent-duration">{duration === null ? 'Zeit unbekannt' : formatUsageDuration(duration)}</span>
       </>;
       return availableCardIds.has(session.cardId)
-        ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}: ${outcomeLabel[outcome]}, Karte öffnen`}>{content}</button>
+        ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}, ${outcomeLabel[outcome]}, ${details} ${memory}, Karte öffnen`}>{content}</button>
         : <div className="usage-recent-row is-missing" key={session.id} title="Karte nicht mehr verfügbar">{content}</div>;
     })}</div> : <p className="usage-empty">Keine gespeicherten Läufe in diesem Zeitraum.</p>}
   </section>;
@@ -90,23 +94,37 @@ export function UsageSourceBreakdown({ usage, availableWorkflowIds, onOpenWorkfl
   </>;
 }
 
+export function UsageTelemetry({ usage }: { usage: ProjectUsage }) {
+  const tokens = usage.tokens;
+  if (!tokens) return <p className="usage-telemetry"><strong>Token und Kosten</strong>
+    <span>Kein verifizierter Wert verfügbar. Terminaltext und Kontextlänge zählen nicht als Verbrauchsbeleg.</span></p>;
+  const missing = usage.runs - tokens.measuredRuns;
+  return <section className="usage-telemetry usage-token-summary" aria-label="Gemeldeter Tokenverbrauch">
+    <strong>{tokenDetails(tokens, usage.runs)}</strong>
+    <span>Codex CLI meldet den Verbrauch beim Abschluss eines Einzellaufs. Die Eingabe enthält den Cache-Anteil.
+      {missing > 0 && ` Für ${missing} ${missing === 1 ? 'Lauf fehlt' : 'Läufe fehlt'} ein Verbrauchsbeleg.`} Kosten sind unbekannt.</span>
+  </section>;
+}
+
 export function UsagePanel({ snapshot, now, onShowAgent, onOpenWorkflow, onOpenCard }: Props) {
   const [period, setPeriod] = useState<UsagePeriod>(7);
   const [visibleCards, setVisibleCards] = useState(8);
-  const [page, setPage] = useState<UsageSessionPage | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: string; page: UsageSessionPage } | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const currentDay = new Date(now).toDateString();
+  const scope = JSON.stringify([snapshot.project.id, period, currentDay]);
+  const page = loaded?.scope === scope ? loaded.page : null;
   const sessionRevision = snapshot.sessions.map((item) => `${item.id}:${item.state}:${item.endedAt ?? ''}`).join('|');
   useEffect(() => {
     let active = true;
-    setPage(null);
+    setLoaded(null);
     setError(false);
     void window.studio.usageSessions({ projectId: snapshot.project.id, since: usageStart(Date.now(), period).toISOString() })
-      .then((result) => { if (active) setPage(result); })
+      .then((result) => { if (active) setLoaded({ scope, page: result }); })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [snapshot.project.id, period, currentDay, sessionRevision, retry]);
+  }, [snapshot.project.id, period, scope, sessionRevision, retry]);
   const usage = useMemo(() => page ? projectUsage(page, snapshot.agents, now, period) : null, [page, snapshot.agents, now, period]);
   const recent = useMemo(() => page ? recentUsageSessions(page, now, period) : [], [page, now, period]);
   const availableCardIds = useMemo(() => new Set(snapshot.cards.map((card) => card.id)), [snapshot.cards]);
@@ -126,7 +144,7 @@ export function UsagePanel({ snapshot, now, onShowAgent, onOpenWorkflow, onOpenC
       <div><strong>{usage.failed}</strong><span>fehlgeschlagen</span></div>
       <div><strong>{formatUsageDuration(usage.knownDurationMs)}</strong><span>summierte Laufzeit{usage.unknownDurationCount ? ` · ${usage.unknownDurationCount} ohne Zeitbeleg` : ''}</span></div>
     </div>
-    <p className="usage-telemetry"><strong>Token und Kosten</strong><span>Kein verifizierter Wert verfügbar. Branchloom liest derzeit keine Abrechnungsdaten der CLI-Anbieter; Terminaltext wird nicht als Verbrauch gezählt.</span></p>
+    <UsageTelemetry usage={usage} />
     <div className="usage-outcomes" aria-label="Weitere Laufergebnisse"><strong>Weitere Ergebnisse</strong><span>{usage.completed} erfolgreich beendet</span><span>{usage.stopped} gestoppt</span><span>{usage.unknownOutcome} ungeklärt</span><small>Ein Lauf gilt nur mit Exit-Code 0 als erfolgreich beendet.</small></div>
     <div className="usage-analysis">
       <section className="usage-history" aria-label="Läufe nach Tag"><div className="usage-section-head"><h3>Verlauf</h3><span>Starts pro Tag</span></div>
@@ -147,9 +165,11 @@ export function UsagePanel({ snapshot, now, onShowAgent, onOpenWorkflow, onOpenC
       <div className="usage-section-head"><h3>Aufgaben</h3><span>{usage.cards.length} mit gespeichertem Lauf</span></div>
       {usage.cards.length ? <div className="usage-card-list">{usage.cards.slice(0, visibleCards).map((card) => {
         const details = cardDetails(card);
-        const content = <><span className="usage-card-title">{card.title}</span><span className="usage-card-details">{details}</span></>;
+        const tokens = tokenDetails(card.tokens, card.runs);
+        const content = <><span className="usage-card-title">{card.title}</span><span className="usage-card-details">{details}</span>
+          <span className="usage-run-tokens">{tokens}</span></>;
         return availableCardIds.has(card.id)
-          ? <button type="button" key={card.id} className="usage-card-row" onClick={() => onOpenCard(card.id)} aria-label={`${card.title}: ${details}; Aufgabe öffnen`}>{content}</button>
+          ? <button type="button" key={card.id} className="usage-card-row" onClick={() => onOpenCard(card.id)} aria-label={`${card.title}, ${details}, ${tokens}, Aufgabe öffnen`}>{content}</button>
           : <div key={card.id} className="usage-card-row is-missing">{content}<span>Aufgabe nicht mehr verfügbar</span></div>;
       })}</div> : <p className="usage-empty">In diesem Zeitraum gibt es keine gespeicherten Aufgabenläufe.</p>}
       {usage.cards.length > visibleCards ? <button type="button" className="usage-card-toggle" onClick={() => setVisibleCards((value) => value + 40)}>

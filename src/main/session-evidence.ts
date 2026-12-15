@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
 import { assertRunMemory, type RunGitPoint, type RunGitResult, type RunLaunchEvidence, type RunLinkedQa, type SessionRunEvidence, type VersionCheck } from '../shared/session-evidence';
 import type { StudioStore } from './store';
+import { codexTokenUsage } from '../shared/usage';
 
 type LaunchRow = {
   session_id: string; agent_name: string; agent_kind: RunLaunchEvidence['agentKind']; mode: RunLaunchEvidence['mode'];
@@ -172,6 +173,9 @@ function checkedSession(store: StudioStore, input: { projectId: string; sessionI
 export function sessionRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string }): SessionRunEvidence {
   const session = checkedSession(store, input);
   const row = store.db.prepare('SELECT * FROM session_run_evidence WHERE session_id = ?').get(session.id) as LaunchRow | undefined;
+  const receipt = store.db.prepare('SELECT input_tokens, cached_input_tokens, output_tokens FROM session_codex_usage WHERE session_id = ?')
+    .get(session.id) as { input_tokens: number | null; cached_input_tokens: number | null; output_tokens: number | null } | undefined;
+  const tokens = receipt && codexTokenUsage(receipt.input_tokens, receipt.cached_input_tokens, receipt.output_tokens);
   const sources = row ? JSON.parse(row.sources_json) as RunLaunchEvidence['sources'] : [];
   const memory = sources.includes('card-memory') ? store.db.prepare(`SELECT source_id AS id, kind, fingerprint, characters
     FROM session_run_memory WHERE session_id = ? ORDER BY position`).all(session.id) as NonNullable<RunLaunchEvidence['memory']> : [];
@@ -182,6 +186,7 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
     WHERE link.session_id = ? ORDER BY link.linked_at DESC, link.report_id`).all(session.cardId, session.projectId, session.id) as QaRow[];
   return {
     sessionId: session.id, projectId: session.projectId, cardId: session.cardId,
+    ...(tokens ? { tokens } : {}),
     launch: row ? {
       sessionId: row.session_id, agentName: row.agent_name, agentKind: row.agent_kind, mode: row.mode,
       configuredModel: row.configured_model, configuredEffort: row.configured_effort,

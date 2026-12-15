@@ -16,6 +16,8 @@ export const jointMessage = {
   overlap: 'Mehrere Änderungen betreffen denselben Pfad. Klärt die betroffenen Karten vor der Übernahme.',
   base: 'Richte zuerst den gemeinsamen Projektstand auf diesem Gerät ein.',
   withdrawn: 'Die Freigaben haben sich geändert. Prüfe die Ergebnisse erneut.',
+  branch: 'Der Zielbranch ist bereits belegt oder wurde geändert. Prüfe den lokalen Git-Stand.',
+  renew: 'Für diesen älteren Prüfstand fehlt der Zeitnachweis. Erstelle eine neue Freigabe und prüfe sie erneut.',
   pending: 'Auf diesem Gerät ist bereits eine Prüfung vorgemerkt.',
   conflict: 'Die Läufe oder Freigaben haben sich geändert. Bitte neu laden.',
   storage: 'Für die gemeinsame Vorschau ist zu wenig Platz. Versucht es später erneut.',

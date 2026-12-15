@@ -19,6 +19,8 @@ export interface JointShareGrant extends JointProject {
   grant: boolean;
 }
 export interface JointPart {
+  /** Separate from the temporary preview. Bound to a particular published review commit. */
+  branchConsent?: { granted: boolean; revision: number };
   cardId: string;
   runId: string;
   actorId: string;
@@ -92,6 +94,16 @@ export interface JointResult {
   files: JointResultFile[];
   fieldTest: null | { passed: boolean; rows: number; fields: number; detail: string };
 }
+export interface JointBranchConsent extends JointTarget {
+  selection: string; fingerprint: string; commit: string; expectedRevision: number; grant: boolean; confirmed: true;
+}
+export interface JointBranchPreview {
+  approval: string; branch: string; directory: string; commit: string; baseCommit: string;
+  files: string[]; expiresAt: string;
+}
+export interface JointBranchCreate extends JointOpen { approval: string }
+export interface JointBranchCreated { branch: string; commit: string; alreadyPresent: boolean }
+
 export interface JointOpen extends JointBuild {
   commit: string;
 }

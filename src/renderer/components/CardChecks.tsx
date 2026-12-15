@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Eye, Image, LockKeyhole, RefreshCw, ShieldCheck, Square, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { AgentPreset, Card, CardQaReport } from '../../shared/types';
 import { visualCheckErrors } from '../../shared/card-checks';
 import type { CardProofCheck, VisualCheckPreview, VisualCheckSource } from '../../shared/card-checks';
+import { specialistLabels, type SpecialistRole } from '../../shared/card-specialists';
+import { CardSpecialists, useCardSpecialists } from './CardSpecialists';
 import { notifyInboxChanged } from '../decision-navigation';
 import { CardDisclosurePanel } from './CardDisclosurePanel';
 import { DesignReviewNotices } from './DesignReviewNotices';
@@ -10,7 +12,7 @@ import { DesignQuestionDelivery } from './DesignQuestionDelivery';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import './card-checks.css';
 
-type Mode = 'proof' | 'design' | 'disclosure';
+type Mode = 'proof' | 'design' | 'disclosure' | 'specialists';
 type CheckRequest = { mode: 'design' | 'disclosure'; id: string; token: number };
 type Props = {
   card: Card;
@@ -35,6 +37,13 @@ function automatic(projectId: string) {
 export function CardChecks(props: Props) {
   const { card } = props;
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    // Removing a modal from the drawer can otherwise leave keyboard focus on the document.
+    if (wasOpen.current && !open && document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
+    wasOpen.current = open;
+  }, [open]);
   const [request, setRequest] = useState<CheckRequest | null>(null);
   const requested = props.focusDisclosureReview ?? props.focusDesignReview;
   const requestMode = props.focusDisclosureReview ? 'disclosure' : 'design';
@@ -50,6 +59,7 @@ export function CardChecks(props: Props) {
   const [problem, setProblem] = useState('');
   const [generation, setGeneration] = useState(0);
   const enabled = !card.archivedAt && typeof window !== 'undefined' && typeof window.studio?.cardProofReview === 'function';
+  const specialists = useCardSpecialists(card, props.paused, enabled);
   useEffect(() => {
     if (!enabled || ((!auto || props.paused) && !open)) return;
     let live = true;
@@ -78,14 +88,16 @@ export function CardChecks(props: Props) {
     } catch { setProblem('Diese Einstellung konnte nicht gespeichert werden.'); }
   }
   return <>
-    <button type="button" className="text-button card-check-trigger" onClick={() => {
+    <button ref={trigger} type="button" className="text-button card-check-trigger" onClick={() => {
       setRequest(null); setProof(undefined); setProblem(''); setOpen(true);
-    }} aria-haspopup="dialog" title="Zweitmeinung zu Nachweisen und Design">
+    }} aria-haspopup="dialog" title="Zweitmeinung und Fachprüfung für dieses Projekt">
       <ShieldCheck size={16} aria-hidden="true" />
-      {auto && proof ? labels[proof.state] : 'Zweitmeinung'}
+      {specialists.available ? 'Fachprüfung' : auto && proof ? labels[proof.state] : 'Zweitmeinung'}
+      {specialists.pending > 0 ? <span>· {specialists.pending} offen</span>
+        : specialists.available && auto && proof && !specialists.preview?.roles.includes('qa') && <span>· {labels[proof.state]}</span>}
     </button>
     {open && <CheckDialog key={request ? request.mode + ':' + request.id + ':' + request.token : 'normal'} {...props} request={request}
-      auto={auto} proof={proof} problem={problem}
+      auto={auto} proof={proof} problem={problem} specialists={specialists}
       onDismiss={() => setOpen(false)} onRefresh={() => setGeneration(i => i + 1)} onAuto={setAutomatic} />}
   </>;
 }
@@ -105,14 +117,17 @@ function ImagePreview({ image }: { image: string }) {
 }
 
 type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: string; request: CheckRequest | null;
+  specialists: ReturnType<typeof useCardSpecialists>;
   onDismiss: () => void; onRefresh: () => void; onAuto: (value: boolean) => void };
 
 function CheckDialog({ card, agents, agentId, paused, focusReportId, request, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
-  proof, problem, onRefresh }: DialogProps) {
+  proof, problem, onRefresh, specialists }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const running = useRef<VisualCheckSource | null>(null);
   const serial = useRef(0);
-  const [mode, setMode] = useState<Mode>(request?.mode ?? 'proof');
+  const [mode, setMode] = useState<Mode>(request?.mode ?? (specialists.available ? 'specialists' : 'proof'));
+  const [followUp, setFollowUp] = useState<{ role: SpecialistRole; fingerprint: string }>();
+  const followUpField = useRef<HTMLSelectElement>(null);
   const focusDesignReview = request?.mode === 'design' ? request : null;
   const [captures, setCaptures] = useState<CardQaReport[]>([]);
   const [reportId, setReportId] = useState(focusDesignReview?.id ?? '');
@@ -121,7 +136,8 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
   const [reviewerId, setReviewerId] = useState('');
   const [consent, setConsent] = useState('');
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || !!specialists.activity;
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -133,13 +149,23 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
   const linked = mode === 'design' && preview?.linkedAgentId;
   const defaultRecipient = hasPrompt && agentId ? agentId : linked || agentId;
   const target = available.find(item => item.id === (recipient ?? defaultRecipient));
-  const answer = mode === 'proof' ? proof : preview?.result;
-  const question = mode === 'proof' ? proof?.question : mode === 'design' && !preview?.stale ? preview?.result?.question : null;
+  const finding = mode === 'specialists' && !paused && followUp?.fingerprint === specialists.preview?.fingerprint
+    ? specialists.preview?.findings.find(item => item.role === followUp?.role) : undefined;
+  const answer = mode === 'proof' ? proof : mode === 'specialists' ? finding : mode === 'design' ? preview?.result : null;
+  const question = mode === 'design' && preview?.stale ? null : answer?.question;
+
+  useEffect(() => {
+    if (finding && followUp) {
+      followUpField.current?.focus({ preventScroll: true });
+      followUpField.current?.closest('.card-check-draft')?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [followUp]);
 
   useEffect(() => {
     const node = ref.current!;
     node.showModal();
     if (focusDesignReview) void loadCapture();
+    if (mode === 'specialists') void specialists.read();
     return () => {
       serial.current++;
       if (running.current) void window.studio.stopVisualCheck(running.current).catch(() => undefined);
@@ -148,6 +174,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
   }, []);
 
   function reset() {
+    setFollowUp(undefined);
     setConsent(''); setReviewerId(''); setRecipient(null); setPreview(undefined); setError(''); setNotice('');
   }
 
@@ -181,11 +208,17 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     finally { if (request === serial.current) setLoading(false); }
   }
 
-  function switchMode(next: Mode) {
+  function switchMode(next: Mode, capture?: string) {
     if (busy || next === mode) return;
     setMode(next); reset();
-    if (next === 'design') void loadCapture();
-    else { serial.current++; setLoading(false); if (next === 'proof') onRefresh(); }
+    if (next === 'design') {
+      if (capture) preferredReport.current = capture;
+      void loadCapture();
+    } else {
+      serial.current++; setLoading(false);
+      if (next === 'proof') onRefresh();
+      if (next === 'specialists') void specialists.read();
+    }
   }
 
   async function start() {
@@ -230,13 +263,21 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       if (mode === 'proof') {
         const fresh = await window.studio.cardProofReview(card.id);
         if (proof?.fingerprint !== fresh.fingerprint) { onRefresh(); throw new Error(); }
+      } else if (mode === 'specialists') {
+        const fresh = await window.studio.cardSpecialists(card.id);
+        if (fresh.cardId !== card.id || fresh.projectId !== card.projectId || !finding || fresh.paused ||
+            fresh.fingerprint !== followUp?.fingerprint || !fresh.findings.some(item =>
+              item.role === finding.role && item.question === question && item.observation === answer.observation)) {
+          setFollowUp(undefined); void specialists.read(); throw new Error();
+        }
       } else {
         const fresh = await window.studio.previewVisualCheck({ cardId: card.id, reportId });
         if (fresh.stale || fresh.result?.finishedAt !== preview?.result?.finishedAt ||
             fresh.result?.question !== question || fresh.linkedAgentId !== preview?.linkedAgentId) throw new Error();
       }
       if (request !== serial.current) return;
-      const source = mode === 'design' ? 'Designfrage zur Aufnahme #' + reportId.slice(0, 8) : 'Rückfrage zu den Nachweisen';
+      const source = mode === 'design' ? 'Designfrage zur Aufnahme #' + reportId.slice(0, 8)
+        : finding ? 'Rückfrage · ' + specialistLabels[finding.role] : 'Rückfrage zu den Nachweisen';
       onDismiss();
       onDraft(source + ' · Karte #' + card.id.slice(0, 6) + '\n' + answer.observation + '\n' + question, target.id);
     } catch {
@@ -259,12 +300,29 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
         <Image size={16} aria-hidden="true" />Design</button>
       <button type="button" data-check="disclosure" aria-pressed={mode === 'disclosure'} disabled={busy} onClick={() => switchMode('disclosure')}>
         <LockKeyhole size={15} aria-hidden="true" />Datenschutz</button>
+      {specialists.available && <button type="button" data-check="specialists" aria-pressed={mode === 'specialists'} disabled={busy}
+        onClick={() => switchMode('specialists')}>Fachprüfung</button>}
       {mode !== 'disclosure' && <button className="icon-button" type="button" title="Aktualisieren" aria-label="Prüfstand aktualisieren"
-        disabled={busy || loading} onClick={() => { setError(''); if (mode === 'proof') onRefresh(); else void loadCapture(); }}>
+        disabled={busy || loading} onClick={() => {
+          setError('');
+          if (mode === 'proof') onRefresh();
+          else if (mode === 'specialists') void specialists.read();
+          else void loadCapture();
+        }}>
         <RefreshCw size={15} aria-hidden="true" /></button>}
     </div>
 
-    {mode === 'disclosure' ? <CardDisclosurePanel projectId={card.projectId} cardId={card.id} paused={paused}
+    {mode === 'specialists' ? <CardSpecialists control={specialists} disabled={busy} paused={paused} questionRole={finding?.role}
+      onQuestion={role => {
+        if (finding?.role === role) setFollowUp(undefined);
+        else if (specialists.preview) setFollowUp({ role, fingerprint: specialists.preview.fingerprint });
+      }}
+      onSource={item => {
+        if (item.role === 'design' && !item.reportId) { onDismiss(); onOpenQa(); }
+        else if (item.role === 'design') switchMode('design', item.reportId);
+        else if (item.role === 'disclosure') switchMode('disclosure');
+        else switchMode('proof');
+      }} /> : mode === 'disclosure' ? <CardDisclosurePanel projectId={card.projectId} cardId={card.id} paused={paused}
       reviewId={request?.mode === 'disclosure' ? request.id : undefined} /> : mode === 'proof' ? <>
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {proof ? <div className="card-check-answer" role="status">
@@ -333,12 +391,12 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     {notice && <p role="status">{notice}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {question && <div className="card-check-draft">
-      <h3>Rückfrage</h3><p>{question}</p>
+      <h3>Rückfrage{finding && ' · ' + specialistLabels[finding.role]}</h3><p>{question}</p>
       {mode === 'design' && preview?.result && <DesignQuestionDelivery
         key={reportId + ':' + preview.result.finishedAt} cardId={card.id} reportId={reportId} question={question}
         finishedAt={preview.result.finishedAt} disabled={busy || paused || preview.paused} />}
       <label className="card-check-field">Agent für einen neuen Auftrag
-        <select value={target?.id ?? ''} disabled={busy} onChange={event => setRecipient(event.target.value)}>
+        <select ref={followUpField} value={target?.id ?? ''} disabled={busy} onChange={event => setRecipient(event.target.value)}>
           <option value="">Profil wählen</option>{available.map(item =>
             <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.id === linked ? ' · Verknüpfter Lauf' : ''}</option>)}
         </select>

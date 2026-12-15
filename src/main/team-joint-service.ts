@@ -1,7 +1,10 @@
 import { jointMessage } from '../shared/team-joint-messages';
 import { randomUUID } from 'node:crypto';
 import { TeamJointWatch } from './team-joint-watch';
-import type { JointProject, JointWatchRequest, JointCancelWatch } from '../shared/team-joint-result';
+import { JointProjectSnapshot } from './team-joint-project';
+import type { JointProjectRequest, JointProjectPreview } from '../shared/team-joint-project';
+import type { JointProject, JointWatchRequest, JointCancelWatch, JointBranchConsent, JointBranchCreate,
+  JointBranchPreview, JointBranchCreated } from '../shared/team-joint-result';
 import type Database from 'better-sqlite3';
 import { TEAM_CARD_LIMIT, type TeamCoordinationRef } from '../shared/team-coordination';
 import { validManagerId, validManagerCheck } from '../shared/team-manager-check-validation';
@@ -12,7 +15,7 @@ import type { TeamRemoteClient } from './team-remote-client';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import { readTeamResultFile } from './team-result-file';
 import { readTeamCheckoutHead } from './team-agent-checkout';
-import { confirmedJointFolder, prepareJointCheckout, type JointReceipt } from './team-joint-checkout';
+import { confirmedJointFolder, createJointBranch, reviewBranch, prepareJointCheckout, type JointReceipt } from './team-joint-checkout';
 import { COMMIT, SHA, JOINT_MAX_FILES, disjointPaths, jointDigest, jointFiles, jointHash, jointInfo, jointPath,
   jointScope, type JointContribution } from './team-joint-files';
 
@@ -40,8 +43,13 @@ export function checkedJointOverview(raw: unknown, scope: JointScope): JointOver
       typeof p.fileCount !== 'number' || !Number.isSafeInteger(p.fileCount) || p.fileCount < 1 || p.fileCount > JOINT_MAX_FILES ||
       !(p.digest === null && p.sharedAt === null || p.canShare && validHash(p.digest) &&
         typeof p.sharedAt === 'string' && p.sharedAt.length <= 30 && Number.isFinite(Date.parse(p.sharedAt)))) throw Error(INVALID);
+    const consent = p.branchConsent;
+    if (consent !== undefined && (!object(consent) || typeof consent.granted !== 'boolean' || !p.digest ||
+      typeof consent.revision !== 'number' || !Number.isSafeInteger(consent.revision) || consent.revision < 0 ||
+      (consent.granted && !consent.revision))) throw Error(INVALID);
     cards.add(p.cardId); runs.add(p.runId);
     return { cardId: p.cardId, actorId: p.actorId, runId: p.runId, fileCount: p.fileCount, generation: p.generation, canShare: p.canShare,
+      ...(consent ? { branchConsent: { granted: consent.granted as boolean, revision: consent.revision as number } } : {}),
       digest: p.digest, sharedAt: p.sharedAt };
   });
   const fingerprint = parts.every(p => p.digest) ? jointHash([raw.selection, parts.map(p => [p.generation, p.digest])]) : null;
@@ -60,6 +68,8 @@ export function checkedJointOverview(raw: unknown, scope: JointScope): JointOver
     view.report = { checkedAt: report.checkedAt, sharedAt: report.sharedAt, commit: report.commit,
       outcome: report.outcome as NonNullable<JointOverview['report']>['outcome'] };
   }
+  if (parts.some(p => p.branchConsent) && (!view.report || view.report.outcome === 'fields-failed'
+    || parts.some(p => !p.branchConsent))) throw Error(INVALID);
   return view;
 }
 
@@ -110,6 +120,8 @@ export class TeamJointService {
   });
   private readonly approvals = new Map<string, { key: string; expires: number }>();
   private readonly active = new Set<string>();
+  private readonly branchApprovals = new Map<string, { key: string; expires: number }>();
+  private rendering = false;
 
   constructor(private readonly db: Database.Database, private readonly remote: Remote,
     private readonly device: Device, private readonly worktreeBase: string, private readonly appData: string,
@@ -201,6 +213,24 @@ export class TeamJointService {
     }, actor), scope);
     if (next.selection !== selection || !next.parts.some(p => p.runId === run.id && p.digest === digest))
       throw Error(INVALID);
+    return next;
+  }
+
+  async branchConsent(input: JointBranchConsent) {
+    const scope = jointScope(input);
+    if (input.confirmed !== true || !validManagerId(input.cardId) || !validManagerId(input.runId)
+      || typeof input.grant !== 'boolean' || !validHash(input.fingerprint) || !validHash(input.selection)
+      || typeof input.commit !== 'string' || !COMMIT.test(input.commit)
+      || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw Error(CHANGED);
+    const actor = await this.actor(scope);
+    const response = await this.remote.jointResult(scope, { action: 'branch-consent', runId: input.runId,
+      cardId: input.cardId, deviceId: this.device.deviceId(), expectedRevision: input.expectedRevision, grant: input.grant,
+      confirmed: true, fingerprint: input.fingerprint, commit: input.commit, selection: input.selection }, actor);
+    const next = checkedJointOverview(response, scope);
+    const part = next.parts.find(p => p.runId === input.runId && p.cardId === input.cardId && p.actorId === actor.memberId);
+    if (next.selection !== input.selection || next.fingerprint !== input.fingerprint || next.report?.commit !== input.commit ||
+      part?.branchConsent?.granted !== input.grant || part.branchConsent.revision !== input.expectedRevision + 1)
+      throw Error(CHANGED);
     return next;
   }
 
@@ -302,18 +332,45 @@ export class TeamJointService {
     } finally { this.active.delete(id); }
   }
 
-  private async verified(input: JointOpen) {
+  private async verified(input: JointProjectRequest, render = false) {
     const scope = jointScope(input);
     const actor = await this.actor(scope);
-    const { id, overview } = await this.ownerView(scope, actor, input);
+    const { id, overview, checkout } = await this.ownerView(scope, actor, input);
     const receipt = this.saved(id);
     if (!receipt || receipt.commit !== input.commit || receipt.fingerprint !== input.fingerprint ||
       receipt.baseCommit !== overview.baseCommit) throw Error(NOT_READY);
-    const folder = await confirmedJointFolder(this.appData, receipt);
-    await this.ownerView(scope, actor, input);
+    const snapshot = render ? new JointProjectSnapshot(receipt) : undefined;
+    const folder = await confirmedJointFolder(this.appData, receipt, snapshot?.collect);
+    let preview: JointProjectPreview | undefined;
+    if (snapshot) {
+      checkedContributions(snapshot.contributions(), overview);
+      if (receipt.contributions.some((part, i) => part.cardId !== overview.parts[i]?.cardId)) throw Error(CHANGED);
+      preview = await snapshot.preview(folder, input);
+    }
+    const next = await this.ownerView(scope, actor, input);
+    if (next.checkout !== checkout || JSON.stringify(next.overview) !== JSON.stringify(overview)) throw Error(CHANGED);
     if (await confirmedJointFolder(this.appData, receipt) !== folder) throw Error(NOT_READY);
     await this.remote.checkoutSession(scope.workspaceId, actor);
-    return { folder, receipt, scope, actor, overview };
+    if (snapshot) {
+      const current = this.saved(id);
+      if (current?.commit !== receipt.commit || current.directory !== receipt.directory ||
+        current.checkoutHash !== receipt.checkoutHash) throw Error(CHANGED);
+    }
+    return { folder, receipt, scope, actor, overview, preview, checkout };
+  }
+
+  async projectPreview(input: JointProjectRequest): Promise<JointProjectPreview> {
+    if (!input || input.confirmed !== true || (input.viewport !== undefined &&
+      input.viewport !== 'desktop' && input.viewport !== 'mobile') ||
+      (input.page !== undefined && (typeof input.page !== 'string' || !jointPath(input.page)))) throw Error(INVALID);
+    // A read-only capture must not consume or interrupt a scheduled check for another group.
+    if (this.rendering) throw Error(jointMessage.busy);
+    this.rendering = true;
+    try {
+      const { preview } = await this.verified(input, true);
+      if (!preview) throw Error(NOT_READY);
+      return preview;
+    } finally { this.rendering = false; }
   }
 
   async publish(input: JointOpen) {
@@ -321,11 +378,53 @@ export class TeamJointService {
     if (!receipt.outcome) throw Error(NOT_READY);
     const value = await this.remote.jointResult(scope, { action: 'publish', selection: overview.selection,
       fingerprint: receipt.fingerprint, commit: receipt.commit, checkedAt: receipt.builtAt, outcome: receipt.outcome,
+      ...(receipt.commitDate ? { reproducible: true } : {}),
       confirmed: true }, actor);
     const next = checkedJointOverview(value, scope);
     if (next.fingerprint !== receipt.fingerprint || next.report?.commit !== receipt.commit ||
       next.report.checkedAt !== receipt.builtAt || next.report.outcome !== receipt.outcome) throw Error(INVALID);
     return next;
+  }
+
+  private async approvedBranch(input: JointOpen) {
+    const { folder, receipt, scope, actor, overview, checkout } = await this.verified(input);
+    if (!receipt.commitDate || !receipt.paths) throw Error(jointMessage.renew);
+    if (!overview.report || overview.report.commit !== receipt.commit || overview.report.outcome === 'fields-failed'
+      || receipt.builtAt !== overview.report.checkedAt || receipt.outcome !== overview.report.outcome ||
+      overview.parts.some(p => !p.branchConsent?.granted)) throw Error(jointMessage.withdrawn);
+    const data = checkedContributions(overview.parts.map((part, i) => ({
+      runId: part.runId, files: readLocal(folder, receipt.paths![i] ?? []),
+    })), overview);
+    const key = jointHash([scope, actor.fingerprint, overview, receipt.checkoutHash, checkout]);
+    return { key, checkout, receipt, overview, data };
+  }
+
+  async prepareBranch(input: JointOpen): Promise<JointBranchPreview> {
+    const { key, checkout, receipt, data } = await this.approvedBranch(input);
+    for (const [id, row] of this.branchApprovals) {
+      if (row.key === key || row.expires <= Date.now() || this.branchApprovals.size >= 8) this.branchApprovals.delete(id);
+    }
+    const approval = randomUUID(), expires = Date.now() + 120_000;
+    this.branchApprovals.set(approval, { key, expires });
+    return { approval, branch: reviewBranch(receipt.commit), directory: checkout, commit: receipt.commit,
+      baseCommit: receipt.baseCommit, files: data.flatMap(c => c.files.map(f => f.path)), expiresAt: new Date(expires).toISOString() };
+  }
+
+  async createBranch(input: JointBranchCreate): Promise<JointBranchCreated> {
+    const approval = this.branchApprovals.get(input.approval);
+    this.branchApprovals.delete(input.approval);
+    if (!approval || input.confirmed !== true || approval.expires <= Date.now()) throw Error(CHANGED);
+    if (this.active.size) throw Error(jointMessage.busy);
+    this.active.add(input.approval);
+    try {
+      const current = async () => {
+        const next = await this.approvedBranch(input);
+        if (next.key !== approval.key || approval.expires <= Date.now()) throw Error(CHANGED);
+        return next;
+      };
+      return await createJointBranch({ ...await current(), appData: this.appData,
+        revalidate: async () => { await current(); } });
+    } finally { this.active.delete(input.approval); }
   }
 
   async open(input: JointOpen): Promise<boolean> {
