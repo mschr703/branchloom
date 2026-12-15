@@ -6,6 +6,7 @@ import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import type { Mutate } from './shared';
+import { CardChecks } from './CardChecks';
 import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
@@ -103,6 +104,8 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
   const [metadataError, setMetadataError] = useState('');
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
+  const promptField = useRef<HTMLTextAreaElement>(null);
+  const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' } | null>(null);
   const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState('');
@@ -165,6 +168,17 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
     });
     return () => { current = false; };
   }, [card.id]);
+  // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
+  useEffect(() => {
+    if (!checkFocus) return;
+    setCheckFocus(null);
+    if (checkFocus.cardId !== card.id) return;
+    const field = checkFocus.field === 'prompt' ? promptField.current
+      : drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
+    field?.focus({ preventScroll: true });
+    if (field && field === promptField.current) field.setSelectionRange(field.value.length, field.value.length);
+    field?.scrollIntoView?.({ block: 'center' });
+  }, [checkFocus, card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
     if (focusQaSetup !== undefined) {
@@ -423,7 +437,18 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
       if (!first || !last) return;
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={closePanel}><X size={19} /></button></header>
+    }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
+          <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
+            focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
+            paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
+            onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}
+            onDraft={(question, target) => {
+              if (lastCard.current.id !== card.id) return;
+              setAgentId(target);
+              setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
+              setCheckFocus({ cardId: card.id, field: 'prompt' });
+            }} />
+          <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
@@ -496,7 +521,7 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
         <div className="section-heading"><Bot size={19} /><h3>Agent</h3></div>
         <p className="section-copy">{card.archivedAt ? 'Diese Karte ist archiviert. Stelle sie wieder her, bevor ein Agent weiterarbeitet.' : columnAgent ? <>Für „{cardColumn?.name}“ ist <AgentIdentity agent={columnAgent} /> eingestellt. Dieser Start verwendet den Spaltenagenten, sofern du ihn hier nicht wechselst.</> : cardColumn?.agentId ? 'Der Spaltenagent ist deaktiviert oder nicht mehr verfügbar. Wähle einen anderen Agenten für diesen Start.' : 'Für diese Spalte ist kein Agent eingestellt. Wähle einen Agenten nur, wenn du diese Karte bewusst starten möchtest.'}</p>
         {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>Agent für diesen Start: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : 'Agent wechseln'}</> : <>Agent wechseln · aktuell <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">Agent nur für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">Agent für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">Agent wählen</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
-        <label className="field-label">Auftrag<textarea rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder="Was soll der Agent an dieser Karte tun?" /></label>
+        <label className="field-label">Auftrag<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder="Was soll der Agent an dieser Karte tun?" /></label>
         {chosenAgent?.kind === 'codex' ? <><label className="field-label">Codex-Laufmodus<select aria-label="Codex-Laufmodus" value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">Einzellauf · ohne gespeicherten Codex-Chat</option><option value="interactive">Interaktiv · als Codex-Chat gespeichert</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? 'Der Lauf endet nach einer Antwort. Branchloom speichert die Ausgabe und prüft danach den Git-Stand; währenddessen kannst du keine Nachricht senden.' : 'Du kannst während des Laufs schreiben und das Codex-Gespräch später fortsetzen. Es erscheint auch in deiner Codex-Chatliste.'}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> Isolierten Git-Worktree für diese Sitzung verwenden</span></label>
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />

@@ -13,6 +13,8 @@ import { readTeamInviteCode } from '../shared/team-invite-code';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
+import { cardProofReview } from './card-proof-review';
+import { VisualCheckService } from './visual-check-service';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
 import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRevision, teamReviewRooms } from './team-review';
 import { TeamReviewHttp } from './team-review-http';
@@ -268,6 +270,16 @@ function mustStore(): StudioStore {
 
 function installIpc(): void {
   const db = mustStore();
+  const visualChecks = new VisualCheckService(db);
+  app.once('before-quit', () => visualChecks.dispose());
+  app.on('browser-window-created', (_event, candidate) => {
+    candidate.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (candidate === window && isMainFrame && !isInPlace) visualChecks.dispose();
+    });
+    const cancelReview = () => { if (candidate === window) visualChecks.dispose(); };
+    candidate.webContents.on('render-process-gone', cancelReview);
+    candidate.on('close', cancelReview);
+  });
   const userDataDirectory = app.getPath('userData');
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
@@ -1072,7 +1084,11 @@ function installIpc(): void {
     queueEngine.onBoardChanged(gate.projectId);
     return gate;
   });
-  bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => db.saveAgent(input));
+  bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
+    const saved = db.saveAgent(input);
+    if (input.id) visualChecks.cancelReviewer(input.id);
+    return saved;
+  });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
   bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory }: Parameters<StudioAPI['startSession']>[0]) =>
     runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, directCardStart: true }));
@@ -1143,7 +1159,10 @@ function installIpc(): void {
   bind('setQueueAutoApproveRouteSteps', (input: Parameters<StudioAPI['setQueueAutoApproveRouteSteps']>[0]) => db.setQueueAutoApproveRouteSteps(input));
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
-    if (input.paused) queueEngine.cancelProjectRetry(input.projectId);
+    if (input.paused) {
+      visualChecks.cancelProject(input.projectId);
+      queueEngine.cancelProjectRetry(input.projectId);
+    }
     return state;
   });
   bind('queueCandidates', (projectId: string) => db.projectQueue(projectId).continueBlocked
@@ -1412,6 +1431,10 @@ function installIpc(): void {
   bind('bugScenarios', (cardId: string) => bugScenarios(db, cardId));
   bind('bugScenarioRuns', (scenarioId: string) => bugScenarioRuns(db, scenarioId));
   bind('runBugScenario', (scenarioId: string) => runBugScenario(db, devRunner, scenarioId));
+  bind('cardProofReview', (cardId: string) => cardProofReview(db, cardId));
+  bind('previewVisualCheck', (input: Parameters<StudioAPI['previewVisualCheck']>[0]) => visualChecks.preview(input));
+  bind('startVisualCheck', (input: Parameters<StudioAPI['startVisualCheck']>[0]) => visualChecks.start(input));
+  bind('stopVisualCheck', (input: Parameters<StudioAPI['stopVisualCheck']>[0]) => visualChecks.stop(input));
   bind('cardQaReports', (cardId: string) => cardQaReports(db, cardId));
   bind('runCardQa', (input: Parameters<StudioAPI['runCardQa']>[0]) => runCardQa(db, input));
   bind('runCardQaBatch', (input: Parameters<StudioAPI['runCardQaBatch']>[0]) => runCardQaBatch(db, input));

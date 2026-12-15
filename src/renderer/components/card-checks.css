@@ -1,0 +1,90 @@
+.card-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; }
+.card-header-tools .text-button.card-check-trigger,
+.card-header-tools .text-button.card-replay-jump {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; margin: 0;
+  min-height: 32px; font-size: 13px; font-weight: 500; color: var(--muted);
+}
+.card-header-tools .text-button.card-check-trigger { color: var(--text); }
+.card-header-tools .text-button:hover { text-decoration: underline; text-underline-offset: 4px; }
+dialog.card-check-dialog {
+  width: min(568px, calc(100vw - 32px)); max-height: min(88dvh, 840px); margin: auto;
+  padding: 24px; border: 1px solid var(--border); border-radius: 12px; color: var(--text);
+  background: var(--surface); box-shadow: 0 16px 50px #0002;
+  font-size: 14px; line-height: 1.5; letter-spacing: normal; text-align: left;
+  font-variant-numeric: tabular-nums; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.card-check-dialog[open] { display: flex; flex-direction: column; gap: 16px; }
+.card-check-dialog[open] > * { flex-shrink: 0; min-width: 0; }
+.card-check-dialog::backdrop { background: rgb(20 20 24 / 42%); }
+.card-check-dialog header, .card-check-tabs, .card-check-balance, .card-check-working {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.card-check-dialog header { align-items: start; }
+.card-check-dialog header > div { min-width: 0; }
+.card-check-dialog header h2 { font-size: 21px; line-height: 1.25; margin: 0; letter-spacing: -.025em; font-weight: 575; }
+.card-check-dialog h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; font-size: 15px; font-weight: 575; }
+.card-check-dialog p { margin: 0; font-size: 14px; }
+.card-check-dialog header p { color: var(--muted); margin-top: 4px; }
+:root[data-theme] .card-check-dialog[open] small, .card-check-balance {
+  display: block; color: var(--muted); font-size: 13px; line-height: 1.45;
+  letter-spacing: normal; text-transform: none; font-weight: 425;
+}
+.card-check-dialog .card-check-balance { display: flex; }
+.card-check-balance strong { color: var(--text); white-space: nowrap; font-weight: 550; }
+.card-check-dialog .card-check-tabs { justify-content: start; gap: 20px; border-bottom: 1px solid var(--border); }
+.card-check-dialog .card-check-tabs button[data-check] {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 0 10px;
+  border: none; border-radius: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--muted); font-weight: 500; font-size: 14px;
+}
+.card-check-dialog .card-check-tabs [data-check][aria-pressed=true],
+.card-check-dialog .card-check-tabs button[data-check]:hover { color: var(--text); border-color: currentColor; }
+.card-check-tabs .icon-button { margin-left: auto; }
+.card-check-dialog .card-check-answer, .card-check-dialog .card-check-draft { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.card-check-dialog .card-check-draft { border-top: 1px solid var(--border); padding-top: 16px; gap: 10px; }
+.card-check-dialog .card-check-field, .card-check-option { font-weight: 500; font-size: 14px; }
+.card-check-dialog .card-check-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.card-check-dialog .card-check-field select { min-height: 38px; width: 100%; text-overflow: ellipsis; }
+.card-check-dialog .card-check-option { display: flex; gap: 10px; align-items: start; cursor: pointer; }
+.card-check-dialog .card-check-option input { width: 16px; height: 16px; min-height: 0; margin: 3px 0 0; flex: none; }
+.card-check-dialog .card-check-option small { margin-top: 4px; }
+.card-check-dialog .card-check-option > span { min-width: 0; }
+.card-check-dialog button:is(.primary-button,.secondary-button) {
+  display: inline-flex; justify-content: center; align-items: center; gap: 8px; justify-self: start;
+  min-height: 38px; white-space: normal; font-size: 14px;
+}
+.card-check-image { position: relative; }
+.card-check-image-scroll { overflow: auto; max-height: 48dvh; border: 1px solid var(--border); border-radius: 6px; }
+.card-check-image .card-check-preview { display: block; width: 100%; height: auto; max-height: 29dvh; object-fit: contain; }
+.card-check-image-scroll[data-zoomed=true] .card-check-preview {
+  width: auto; min-width: 100%; max-width: none; max-height: none;
+}
+.card-check-dialog .card-check-image .icon-button {
+  position: absolute; top: 6px; right: 6px; border: 1px solid var(--border); background: var(--surface);
+}
+.card-check-image:has([data-zoomed=true]) .icon-button { top: -50px; right: 0; }
+.card-check-image:has([data-zoomed=true]) { margin-top: 50px; }
+@media (min-width: 960px) {
+  dialog.card-check-dialog[open][data-comparison=true] {
+    display: grid; width: min(974px, calc(100vw - 80px)); align-items: start;
+    grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr);
+    grid-template-rows: auto auto auto auto 1fr; column-gap: 24px;
+  }
+  .card-check-dialog[data-comparison=true] > * { grid-column: 1; }
+  .card-check-dialog[data-comparison=true] > :is(header,.card-check-tabs,.inline-error) { grid-column: 1 / -1; }
+  .card-check-dialog[data-comparison=true] .card-check-draft {
+    grid-column: 2; grid-row: 3 / span 3; border-top: 0; border-left: 1px solid var(--border);
+    padding: 0 0 0 24px; gap: 14px; align-self: stretch; align-content: start;
+  }
+}
+@media (max-width: 540px) {
+  dialog.card-check-dialog { padding: 16px; width: calc(100vw - 20px); max-height: calc(100dvh - 28px); }
+  .card-check-dialog[open] { gap: 12px; }
+  .card-check-dialog .card-check-tabs { gap: 12px; }
+  .card-check-dialog .card-check-tabs button[data-check] { font-size: 13px; gap: 4px; }
+  .card-check-dialog[open] :is(button[type],select), .card-header-tools button.text-button { min-height: 44px; }
+  .card-check-dialog .icon-button { width: 44px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .card-check-dialog button:active:not(:disabled) { transform: scale(.97); transition: transform 75ms ease-out; }
+}

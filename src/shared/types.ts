@@ -696,6 +696,10 @@ export interface StudioAPI {
   bugScenarios(cardId: string): Promise<import('./bug-replay').BugScenario[]>;
   bugScenarioRuns(scenarioId: string): Promise<import('./bug-replay').BugReplayResult[]>;
   runBugScenario(scenarioId: string): Promise<import('./bug-replay').BugReplayResult>;
+  cardProofReview(cardId: string): Promise<import('./card-checks').CardProofCheck>;
+  previewVisualCheck(input: import('./card-checks').VisualCheckSource): Promise<import('./card-checks').VisualCheckPreview>;
+  startVisualCheck(input: import('./card-checks').StartVisualCheck): Promise<import('./card-checks').VisualCheckPreview>;
+  stopVisualCheck(input: import('./card-checks').VisualCheckSource): Promise<void>;
   cardQaReports(cardId: string): Promise<CardQaReport[]>;
   runCardQa(input: { cardId: string; url: string; viewport: CardQaViewport }): Promise<CardQaReport>;
   runCardQaBatch(input: { cardId: string; urls: string[]; viewport: CardQaViewport }): Promise<CardQaBatchResult>;

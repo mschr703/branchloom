@@ -1,0 +1,325 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Check, Eye, Image, RefreshCw, ShieldCheck, Square, X, ZoomIn, ZoomOut } from 'lucide-react';
+import type { AgentPreset, Card, CardQaReport } from '../../shared/types';
+import { visualCheckErrors } from '../../shared/card-checks';
+import type { CardProofCheck, VisualCheckPreview, VisualCheckSource } from '../../shared/card-checks';
+import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import './card-checks.css';
+
+type Mode = 'proof' | 'design';
+type Props = {
+  card: Card;
+  agents: AgentPreset[];
+  agentId: string;
+  paused: boolean;
+  focusReportId?: string;
+  hasPrompt?: boolean;
+  onDraft: (question: string, agentId: string) => void;
+  onOpenQa: () => void;
+};
+const labels = { missing: 'Nachweis fehlt', stale: 'Stand prüfen', failed: 'Fehler gemeldet', documented: 'Nachweise verknüpft' };
+const timestamp = (value: string) => new Date(value).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+const idFor = (id: string) => 'branchloom:card-proof:v1:' + id;
+function automatic(projectId: string) {
+  try { return localStorage.getItem(idFor(projectId)) === 'on'; } catch { return false; }
+}
+
+/** Only a local, read-only inventory may refresh by itself. Image transfer always needs a separate click. */
+export function CardChecks(props: Props) {
+  const { card } = props;
+  const [open, setOpen] = useState(false);
+  const [auto, setAuto] = useState(() => automatic(card.projectId));
+  const [proof, setProof] = useState<CardProofCheck>();
+  const [problem, setProblem] = useState('');
+  const [generation, setGeneration] = useState(0);
+  const enabled = !card.archivedAt && typeof window !== 'undefined' && typeof window.studio?.cardProofReview === 'function';
+  useEffect(() => {
+    if (!enabled || (!auto && !open)) return;
+    let live = true;
+    let pending = false;
+    const read = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const next = await window.studio.cardProofReview(card.id);
+        if (live) { setProof(current => current?.fingerprint === next.fingerprint ? current : next); setProblem(''); }
+      } catch {
+        if (live) { setProof(undefined); setProblem('Belege konnten nicht geladen werden.'); }
+      } finally { pending = false; }
+    };
+    void read();
+    const timer = auto ? setInterval(read, 8_000) : undefined;
+    document.addEventListener('visibilitychange', read);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
+  }, [auto, open, enabled, card.id, card.updatedAt, generation]);
+
+  if (!enabled) return null;
+  function setAutomatic(value: boolean) {
+    try {
+      localStorage.setItem(idFor(card.projectId), value ? 'on' : 'off');
+      setAuto(value); setProblem('');
+    } catch { setProblem('Diese Einstellung konnte nicht gespeichert werden.'); }
+  }
+  return <>
+    <button type="button" className="text-button card-check-trigger" onClick={() => {
+      setProof(undefined); setProblem(''); setOpen(true);
+    }} aria-haspopup="dialog" title="Zweitmeinung zu Nachweisen und Design">
+      <ShieldCheck size={16} aria-hidden="true" />
+      {auto && proof ? labels[proof.state] : 'Zweitmeinung'}
+    </button>
+    {open && <CheckDialog {...props} auto={auto} proof={proof} problem={problem}
+      onDismiss={() => setOpen(false)} onRefresh={() => setGeneration(i => i + 1)} onAuto={setAutomatic} />}
+  </>;
+}
+
+function ImagePreview({ image }: { image: string }) {
+  const [zoomed, setZoomed] = useState(false);
+  const label = zoomed ? 'Ganzes Bild anzeigen' : 'Bild vergrößern';
+  return <div className="card-check-image">
+    <div className="card-check-image-scroll" tabIndex={zoomed ? 0 : undefined}
+      role="region" aria-label="Gespeicherte Aufnahme" data-zoomed={zoomed}>
+      <img className="card-check-preview" src={image} alt="Gespeicherte Browser-Aufnahme der ausgewählten Karte" />
+    </div>
+    <button type="button" className="icon-button" aria-label={label} title={label} onClick={() => setZoomed(value => !value)}>
+      {zoomed ? <ZoomOut size={18} aria-hidden="true" /> : <ZoomIn size={18} aria-hidden="true" />}
+    </button>
+  </div>;
+}
+
+type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: string;
+  onDismiss: () => void; onRefresh: () => void; onAuto: (value: boolean) => void };
+
+function CheckDialog({ card, agents, agentId, paused, focusReportId, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
+  proof, problem, onRefresh }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const running = useRef<VisualCheckSource | null>(null);
+  const serial = useRef(0);
+  const [mode, setMode] = useState<Mode>('proof');
+  const [captures, setCaptures] = useState<CardQaReport[]>([]);
+  const [reportId, setReportId] = useState('');
+  const [preview, setPreview] = useState<VisualCheckPreview>();
+  const [reviewerId, setReviewerId] = useState('');
+  const [consent, setConsent] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [recipient, setRecipient] = useState<string | null>(null);
+  const available = agents.filter(item => item.enabled);
+  const reviewers = preview?.reviewers ?? [];
+  const reviewer = reviewers.find(item => item.id === reviewerId);
+  const authorization = reviewer?.approval;
+  const linked = mode === 'design' && preview?.linkedAgentId;
+  const defaultRecipient = hasPrompt && agentId ? agentId : linked || agentId;
+  const target = available.find(item => item.id === (recipient ?? defaultRecipient));
+  const answer = mode === 'proof' ? proof : preview?.result;
+  const question = mode === 'proof' ? proof?.question : !preview?.stale ? preview?.result?.question : null;
+
+  useEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => {
+      serial.current++;
+      if (running.current) void window.studio.stopVisualCheck(running.current).catch(() => undefined);
+      node.close();
+    };
+  }, []);
+
+  function reset() {
+    setConsent(''); setReviewerId(''); setRecipient(null); setPreview(undefined); setError(''); setNotice('');
+  }
+
+  async function loadCapture(id?: string) {
+    if (busy) return;
+    const request = ++serial.current;
+    reset(); setLoading(true);
+    try {
+      let selected = id;
+      if (!id) {
+        const list = (await window.studio.cardQaReports(card.id)).filter(item =>
+          item.cardId === card.id && item.projectId === card.projectId && item.screenshotAvailable);
+        if (request !== serial.current) return;
+        setCaptures(list);
+        const preferred = mode === 'design' ? reportId : focusReportId;
+        if (preferred && list.length && !list.some(item => item.id === preferred)) {
+          setReportId('');
+          setError('Die gewählte Aufnahme fehlt. Wähle eine andere Aufnahme aus.');
+          return;
+        }
+        selected = list.length ? preferred || list[0]!.id : undefined;
+      }
+      setReportId(selected ?? '');
+      if (!selected) return;
+      const image = await window.studio.previewVisualCheck({ cardId: card.id, reportId: selected });
+      if (request !== serial.current) return;
+      setPreview(image);
+      if (image.reviewers.length === 1) setReviewerId(image.reviewers[0]!.id);
+    } catch { if (request === serial.current) setError('Die Aufnahme ist nicht verfügbar. Lade die Liste neu.'); }
+    finally { if (request === serial.current) setLoading(false); }
+  }
+
+  function switchMode(next: Mode) {
+    if (busy || next === mode) return;
+    setMode(next); reset();
+    if (next === 'design') void loadCapture();
+    else { serial.current++; setLoading(false); onRefresh(); }
+  }
+
+  async function start() {
+    if (busy || running.current || !reviewer || !authorization || consent !== authorization || paused ||
+        !preview || preview.paused || preview.stale || preview.result || preview.attempts >= preview.limit) return;
+    const request = ++serial.current;
+    const source = { cardId: card.id, reportId };
+    running.current = source;
+    setError(''); setNotice(''); setBusy(true); setConsent('');
+    try {
+      const updated = await window.studio.startVisualCheck({ ...source, reviewerId, approval: authorization, confirmed: true });
+      if (request === serial.current) setPreview(updated);
+    } catch (reason) {
+      if (request !== serial.current) return;
+      const message = reason instanceof Error ? reason.message : '';
+      const known = Object.values(visualCheckErrors).find(text => message.endsWith(text));
+      if (message.endsWith('Prüfung gestoppt.')) setNotice('Bildprüfung gestoppt. Der Versuch zählt zum Tageslimit.');
+      else setError(known ?? 'Keine neue Zweitmeinung gespeichert. Prüfe Aufnahme, Profil und Codex-Anmeldung.');
+      try {
+        const fresh = await window.studio.previewVisualCheck(source);
+        if (request === serial.current) setPreview(fresh);
+      } catch { if (request === serial.current) setPreview(undefined); }
+    } finally {
+      running.current = null;
+      if (request === serial.current) { setBusy(false); setStopping(false); }
+    }
+  }
+
+  async function stop() {
+    if (!running.current || stopping) return;
+    setStopping(true);
+    try { await window.studio.stopVisualCheck(running.current); }
+    catch { setError('Stopp konnte nicht bestätigt werden.'); setStopping(false); }
+  }
+
+  async function draft() {
+    if (!target || busy || !question || !answer) return;
+    const request = ++serial.current;
+    setBusy(true); setError('');
+    try {
+      if (mode === 'proof') {
+        const fresh = await window.studio.cardProofReview(card.id);
+        if (proof?.fingerprint !== fresh.fingerprint) { onRefresh(); throw new Error(); }
+      } else {
+        const fresh = await window.studio.previewVisualCheck({ cardId: card.id, reportId });
+        if (fresh.stale || fresh.result?.finishedAt !== preview?.result?.finishedAt ||
+            fresh.result?.question !== question || fresh.linkedAgentId !== preview?.linkedAgentId) throw new Error();
+      }
+      if (request !== serial.current) return;
+      const source = mode === 'design' ? 'Designfrage zur Aufnahme #' + reportId.slice(0, 8) : 'Rückfrage zu den Nachweisen';
+      onDismiss();
+      onDraft(source + ' · Karte #' + card.id.slice(0, 6) + '\n' + answer.observation + '\n' + question, target.id);
+    } catch {
+      if (request === serial.current) setError('Der Stand konnte nicht bestätigt werden. Bitte aktualisieren.');
+    } finally { if (request === serial.current) setBusy(false); }
+  }
+
+  return <dialog className="card-check-dialog" ref={ref} aria-labelledby="card-check-title"
+    data-comparison={mode === 'design' && Boolean(question)}
+    onKeyDown={event => event.stopPropagation()}
+    onCancel={event => { event.preventDefault(); if (!busy) onDismiss(); }}>
+    <header>
+      <div><h2 id="card-check-title">Zweitmeinung</h2><p>#{card.id.slice(0, 6)} · {card.title}</p></div>
+      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label="Zweitmeinung schließen"><X size={18} /></button>
+    </header>
+    <div className="card-check-tabs" role="group" aria-label="Prüfbereich">
+      <button type="button" data-check="proof" aria-pressed={mode === 'proof'} disabled={busy} onClick={() => switchMode('proof')}>
+        <ShieldCheck size={16} aria-hidden="true" />Nachweise</button>
+      <button type="button" data-check="design" aria-pressed={mode === 'design'} disabled={busy} onClick={() => switchMode('design')}>
+        <Image size={16} aria-hidden="true" />Design</button>
+      <button className="icon-button" type="button" title="Aktualisieren" aria-label="Prüfstand aktualisieren"
+        disabled={busy || loading} onClick={() => { setError(''); if (mode === 'proof') onRefresh(); else void loadCapture(); }}>
+        <RefreshCw size={15} aria-hidden="true" /></button>
+    </div>
+
+    {mode === 'proof' ? <>
+      {problem && <p role="alert" className="inline-error">{problem}</p>}
+      {proof ? <div className="card-check-answer" role="status">
+        <h3>{proof.state === 'documented' && <Check size={16} />} {labels[proof.state]}</h3>
+        <p>{proof.observation}</p></div> : !problem && <p role="status">Nachweise werden geladen…</p>}
+      <label className="card-check-option"><input type="checkbox" checked={auto} onChange={event => onAuto(event.currentTarget.checked)} />
+        <span>Beim Öffnen von Karten automatisch prüfen
+          <small>Gilt für dieses Projekt auf deinem Gerät. Vergleicht gespeicherte Abnahmekriterien, Browser-QA und Testberichte lokal. Keine Modellkosten oder Sicherheitsfreigabe.</small>
+        </span>
+      </label>
+    </> : <>
+      {loading && <p role="status">Aufnahme wird geladen…</p>}
+      {!loading && !captures.length && !error && <div className="card-check-answer">
+        <h3>Eine Aufnahme fehlt</h3>
+        <p>Erstelle in der lokalen Browser-QA einen Screenshot der Seite, die der Design-Agent beurteilen soll.</p>
+        <button type="button" className="secondary-button" onClick={() => { onDismiss(); onOpenQa(); }}>
+          Zur Browser-QA <ArrowUpRight size={15} aria-hidden="true" /></button>
+      </div>}
+      {captures.length > 0 && <label className="card-check-field">Aufnahme
+        <select value={reportId} disabled={busy || loading} onChange={event => void loadCapture(event.target.value)}>
+          {!reportId && <option value="">Aufnahme wählen</option>}
+          {captures.map(item => <option key={item.id} value={item.id}>
+            {timestamp(item.endedAt)} · {item.viewportWidth} × {item.viewportHeight} · #{item.id.slice(0, 8)}
+          </option>)}
+        </select>
+      </label>}
+      {preview && <>
+        <ImagePreview key={reportId} image={preview.image} />
+        {preview.stale && <p role="status">Diese Aufnahme ist veraltet oder ohne eindeutigen Kartenstand. Erstelle eine neue Aufnahme.</p>}
+        {preview.result ? <div className="card-check-answer" role="status">
+          <h3><AgentIdentity name={preview.result.reviewerName} kind="codex" role="design" />
+            <small>{preview.result.model && preview.result.model + ' · '}{timestamp(preview.result.finishedAt)}</small></h3>
+          <p>{preview.result.observation}</p>
+          <small>Gespeicherte Einschätzung zu diesem Bild. Du entscheidest über die Freigabe.</small>
+        </div> : !preview.stale && <>
+          <div className="card-check-balance"><span>Projekt auf diesem Gerät · letzte 24 Std.</span>
+            <strong>{preview.attempts} von {preview.limit}</strong></div>
+          {busy ? <div className="card-check-working">
+            <span role="status">{stopping ? 'Stopp angefordert…' : 'Codex prüft die Aufnahme…'}</span>
+            <button type="button" className="secondary-button" disabled={stopping} onClick={() => void stop()}>
+              <Square size={13} aria-hidden="true" />Stoppen</button>
+          </div> : preview.paused || paused ? <p role="status">Das Projekt ist angehalten.</p>
+            : preview.attempts >= preview.limit ? <p role="status">Das Limit ist erreicht. Auch abgebrochene Versuche zählen.</p>
+            : !reviewers.length ? <p role="status">Aktiviere unter „Agenten“ ein Codex-CLI-Standardprofil ohne eigene Startoptionen.</p>
+            : <>
+              <label className="card-check-field">Design prüfen mit
+                <select value={reviewer?.id ?? ''} onChange={event => { setReviewerId(event.target.value); setConsent(''); }}>
+                  <option value="">Profil wählen</option>
+                  {reviewers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model || 'CLI-Standard'}</option>)}
+                </select>
+              </label>
+              <label className="card-check-option">
+                <input type="checkbox" checked={!!authorization && consent === authorization} disabled={!authorization}
+                  onChange={event => setConsent(event.target.checked ? authorization! : '')} />
+                <span>Dieses Bild darf an das Codex-Modell gehen.
+                  <small>Prüfe das Bild auf private Inhalte. Codex erhält auch die Ansichtsgröße und den Prüfauftrag. Jeder Versuch zählt und kann Kosten verursachen.</small>
+                </span>
+              </label>
+              <button type="button" className="primary-button card-check-start" disabled={!authorization || authorization !== consent}
+                onClick={() => void start()}><Eye size={16} aria-hidden="true" />Bild prüfen</button>
+            </>}
+        </>}
+      </>}
+    </>}
+    {notice && <p role="status">{notice}</p>}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {question && <div className="card-check-draft">
+      <h3>Rückfrage</h3><p>{question}</p>
+      <label className="card-check-field">Agent für einen neuen Auftrag
+        <select value={target?.id ?? ''} disabled={busy} onChange={event => setRecipient(event.target.value)}>
+          <option value="">Profil wählen</option>{available.map(item =>
+            <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.id === linked ? ' · Verknüpfter Lauf' : ''}</option>)}
+        </select>
+      </label>
+      {!available.length ? <small>Aktiviere unter „Agenten“ ein Profil für die Rückfrage.</small>
+        : hasPrompt && agentId && target && target.id !== agentId
+          ? <small role="status">Damit wechselst du den Agenten für deinen gesamten Entwurf. Der bisherige Text bleibt erhalten.</small>
+          : <small>Ergänzt den Entwurf auf der Karte. Du prüfst den Text und startest den Agenten selbst.</small>}
+      <button type="button" className="primary-button" disabled={busy || !target} onClick={() => void draft()}>
+        In Auftrag übernehmen <ArrowUpRight size={16} aria-hidden="true" />
+      </button>
+    </div>}
+  </dialog>;
+}
