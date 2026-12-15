@@ -115,3 +115,36 @@ it('does not meter a process that never spawned', async () => {
   await new Promise(resolve => setImmediate(resolve));
   expect(onUsage).not.toHaveBeenCalled();
 });
+
+it('refuses further reads and posts after a remote ancestor changes only its planned date', async () => {
+  const f = await fixture(false);
+  const a = f.shop.run.cardId, b = f.inventory.run.cardId;
+  const { projectId } = f.project;
+  const columnId = f.serverStore.card(a).columnId;
+  const create = (title: string) => f.serverStore.createCard({ projectId, columnId, title, description: '' }).id;
+  const c = create('Summary'), peer = create('Reviewer');
+  for (const [childCardId, prerequisiteCardId] of [[b, a], [c, b]] as const) {
+    await f.owner.remote.changeTeamRunOrder({ ...f.project, action: 'add', expectedMemberId: f.ownerId, confirmed: true,
+      childCardId, prerequisiteCardId, mutationId: randomUUID(), expectedChildRevision: 0,
+      expectedPrerequisiteRevision: prerequisiteCardId === b ? 1 : 0 });
+  }
+  const { group } = await f.owner.remote.saveTeamCoordination({ ...f.project, cardId: c, cardIds: [c, peer],
+    groupId: null, expectedRevision: 0, expectedCards: { [c]: 1, [peer]: 0 }, expectedMessages: 0,
+    agreement: 'Read the inventory summary.' });
+  const start = async (cardId: string) => {
+    const deviceId = f.guest.device.deviceId();
+    const res = await f.guest.remote.reserveMemberRun({ ...f.project, deviceId, cardId, expectedRevision: 1,
+      coordinationVersion: 1, mutationId: randomUUID() });
+    const target = { ...f.project, deviceId, runId: res.run.id };
+    await f.guest.remote.claimMemberRun({ ...target, coordination: res.coordination });
+    await f.guest.remote.reportMemberRun({ ...target, state: 'running' });
+    return target;
+  };
+  await f.guest.remote.reportMemberRun({ ...await start(b), state: 'succeeded', exitCode: 0, changedPaths: ['inventory.txt'] });
+  const request = { ...await start(c), cardId: c, groupId: group!.id, revision: group!.revision };
+  await f.guest.remote.readTeamRunCoordination(request);
+  f.serverStore.updateCard({ id: a, plannedDueDate: '2031-04-04' });
+  await expect(f.guest.remote.readTeamRunCoordination(request)).rejects.toThrow();
+  await expect(f.guest.remote.postTeamCoordination({ ...request, mutationId: randomUUID(), kind: 'note', text: 'Old plan' }))
+    .rejects.toThrow();
+}, 30_000);

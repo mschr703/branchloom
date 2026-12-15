@@ -284,7 +284,7 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
         : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>Erneut laden</button>}
       {notice && <p role="alert">{notice}</p>}
     </section>
-    {settings && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} standalone
+    {settings && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
       deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0}
       cardEditing={Boolean(busy || projection || choosing)} onEditing={setEditing} onOpenCard={onOpenCard}
       onSelect={id => onOpenCard?.(id)} onSaved={clear} onAccessDenied={denied} />}

@@ -5,6 +5,9 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../../src/shared/team-manager-coordination';
 import type { TeamCoordinationSave, TeamCoordinationTarget } from '../../src/shared/team-coordination';
+import { checkedAgreementOrder, TEAM_ORDER_CYCLE } from '../../src/shared/team-run-order';
+import { TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
+import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
 import { TeamMemoryView } from '../../src/renderer/components/TeamMemoryView';
 
 const scope = { projectId: 'project', workspaceId: 'workspace' };
@@ -116,6 +119,7 @@ it('requires a separate confirmation and sends the reviewed agreement and exact 
   expect(ui.onEditing).toHaveBeenLastCalledWith(true);
   expect(ui.host.querySelector('.team-coordination')).toBeNull();
   expect(ui.panel().querySelector('textarea')?.value).toBe(proposal.agreement);
+  expect(ui.panel().querySelector('.manager-order-choice')).toBeNull();
   await ui.enter('textarea', '  Eine konkrete Absprache  ');
   expect(ui.save).not.toHaveBeenCalled();
   await ui.click(ui.button('Absprache bestätigen'));
@@ -133,7 +137,7 @@ it('requires two explicit file roles and safe distinct paths before sharing a fi
   await ui.click(ui.panel().querySelector('input[type=checkbox]')!);
   expect(ui.button('Absprache bestätigen').disabled).toBe(true);
   expect(ui.panel().textContent).toContain('Hashes der Feldnamen');
-  expect(ui.panel().textContent).toContain('beide Karten neu');
+  expect(ui.panel().textContent).toContain('beide Karten einen Lauf mit dieser Absprache');
   await ui.chooseCheck();
   expect(ui.panel().textContent).toContain('Datensätzen · Inventar');
   for (const path of ['../shop.json', 'C:\\private.json', 'config.json', 'SHOP.json']) {
@@ -316,4 +320,149 @@ it('invalidates an old proposal when a newer board version arrives, even if the 
   expect(ui.button('Absprache bestätigen').disabled).toBe(true);
   expect(ui.panel().querySelector('textarea')?.value).toBe('Angepasst');
   expect(ui.save).not.toHaveBeenCalled();
+});
+
+const device = { workspaceId: '40000000-0000-4000-8000-000000000004', projectId: '50000000-0000-4000-8000-000000000005',
+  memberId: '60000000-0000-4000-8000-000000000006' };
+const pair = { ...proposal, expectedCards: { [shop]: 4, [stock]: 9 } };
+const current = { ...board, cards: board.cards.map(c => ({ ...c, revision: c.id === shop ? 4 : c.id === stock ? 9 : 1 })) };
+const orderSelect = '.manager-order-choice select';
+
+async function deviceSetup(index: CollaborativeTeamBoard = current, report: Partial<TeamManagerCoordinationOverview> = {}) {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const settings = { ...device, revision: 1, agentId: 'local', attempts: 0, limit: 5,
+    profiles: [{ id: 'local', name: 'Manager', model: null }] };
+  const answer = { ...device, attempts: 1, limit: 5, answer: 'Zuerst das Inventar prüfen.', references: [stock],
+    proposals: [{ ...pair, suggestedPredecessorId: stock, source: 'manager' }] };
+  const api = {
+    deviceManagerSettings: vi.fn(async (identity: typeof device) => ({ ...settings, ...identity })),
+    previewDeviceManager: vi.fn(async () => ({ ...settings, question: 'Prüfen', approval: 'review', cards: [] })),
+    startDeviceManager: vi.fn(async () => answer),
+    teamManagerCoordination: vi.fn(async () => ({ ...overview, projectId: device.projectId, workspaceId: device.workspaceId,
+      proposals: [pair], ...report })),
+    saveTeamCoordination: vi.fn(async (input: TeamCoordinationSave) => ({ ...device, cardId: input.cardId, group: { id: 'created' } })),
+    changeTeamRunOrder: vi.fn(), startTeamMemberAgent: vi.fn(), startTeamFollow: vi.fn(),
+  };
+  vi.stubGlobal('studio', api);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+  });
+  const render = (snapshot = index, memberId = device.memberId, offline = false) => act(async () => {
+    root.render(<DeviceTeamManager {...device} memberId={memberId} board={snapshot} offline={offline} />);
+  });
+  const click = (name: string) => act(async () => {
+    [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === name)!.click();
+  });
+  const choice = () => host.querySelector<HTMLSelectElement>(orderSelect);
+  const submit = () => host.querySelector<HTMLButtonElement>('.manager-agreement button[type=submit]')!;
+  const choose = (id: string) => act(async () => {
+    const select = choice()!;
+    select.value = id;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await render();
+  return { api, click, host, render, choice, choose, submit };
+}
+
+it('treats the private manager direction as advice only and sends the unchanged agreement by default', async () => {
+  const ui = await deviceSetup();
+  await ui.click('Vorschau ansehen');
+  await ui.click('An Codex senden');
+  await ui.click('Vorschlag prüfen');
+  expect(ui.host.querySelector('.manager-order-preview')?.textContent).toContain('„Inventar“ als Vorgänger');
+  expect(ui.choice()?.value).toBe('');
+  expect([...ui.choice()!.options].map(option => option.value)).toEqual(['', shop, stock]);
+  await ui.choose(stock);
+  await ui.choose('');
+  expect(ui.api.saveTeamCoordination).not.toHaveBeenCalled();
+  await ui.click('Absprache bestätigen');
+  expect(ui.api.saveTeamCoordination).toHaveBeenCalledExactlyOnceWith({ workspaceId: device.workspaceId,
+    projectId: device.projectId, groupId: null, expectedRevision: 0, cardIds: [shop, stock],
+    cardId: shop, expectedCards: pair.expectedCards, agreement: pair.agreement });
+});
+
+it.each([[shop, stock, 'Inventar', 'Shop', 4, 9], [stock, shop, 'Shop', 'Inventar', 9, 4]] as const)(
+  'saves the reviewed direction starting with %s in the same request without launching any agent',
+  async (before, after, consumer, producer, beforeRevision, afterRevision) => {
+    const ui = await deviceSetup();
+    await ui.click('Vorschlag prüfen');
+    await ui.choose(before);
+    expect(ui.host.querySelector('.manager-order-preview')?.textContent)
+      .toContain('„' + consumer + '“ wartet auf das bestätigte Ergebnis von „' + producer + '“');
+    expect(ui.host.textContent).toContain('Es startet kein Lauf');
+    expect(ui.api.saveTeamCoordination).not.toHaveBeenCalled();
+    expect(ui.submit().textContent).toBe('Absprache und Reihenfolge bestätigen');
+    await act(async () => { ui.submit().click(); ui.submit().click(); });
+    expect(ui.api.saveTeamCoordination).toHaveBeenCalledOnce();
+    const saved = ui.api.saveTeamCoordination.mock.calls[0]![0];
+    expect(saved).toMatchObject({ cardIds: [shop, stock], cardId: shop, expectedCards: pair.expectedCards,
+      agreement: pair.agreement, expectedRevision: 0, expectedMessages: 0 });
+    expect(checkedAgreementOrder(saved)).toEqual({ workspaceId: device.workspaceId, projectId: device.projectId,
+      expectedMemberId: device.memberId, childCardId: after, prerequisiteCardId: before, action: 'add', confirmed: true,
+      expectedChildRevision: afterRevision, expectedPrerequisiteRevision: beforeRevision, mutationId: expect.any(String) });
+    for (const action of [ui.api.changeTeamRunOrder, ui.api.startDeviceManager, ui.api.startTeamMemberAgent, ui.api.startTeamFollow])
+      expect(action).not.toHaveBeenCalled();
+  });
+
+function linked(source: 'manual' | 'split' | 'whiteboard'): CollaborativeTeamBoard {
+  return { ...current, cards: current.cards.map(c => c.id !== shop ? c : { ...c, runGate: {
+    cardId: shop, canStart: false, dependencies: [{ source, prerequisiteCardId: stock, status: 'blocked',
+      detail: TEAM_RUN_WAITING.missing, runId: null }] } }) };
+}
+
+it.each(['manual', 'split', 'whiteboard'] as const)('leaves the existing %s order alone', async source => {
+  const ui = await deviceSetup(linked(source));
+  await ui.click('Vorschlag prüfen');
+  expect(ui.choice()).toBeNull();
+  expect(ui.host.querySelector('.manager-order-preview')?.textContent).toContain('bestehende Reihenfolge bleibt erhalten');
+  await ui.click('Absprache bestätigen');
+  expect(ui.api.saveTeamCoordination.mock.calls[0]![0]).not.toHaveProperty('order');
+});
+
+it('never silently drops an explicit direction on stale, missing, locked or offline cards or transfers it to another member', async () => {
+  const ui = await deviceSetup();
+  await ui.click('Vorschlag prüfen');
+  await ui.choose(stock);
+  await ui.render(current, device.memberId, true);
+  expect(ui.submit().disabled).toBe(true);
+  for (const snapshot of [board, { ...current, truncated: true, cards: current.cards.filter(c => c.id !== stock) },
+    linked('manual'), { ...current, queueState: 'running' as const }]) {
+    await ui.render(snapshot);
+    expect(ui.submit().disabled).toBe(true);
+    await act(async () => ui.submit().click());
+  }
+  await ui.render(current, 'another-member');
+  expect(ui.choice()).toBeNull();
+  await ui.click('Vorschlag prüfen');
+  expect(ui.choice()?.value).toBe('');
+  expect(ui.api.saveTeamCoordination).not.toHaveBeenCalled();
+});
+
+it('keeps the editor after a rejected direction and requires another confirmation for a different order', async () => {
+  const ui = await deviceSetup();
+  await ui.click('Vorschlag prüfen');
+  await ui.choose(shop);
+  ui.api.saveTeamCoordination.mockRejectedValueOnce(new Error(TEAM_ORDER_CYCLE));
+  await ui.click('Absprache und Reihenfolge bestätigen');
+  expect(ui.host.textContent).toContain('Kreis');
+  expect(ui.choice()?.value).toBe(shop);
+  expect(ui.api.saveTeamCoordination).toHaveBeenCalledOnce();
+  await ui.choose(stock);
+  await ui.click('Absprache und Reihenfolge bestätigen');
+  const orders = ui.api.saveTeamCoordination.mock.calls.map(([input]) => checkedAgreementOrder(input));
+  expect(orders.map(order => order.prerequisiteCardId)).toEqual([shop, stock]);
+  expect(orders[0]!.mutationId).not.toBe(orders[1]!.mutationId);
+});
+
+it('keeps a saved group outside the new-pair order editor', async () => {
+  const ui = await deviceSetup(board, { proposals: [], groups: [group] });
+  await ui.click('Feldprüfung einrichten');
+  expect(ui.choice()).toBeNull();
+  expect(ui.host.querySelector('.manager-check')).not.toBeNull();
 });

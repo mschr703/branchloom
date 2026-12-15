@@ -14,7 +14,8 @@ import { managerGroupResult } from '../../src/main/team-manager-results';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TEAM_RUN_BLOCKED, teamRunGate } from '../../src/main/team-run-gate';
-import { changeTeamRunOrder } from '../../src/main/team-run-order';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { changeTeamRunOrder, saveOrderedTeamCoordination } from '../../src/main/team-run-order';
 import { addTeamProject, changeTeamAgentBase, claimTeamMemberRun, createTeamMemberInvite, reportTeamMemberRun,
   reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardTitle, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode,
@@ -368,3 +369,66 @@ it('round-trips an authenticated hosted command through the client, board and st
     await server.close();
   }
 });
+
+function pair(f: ReturnType<typeof fixture>) {
+  const { projectId, workspaceId, parent, child } = f;
+  return { projectId, workspaceId, cardId: child, cardIds: [child, parent], expectedRevision: 0,
+    expectedCards: { [child]: f.revision(child), [parent]: f.revision(parent) },
+    expectedMessages: 0, groupId: null, order: f.request(), agreement: 'Share the shape of the inventory before using it.' };
+}
+
+it('commits only the confirmed pair and its agreement over the wire, for the current member', async () => {
+  const f = fixture();
+  const { store, workspaceId, projectId, memberId, credential, child, parent } = f;
+  const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
+  try {
+    const coordinatorUrl = await server.start();
+    const client = new TeamRemoteClient({
+      get: async () => ({ workspaceId, projectId, memberId, credential, coordinatorUrl }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    const input = pair(f);
+    await expect(client.saveTeamCoordination({ ...input, order: { ...input.order, expectedMemberId: randomUUID() } }))
+      .rejects.toThrow();
+    expect(coordinationForCard(store, parent)).toBeNull();
+    const snapshot = await client.saveTeamCoordination({ ...input,
+      check: { kind: 'json-fields', mappingCardId: child, mappingFile: 'shop.json',
+        recordsCardId: parent, recordsFile: 'inventory.json' } });
+    expect(snapshot.group).toMatchObject({ stale: false, agreement: input.agreement, revision: 1,
+      check: { recordsCardId: parent } });
+    expect(snapshot.group?.cards.find(c => c.id === child)?.revision).toBe(1);
+    expect(f.gate().canStart).toBe(false);
+    expect(f.gate().dependencies.map(d => d.prerequisiteCardId)).toEqual([parent]);
+    expect(f.revision(parent)).toBe(0);
+    expect(store.db.prepare('SELECT 1 FROM team_member_runs').get()).toBeUndefined();
+    await expect(client.saveTeamCoordination(input)).rejects.toThrow();
+    expect(f.revision(child)).toBe(1);
+  } finally { await server.close(); }
+});
+
+it.each(['cycle', 'pause', 'existing', 'denied', 'different child', 'stale', 'remove', 'scope', 'wrong group', 'no order'] as const)(
+  'rolls back the entire pair if the direction is not confirmed or cannot be applied (%s)', reason => {
+    const f = fixture();
+    const { store, child, parent, projectId } = f;
+    if (reason === 'cycle') f.change(f.request('add', parent, child));
+    if (reason === 'existing') f.change();
+    if (reason === 'pause') setProjectRunPause(store, { projectId, paused: true });
+    const input = { ...pair(f), credential: f.credential };
+    const baseline = [f.revision(child), f.revision(parent)];
+    if (reason === 'denied') {
+      const guest = f.invite('developer');
+      input.credential = guest.token;
+      input.order.expectedMemberId = guest.id;
+    }
+    if (reason === 'different child') input.order.childCardId = f.create('Third card');
+    if (reason === 'stale') input.order.expectedPrerequisiteRevision++;
+    if (reason === 'remove') input.order.action = 'remove';
+    if (reason === 'scope') input.order.projectId = randomUUID();
+    if (reason === 'wrong group') input.cardIds = [child, parent, f.create('Third card')];
+    if (reason === 'no order') Object.assign(input, { order: undefined });
+    expect(() => saveOrderedTeamCoordination(store, input)).toThrow();
+    expect(coordinationForCard(store, parent)).toBeNull();
+    expect(coordinationForCard(store, child)).toBeNull();
+    expect([f.revision(child), f.revision(parent)]).toEqual(baseline);
+    expect(store.db.prepare('SELECT 1 FROM team_card_commands WHERE mutation_id = ?').get(input.order?.mutationId ?? 'none'))
+      .toBeUndefined();
+  });

@@ -47,7 +47,18 @@ export interface MemberCorrection {
     onUsage: (tokens: CodexTokenUsage | null, promptCharacters: number) => void) => Promise<void>;
 }
 
+/** Chosen in the desktop app. A renderer cannot supply reservation or launch functions. */
+export interface MemberFollow {
+  reserve: MemberCorrection['reserve'];
+  assertLocal: () => void;
+  check: (run: TeamMemberRun, handoff?: import('../shared/team-run-handoff').TeamRunHandoff,
+    group?: import('../shared/team-coordination').TeamCoordinationGroup) => Promise<void>;
+  started: () => void;
+  reporting: () => void;
+}
+
 export interface TeamMemberWorkerInput {
+  follow?: MemberFollow;
   correction?: MemberCorrection;
   remote: TeamMemberRunRemote;
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts) => void;
@@ -216,6 +227,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
     !(input.correction?.localOnly || input.agent?.enabled)) throw new Error('Invalid member worker request.');
   if (input.signal?.aborted) throw new Error('Member run was stopped before reservation.');
+  if (input.correction && input.follow) throw new Error('Invalid member worker request.');
+  const automatic = input.correction ?? input.follow;
   const agent = input.agent;
   const launcher = agent && !input.correction ? resolveAgentLauncher(agent.command) : null;
   if (!input.correction && !launcher) throw new Error('The selected local agent CLI is unavailable.');
@@ -225,7 +238,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   await input.checkoutSession?.assertCurrent();
   const root = checkoutRoot(input.checkoutPath);
   const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
-  const reserve = input.correction ? await input.correction.reserve(input.mutationId) :
+  const reserve = automatic ? await automatic.reserve(input.mutationId) :
     await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
     cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
     mutationId: input.mutationId, ...(input.checkoutSession ? { expectedMemberId: input.checkoutSession.memberId } : {}),
@@ -266,6 +279,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         await bridge.start();
       }
     }
+    if (input.follow && !binding) throw new Error('Die Absprache für diesen Folgestart fehlt.');
     if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
@@ -310,6 +324,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     let processResult: number | null;
     let runningReport: Promise<void> | null = null;
     let heartbeat: NodeJS.Timeout | null = null;
+    let launchGroup: import('../shared/team-coordination').TeamCoordinationGroup | undefined;
     let childAlive = false;
     let reportRejected = false;
     let coordinatorOffline = false;
@@ -318,14 +333,17 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const sendRunningReport = () => {
       if (!childAlive || reportRejected || runningReport) return;
       runningReport = Promise.resolve().then(() => input.checkoutSession?.assertCurrent())
-        .then(() => input.remote.reportMemberRun({ ...target, state: 'running' }))
+        .then(() => {
+          input.follow?.assertLocal();
+          return input.remote.reportMemberRun({ ...target, state: 'running' });
+        })
         .then((reported) => {
           if (reported.id !== run.id || reported.workspaceId !== run.workspaceId ||
             reported.projectId !== run.projectId || reported.cardId !== run.cardId ||
             reported.actorId !== run.actorId || reported.deviceId !== run.deviceId ||
             reported.state !== 'running') {
             reportRejected = true;
-            if (input.correction) accessStop.abort();
+            if (automatic) accessStop.abort();
             emit('state', 'Coordinator did not confirm this member run. Review its status.');
             return;
           }
@@ -335,10 +353,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             accessStop.abort();
           }
         }, (error: unknown) => {
-          if (input.correction) {
+          if (automatic) {
             reportRejected = true;
             accessStop.abort();
-            emit('state', 'Korrektur gestoppt. Die Freigabe wurde nicht mehr bestätigt.');
+            emit('state', 'Lauf gestoppt. Die Freigabe wurde nicht mehr bestätigt.');
           } else if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
             if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
             coordinatorOffline = true;
@@ -365,6 +383,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         const read = async () => verify(await input.remote.readTeamRunCoordination!(scope));
         startError = 'Agent nicht gestartet. Die Team-Absprache konnte nicht bestätigt werden. Prüfe Verbindung und Freigabe.';
         const current = await read();
+        launchGroup = current;
         if (current.agreement !== agreement || JSON.stringify(current.check) !== JSON.stringify(check))
           throw new Error('Team agreement changed.');
         const prompt = task + '\n\n' + teamAgentContext(current, run.cardId, false, agent?.kind === 'codex',
@@ -375,7 +394,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         localSignal.throwIfAborted();
         args = launchArgs(prompt);
-        teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding, read,
+        teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding, handoff: response.handoff, read,
           post: async (message) => verify(await input.remote.postTeamCoordination!({ ...scope, ...message })) });
         if (launcher && agent?.kind === 'codex') args.splice(launcher.prefixArgs.length, 0, ...teamCodexArgs(teamEnvironment));
         localSignal.addEventListener('abort', revoke, { once: true });
@@ -399,20 +418,25 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = 0;
         startError = undefined;
       } else {
+        if (input.follow && args && !startError) {
+          await input.follow.check(run, response.handoff, launchGroup);
+          localSignal.throwIfAborted();
+        }
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           codexJson: agent?.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           onUsage: usage => input.onUsage?.(run, usage, context), onSpawn: () => {
             try { input.onUsage?.(run, null, context); } catch { /* Telemetry is optional. */ }
             childAlive = true;
+            input.follow?.started();
             sendRunningReport();
-            heartbeat = setInterval(sendRunningReport, RUN_HEARTBEAT_MS);
+            heartbeat = setInterval(sendRunningReport, input.follow ? 4_000 : RUN_HEARTBEAT_MS);
             heartbeat.unref();
           } });
       }
     } catch (error) {
       if (error instanceof ProcessStopUnconfirmedError) throw error;
-      if (localSignal.aborted) startError = input.correction ? 'Korrektur gestoppt.'
+      if (localSignal.aborted) startError = input.follow ? 'Vorgemerkter Lauf gestoppt.' : input.correction ? 'Korrektur gestoppt.'
         : 'Agent nicht gestartet. Der Lauf wurde vor dem Start gestoppt.';
       else if (error instanceof TeamRemoteAccessDeniedError)
         startError = 'Agent nicht gestartet. Prüfe, ob der Lauf gestoppt oder dein Teamzugriff entzogen wurde.';
@@ -427,14 +451,16 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     let paths: string[] = [];
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
-    if (input.correction && processResult === 0) {
+    if (automatic && processResult === 0) {
       // Keep cancellation open until the last account check. Once the success report is dispatched,
       // only the coordinator can tell whether it committed, so the UI must not promise a late stop.
       try {
         await input.checkoutSession?.assertCurrent();
         localSignal.throwIfAborted();
-        input.correction.reporting();
-      } catch { processResult = null; startError = 'Korrektur gestoppt. Freigabe und Konto prüfen.'; }
+        if (input.follow) await input.follow.check(run, response.handoff, launchGroup);
+        localSignal.throwIfAborted();
+        automatic.reporting();
+      } catch { processResult = null; startError = 'Lauf gestoppt. Freigabe und Konto prüfen.'; }
     }
     const state = processResult === 0 && !localSignal.aborted ? 'succeeded' : 'failed';
     const proof = check && binding && state === 'succeeded'
@@ -456,9 +482,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       return { runId: run.id, state, exitCode: processResult, worktreePath: path, changedPaths: paths,
         reportConfirmed, ...(startError ? { startError } : {}) };
     };
-    // A repair has a short-lived, non-renewable grant. An offline retry may release the card on
-    // failure, but may never resurrect an unconfirmed successful automatic correction.
-    const queue = input.correction && state === 'succeeded' ? undefined : input.reportOutbox;
+    // Automatic actions have a short-lived, non-renewable grant. An offline retry may release the card on
+    // failure, but may never resurrect an unconfirmed successful automatic run.
+    const queue = automatic && state === 'succeeded' ? undefined : input.reportOutbox;
     if (queue) {
       try { await queue.enqueue(terminalReport); }
       catch {
@@ -468,7 +494,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     let reportConfirmed = false;
     try {
-      if (!input.correction || state !== 'succeeded') await input.checkoutSession?.assertCurrent();
+      if (!automatic || state !== 'succeeded') await input.checkoutSession?.assertCurrent();
       const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths, ...receipt });
       reportConfirmed = reported.id === run.id && reported.workspaceId === run.workspaceId &&
         reported.projectId === run.projectId && reported.cardId === run.cardId &&

@@ -47,7 +47,7 @@ function toolPost(access: Access, args: Partial<Post>) {
     { jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_post', arguments: args } });
 }
 
-function toolRead(access: Access, after: number, signal = AbortSignal.timeout(3_500)) {
+function toolRead(access: Access, after?: number, signal = AbortSignal.timeout(3_500)) {
   return call({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' }, {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
@@ -86,7 +86,7 @@ it('reads from zero and follows next without replaying old notes, keeping open p
   expect(first.next).toBe(2);
   expect(first.messages).toEqual([
     { kind: 'question', id: question.id, cardId: question.cardId, text: question.text },
-    { kind: 'note', cardId: question.cardId, text: old },
+    { kind: 'note', id: group.messages[1]!.id, cardId: question.cardId, text: old },
   ]);
   expect(JSON.stringify(first)).not.toMatch(/createdAt|runId|agreement|yourCard/);
   await toolResult(toolPost(access, { kind: 'note', text: 'My own note' }));
@@ -625,4 +625,78 @@ it('bounds requests independently per run', async () => {
   expect(Number(limited.headers.get('retry-after'))).toBeLessThanOrEqual(60);
   expect(first.grant.read).toHaveBeenCalledTimes(40);
   expect((await call(second.access)).status).toBe(200);
+});
+
+it('uses only the final correction per confirmed member or host run and retains the full identified history', async () => {
+  const { group, grant } = fixture();
+  const peer = group.messages.pop()!;
+  const hostId = randomUUID(), hostRun = randomUUID();
+  group.cards.push({ id: hostId, title: 'Source B', active: true, changed: false });
+  // Equal timestamps and interleaving must preserve the coordinator's append order.
+  const note = (cardId: string, runId: string, text: string) => ({
+    ...peer, id: randomUUID(), cardId, runId, kind: 'note' as const, text });
+  const a1 = note(peer.cardId, peer.runId, 'Use quantity.');
+  const a2 = note(peer.cardId, peer.runId, 'Correction: use units.');
+  const b1 = note(hostId, hostRun, 'Use a string.');
+  const b2 = note(hostId, hostRun, 'Correction: integer.');
+  const other = note(peer.cardId, randomUUID(), 'Unconfirmed replay.');
+  group.messages.push(a1, b1, a2, b2, other);
+  const handoff = { groupId: group.id, revision: group.revision, predecessors: [
+    { cardId: peer.cardId, runId: peer.runId },
+    { cardId: hostId, runId: null, noteIds: [b2.id, b1.id] },
+  ], successors: [] };
+  const audit = vi.fn();
+  const prompt = teamAgentContext(group, grant.cardId, false, true, audit, undefined, handoff);
+  expect(prompt).toContain('Excerpt only');
+  expect(JSON.parse(prompt.split('\n')[1]!).messages).toEqual([a2, b2].map(m =>
+    ({ id: m.id, kind: 'note', cardId: m.cardId, currentHandoff: true, text: m.text })));
+  expect(audit).toHaveBeenCalledExactlyOnceWith({ sourceCount: 2, omittedSources: 3,
+    omittedCharacters: a1.text.length + b1.text.length + other.text.length, addedCharacters: prompt.length + 2 });
+  const access = bridge.authorize({ ...grant, handoff });
+  // A caller mutating the original object cannot change the approved sources for a live grant.
+  handoff.predecessors[0]!.runId = other.runId;
+  handoff.predecessors[1]!.noteIds!.shift();
+  const [http, full, delta] = await Promise.all([
+    call(access).then(r => r.json()), toolResult(toolRead(access)), toolResult(toolRead(access, 0)),
+  ]);
+  const expected = group.messages.map(m => ({ id: m.id, kind: 'note', cardId: m.cardId,
+    text: m.text, currentHandoff: m.id === a2.id || m.id === b2.id }));
+  expect(delta.messages).toEqual(expected);
+  for (const result of [http, full]) expect(result.messages).toEqual(expected.map(m =>
+    ({ ...m, replyTo: null, createdAt: peer.createdAt })));
+  expect((await toolResult(toolRead(access, full.next))).messages).toEqual([]);
+  const fallback = await toolResult(toolRead(access, 3));
+  expect(fallback.messages).toEqual(full.messages);
+  const later = note(peer.cardId, randomUUID(), 'Unrelated change.');
+  group.messages.push(later);
+  const next = await toolResult(toolRead(access, full.next));
+  expect(next.messages).toEqual([{ id: later.id, kind: 'note', cardId: later.cardId,
+    text: later.text, currentHandoff: false }]);
+  const fresh = await toolResult(toolRead(access));
+  expect(fresh.messages.slice(0, full.next)).toEqual(full.messages);
+  for (const privateId of [peer.runId, hostRun, other.runId, grant.runId, later.runId])
+    expect(JSON.stringify({ prompt, http, full, delta, fallback, next, fresh })).not.toContain(privateId);
+});
+
+it('does not promote unrelated notes or transfer a handoff marker between grants', async () => {
+  const { group, grant } = fixture();
+  const peer = group.messages.pop()!;
+  const note = { ...peer, kind: 'note' as const, text: 'Different run.' };
+  group.messages.push(note);
+  const handoff = { groupId: group.id, revision: group.revision, predecessors: [
+    { cardId: peer.cardId, runId: randomUUID() },
+  ], successors: [] };
+  const prompt = teamAgentContext(group, grant.cardId, false, true, undefined, undefined, handoff);
+  expect(prompt).not.toContain(note.text);
+  const scoped = bridge.authorize({ ...grant, handoff });
+  expect((await toolResult(toolRead(scoped, 0))).messages).toEqual([
+    { kind: 'note', id: note.id, cardId: note.cardId, text: note.text, currentHandoff: false },
+  ]);
+  const plain = bridge.authorize(grant);
+  expect((await toolRead(scoped, 0)).status).toBe(401);
+  expect((await toolResult(toolRead(plain, 0))).messages).toEqual([
+    { kind: 'note', id: note.id, cardId: note.cardId, text: note.text },
+  ]);
+  expect(() => bridge.authorize({ ...grant, handoff: { ...handoff, revision: 2 } })).toThrow();
+  expect((await toolRead(plain, 0)).status).toBe(200);
 });

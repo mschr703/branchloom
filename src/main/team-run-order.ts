@@ -1,8 +1,10 @@
-import { checkedTeamRunOrderChange, TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
+import type { TeamCoordinationSave } from '../shared/team-coordination';
+import { checkedAgreementOrder, checkedTeamRunOrderChange, TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED, type TeamRunOrderChange, type TeamRunOrderResult } from '../shared/team-run-order';
 import { insertManualRunDependency, validateCardRunDependencyAddition } from './parallel-runs';
 import type { StudioStore } from './store';
-import { busyCards } from './team-coordination';
+import { busyCards, saveTeamCoordination, teamCoordination } from './team-coordination';
+import { projectPauseRequested } from './project-pause';
 import { requireTeamProjectCapability } from './team-workspace';
 
 export { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED };
@@ -68,7 +70,8 @@ export function changeTeamRunOrder(store: StudioStore, credential: string, input
       WHERE project_id = ? AND id = ? AND content_revision = ? AND archived_at IS NULL`);
     if (!current.get(projectId, childCardId, expectedChildRevision) ||
       !current.get(projectId, prerequisiteCardId, expectedPrerequisiteRevision)) throw new Error(TEAM_ORDER_CHANGED);
-    if (busyCards(db, new Set([childCardId, prerequisiteCardId])) || store.projectQueue(projectId).state === 'running' ||
+    if (projectPauseRequested(store, projectId) ||
+      busyCards(db, new Set([childCardId, prerequisiteCardId])) || store.projectQueue(projectId).state === 'running' ||
       db.prepare(`SELECT 1 FROM workflows w, json_each(w.card_ids_json) c
         WHERE w.project_id = ? AND w.state IN ('running','paused') AND c.value IN (?, ?) LIMIT 1`)
         .get(projectId, childCardId, prerequisiteCardId)) throw new Error(TEAM_ORDER_LOCKED);
@@ -84,5 +87,21 @@ export function changeTeamRunOrder(store: StudioStore, credential: string, input
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, 'run_order', ?, ?, ?, ?)`)
       .run(workspaceId, mutationId, expectedMemberId, projectId, childCardId, payload, expectedChildRevision, revision, stamp);
     return { ...receipt, repeated: false };
+  }).immediate();
+}
+
+/** Two explicit approvals in one transaction. Never silently keep only half the preview. */
+export function saveOrderedTeamCoordination(store: StudioStore, input: TeamCoordinationSave & { credential: string }) {
+  const order = checkedAgreementOrder(input);
+  const { credential, projectId, workspaceId, cardId } = input;
+  return store.db.transaction(() => {
+    authorize(store, credential, order);
+    saveTeamCoordination(store, { ...input, order: undefined });
+    const receipt = changeTeamRunOrder(store, credential, order);
+    if (receipt.repeated) throw Error(TEAM_ORDER_CHANGED);
+    const snapshot = teamCoordination(store, { credential, projectId, workspaceId, cardId });
+    if (!snapshot.group || snapshot.group.stale || snapshot.group.cards.find(c => c.id === order.childCardId)?.revision !== receipt.revision)
+      throw Error(TEAM_ORDER_CHANGED);
+    return snapshot;
   }).immediate();
 }

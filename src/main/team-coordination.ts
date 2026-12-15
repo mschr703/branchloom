@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { checkTeamFollowStart } from './team-follow-start';
 import { hasSupersededInput } from './team-run-handoff';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT, type TeamCoordinationGroup,
   type TeamCoordinationLink, type TeamCoordinationMessage, type TeamCoordinationPost, type TeamCoordinationRef, type TeamCoordinationSave,
@@ -233,7 +234,7 @@ export function checkedCoordinationText(value: unknown, limit: number): string {
   return value.trim().replace(/\r\n/g, '\n');
 }
 
-function planHash(card: Planning): string {
+export function planHash(card: Planning): string {
   return createHash('sha256').update(JSON.stringify([card.title, card.description, card.planning_area, card.next_step])).digest('hex');
 }
 
@@ -405,6 +406,7 @@ export function validCoordinationExpectations(input: TeamCoordinationSave): bool
 }
 
 export function saveTeamCoordination(store: StudioStore, input: TeamCoordinationSave & Auth): TeamCoordinationSnapshot {
+  if (input.order !== undefined) throw new Error(INVALID);
   const scope = target(input);
   const { cardIds, groupId, expectedRevision, remove = false } = input;
   if (typeof remove !== 'boolean' || !Array.isArray(cardIds) || cardIds.length > TEAM_CARD_LIMIT ||
@@ -512,6 +514,7 @@ function memberSnapshot(store: StudioStore, input: TeamRunCoordinationTarget & A
     AND state IN ('dispatching','running') AND stop_requested_at IS NULL`)
     .get(input.runId, scope.workspaceId, scope.projectId, scope.cardId, actor.id, input.deviceId)) throw new Error(DENIED);
   if (hasSupersededInput(store.db, input.runId)) throw new Error(CHANGED);
+  checkTeamFollowStart(store, input.runId, new Date());
   const snapshot = teamCoordination(store, input);
   if (!snapshot.group || snapshot.group.id !== input.groupId || snapshot.group.revision !== input.revision || snapshot.group.stale)
     throw new Error(CHANGED);

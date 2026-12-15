@@ -49,7 +49,8 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice } from './team-member-device';
 import { TeamJointService } from './team-joint-service';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
-import { runTeamMemberWorker, type MemberCorrection } from './team-member-worker';
+import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
+import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
 import { activeTailnetIPv4 } from './team-review-tailnet';
@@ -521,6 +522,9 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   });
+  const followPilot = new TeamFollowPilot(teamRemoteClient, teamMemberDevice, id => db.agent(id),
+    (input, follow, controller) => startMemberWorker(input, undefined, controller, follow));
+  app.once('before-quit', () => followPilot.dispose());
   const repairPilot = new TeamRepairPilot(teamRemoteClient, teamMemberDevice, db.worktreeBase, id => db.agent(id), startMemberWorker);
   app.once('before-quit', () => repairPilot.dispose());
   const jointResults = new TeamJointService(db.db, teamRemoteClient, teamMemberDevice, db.worktreeBase,
@@ -552,6 +556,10 @@ function installIpc(): void {
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
+  bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
+  bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
+  bind('startTeamFollow', (input: Parameters<StudioAPI['startTeamFollow']>[0]) => followPilot.authorize(input));
+  bind('stopTeamFollow', (input: Parameters<StudioAPI['stopTeamFollow']>[0]) => followPilot.stop(input));
   bind('openTeamJointResult', (input: Parameters<StudioAPI['openTeamJointResult']>[0]) => jointResults.open(input));
   bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
   bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));
@@ -605,7 +613,7 @@ function installIpc(): void {
     return memberActivity.forMember({ ...input, actorId: connection.memberId });
   });
   async function startMemberWorker(input: Parameters<StudioAPI['startTeamMemberAgent']>[0],
-    correction?: MemberCorrection, controller = new AbortController()) {
+    correction?: MemberCorrection, controller = new AbortController(), follow?: MemberFollow) {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     const preset = correction?.localOnly ? null : db.agent(input.agentId);
@@ -620,7 +628,7 @@ function installIpc(): void {
       if (actor.memberId !== input.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert. Bitte neu laden.');
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,

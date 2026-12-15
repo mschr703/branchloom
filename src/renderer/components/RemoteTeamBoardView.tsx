@@ -33,6 +33,7 @@ import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
+import { TeamFollowNotice, TeamFollowStart } from './TeamFollowStart';
 import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { TeamRepairControl } from './TeamRepairControl';
 import { TeamRunDependencies, TeamRunBlocker } from './TeamRunDependencies';
@@ -557,6 +558,8 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
         const label = (card.memberRun?.actorName ?? 'Host') + ' · ' + card.title;
         return <button type="button" key={card.id} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
       })}</div> : null}
+    {board && ownMemberId && <TeamFollowNotice key={ownMemberId + projectId} workspaceId={workspaceId}
+      projectId={projectId} memberId={ownMemberId} cards={board.cards} onOpenCard={switchDetail} />}
     {!offline && board?.projectPauseState !== 'active' && board ? <p className="remote-team-board-pause" role="status">
       {board.projectPauseState === 'requested'
         ? 'Projektpause angefordert · laufende Arbeit bleibt sichtbar, neue Agentenstarts sind gesperrt.'
@@ -655,6 +658,11 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
           Bitte den Team-Owner <bdi>{members.find(member => member.role === 'owner')?.displayName}</bdi> um die
           Freigabe „Agentenstart“ für dieses Projekt. Danach kannst du hier einen Agenten auf deinem Gerät starten.
         </p>}
+      {!rights.canStartAgent && canRequestStop && ownMemberId && selected.coordination &&
+        selected.runGate?.dependencies.length === 1 && <TeamFollowStart
+          key={ownMemberId + selected.id} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          card={selected} cards={board.cards} offline={offline} canStartAgent={false} hasCheckout={false}
+          paused={board.projectPauseState !== 'active'} modelOverride="" />}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
           <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>
@@ -683,6 +691,10 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
             value={modelOverride} placeholder={profile.model || 'CLI-Standard'} autoComplete="off" spellCheck={false}
             onChange={(event) => setModelOverride(event.currentTarget.value)} /></label>
         </details>}
+        {ownMemberId && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
+          key={ownMemberId + selected.id} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          card={selected} cards={board.cards} profile={profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
+          paused={board.projectPauseState !== 'active'} modelOverride={modelOverride.trim()} />}
         <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId) return;
           const actorIdAtStart = ownMemberId;

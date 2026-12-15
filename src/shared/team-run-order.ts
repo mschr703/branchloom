@@ -65,3 +65,16 @@ export function checkedTeamRunOrderResult(value: unknown, input: TeamRunOrderCha
   return { childCardId: change.childCardId, prerequisiteCardId: change.prerequisiteCardId,
     action: change.action, revision: result.revision, repeated: result.repeated };
 }
+
+/** A pair preview may add exactly its displayed edge and cannot edit an existing agreement. */
+export function checkedAgreementOrder(input: import('./team-coordination').TeamCoordinationSave) {
+  const change = checkedTeamRunOrderChange(input.order);
+  const { childCardId, prerequisiteCardId } = change;
+  if (input.groupId !== null || input.expectedRevision !== 0 || input.remove || !Array.isArray(input.cardIds)
+    || input.cardIds.length !== 2 || !input.cardIds.includes(childCardId) || !input.cardIds.includes(prerequisiteCardId)
+    || !input.cardIds.includes(input.cardId) || input.projectId !== change.projectId || input.workspaceId !== change.workspaceId
+    || change.action !== 'add' || input.expectedCards?.[childCardId] !== change.expectedChildRevision
+    || input.expectedCards?.[prerequisiteCardId] !== change.expectedPrerequisiteRevision)
+    throw Error(TEAM_ORDER_INVALID);
+  return change;
+}

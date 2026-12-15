@@ -491,3 +491,35 @@ it.skipIf(process.platform !== 'win32')('stops the member CLI and its child proc
     else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
   }
 }, 15_000);
+
+it.each(['profile changed', 'offline', 'stop requested'] as const)(
+  'stops the actual child on a lost follow-up grant (%s) before any successful report', async reason => {
+    const f = coordinatedFixture();
+    writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync('running.txt','started');
+      setTimeout(() => require('node:fs').writeFileSync('finished.txt','should not finish'), 20_000);`);
+    let ticks = 0;
+    const remote: TeamMemberRunRemote = {
+      ...f.remote,
+      async reportMemberRun(input) {
+        if (input.state === 'running' && ticks > 1) {
+          if (reason === 'offline') throw Error('Coordinator is unavailable');
+          if (reason === 'stop requested') return { ...await f.remote.reportMemberRun(input), stopRequestedAt: new Date().toISOString() };
+        }
+        return f.remote.reportMemberRun(input);
+      }
+    };
+    const follow = {
+      reserve: (mutationId: string) => f.remote.reserveMemberRun({ ...f.input, mutationId }),
+      check: vi.fn(async () => {}),
+      assertLocal: () => { if (++ticks > 1 && reason === 'profile changed') throw Error('profile changed'); },
+      started: vi.fn(), reporting: vi.fn()
+    };
+    const result = await runTeamMemberWorker({ ...f.input, remote, follow });
+    expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
+    expect(follow.started).toHaveBeenCalledOnce();
+    expect(follow.reporting).not.toHaveBeenCalled();
+    expect(ticks).toBe(2);
+    expect(f.calls).not.toContain('succeeded');
+    expect(existsSync(join(result.worktreePath, 'running.txt'))).toBe(true);
+    expect(existsSync(join(result.worktreePath, 'finished.txt'))).toBe(false);
+  }, 35_000);

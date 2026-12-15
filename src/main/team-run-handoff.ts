@@ -1,24 +1,31 @@
 import type Database from 'better-sqlite3';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { TeamCoordinationGroup } from '../shared/team-coordination';
 import type { TeamRunGate } from '../shared/team-run-gate';
 import type { TeamRunHandoff } from '../shared/team-run-handoff';
 import { runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
+import { planHash } from './team-coordination';
 
 export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
     run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL, predecessor_id TEXT, local_id TEXT, last_member_id TEXT, revision INTEGER NOT NULL,
+    planned_due_date TEXT,
     PRIMARY KEY (run_id, card_id)
   );`);
+  // Host sessions have no frozen member prompt. A historical date cannot be inferred from today's card.
+  const columns = db.pragma('table_info(team_member_prerequisites)') as { name: string }[];
+  if (!columns.some(column => column.name === 'planned_due_date'))
+    db.exec('ALTER TABLE team_member_prerequisites ADD COLUMN planned_due_date TEXT');
 }
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
 export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamRunGate, group: TeamCoordinationGroup | null) {
   const insert = store.db.prepare(`INSERT INTO team_member_prerequisites
-    (run_id, card_id, predecessor_id, local_id, last_member_id, revision)
+    (run_id, card_id, predecessor_id, local_id, last_member_id, revision, planned_due_date)
     SELECT ?, id, ?, (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1),
-      (SELECT id FROM team_member_runs WHERE card_id = c.id ORDER BY rowid DESC LIMIT 1), content_revision
+      (SELECT id FROM team_member_runs WHERE card_id = c.id ORDER BY rowid DESC LIMIT 1), content_revision, planned_due_date
     FROM cards c WHERE c.id = ? RETURNING local_id`);
   const localSources = new Map<string, string>();
   for (const dep of gate.dependencies) {
@@ -42,22 +49,113 @@ export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamR
   return { handoff };
 }
 
-/** A rerun of an upstream card cannot retroactively become the input of an earlier downstream job. */
-export function hasSupersededInput(db: Database.Database, runId: string): boolean {
-  return !!db.prepare(`WITH RECURSIVE inputs(run_id) AS (
-    SELECT ? UNION SELECT predecessor_id FROM team_member_prerequisites JOIN inputs USING(run_id) WHERE predecessor_id IS NOT NULL
-  )
-    SELECT 1 FROM team_member_prerequisites p JOIN inputs USING(run_id)
-    JOIN team_member_runs child ON child.id = p.run_id
-    LEFT JOIN team_member_runs source ON source.id = p.predecessor_id AND source.card_id = p.card_id
-      AND source.project_id = child.project_id
-    LEFT JOIN cards c ON c.id = p.card_id AND c.project_id = child.project_id
-    LEFT JOIN team_member_review_candidates moved ON moved.run_id = source.id AND moved.moved_at IS NOT NULL
-      AND moved.committed_revision = source.card_revision + 1 AND moved.target_column_id = c.column_id
-    WHERE c.id IS NULL OR c.archived_at IS NOT NULL
-      OR (p.predecessor_id IS NOT NULL AND (source.id IS NULL OR source.state <> 'succeeded'))
-      OR c.content_revision <> COALESCE(moved.committed_revision, p.revision)
+type InputRow = {
+  runId: string; predecessorId: string | null; groupId: string | null; stale: number;
+  plan: string | null; planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
+};
+type Peer = {
+  groupId: string; planHash: string; title: string | null; description: string;
+  planning_area: string | null; next_step: string | null; open: number;
+};
+
+/** A changed peer makes its agreement stale even when the agreement revision itself hasn't changed.
+ * The active channel must still be able to read and answer questions in its own agreement. */
+function staleGroups(db: Database.Database, ids: Set<string>, liveRun: string | null): Set<string> {
+  const stale = new Set<string>();
+  if (!ids.size) return stale;
+  const peers = db.prepare(`SELECT g.id AS groupId, link.plan_hash AS planHash,
+      c.title, c.description, c.planning_area, c.next_step,
+      g.id IS NOT (SELECT group_id FROM team_member_start_scopes WHERE run_id = ?) AND EXISTS (
+        SELECT 1 FROM team_coordination_messages q
+        WHERE q.group_id = g.id AND q.revision = g.revision AND q.kind = 'question'
+          AND NOT EXISTS (SELECT 1 FROM team_coordination_messages a WHERE a.reply_to = q.id)) AS open
+    FROM team_coordination_groups g JOIN team_coordination_cards link ON link.group_id = g.id
+    LEFT JOIN cards c ON c.id = link.card_id AND c.project_id = g.project_id AND c.archived_at IS NULL
+    WHERE g.id IN (SELECT value FROM json_each(?))`).all(liveRun, JSON.stringify([...ids])) as Peer[];
+  for (const peer of peers) {
+    if (peer.open || peer.title === null || planHash({ ...peer, title: peer.title }) !== peer.planHash) stale.add(peer.groupId);
+  }
+  return stale;
+}
+
+/** One bounded walk over the union of the requested histories, never one walk per card or branch.
+ * Compare the frozen launch receipts, not today's dependency graph. Propagate invalidity iteratively. */
+export function supersededInputs(db: Database.Database, roots: string[], liveRun: string | null = null): Set<string> {
+  const stale = new Set<string>();
+  if (!roots.length) return stale;
+  if (roots.length === 1 && !db.prepare('SELECT 1 FROM team_member_prerequisites WHERE run_id = ? LIMIT 1').get(roots[0]))
+    return stale;
+  const maxRuns = 8192;
+  if (roots.length > maxRuns) return new Set(roots);
+  const rows = db.prepare(`WITH RECURSIVE inputs(run_id) AS (
+      SELECT value FROM json_each(@roots)
+      UNION SELECT predecessor_id FROM team_member_prerequisites JOIN inputs USING(run_id)
+        WHERE predecessor_id IS NOT NULL LIMIT @limit
+    )
+    SELECT p.run_id AS runId, p.predecessor_id AS predecessorId, g.id AS groupId,
+      source.card_plan_context AS plan, c.planning_area AS planningArea, c.next_step AS nextStep,
+      c.planned_due_date AS plannedDueDate,
+      (SELECT count(*) FROM inputs) >= @limit
+      OR c.id IS NULL OR c.archived_at IS NOT NULL
+      OR c.content_revision IS NOT COALESCE(moved.committed_revision, p.revision)
       OR p.local_id IS NOT (SELECT id FROM sessions WHERE card_id = p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
       OR p.last_member_id IS NOT (SELECT id FROM team_member_runs WHERE card_id = p.card_id ORDER BY rowid DESC LIMIT 1)
-    LIMIT 1`).get(runId);
+      OR link.group_id IS NOT g.id
+      OR (p.predecessor_id IS NULL AND (p.local_id IS NULL OR c.planned_due_date IS NOT p.planned_due_date
+        OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
+      OR (p.predecessor_id IS NOT NULL AND (
+        source.id IS NULL OR source.state <> 'succeeded' OR source.exit_code IS NOT 0
+        OR NOT EXISTS (SELECT 1 FROM team_member_run_events started
+          JOIN team_member_run_events ended ON ended.run_id = started.run_id AND ended.kind = 'succeeded'
+          JOIN team_member_run_events claimed ON claimed.run_id = child.id AND claimed.kind = 'dispatching'
+          WHERE started.run_id = source.id AND started.kind = 'running'
+            AND started.sequence < ended.sequence AND ended.sequence < claimed.sequence)
+        OR source.stop_requested_at IS NOT NULL OR source.card_title <> c.title OR source.card_brief <> c.description
+        OR source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision
+        OR scope.run_id IS NULL OR scope.group_id IS NOT g.id OR scope.group_revision IS NOT g.revision
+        OR (g.id IS NOT NULL AND binding.run_id IS NULL)
+        OR m.id IS NULL OR m.revoked_at IS NOT NULL OR m.role_revision <> scope.role_revision
+        OR (m.hosted_account_id IS NOT NULL AND account.id IS NULL)
+        OR (m.role <> 'owner' AND (COALESCE(access.access, defaults.access, 'edit') <> 'edit'
+          OR (m.role <> 'admin' AND grant_start.member_id IS NULL)))
+      )) AS stale
+    FROM inputs i JOIN team_member_prerequisites p USING(run_id)
+    JOIN team_member_runs child ON child.id = p.run_id
+    LEFT JOIN cards c ON c.id = p.card_id AND c.project_id = child.project_id
+    LEFT JOIN team_coordination_cards link ON link.card_id = c.id
+    LEFT JOIN team_coordination_groups g ON g.id = link.group_id AND g.project_id = child.project_id
+      AND g.workspace_id = child.workspace_id
+    LEFT JOIN team_coordination_launches local ON local.session_id = p.local_id
+    LEFT JOIN team_member_runs source ON source.id = p.predecessor_id AND source.card_id = p.card_id
+      AND source.project_id = child.project_id AND source.workspace_id = child.workspace_id
+    LEFT JOIN team_member_start_scopes scope ON scope.run_id = source.id
+    LEFT JOIN team_manager_runs binding ON binding.run_id = source.id AND binding.origin = 'member'
+      AND binding.card_id = c.id AND binding.group_id = g.id AND binding.revision = g.revision
+    LEFT JOIN team_member_review_candidates moved ON moved.run_id = source.id AND moved.moved_at IS NOT NULL
+      AND moved.committed_revision = source.card_revision + 1 AND moved.target_column_id = c.column_id
+    -- Batch the same active start_agent grant and project edit checks as teamMemberHasProjectCapability.
+    LEFT JOIN team_members m ON m.id = source.actor_id AND m.workspace_id = child.workspace_id
+    LEFT JOIN hosted_accounts account ON account.id = m.hosted_account_id AND account.disabled_at IS NULL
+    LEFT JOIN team_project_permissions access ON access.project_id = child.project_id AND access.member_id = m.id
+    LEFT JOIN team_project_defaults defaults ON defaults.project_id = child.project_id
+    LEFT JOIN team_project_capability_grants grant_start ON grant_start.project_id = child.project_id
+      AND grant_start.member_id = m.id AND grant_start.capability = 'start_agent'`)
+    .all({ roots: JSON.stringify(roots), limit: maxRuns + 1 }) as InputRow[];
+  const groups = staleGroups(db, new Set(rows.flatMap(row => row.groupId ? [row.groupId] : [])), liveRun);
+  const consumers = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.stale || (row.groupId && groups.has(row.groupId))
+      || (row.predecessorId && row.plan !== savedCardPlanningContext(row))) stale.add(row.runId);
+    if (!row.predecessorId) continue;
+    const children = consumers.get(row.predecessorId) ?? [];
+    children.push(row.runId);
+    consumers.set(row.predecessorId, children);
+  }
+  // Iterating a Set visits new entries once, even for diamonds or damaged cyclic receipts.
+  for (const run of stale) for (const child of consumers.get(run) ?? []) stale.add(child);
+  return stale;
+}
+
+export function hasSupersededInput(db: Database.Database, runId: string): boolean {
+  return supersededInputs(db, [runId], runId).has(runId);
 }

@@ -124,6 +124,10 @@ describe('device manager response boundary', () => {
     const proposals = ['interface', 'presentation', 'storage', 'tests', 'shared']
       .map((relation, i) => ({ relation, cards: [i * 2 + 1, i * 2 + 2] }));
     expect(checkedDeviceManagerResult({ ...answer, proposals }, rows).proposals).toEqual(proposals);
+    const order = [{ relation: 'order', cards: [2, 1] }];
+    expect(checkedDeviceManagerResult({ ...answer, proposals: order }, rows).proposals).toEqual(order);
+    expect(() => checkedDeviceManagerResult({ ...answer, proposals: [{ relation: 'order', cards: [1, 2, 3] }] }, rows))
+      .toThrow(closed);
   });
 
   it('rejects invented or repeated references, linked or overlapping groups and extra action fields', () => {

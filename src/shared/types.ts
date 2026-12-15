@@ -174,6 +174,10 @@ export interface StudioAPI {
   prepareJointBranch(input: import('./team-joint-result').JointOpen): Promise<import('./team-joint-result').JointBranchPreview>;
   createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
   changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
+  teamFollowView(input: import('./team-follow').FollowScope): Promise<import('./team-follow').FollowView>;
+  teamFollowActivity(input: import('./team-follow').FollowProject): Promise<import('./team-follow').FollowActivity | null>;
+  startTeamFollow(input: import('./team-follow').FollowConsent): Promise<import('./team-follow').FollowView>;
+  stopTeamFollow(input: import('./team-follow').FollowStop): Promise<boolean>;
   openTeamJointResult(input: import('./team-joint-result').JointOpen):
     Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;

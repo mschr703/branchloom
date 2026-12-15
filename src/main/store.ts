@@ -47,6 +47,7 @@ import { installWhiteboard } from './whiteboard';
 import { installWhiteboardImages } from './whiteboard-images';
 import { installTeamWhiteboard } from './team-whiteboard';
 import { installTeamRunHandoff } from './team-run-handoff';
+import { installTeamFollowStarts } from './team-follow-start';
 import { installTeamRunGate } from './team-run-gate';
 import { installTeamRepairs } from './team-repair';
 import { installTeamCoordination } from './team-coordination';
@@ -329,6 +330,7 @@ export class StudioStore {
     installTeamRunHandoff(this.db);
     installProjectRunPause(this.db);
     installTeamRepairs(this.db);
+    installTeamFollowStarts(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installApiContracts(this.db);

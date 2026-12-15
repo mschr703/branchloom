@@ -18,6 +18,7 @@ import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
 import { captureRunHandoff } from './team-run-handoff';
 import { teamRunGate, TEAM_RUN_BLOCKED, assertTeamRunReady } from './team-run-gate';
+import { checkTeamFollowStart } from './team-follow-start';
 import { checkTeamRepair } from './team-repair';
 import { reserveMemberReview, settleMemberReview, withdrawMemberReview } from './team-member-auto-review';
 import { assertProjectCanStart } from './project-pause';
@@ -425,7 +426,7 @@ function assertSafeMemberPrompt(title: string, brief: string, plan: string): voi
     { field: 'Saved team card planning', text: plan }]);
 }
 
-function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
+export function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
   'project_id' | 'card_id' | 'id' | 'actor_id'>, kind: TeamMemberRunEventKind,
   occurredAt: string, actorId = row.actor_id): void {
   db.prepare(`INSERT OR IGNORE INTO team_member_run_events
@@ -616,7 +617,8 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
         previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
         throw new Error('Mutation ID was already used for another action.');
-      if (store.db.prepare('SELECT 1 FROM team_manager_repairs WHERE run_id = ?').get(previous.id))
+      if (store.db.prepare('SELECT 1 FROM team_manager_repairs WHERE run_id = ?').get(previous.id)
+        || store.db.prepare('SELECT 1 FROM team_follow_starts WHERE run_id = ?').get(previous.id))
         throw new Error('Team coordination changed. Reload before retrying.');
       assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
       return { run: memberRun(previous), repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
@@ -678,6 +680,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     const row = ownedMemberRun(store.db, input);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false };
     checkTeamRepair(store, row.id, new Date());
+    checkTeamFollowStart(store, row.id, new Date());
     const gate = teamRunGate(store, input.projectId, row.card_id, hosted);
     if (!gate.canStart) throw new Error(TEAM_RUN_BLOCKED);
     assertProjectCanStart(store, input.projectId);
@@ -727,7 +730,10 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     const row = ownedMemberRun(store.db, input);
     if (store.db.prepare('SELECT 1 FROM team_member_run_resolutions WHERE run_id = ?').get(row.id))
       throw new Error('Owner resolved this uncertain member run. Review before reporting again.');
-    if (row.state === 'running' || row.state === 'dispatching') checkTeamRepair(store, row.id, now, input);
+    if (row.state === 'running' || row.state === 'dispatching') {
+      checkTeamRepair(store, row.id, now, input);
+      checkTeamFollowStart(store, row.id, now, input);
+    }
     if (row.stop_requested_at && input.state === 'succeeded')
       throw new Error('A stop-requested member run cannot report success. Review the local result.');
     if (row.state === input.state) {

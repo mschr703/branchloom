@@ -21,6 +21,6 @@ export interface DeviceManagerResult {
   references: number[];
   proposals: Array<{
     cards: number[];
-    relation: 'interface' | 'storage' | 'presentation' | 'tests' | 'shared';
+    relation: 'interface' | 'storage' | 'presentation' | 'tests' | 'shared' | 'order';
   }>;
 }

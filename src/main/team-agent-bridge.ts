@@ -14,6 +14,7 @@ interface Grant {
   runId: string;
   cardId: string;
   group: TeamCoordinationRef;
+  handoff?: TeamRunHandoff;
   read: () => Promise<TeamCoordinationGroup | null>;
   post: (message: Message) => Promise<TeamCoordinationGroup | null>;
 }
@@ -88,13 +89,29 @@ function publicMessage({ id, cardId, kind, text, replyTo, createdAt }: TeamCoord
   return { id, cardId, kind, text, replyTo, createdAt };
 }
 
+/** History follows coordinator insertion order, including messages with identical timestamps.
+ * A later post from a different run cannot replace a claimed predecessor's final correction. */
+function latestHandoffs(messages: TeamCoordinationGroup['messages'], ordering?: TeamRunHandoff) {
+  const sources = new Map(ordering?.predecessors.map(p => [p.cardId, p]));
+  const latest = new Map<string, string>();
+  for (const note of messages) {
+    const source = sources.get(note.cardId);
+    if (source && note.kind === 'note' && (source.runId === note.runId || source.noteIds?.includes(note.id)))
+      latest.set(note.cardId, note.id);
+  }
+  // An explicit false distinguishes history from current input on full and incremental reads.
+  return (m: TeamCoordinationGroup['messages'][number]) => m.kind === 'note' && sources.has(m.cardId)
+    ? { currentHandoff: latest.get(m.cardId) === m.id } : {};
+}
+
 /** Deliberately project only public group data, never server credentials, contact details or run logs. */
-function view(group: TeamCoordinationGroup, cardId: string) {
+function view(group: TeamCoordinationGroup, grant: LiveGrant) {
+  const marker = latestHandoffs(group.messages, grant.handoff);
   return {
-    revision: group.revision, yourCard: cardId, agreement: group.agreement,
+    revision: group.revision, yourCard: grant.cardId, agreement: group.agreement,
     ...(group.check ? { check: group.check } : {}),
     cards: group.cards.map(({ id, title, active }) => ({ id, title, active })),
-    messages: group.messages.map(publicMessage), ...availability(group),
+    messages: group.messages.map(m => ({ ...publicMessage(m), ...marker(m) })), ...availability(group),
   };
 }
 
@@ -106,7 +123,7 @@ function cursor(grant: LiveGrant, group: TeamCoordinationGroup) {
 }
 
 function fullHistory(grant: LiveGrant, group: TeamCoordinationGroup) {
-  return { ...view(group, grant.cardId), next: cursor(grant, group) };
+  return { ...view(group, grant), next: cursor(grant, group) };
 }
 
 function updates(group: TeamCoordinationGroup, grant: LiveGrant, after: number) {
@@ -117,12 +134,14 @@ function updates(group: TeamCoordinationGroup, grant: LiveGrant, after: number) 
   const mine = (m: TeamCoordinationGroup['messages'][number]) => m.runId === grant.runId && m.cardId === grant.cardId;
   const waiting = open.some(mine);
   const delta = messages.filter((m, i) => peers.has(m.id) || (i >= after && !mine(m)));
+  const marker = latestHandoffs(messages, grant.handoff);
   return {
     ready: !waiting || delta.length > 0,
     result: { next: messages.length, ...availability(group), ...(waiting ? { pending: true } : {}),
-      messages: delta.map(({ kind, id, cardId, text, replyTo }) => ({ kind, cardId, text,
-        ...(kind === 'question' ? { id, ...(answered.has(id) ? { answered: true } : {}) } : {}),
-        ...(replyTo ? { replyTo } : {}) })) },
+      messages: delta.map(m => ({ kind: m.kind, cardId: m.cardId, text: m.text,
+        ...(m.kind === 'note' ? { id: m.id, ...marker(m) } : {}),
+        ...(m.kind === 'question' ? { id: m.id, ...(answered.has(m.id) ? { answered: true } : {}) } : {}),
+        ...(m.replyTo ? { replyTo: m.replyTo } : {}) })) },
   };
 }
 
@@ -163,14 +182,13 @@ async function readUpdates(grant: LiveGrant, group: TeamCoordinationGroup, after
 
 /** Keep all open questions, answers to this card and the latest handoffs within one excerpt budget. */
 function launchMessages({ messages }: TeamCoordinationGroup, cardId: string, ordering?: TeamRunHandoff) {
-  const sources = new Map(ordering?.predecessors.map(p => [p.cardId, p]));
-  const isHandoff = (m: TeamCoordinationGroup['messages'][number]) =>
-    m.kind === 'note' && (sources.get(m.cardId)?.runId === m.runId || sources.get(m.cardId)?.noteIds?.includes(m.id));
+  const marker = latestHandoffs(messages, ordering);
   const own = new Map(messages.filter((m) => m.kind === 'question' && m.cardId === cardId).map((m) => [m.id, m.text]));
   const answered = new Set(messages.map((m) => m.replyTo));
-  const relevant = messages.filter((m, index) => m.kind === 'question' ? !answered.has(m.id)
-    : m.kind === 'note' && sources.has(m.cardId) ? isHandoff(m)
-    : index >= messages.length - 3 || (m.replyTo && own.has(m.replyTo)));
+  const relevant = messages.filter((m, index) => {
+    if (m.kind === 'question') return !answered.has(m.id);
+    return marker(m).currentHandoff ?? (index >= messages.length - 3 || Boolean(m.replyTo && own.has(m.replyTo)));
+  });
   const pairs = relevant.filter((m) => m.replyTo && own.has(m.replyTo)).length;
   const limit = Math.min(TEAM_MESSAGE_LIMIT, Math.floor(2400 / Math.max(1, relevant.length + pairs)));
   const excerpt = (text: string, max = limit, keepEnd = false) => {
@@ -182,10 +200,11 @@ function launchMessages({ messages }: TeamCoordinationGroup, cardId: string, ord
   };
   return relevant.map((m) => {
     const question = m.replyTo && own.get(m.replyTo);
-    return { kind: m.kind, cardId: m.cardId, ...(m.kind === 'question' || isHandoff(m) ? { id: m.id } : {}),
-      ...(isHandoff(m) ? { currentHandoff: true } : {}),
+    const current = marker(m).currentHandoff === true;
+    return { kind: m.kind, cardId: m.cardId, ...(m.kind === 'question' || current ? { id: m.id } : {}),
+      ...(current ? { currentHandoff: true } : {}),
       ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(question ? { yourQuestion: excerpt(question) } : {}),
-      text: excerpt(m.text, m.kind === 'note' && !isHandoff(m) ? Math.min(limit, 200) : limit, m.kind === 'answer' || isHandoff(m)) };
+      text: excerpt(m.text, m.kind === 'note' && !current ? Math.min(limit, 200) : limit, m.kind === 'answer' || current) };
   });
 }
 
@@ -221,7 +240,7 @@ export function teamAgentContext(group: TeamCoordinationGroup, cardId: string, r
     + snapshot);
   const handoff: string[] = [];
   if (order?.predecessors.length) handoff.push(
-    'Earlier cards have finished. Use only notes marked currentHandoff as current inputs. Match their IDs on a full read. No files were transferred.');
+    'Earlier cards have finished. Use only the final note per predecessor marked currentHandoff=true. Match its ID on a full read. Earlier notes are history. No files were transferred.');
   if (order?.successors.length) handoff.push(slots.free
     ? 'Later cards must wait for your result. Leave one short technical note with exact shared names and constraints before finishing.'
     : 'Later cards must wait for your result. No room for a new handoff note. Report missing facts.');
@@ -325,9 +344,10 @@ export class TeamAgentBridge {
 
   authorize(grant: Grant) {
     if (!this.available) throw new Error('Team-Abstimmung ist nicht verfügbar.');
+    const handoff = grant.handoff === undefined ? undefined : checkedRunHandoff(grant.handoff, grant.cardId, grant.group);
     this.revoke(grant.runId);
     const token = randomBytes(32).toString('base64url');
-    this.grants.set(token, { ...grant, group: { id: grant.group.id, revision: grant.group.revision }, windowStart: Date.now(),
+    this.grants.set(token, { ...grant, handoff, group: { id: grant.group.id, revision: grant.group.revision }, windowStart: Date.now(),
       count: 0, revoked: new AbortController(), waiting: false, cursors: new Map() });
     return { BRANCHLOOM_TEAM_URL: `http://${this.origin}${route}`, BRANCHLOOM_TEAM_TOKEN: token };
   }
@@ -392,14 +412,14 @@ export class TeamAgentBridge {
     const exchange = async (message?: Message, after?: number) => {
       const group = await currentGroup(message);
       if (!message && after !== undefined) return readUpdates(grant, group, after, res, currentGroup);
-      if (!message) return mcp ? fullHistory(grant, group) : view(group, grant.cardId);
+      if (!message) return mcp ? fullHistory(grant, group) : view(group, grant);
       const matches = group.messages.filter((m) => m.runId === grant.runId && m.cardId === grant.cardId &&
         m.kind === message.kind && m.text === message.text && m.replyTo === (message.replyTo ?? null));
       if (!matches.length) throw new Error('Unconfirmed post.');
       const receipt = matches.length === 1 ? { message: publicMessage(matches[0]!) }
         : { notice: `Several matching posts. Do not repost. Check ${mcp ? 'team_read' : 'GET'} for their IDs.` };
       return mcp ? { confirmed: true, ...receipt, ...availability(group) }
-        : { ...view(group, grant.cardId), ...(receipt.notice ? { notice: receipt.notice } : {}) };
+        : { ...view(group, grant), ...(receipt.notice ? { notice: receipt.notice } : {}) };
     };
     let message: Message | undefined;
     if (!mcp && req.method === 'POST') {

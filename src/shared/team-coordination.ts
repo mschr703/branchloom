@@ -56,6 +56,8 @@ export interface TeamCoordinationSnapshot extends TeamCoordinationTarget {
 }
 
 export interface TeamCoordinationSave extends TeamCoordinationTarget {
+  /** Separate, explicitly confirmed change, committed together with a new two-card agreement. */
+  order?: import('./team-run-order').TeamRunOrderChange;
   check?: import('./team-manager-coordination').TeamManagerCheck | null;
   groupId: string | null;
   expectedRevision: number;

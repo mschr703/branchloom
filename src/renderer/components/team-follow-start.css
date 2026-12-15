@@ -1,0 +1,81 @@
+.team-follow-start,
+.team-follow-notice {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.team-follow-start { margin-block: 6px; }
+.team-follow-start summary,
+.team-follow-start label,
+.team-follow-notice,
+.team-follow-active {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.team-follow-start summary {
+  min-height: 36px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+}
+.team-follow-start summary > span { margin-inline-start: auto; font-weight: 400; color: var(--muted); }
+.team-follow-start summary:hover { color: var(--focus); }
+.team-follow-start[open] summary > svg { transform: rotate(90deg); }
+.team-follow-start > div {
+  padding: 2px 0 12px 22px;
+  border-block-end: 1px solid var(--border);
+}
+.team-follow-start p { margin: 0 0 9px; color: var(--muted); }
+.team-follow-start bdi { color: var(--text); font-weight: 550; }
+.team-follow-start dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 10px 0;
+}
+.team-follow-start dd { margin: 0; }
+.team-follow-start dt,
+.team-follow-start label span,
+.team-follow-time { color: var(--muted); }
+.team-follow-start label { margin-bottom: 10px; }
+.team-follow-start select {
+  min-height: 32px;
+  max-width: 100%;
+  width: auto;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+}
+.team-follow-start label,
+.team-follow-time { font-variant-numeric: tabular-nums; }
+.team-follow-notice,
+.team-follow-active { padding-block: 5px; border-block-end: 1px solid var(--border); }
+.team-follow-notice { flex: none; padding-inline: 10px; }
+.team-follow-open { margin-inline-start: auto; min-width: 0; max-width: 100%; }
+.team-follow-open bdi {
+  display: inline-block;
+  max-width: min(28ch, 46vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+:is(.team-follow-start, .team-follow-notice) button { min-height: 32px; white-space: normal; text-align: start; }
+:is(.team-follow-start, .team-follow-notice) :is(button, summary, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.team-follow-start [role="alert"],
+.team-follow-notice [role="alert"] { flex-basis: 100%; }
+@media (max-width: 760px) {
+  .team-follow-start > div { padding-inline-start: 0; }
+  :is(.team-follow-start, .team-follow-notice) :is(button, summary, select) { min-height: 44px; }
+  .team-follow-open { margin-inline-start: 0; }
+}

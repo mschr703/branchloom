@@ -11,7 +11,7 @@ import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli
 const invalidInput = 'Ungültige oder vertrauliche Angaben für die Projektberatung.';
 const failure = 'DEVICE_MANAGER_FAILED';
 const cancelled = 'DEVICE_MANAGER_CANCELLED';
-const relations = ['interface', 'storage', 'presentation', 'tests', 'shared'] as const;
+const relations = ['interface', 'storage', 'presentation', 'tests', 'shared', 'order'] as const;
 const schema = {
   type: 'object', additionalProperties: false, required: ['answer', 'references', 'proposals'],
   properties: {
@@ -110,7 +110,7 @@ export function checkedDeviceManagerResult(value: unknown, cards: DeviceManagerC
       if (!exact(group, ['cards', 'relation']) || !Array.isArray(group.cards) ||
         group.cards.length < 2 || group.cards.length > 4) throw new Error();
       const relation = relations.find(name => name === group.relation);
-      if (!relation) throw new Error();
+      if (!relation || (relation === 'order' && group.cards.length !== 2)) throw new Error();
       return { cards: Array.from(group.cards, n => take(available, n)), relation };
     });
     const answer = advice(value.answer);
@@ -224,7 +224,8 @@ const instructions = [
   'references nennt nur die benutzten Kartennummern, höchstens acht, ohne Duplikate. Nummern gehören in die Listen.',
   'proposals enthält höchstens fünf Gruppen aus jeweils zwei bis vier Karten mit linked=false. Jede Nummer nur in einer Gruppe.',
   'Nur klare fachliche Abhängigkeiten vorschlagen. Gemeinsame Wörter oder Spalten allein genügen nicht. Im Zweifel keine Gruppe.',
-  'relation ist interface für Schnittstellen, storage für Datenhaltung, presentation für Darstellung, tests für Tests oder shared für einen gemeinsamen Vertrag.',
+  'Bei einer eindeutigen Voraussetzung hat order Vorrang. Genau zwei Nummern, zuerst die Lieferung, danach die davon abhängige Karte. Keine Richtung raten.',
+  'Sonst ist relation interface für Schnittstellen, storage für Datenhaltung, presentation für Darstellung, tests für Tests oder shared für einen gemeinsamen Vertrag.',
 ].join('\n');
 
 export async function runDeviceManager({ agent, signal, question, cards }: DeviceManagerInput): Promise<DeviceManagerResult> {

@@ -8,9 +8,11 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace } from '../../src/main/team-hosted-accounts';
 import { checkedBoard } from '../../src/main/team-remote-client';
-import { postTeamCoordination, readTeamRunCoordination, saveTeamCoordination } from '../../src/main/team-coordination';
+import { coordinationForCard, postTeamCoordination, readTeamRunCoordination, saveTeamCoordination } from '../../src/main/team-coordination';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { assertTeamRunReady, teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
+import { hasSupersededInput } from '../../src/main/team-run-handoff';
+import { managerGroupResult } from '../../src/main/team-manager-results';
 import { acceptTeamMemberInvite, changeTeamAgentBase, claimTeamMemberRun, createTeamMemberInvite, createTeamWorkspace,
   reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
@@ -176,6 +178,8 @@ it('gates reservations and rechecks the producer while the consumer prepares its
   expect(f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').get(consumer.runId)).toEqual({ state: 'reserved' });
   f.finish(secondProducer);
   expect(claimTeamMemberRun(f.store, consumer, true).claimed).toBe(true);
+  // The chosen source is newer than the reservation but was confirmed before the claim.
+  expect(hasSupersededInput(f.store.db, consumer.runId)).toBe(false);
 });
 
 it('accepts a verified review move and never treats an arbitrary revision increment as that move', () => {
@@ -210,6 +214,12 @@ it('reuses the local QA gate on a newer host session without disclosing notes or
   expect(page.get(f.child)?.canStart).toBe(true);
   expect(page.get(sibling)?.canStart).toBe(false);
   expect(JSON.stringify(f.gate())).not.toContain('Private');
+  const last = f.create('Later');
+  setCardRunDependencies(f.store, { cardId: last, prerequisiteCardIds: [f.child] });
+  f.finish(f.begin(f.child));
+  expect(f.gate(last).canStart).toBe(true);
+  f.store.updateCard({ id: f.parent, plannedDueDate: '2031-02-01' });
+  expect(f.gate(last).canStart).toBe(false);
 });
 
 it('requires every directed edge, including splits, and never returns another project’s cards', () => {
@@ -308,4 +318,158 @@ it('rejects forged identities, private fields, mismatched evidence, excess edges
     edge({ status: 'blocked', detail: TEAM_RUN_WAITING.failed, runId: null }), { ...gate, dependencies: [row, row] },
     { ...gate, dependencies: Array.from({ length: 9 }, () => ({ ...row, runId: randomUUID(), prerequisiteCardId: randomUUID() })) }])
     expect(() => checkedTeamRunGate(bad, cardId)).toThrow();
+});
+
+function chain() {
+  const f = fixture();
+  const c = f.create('Consumer'), d = f.create('Export');
+  setCardRunDependencies(f.store, { cardId: c, prerequisiteCardIds: [f.child] });
+  setCardRunDependencies(f.store, { cardId: d, prerequisiteCardIds: [c] });
+  const gates = () => {
+    const ids = [f.child, c, d];
+    const page = teamRunGates(f.store, f.projectId, ids, true);
+    return ids.map(id => page.get(id)?.canStart);
+  };
+  return { f, c, d, gates };
+}
+
+it('propagates a saved date change through all generations without touching unrelated launches', () => {
+  const { f, c, d, gates } = chain();
+  f.store.updateCard({ id: f.parent, plannedDueDate: '2031-04-03' });
+  const sibling = f.create('Independent'), unrelated = f.create('Unrelated');
+  setCardRunDependencies(f.store, { cardId: sibling, prerequisiteCardIds: [unrelated] });
+  f.finish(f.begin(unrelated));
+  f.finish(f.begin());
+  f.finish(f.begin(f.child));
+  f.finish(f.begin(c));
+  // An older database has the frozen member prompt but no separate date on the edge.
+  f.store.db.exec('ALTER TABLE team_member_prerequisites DROP COLUMN planned_due_date');
+  f.restart();
+  expect(gates()).toEqual([true, true, true]);
+  const revision = f.revision(f.parent);
+  f.store.updateCard({ id: f.parent, plannedDueDate: '2031-04-04' });
+  expect(f.revision(f.parent)).toBe(revision);
+  expect(gates()).toEqual([false, false, false]);
+  expect(() => f.reserve(d)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.gate(sibling).canStart).toBe(true);
+  f.finish(f.begin());
+  expect(gates()).toEqual([true, false, false]);
+  f.finish(f.begin(f.child));
+  expect(gates()).toEqual([true, true, false]);
+  f.finish(f.begin(c));
+  expect(gates()).toEqual([true, true, true]);
+});
+
+it.each(['permission', 'role', 'project', 'account'] as const)('rechecks the original upstream %s for other members', change => {
+  const { f, c, gates } = chain();
+  const { db } = f.store;
+  const member = acceptTeamMemberInvite(db, createTeamMemberInvite(db, f.owner.credential,
+    f.owner.workspaceId, 'developer').secret, 'Upstream');
+  const grant = (yes: boolean) => setTeamCapabilityGrant(db, f.owner.credential, f.projectId, member.member.id, 'start_agent', yes);
+  grant(true);
+  f.finish(f.begin(f.parent, member.credential));
+  f.finish(f.begin(f.child));
+  f.finish(f.begin(c));
+  expect(gates()).toEqual([true, true, true]);
+  if (change === 'permission') grant(false);
+  if (change === 'role') db.prepare("UPDATE team_members SET role = 'admin', role_revision = role_revision + 1 WHERE id = ?")
+    .run(member.member.id);
+  if (change === 'project') db.prepare("INSERT INTO team_project_permissions VALUES (?, ?, 'read')").run(f.projectId, member.member.id);
+  if (change === 'account') {
+    const id = randomUUID();
+    db.prepare("INSERT INTO hosted_accounts(id, display_name, created_at, disabled_at) VALUES (?, 'Synthetic', ?, ?)")
+      .run(id, new Date().toISOString(), new Date().toISOString());
+    db.prepare('UPDATE team_members SET hosted_account_id = ? WHERE id = ?').run(id, member.member.id);
+  }
+  expect(gates()).toEqual([false, false, false]);
+});
+
+it.each(['new agreement', 'removed', 'edited peer', 'open question'] as const)(
+  'invalidates a later result when an upstream agreement has a %s', change => {
+    const { f, c, gates } = chain();
+    const peer = f.create('Independent team peer');
+    const data = { ...f.group, cardIds: [f.parent, peer] };
+    const group = saveTeamCoordination(f.store, data).group!;
+    f.finish(f.begin());
+    f.finish(f.begin(f.child));
+    f.finish(f.begin(c));
+    expect(gates()).toEqual([true, true, true]);
+    if (change === 'edited peer') f.store.updateCard({ id: peer, description: 'Changed upstream contract.' });
+    else if (change === 'open question') {
+      const current = f.begin(peer);
+      postTeamCoordination(f.store, { ...current, workspaceId: f.owner.workspaceId, cardId: peer,
+        groupId: group.id, revision: group.revision, mutationId: randomUUID(), kind: 'question', text: 'Which field?' });
+    } else saveTeamCoordination(f.store, { ...data, groupId: group.id, expectedRevision: group.revision,
+      ...(change === 'removed' ? { cardIds: [], remove: true, agreement: '' } : { agreement: 'Different contract.' }) });
+    expect(gates()).toEqual([false, false, false]);
+  });
+
+it('keeps the active team channel open for answers while the downstream gate waits', () => {
+  const { f, c } = chain();
+  const peer = f.create('Reviewer');
+  const group = saveTeamCoordination(f.store, { ...f.group, cardIds: [f.parent, f.child, peer] }).group!;
+  f.finish(f.begin());
+  const current = f.begin(f.child), partner = f.begin(peer);
+  const target = { ...current, workspaceId: f.owner.workspaceId, cardId: f.child, groupId: group.id, revision: group.revision };
+  const question = postTeamCoordination(f.store, { ...target, mutationId: randomUUID(), kind: 'question', text: 'Field?' });
+  expect(readTeamRunCoordination(f.store, target).group?.messages).toHaveLength(1);
+  postTeamCoordination(f.store, { ...target, ...partner, cardId: peer, kind: 'answer', text: 'Quantity.',
+    replyTo: question.group!.messages[0]!.id, mutationId: randomUUID() });
+  expect(readTeamRunCoordination(f.store, target).group?.messages[1]?.fetchedAt).toBeTruthy();
+  f.finish(current);
+  expect(f.gate(c).canStart).toBe(true);
+  postTeamCoordination(f.store, { ...target, ...partner, cardId: peer, kind: 'question', text: 'Units?', mutationId: randomUUID() });
+  expect(f.gate(c).dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.question);
+});
+
+it('preserves both receipted review moves and a shared proof in a directed chain across restart', () => {
+  const { f, c, gates } = chain();
+  const route = readTeamMemberReviewRoute(f.store, f.owner.credential, f.projectId);
+  saveTeamMemberReviewRoute(f.store, f.owner.credential, f.projectId, { workspaceId: f.owner.workspaceId,
+    memberId: f.owner.owner.id, expectedRevision: route.revision, enabled: true, columns: route.columns });
+  const check = { kind: 'json-fields' as const, mappingCardId: f.parent, mappingFile: 'map.json',
+    recordsCardId: f.child, recordsFile: 'records.json' };
+  saveTeamCoordination(f.store, { ...f.group, check, expectedMessages: 0,
+    expectedCards: { [f.parent]: f.revision(f.parent), [f.child]: f.revision(f.child) } });
+  const proof = { issue: null, keys: ['a'.repeat(64)], digest: 'c'.repeat(64) };
+  f.finish(f.begin(), { ...proof, role: 'mapping' });
+  const child = f.begin(f.child);
+  reportTeamMemberRun(f.store, { ...child, state: 'succeeded', exitCode: 0, changedPaths: ['records.json'],
+    managerProof: { ...proof, role: 'records' } });
+  expect([f.store.card(f.parent), f.store.card(f.child)].map(row => row.columnId))
+    .toEqual([route.columns!.targetColumnId, route.columns!.targetColumnId]);
+  f.finish(f.begin(c));
+  f.restart();
+  expect(managerGroupResult(f.store.db, coordinationForCard(f.store, f.child)!).state).toBe('passed');
+  expect(gates()).toEqual([true, true, true]);
+  f.store.updateCard({ id: f.parent, plannedDueDate: '2031-04-05' });
+  expect(managerGroupResult(f.store.db, coordinationForCard(f.store, f.child)!).state).toBe('waiting');
+  expect(gates()).toEqual([false, false, false]);
+});
+
+it('batches a page with shared ancestors and fails closed if a circular receipt cannot prove launch order', () => {
+  const { f, c } = chain();
+  const peer = f.create('External peer');
+  saveTeamCoordination(f.store, { ...f.group, cardIds: [f.parent, peer] });
+  const a = f.begin();
+  f.finish(a);
+  f.finish(f.begin(f.child));
+  const tail = f.begin(c);
+  f.finish(tail);
+  const insert = f.store.db.prepare('INSERT INTO card_run_dependencies VALUES (?, ?, ?)');
+  const ids = f.store.db.transaction(() => Array.from({ length: 192 }, (_, index) => {
+    const id = f.create('Consumer ' + index);
+    insert.run(id, index % 2 ? f.child : c, new Date().toISOString());
+    return id;
+  }))();
+  const prepare = vi.spyOn(f.store.db, 'prepare');
+  const page = teamRunGates(f.store, f.projectId, ids, true);
+  expect([...page.values()].every(gate => gate.canStart)).toBe(true);
+  expect(prepare.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE inputs'))).toHaveLength(1);
+  expect(prepare.mock.calls.filter(([sql]) => sql.includes('link.plan_hash AS planHash'))).toHaveLength(1);
+  prepare.mockRestore();
+  f.store.db.prepare(`INSERT INTO team_member_prerequisites(run_id, card_id, predecessor_id, last_member_id, revision)
+    VALUES (?, ?, ?, ?, ?)`).run(a.runId, c, tail.runId, tail.runId, f.revision(c));
+  expect(hasSupersededInput(f.store.db, tail.runId)).toBe(true);
+  expect([...teamRunGates(f.store, f.projectId, ids, true).values()].every(gate => !gate.canStart)).toBe(true);
 });

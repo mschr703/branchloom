@@ -13,6 +13,8 @@ export interface TeamManagerProof {
   digest: string | null;
 }
 export interface TeamManagerProposal {
+  /** Optional direction for a pair. It carries no authority to alter the plan. */
+  suggestedPredecessorId?: string;
   cardIds: string[];
   expectedCards: Record<string, number>;
   reason: string;

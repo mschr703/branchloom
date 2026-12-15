@@ -1,7 +1,8 @@
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
-import { checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
+import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
+import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
 import { checkedRepairStatus } from './team-repair-client';
 import type { RepairRequest, RepairReservation } from '../shared/team-repair';
@@ -1815,9 +1816,18 @@ export class TeamRemoteClient {
         : cardIds.length < 2 || cardIds.length > TEAM_CARD_LIMIT || !cardIds.every(coordinationId) ||
           !cardIds.includes(input.cardId) || new Set(cardIds).size !== cardIds.length)) throw new Error(invalidCoordination);
     const agreement = remove ? '' : coordinationText(input.agreement, TEAM_AGREEMENT_LIMIT);
-    const result = checkedCoordination(await this.authenticated(input.workspaceId, path,
-      { groupId, expectedRevision, cardIds, agreement, remove, expectedCards, expectedMessages, check: input.check }, MAX_COORDINATION_RESPONSE), input);
+    // Older coordinators must reject the entire selection instead of saving only the agreement.
+    const order = input.order === undefined ? undefined : checkedAgreementOrder(input);
+    const session = order && await this.checkoutSession(input.workspaceId);
+    if (order && order.expectedMemberId !== session?.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = checkedCoordination(await this.authenticated(input.workspaceId, path + (order ? '/ordered' : ''),
+      { groupId, expectedRevision, cardIds, agreement, remove, expectedCards, expectedMessages, check: input.check, order },
+      MAX_COORDINATION_RESPONSE, session?.memberId, 15_000, session), input);
+    if (session) await this.checkoutSession(input.workspaceId, session);
     const group = result.group;
+    if (order && (group?.stale || group?.cards.find(c => c.id === order.childCardId)?.revision !== order.expectedChildRevision + 1
+      || group?.cards.find(c => c.id === order.prerequisiteCardId)?.revision !== order.expectedPrerequisiteRevision))
+      throw new Error(invalidCoordination);
     if (!result.canManage || (remove ? group !== null : !group || (groupId && group.id !== groupId) ||
       (input.check !== undefined && JSON.stringify(group.check ?? null) !== JSON.stringify(input.check)) ||
       group.revision !== expectedRevision + 1 || group.agreement !== agreement || group.cards.length !== cardIds.length ||
@@ -1881,6 +1891,35 @@ export class TeamRemoteClient {
       { ...change }, 2048, expectedMemberId, 15_000, session);
     await this.checkoutSession(workspaceId, session);
     return checkedTeamRunOrderResult(result, change);
+  }
+
+  private async requestFollow(input: FollowRequest, session: { memberId: string; fingerprint: string }) {
+    checkSetupScope(input);
+    if (!UUID.test(input.cardId) || !UUID.test(input.deviceId) || session.memberId !== input.memberId)
+      throw new Error('Das Teamkonto hat sich geändert.');
+    const result = record(await this.authenticated(input.workspaceId, `/v1/projects/${input.projectId}/manager/follow`,
+      { ...input }, MAX_RESPONSE, input.memberId, 8_000, session));
+    await this.checkoutSession(input.workspaceId, session);
+    return result;
+  }
+
+  async followStatus(input: Exclude<FollowRequest, { action: 'reserve' }>, session: { memberId: string; fingerprint: string }) {
+    const response = await this.requestFollow(input, session);
+    return checkedFollowStatus(response?.status, input);
+  }
+
+  async reserveFollow(input: Extract<FollowRequest, { action: 'reserve' }>, session: { memberId: string; fingerprint: string }) {
+    const packet = await this.requestFollow(input, session);
+    const status = checkedFollowStatus(packet?.status, input);
+    const response = record(packet?.reservation);
+    const binding = record(response?.coordination);
+    const run = checkedMemberRun(response?.run, input.projectId, true);
+    if (response?.repeated !== false || !status?.mine || status.phase !== 'reserved' || status.runId !== run.id ||
+      status.permitId !== input.permitId || binding?.id !== status.groupId || binding?.revision !== status.revision ||
+      run.actorId !== input.memberId || run.workspaceId !== input.workspaceId || run.cardId !== input.cardId ||
+      run.deviceId !== input.deviceId || run.mutationId !== input.mutationId || run.state !== 'reserved')
+      throw new Error('Der Folgestart konnte nicht bestätigt werden.');
+    return { run, coordination: { id: status.groupId, revision: status.revision }, repeated: false };
   }
 
   private async requestRepair(input: RepairRequest, session: { memberId: string; fingerprint: string }) {
@@ -2521,11 +2560,11 @@ export class TeamRemoteClient {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Coordinator is unavailable.');
     }
-    if (!response.ok && path.endsWith('/manager/order')) {
+    if (!response.ok && (path.endsWith('/manager/order') || path.endsWith('/coordination/ordered'))) {
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
-      if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
-      if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
+      if (path.endsWith('/manager/order') && response.status === 409) throw Error(TEAM_ORDER_CHANGED);
+      if (path.endsWith('/manager/order') && response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
     if (!response.ok && (path.endsWith('/result-sharing') || path.endsWith('/joint-results'))) {
       if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
@@ -2547,7 +2586,7 @@ export class TeamRemoteClient {
       if (response.status === 400) throw new Error('Der Teamserver hat die Änderung abgelehnt. Bitte prüfe die Auswahl.');
     }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
-    if (!response.ok && /\/coordination(?:\/(?:read|messages))?$/.test(path)) {
+    if (!response.ok && /\/coordination(?:\/(?:read|messages|ordered))?$/.test(path)) {
       if ([404, 405, 501].includes(response.status))
         throw new Error('Dieser Teamserver unterstützt noch keine Agentenabsprachen. Bitte den Teamserver aktualisieren.');
       if (response.status === 400 || response.status === 409) {

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { hasSupersededInput } from './team-run-handoff';
+import { supersededInputs } from './team-run-handoff';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
@@ -38,9 +38,9 @@ type MemberReceipt = {
   bound: number; proof_json: string | null;
 };
 
-function latestMember(store: StudioStore, projectId: string, cardId: string) {
+function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
   // Select the latest start first, even on failure. A later update to an older run must not revive it.
-  return store.db.prepare(`SELECT r.id, r.actor_id, r.state, r.exit_code, r.created_at, r.expires_at, r.base_commit, r.base_revision,
+  const rows = store.db.prepare(`SELECT r.id, r.card_id, r.actor_id, r.state, r.exit_code, r.created_at, r.expires_at, r.base_commit, r.base_revision,
       r.card_plan_context, p.run_id IS NOT NULL AS attributed, p.latest_session_id, p.group_id, p.group_revision,
       p.role_revision = m.role_revision AND m.workspace_id = r.workspace_id AND t.workspace_id = r.workspace_id AS current_role,
       c.content_revision = COALESCE(move.committed_revision, r.card_revision)
@@ -53,7 +53,9 @@ function latestMember(store: StudioStore, projectId: string, cardId: string) {
           AND started.project_id = r.project_id AND ended.project_id = r.project_id
           AND started.actor_id = r.actor_id AND ended.actor_id = r.actor_id
           AND started.card_id = r.card_id AND ended.card_id = r.card_id) AS confirmed
-    FROM team_member_runs r
+    FROM json_each(?) targets JOIN team_member_runs r ON r.id = (
+      SELECT id FROM team_member_runs WHERE project_id = ? AND card_id = targets.value
+      ORDER BY created_at DESC, rowid DESC LIMIT 1)
     LEFT JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id
     LEFT JOIN team_projects t ON t.project_id = r.project_id
     LEFT JOIN team_members m ON m.id = r.actor_id
@@ -61,18 +63,18 @@ function latestMember(store: StudioStore, projectId: string, cardId: string) {
     LEFT JOIN team_manager_runs b ON b.origin = 'member' AND b.run_id = r.id AND b.card_id = r.card_id
       AND b.group_id = p.group_id AND b.revision = p.group_revision
     LEFT JOIN team_member_review_candidates move ON move.run_id = r.id AND move.moved_at IS NOT NULL
-      AND move.committed_revision = r.card_revision + 1 AND move.target_column_id = c.column_id
-    WHERE r.project_id = ? AND r.card_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`)
-    .get(projectId, cardId) as MemberReceipt | undefined;
+      AND move.committed_revision = r.card_revision + 1 AND move.target_column_id = c.column_id`)
+    .all(JSON.stringify(cardIds), projectId) as (MemberReceipt & { card_id: string })[];
+  return new Map(rows.map(row => [row.card_id, row]));
 }
 
-function memberCoordination(store: StudioStore, cardId: string, run: MemberReceipt): keyof typeof TEAM_RUN_WAITING | null {
+function memberCoordination(store: StudioStore, cardId: string, run: MemberReceipt, liveGroup?: string): keyof typeof TEAM_RUN_WAITING | null {
   const group = coordinationForCard(store, cardId);
   if (!group) return run.group_id === null ? null : 'agreement';
   if (!run.bound || group.stale || group.id !== run.group_id || group.revision !== run.group_revision) return 'agreement';
   const questions = group.messages.filter(message => message.kind === 'question');
   const answers = new Map(group.messages.filter(message => message.replyTo).map(answer => [answer.replyTo, answer]));
-  if (questions.some(question => !answers.has(question.id))) return 'question';
+  if (group.id !== liveGroup && questions.some(question => !answers.has(question.id))) return 'question';
   if (questions.some(question => question.cardId === cardId && question.runId === run.id
     && !answers.get(question.id)?.fetchedAt)) return 'unfetched';
   // Only check this producer's own evidence. The consumer must be able to start before a combined test.
@@ -89,7 +91,7 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
-  base: () => ReturnType<typeof resolveTeamAgentBase>): Evidence | null {
+  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -98,7 +100,6 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   const local = store.db.prepare(`SELECT id, state, started_at FROM sessions
     WHERE card_id = ? AND project_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
     .get(id, projectId) as { id: string; state: string; started_at: string } | undefined;
-  const run = latestMember(store, projectId, id);
   if (local?.state === 'running' || run && (['running', 'dispatching'].includes(run.state)
     || run.state === 'reserved' && Date.parse(run.expires_at) > Date.now())
     || store.db.prepare("SELECT 1 FROM team_agent_launches WHERE card_id = ? AND state IN ('pending','dispatching')").get(id))
@@ -109,12 +110,25 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
-  if (!run.current_revision || hasSupersededInput(store.db, run.id) || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   const current = base();
   if (!current.commit || run.base_commit !== current.commit || run.base_revision !== current.revision) return block('base');
-  const reason = memberCoordination(store, id, run);
+  const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
+  if (stale.has(run.id)) return block('changed');
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
+}
+
+/** A running consumer may discuss new questions in its own group. Never use this for a new
+ * reservation, claim or terminal success. All other producer checks, including ancestry, still apply. */
+export function canDiscussHandoff(store: StudioStore, projectId: string, cardId: string, hosted: boolean,
+  sourceId: string, liveId: string, groupId: string): boolean {
+  const producer = latestMembers(store, projectId, [cardId]).get(cardId);
+  if (!producer || producer.id !== sourceId || producer.group_id !== groupId) return false;
+  const stale = supersededInputs(store.db, [sourceId], liveId);
+  const proof = producerEvidence(store, projectId, cardId, () => resolveTeamAgentBase(store, projectId, hosted),
+    producer, stale, groupId);
+  return proof?.runId === sourceId && proof.status === 'member';
 }
 
 /** Call only after project authorization. Reuse the local graph and its QA/workflow checks.
@@ -128,10 +142,14 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       .all(projectId, JSON.stringify(cardIds)) as { id: string }[];
     for (const { id } of rows) gates.set(id, { cardId: id, canStart: true, dependencies: [] });
     const producers = new Map<string, Evidence | null>();
-    for (const edge of runDependencyRows(store, [...gates.keys()])) {
+    const edges = runDependencyRows(store, [...gates.keys()]);
+    if (!edges.length) return gates;
+    const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
+    const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
+    for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
-      if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base));
+      if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base, receipts.get(id), stale));
       let evidence = producers.get(id);
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.

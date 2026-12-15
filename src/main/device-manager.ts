@@ -47,6 +47,8 @@ const matches = (a: DeviceManagerScope, b: DeviceManagerScope) =>
 
 /** Free-form model output never becomes a shared instruction. Only a manual save can create an agreement. */
 const suggestions = {
+  order: ['Die zweite Aufgabe könnte ein Ergebnis der ersten benötigen.',
+    'Haltet die Übergabe mit den genauen Feldnamen, Formaten oder Schnittstellen fest. Prüft beide Ergebnisse zusammen.'],
   interface: ['Die Karten könnten dieselbe Schnittstelle verwenden.',
     'Stimmt die Eingaben, die Rückgabe und die Behandlung von Fehlern ab. Prüft beide Seiten mit demselben Beispiel.'],
   storage: ['Die Karten könnten dieselben gespeicherten Daten benötigen.',
@@ -65,6 +67,7 @@ function proposals(result: DeviceManagerResult, targets: Target[]): TeamManagerP
     if (!selected.every(card => card.available)) return [];
     const [reason, agreement] = suggestions[relation];
     return [{ cardIds: selected.map(card => card.id),
+      ...(relation === 'order' && selected.length === 2 ? { suggestedPredecessorId: selected[0]!.id } : {}),
       expectedCards: Object.fromEntries(selected.map(card => [card.id, card.revision])), reason, agreement, source: 'manager' as const }];
   });
 }

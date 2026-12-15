@@ -546,3 +546,15 @@ it('treats a coordination record as linked even when the board omits the optiona
   run.mockResolvedValueOnce({ ...result, proposals: [] });
   await expect(service.start(await approval())).resolves.toMatchObject({ answer, proposals: [] });
 });
+
+it('resolves a suggested order from the exact numbered preview without changing either card', async () => {
+  const { run, enable, approval, board } = fixture();
+  await enable();
+  run.mockResolvedValueOnce({ ...result, proposals: [{ relation: 'order', cards: [2, 1] }] });
+  const before = structuredClone(board);
+  const review = await service.start(await approval());
+  expect(review.proposals).toEqual([expect.objectContaining({ source: 'manager',
+    suggestedPredecessorId: board.cards[1]!.id, cardIds: [board.cards[1]!.id, board.cards[0]!.id] })]);
+  expect(review.proposals[0]).not.toHaveProperty('confirmed');
+  expect(board).toEqual(before);
+});

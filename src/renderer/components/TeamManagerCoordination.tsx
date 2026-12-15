@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, Network } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { TEAM_AGREEMENT_LIMIT } from '../../shared/team-coordination';
+import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, type TeamRunOrderChange } from '../../shared/team-run-order';
 import { validManagerCheck, validManagerFile } from '../../shared/team-manager-check-validation';
 import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
@@ -12,6 +13,7 @@ import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
 interface Props extends TeamManagerScope {
+  memberId?: string;
   board: CollaborativeTeamBoard;
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
@@ -27,7 +29,9 @@ interface Props extends TeamManagerScope {
 
 type Item = TeamManagerProposal | TeamManagerGroupStatus;
 type Card = CollaborativeTeamBoard['cards'][number];
-type Editor = { item: Item; agreement: string; enabled: boolean; check: TeamManagerCheck };
+type Direction = { before: Card; after: Card };
+type Editor = { item: Item; agreement: string; enabled: boolean; check: TeamManagerCheck;
+  order?: { before: string; after: string; mutationId: string } };
 const identity = (item: Item) => [...item.cardIds].sort().join('/');
 const label = (id: string, cards: Map<string, Card>) => cards.get(id)?.title || 'Karte #' + id.slice(0, 6);
 const runState = { waiting: 'Lauf fehlt', running: 'Läuft', uncertain: 'Lauf unbestätigt', failed: 'Lauf fehlgeschlagen', finished: 'Lauf beendet' };
@@ -120,6 +124,46 @@ function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards:
   </>;
 }
 
+function directions(item: Item | undefined, cards: Map<string, Card>): Direction[] {
+  if (!item || 'groupId' in item || item.cardIds.length !== 2 || unavailable(item, cards)) return [];
+  const first = cards.get(item.cardIds[0]!), second = cards.get(item.cardIds[1]!);
+  if (!first || !second || first.id === second.id || first.completedAt || second.completedAt) return [];
+  return [{ before: first, after: second }, { before: second, after: first }];
+}
+
+const full = ({ after }: Direction) => (after.runGate?.dependencies.length ?? 0) >= 8;
+const cardName = (card: Card, peer: Card) => card.title === peer.title ? card.title + ' · #' + card.id.slice(0, 6) : card.title;
+
+function OrderChoice({ draft, choices, existing, disabled, update }: {
+  draft: Editor; choices: Direction[]; existing?: Direction; disabled: boolean; update: (next: Editor) => void;
+}) {
+  const hint = useId();
+  const item = draft.item;
+  const suggested = 'source' in item && item.source === 'manager'
+    ? choices.find(pair => pair.before.id === item.suggestedPredecessorId) : undefined;
+  const chosen = existing ?? choices.find(pair => pair.before.id === draft.order?.before);
+  return <div className="manager-order-choice">
+    {!existing && <label>Startreihenfolge
+      <select value={draft.order?.before ?? ''} disabled={disabled} aria-describedby={hint} onChange={event => {
+        const direction = choices.find(pair => pair.before.id === event.currentTarget.value);
+        update({ ...draft, order: direction && { before: direction.before.id, after: direction.after.id,
+          mutationId: crypto.randomUUID() } });
+      }}>
+        <option value="">Keine neue Abhängigkeit</option>
+        {choices.map(pair => <option key={pair.before.id} value={pair.before.id} disabled={full(pair)}>
+          Zuerst {cardName(pair.before, pair.after)}{full(pair) && ' · Bereits acht Vorgänger'}
+        </option>)}
+      </select>
+    </label>}
+    <p id={hint} className="manager-order-preview" role="status">{chosen ? <>
+      „<bdi>{cardName(chosen.after, chosen.before)}</bdi>“ wartet auf das bestätigte Ergebnis von{' '}
+      „<bdi>{cardName(chosen.before, chosen.after)}</bdi>“.{existing && ' Die bestehende Reihenfolge bleibt erhalten.'}
+    </> : suggested && !full(suggested) ? <>Der Manager schlägt „<bdi>{cardName(suggested.before, suggested.after)}</bdi>“{' '}
+      als Vorgänger vor. Du entscheidest, ob du die Reihenfolge festlegst.</> :
+      'Die Absprache allein legt keine Reihenfolge fest.'}</p>
+  </div>;
+}
+
 function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<string, Card>; update: (next: Editor) => void }) {
   const { check, item } = draft;
   const { mappingCardId, recordsCardId, mappingFile, recordsFile } = check;
@@ -154,17 +198,17 @@ function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<strin
       {invalidPath || same ? <p role="alert">{same ? 'Wähle zwei verschiedene Dateien.'
         : 'Gib relative JSON-Pfade mit / an. Private Dateien und Konfigurationsdateien sind ausgeschlossen.'}</p>
         : <p>Im Beispiel braucht jeder Datensatz das Feld „stock“. Beide Pfade beginnen im Projektordner.</p>}
-      <p>Starte danach beide Karten neu. Für die Prüfung teilen sie nur Hashes der Feldnamen und den Dateifingerabdruck. Dateien und Inhalte bleiben lokal.</p>
+      <p>Für die Prüfung brauchen beide Karten einen Lauf mit dieser Absprache. Der Server erhält Hashes der Feldnamen und den Dateifingerabdruck. Die Dateien bleiben lokal.</p>
     </div> : 'groupId' in item && item.check && <p role="status">Die Bestätigung entfernt die bisherige Feldprüfung.</p>}
   </>;
 }
 
 export function TeamManagerCoordination(props: Props) {
   if (typeof window.studio?.teamManagerCoordination !== 'function') return null;
-  return <ProjectManager key={props.workspaceId + '/' + props.projectId} {...props} />;
+  return <ProjectManager key={[props.workspaceId, props.projectId, props.memberId].join('/')} {...props} />;
 }
 
-function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardEditing, onEditing, onOpenCard,
+function ProjectManager({ workspaceId, projectId, memberId, board, offline, refresh, cardEditing, onEditing, onOpenCard,
   onSelect, onSaved, onAccessDenied, deviceSuggestions, standalone = false }: Props) {
   const panelId = useId();
   const [expanded, setExpanded] = useState(standalone);
@@ -261,7 +305,12 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
   const saved = row && 'groupId' in row ? row : null;
   const latest = saved ? groups.find(group => group.groupId === saved.groupId) :
     row && proposals.find(item => identity(item) === identity(row));
-  const conflict = Boolean(row && (!latest || identity(row) !== identity(latest) || unavailable(row, cards)
+  const choices = standalone && memberId ? directions(row, cards) : [];
+  const existing = choices.find(({ before, after }) => after.runGate?.dependencies.some(d => d.prerequisiteCardId === before.id));
+  const selection = choices.find(({ before, after }) => before.id === draft?.order?.before && after.id === draft.order.after);
+  const orderChanged = draft?.order && (!selection || existing || full(selection));
+  const orderLocked = board.queueState === 'running' || board.projectPauseState !== 'active';
+  const conflict = Boolean(row && (orderChanged || !latest || identity(row) !== identity(latest) || unavailable(row, cards)
     || row.cardIds.some(id => row.expectedCards[id] !== latest.expectedCards[id])
     || (saved && 'groupId' in latest && (saved.revision !== latest.revision || saved.expectedMessages !== latest.expectedMessages))));
   const locked = Boolean(latest && running(latest, cards));
@@ -269,6 +318,7 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
   const unchanged = saved && !saved.stale && draft && saved.agreement === draft.agreement.trim()
     && JSON.stringify(saved.check ?? null) === JSON.stringify(check);
   const canSave = ready && canManage && !cardEditing && !saving && !locked && !conflict && !unchanged && draft
+    && !(draft.order && orderLocked)
     && draft.agreement.trim() && draft.agreement.length <= TEAM_AGREEMENT_LIMIT && (!check || validManagerCheck(check, draft.item.cardIds));
 
   async function analyze() {
@@ -291,6 +341,12 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
     if (!canSave || !draft || writing.current) return;
     const { cardIds, expectedCards } = draft.item;
     const cardId = cardIds[0]!;
+    const order: TeamRunOrderChange | undefined = draft.order && selection && memberId ? {
+      ...scope, expectedMemberId: memberId, action: 'add', confirmed: true, mutationId: draft.order.mutationId,
+      childCardId: selection.after.id, expectedChildRevision: selection.after.revision,
+      prerequisiteCardId: selection.before.id, expectedPrerequisiteRevision: selection.before.revision,
+    } : undefined;
+    if (draft.order && !order) return;
     const request = ++writes.current;
     writing.current = true;
     reads.current++;
@@ -298,7 +354,8 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
     try {
       const next = await window.studio.saveTeamCoordination({ ...scope, cardId, cardIds, expectedCards,
         agreement: draft.agreement.trim(), groupId: saved?.groupId ?? null, expectedRevision: saved?.revision ?? 0,
-        ...(saved || check ? { expectedMessages: saved?.expectedMessages ?? 0 } : {}), ...(check || saved?.check ? { check } : {}) });
+        ...(saved || check || order ? { expectedMessages: saved?.expectedMessages ?? 0 } : {}),
+        ...(check || saved?.check ? { check } : {}), ...(order ? { order } : {}) });
       if (request !== writes.current) return;
       if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.cardId !== cardId || !next.group)
         throw new Error('Unconfirmed change');
@@ -309,6 +366,8 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
       if (request !== writes.current) return;
       if (isOffline(reason)) setState('offline');
       setNotice(isOffline(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden den aktuellen Stand.'
+        : order && String(reason).includes(TEAM_ORDER_CYCLE) ? 'Diese Reihenfolge würde einen Kreis bilden. Prüfe die Vorgänger beider Karten.'
+        : order && String(reason).includes(TEAM_ORDER_LOCKED) ? 'Die Reihenfolge ist durch einen Lauf gesperrt. Prüfe den aktuellen Stand.'
         : /vertrauliche Angaben|sensitive content/.test(String(reason)) ? 'Entferne vertrauliche Angaben vor dem Teilen.'
         : 'Änderung nicht bestätigt. Prüfe die beteiligten Karten und die aktuelle Absprache.');
     } finally {
@@ -377,6 +436,9 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
             <textarea required rows={3} maxLength={TEAM_AGREEMENT_LIMIT} value={draft.agreement}
               onChange={event => setDraft({ ...draft, agreement: event.currentTarget.value })} />
           </label>
+          {!!choices.length && !conflict && <OrderChoice draft={draft} choices={choices} existing={existing}
+            update={setDraft} disabled={!ready || locked || orderLocked || cardEditing} />}
+          {!!choices.length && !existing && orderLocked && <p role="status">Die Reihenfolge lässt sich erst bei aktivem Projekt und ruhender Warteschlange festlegen.</p>}
           {draft.item.cardIds.length === 2 && <CheckEditor draft={draft} cards={cards} update={setDraft} />}
           <p>Die Agenten erhalten die Absprache und dürfen Fragen, Antworten und Hinweise austauschen. Es startet kein Lauf.</p>
           {saved && <p className="manager-wait">Die Bestätigung erstellt eine neue Version. Bisherige Meldungen und offene Fragen entfallen.</p>}
@@ -384,7 +446,8 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
         {conflict ? <p role="alert">Der Teamstand hat sich geändert. Kopiere bei Bedarf deinen Text und prüfe den aktuellen Stand vor einer neuen Bestätigung.</p>
           : locked && <p role="status">Warte auf das Ende der beteiligten Läufe.</p>}
         <div className="manager-actions">
-          <button type="submit" className="secondary-button small" disabled={!canSave}>{saving ? 'Speichert…' : 'Absprache bestätigen'}</button>
+          <button type="submit" className="secondary-button small" disabled={!canSave}>{saving ? 'Speichert…'
+            : draft.order ? 'Absprache und Reihenfolge bestätigen' : 'Absprache bestätigen'}</button>
           <button type="button" className="text-button" disabled={saving} onClick={() => { setDraft(null); setNotice(''); }}>Abbrechen</button>
         </div>
       </form> : <>

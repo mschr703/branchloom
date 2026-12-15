@@ -18,10 +18,11 @@ import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
-import { changeTeamRunOrder, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
+import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
 import { teamRunGates, TEAM_RUN_BLOCKED } from './team-run-gate';
+import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
@@ -283,6 +284,13 @@ export class TeamCoordinatorHttp {
         const input = checkedTeamRunOrderChange(await body(request, 4096));
         if (!UUID.test(order[1]!) || requestUrl.search || order[1] !== input.projectId) throw Error(TEAM_ORDER_INVALID);
         return reply(response, 200, changeTeamRunOrder(this.store, actorCredential, input));
+      }
+      const follow = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/follow$/.exec(path);
+      if (follow && request.method === 'POST') {
+        if (!UUID.test(follow[1]!) || requestUrl.search) throw new Error('Invalid request body');
+        const requestBody = await body(request, 4096);
+        return reply(response, 200, teamFollowStartRequest(this.store, actorCredential, follow[1]!,
+          requestBody as import('../shared/team-follow-start').FollowRequest, this.hostedAccountsRequired));
       }
       const repair = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/repair$/.exec(path);
       if (repair && request.method === 'POST') {
@@ -792,19 +800,23 @@ export class TeamCoordinatorHttp {
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
         return reply(response, result.repeated ? 200 : 201, result);
       }
-      const coordination = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/coordination(?:\/(read|messages))?$/.exec(path);
+      const coordination = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/coordination(?:\/(read|messages|ordered))?$/.exec(path);
       if (coordination && (request.method === 'POST' || (!coordination[3] && request.method === 'GET'))) {
         const projectId = coordination[1]!, cardId = coordination[2]!, action = coordination[3];
         if (!UUID.test(projectId) || !UUID.test(cardId) || requestUrl.search) throw new Error('Invalid team coordination request.');
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         const target = { credential: actorCredential, workspaceId: actor.workspaceId, projectId, cardId };
         if (request.method === 'GET') return reply(response, 200, teamCoordination(this.store, target));
-        const value = await body(request, action ? MAX_BODY : 8_192);
-        const fields = action ? ['groupId', 'revision', 'runId', 'deviceId']
+        const saving = !action || action === 'ordered';
+        const value = await body(request, saving ? 8_192 : MAX_BODY);
+        const fields = !saving ? ['groupId', 'revision', 'runId', 'deviceId']
           : ['groupId', 'expectedRevision', 'cardIds', 'agreement', 'remove', 'expectedCards', 'expectedMessages', 'check'];
+        if (action === 'ordered') fields.push('order');
         if (action === 'messages') fields.push('mutationId', 'kind', 'text', 'replyTo');
         if (Object.keys(value).some((key) => !fields.includes(key))) throw new Error('Invalid team coordination request.');
-        if (!action) return reply(response, 200, saveTeamCoordination(this.store, { ...target,
+        const save = action === 'ordered' ? saveOrderedTeamCoordination : saveTeamCoordination;
+        if (saving) return reply(response, 200, save(this.store, { ...target,
+          order: action === 'ordered' ? checkedTeamRunOrderChange(value.order) : undefined,
           check: value.check as TeamManagerCheck | null | undefined,
           groupId: value.groupId as string | null, expectedRevision: value.expectedRevision as number,
           expectedCards: value.expectedCards as Record<string, number> | undefined, expectedMessages: value.expectedMessages as number | undefined,
