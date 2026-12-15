@@ -3,6 +3,35 @@ import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
 import { CodexPipeProcess } from '../../src/main/codex-pipe-process';
 
 describe('one-shot Codex pipe transport', () => {
+  it('sends an optional Unicode payload once via stdin, closes the stream and keeps argv free of its contents', async () => {
+    const stdin = 'Synthetische Eingabe ✓ '.repeat(2_000);
+    const script = "let data=''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk=>data+=chunk);" +
+      "process.stdin.on('end',()=>process.stdout.write(JSON.stringify([data.length,process.argv.some(arg=>arg.includes(data))])));";
+    const handle = new CodexPipeProcess(process.execPath, ['-e', script], { cwd: process.cwd(), env: {}, stdin });
+    const chunks: string[] = [];
+    handle.onData(text => chunks.push(text));
+    const code = await new Promise<number>(resolve => handle.onExit(event => resolve(event.exitCode)));
+    expect(code).toBe(0);
+    expect(JSON.parse(chunks.join(''))).toEqual([stdin.length, false]);
+  });
+
+  it.runIf(process.platform === 'win32')('cancels the synthetic Windows process tree including a piped child', async () => {
+    const script = "const { spawn } = require('node:child_process');" +
+      "const sub = spawn(process.execPath, ['-e', 'setTimeout(()=>{},12000)'], { windowsHide:true,stdio:'ignore' });" +
+      "sub.once('spawn',()=>process.stdout.write(String(sub.pid)+'\\n'));";
+    const handle = new CodexPipeProcess(process.execPath, ['-e', script], { cwd: process.cwd(), env: {}, stdin: 'synthetic' });
+    const exited = new Promise<number>(resolve => handle.onExit(event => resolve(event.exitCode)));
+    const pid = await new Promise<number>(resolve => {
+      let output = '';
+      handle.onData(chunk => { output += chunk; if (output.includes('\n')) resolve(Number(output.trim())); });
+      handle.onExit(() => resolve(0));
+    });
+    expect(pid).toBeGreaterThan(0);
+    handle.kill();
+    expect(await exited).not.toBe(0);
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
   it('keeps long JSONL records intact and stderr separate from the readable event parser', async () => {
     const message = 'Observed sample '.repeat(400);
     const script = `process.stdout.write(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(message)}}})+'\\n');

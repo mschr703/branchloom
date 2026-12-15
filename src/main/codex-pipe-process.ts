@@ -21,7 +21,7 @@ export class CodexPipeProcess implements AgentProcess {
   private readonly exitListeners = new Set<(event: { exitCode: number }) => void>();
   private readonly child: ChildProcessWithoutNullStreams;
 
-  constructor(executable: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
+  constructor(executable: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdin?: string }) {
     this.child = spawn(executable, args, {
       cwd: options.cwd, env: options.env, shell: false, windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -47,13 +47,15 @@ export class CodexPipeProcess implements AgentProcess {
     });
     // Codex exec reads optional extra stdin. An open pipe would leave the
     // supposedly one-shot run waiting forever after its final response.
-    this.child.stdin.on('error', () => undefined);
-    this.child.stdin.end();
+    const hasInput = options.stdin !== undefined;
+    let deliveryFailed = false;
+    this.child.stdin.on('error', () => { if (hasInput) deliveryFailed = true; });
+    this.child.stdin.end(options.stdin);
     // A failed spawn also closes the child. Keep the existing session state
     // path: an unknown or missing exit code becomes a failed run.
     this.child.on('error', () => undefined);
     this.child.on('close', (code) => {
-      for (const listener of this.exitListeners) listener({ exitCode: code ?? -1 });
+      for (const listener of this.exitListeners) listener({ exitCode: deliveryFailed ? -1 : code ?? -1 });
     });
   }
 
