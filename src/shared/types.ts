@@ -178,6 +178,14 @@ export interface StudioAPI {
   teamFollowActivity(input: import('./team-follow').FollowProject): Promise<import('./team-follow').FollowActivity | null>;
   startTeamFollow(input: import('./team-follow').FollowConsent): Promise<import('./team-follow').FollowView>;
   stopTeamFollow(input: import('./team-follow').FollowStop): Promise<boolean>;
+  prepareReviewBase(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBasePreview>;
+  promoteReviewBase(input: import('./team-review-base').ReviewBasePromote): Promise<import('./team-agent-setup').TeamAgentSetup>;
+  useLocalReviewBase(input: import('./team-review-base').ReviewBaseLocal): Promise<import('./team-agent-setup').TeamAgentSetup>;
+  teamHandoffPreview(input: import('./team-coordination').TeamCoordinationTarget & { expectedMemberId: string }): Promise<import('./team-handoff-preview').TeamHandoffPreview>;
+  reviewBaseHistory(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('./team-review-base').ReviewBaseHistory>;
+  reviewBaseSharing(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBaseSharing | null>;
+  setReviewBaseSharing(input: import('./team-review-base').ReviewBaseConsent): Promise<import('./team-review-base').ReviewBaseSharing>;
+  stageReviewBase(input: import('./team-review-base').ReviewBaseStage): Promise<import('./team-review-base').ReviewBaseStaged>;
   openTeamJointResult(input: import('./team-joint-result').JointOpen):
     Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;
@@ -193,7 +201,7 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
-  teamManagerCoordination(input: import('./team-manager-coordination').TeamManagerScope): Promise<import('./team-manager-coordination').TeamManagerCoordinationOverview>;
+  teamManagerCoordination(input: import('./team-manager-coordination').TeamManagerScope & { expectedMemberId?: string }): Promise<import('./team-manager-coordination').TeamManagerCoordinationOverview>;
   analyzeTeamCoordination(input: import('./team-manager-coordination').TeamManagerAnalysis): Promise<import('./team-manager-coordination').TeamManagerProposal[]>;
   teamCoordination(input: import('./team-coordination').TeamCoordinationTarget): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   saveTeamCoordination(input: import('./team-coordination').TeamCoordinationSave): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
@@ -237,8 +245,8 @@ export interface StudioAPI {
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
-  teamProjectMembers(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
-  teamProjectPresence(input: { workspaceId: string; projectId: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
+  teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
+  teamProjectPresence(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
   changeTeamMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
@@ -246,7 +254,7 @@ export interface StudioAPI {
   changeTeamMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     revision: number; repeated: boolean }>;
-  teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
   teamMemberReviewRoute(input: import('./team-member-review-route').TeamMemberReviewScope):
     Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
   saveTeamMemberReviewRoute(input: import('./team-member-review-route').SaveTeamMemberReviewRoute):
@@ -266,19 +274,19 @@ export interface StudioAPI {
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;
   startDeviceManager(input: import('./device-manager').StartDeviceManager): Promise<import('./device-manager').DeviceManagerAnswer>;
   stopDeviceManager(input: import('./device-manager').DeviceManagerScope): Promise<void>;
-  teamManagerSettings(workspaceId: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
+  teamManagerSettings(workspaceId: string, expectedMemberId?: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
     initiative: import('../main/team-manager-settings').TeamManagerInitiative;
     memberQuestionsEnabled?: boolean }):
     Promise<import('../main/team-manager-settings').TeamManagerSettings>;
-  teamMemberRunEvents(input: { workspaceId: string; projectId: string; afterSequence?: number;
+  teamMemberRunEvents(input: { workspaceId: string; expectedMemberId?: string; projectId: string; afterSequence?: number;
     beforeSequence?: number }):
     Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
   teamCardRunEvents(input: { workspaceId: string; projectId: string; cardId: string; beforeSequence?: number;
     runId?: string }):
     Promise<import('../main/team-workspace').TeamCardRunEventPage>;
-  teamActiveMemberRuns(input: { workspaceId: string; projectId: string }):
+  teamActiveMemberRuns(input: { workspaceId: string; expectedMemberId?: string; projectId: string }):
     Promise<import('../main/team-workspace').TeamActiveMemberRunPage>;
   teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
   listTeamManagerReplies(input: { workspaceId: string; projectId: string; topicCardId: string | null }):

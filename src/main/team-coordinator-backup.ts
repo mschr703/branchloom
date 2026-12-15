@@ -67,10 +67,16 @@ function syncFile(file: string): void {
 export function prepareStagedCoordinatorCopy(db: Database.Database, phase: 'backup' | 'restore'): void {
   const table = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
   const joint = table('team_joint_contributions');
-  if (phase === 'restore' && !joint) return;
+  const activations = table('team_review_base_activations')
+    && !!db.prepare('SELECT 1 FROM team_review_base_activations LIMIT 1').get();
+  if (phase === 'restore' && !joint && !activations) return;
   db.pragma('wal_checkpoint(TRUNCATE)');
   if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
     throw new Error('Coordinator snapshot cannot be made self-contained.');
+  if (activations) {
+    db.pragma('secure_delete = ON');
+    db.exec('DELETE FROM team_review_base_activations');
+  }
   if (table('team_follow_starts') && db.prepare('SELECT 1 FROM team_follow_starts WHERE revoked = 0 LIMIT 1').get())
     db.exec('UPDATE team_follow_starts SET revoked = 1 WHERE revoked = 0');
   if (table('team_manager_repairs') && db.prepare('SELECT 1 FROM team_manager_repairs WHERE revoked = 0 LIMIT 1').get())

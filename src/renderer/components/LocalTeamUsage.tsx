@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { LocalTeamUsagePage, LocalTeamUsageRequest, RunContextCounts } from '../../shared/usage';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { codexTokenUsage, type LocalTeamUsagePage, type LocalTeamUsageRequest, type RunContextCounts } from '../../shared/usage';
 import { includeTokens, tokenDetails, type TokenTotals } from '../token-usage';
 import './local-team-usage.css';
 
-type Props = LocalTeamUsageRequest & { cardTitles?: ReadonlyMap<string, string>; refreshKey?: string | number };
+type Props = LocalTeamUsageRequest & {
+  cardTitles?: ReadonlyMap<string, string>;
+  refreshKey?: string | number;
+  onCodexReceipt?: (runId: string | null) => void;
+};
 
 function contextDetails(counts: RunContextCounts) {
   if (counts.promptCharacters !== undefined) return `Korrekturauftrag · ${counts.promptCharacters.toLocaleString('de-DE')} Zeichen insgesamt`;
@@ -51,10 +55,18 @@ function TeamUsageRows({ page, cardTitles, cardId, runId }: Props & { page: Loca
 }
 
 function LocalTeamUsageQuery(props: Props) {
-  const { workspaceId, projectId, expectedMemberId, cardId, runId } = props;
+  const { workspaceId, projectId, expectedMemberId, cardId, runId, onCodexReceipt } = props;
   const [page, setPage] = useState<LocalTeamUsagePage | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Only the Codex decoder records tokens. A local start or a prompt length alone proves no provider.
+  useLayoutEffect(() => {
+    const tokens = page?.runs[0]?.tokens;
+    if (!onCodexReceipt || !cardId || !runId || !tokens ||
+      !codexTokenUsage(tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens)) return;
+    onCodexReceipt(runId);
+    return () => onCodexReceipt(null);
+  }, [page, cardId, runId, onCodexReceipt]);
   // The local close receipt can arrive before a board refresh or while its terminal report is offline.
   useEffect(() => {
     let timer: number | undefined;
@@ -70,7 +82,12 @@ function LocalTeamUsageQuery(props: Props) {
     let active = true;
     setFailed(false);
     void Promise.resolve().then(() => window.studio.localTeamUsage({ workspaceId, projectId, expectedMemberId, cardId, runId }))
-      .then(result => { if (active) setPage(result); })
+      .then(result => {
+        if (!active) return;
+        if (runId && (result.truncated || result.runs.length > 1 ||
+          result.runs.some(run => run.runId !== runId || run.cardId !== cardId))) throw Error();
+        setPage(result);
+      })
       .catch(() => { if (active) { setFailed(true); setPage(null); } });
     return () => { active = false; };
   }, [workspaceId, projectId, expectedMemberId, cardId, runId, attempt]);

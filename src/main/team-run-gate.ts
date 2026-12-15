@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { supersededInputs } from './team-run-handoff';
+import { reviewedSource } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
@@ -112,11 +113,26 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   const current = base();
-  if (!current.commit || run.base_commit !== current.commit || run.base_revision !== current.revision) return block('base');
+  if (!current.commit) return block('base');
+  if ((run.base_commit !== current.commit || run.base_revision !== current.revision)
+    && !reviewedSource(store.db, projectId, current, run)) return block('base');
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
+}
+
+/** Require the exact current producer receipts before making a reviewed stand the next starting point. */
+export function currentMemberEvidence(store: StudioStore, projectId: string,
+  runs: readonly { id: string; cardId: string }[], hosted: boolean): boolean {
+  if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
+  const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
+  const stale = supersededInputs(store.db, runs.map(r => r.id));
+  const base = resolveTeamAgentBase(store, projectId, hosted);
+  return runs.every(r => {
+    const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale);
+    return proof?.runId === r.id && proof.status === 'member';
+  });
 }
 
 /** A running consumer may discuss new questions in its own group. Never use this for a new

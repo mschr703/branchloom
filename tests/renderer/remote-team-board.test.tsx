@@ -202,7 +202,7 @@ it.each(['owner', 'admin'])('opens a newly created %s card outside the first pag
     });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-form button[type="submit"]')!.click());
     expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, title: createdCard.title, mutationId: expect.any(String) });
-    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId });
+    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId, expectedMemberId: uuid('000000000097') });
     expect(view.host.querySelector('[aria-label="Karte Verify search"]')).not.toBeNull();
     expect(view.acknowledgeTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
       cardId: createdId, mutationId: view.createTeamCard.mock.calls[0]![0].mutationId });
@@ -224,7 +224,7 @@ it('keeps a confirmed card pending if the host does not return it even with an e
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click());
-    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId });
+    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId, expectedMemberId: uuid('000000000097') });
     expect(view.createTeamCard).not.toHaveBeenCalled();
     expect(view.acknowledgeTeamCardCreate).not.toHaveBeenCalled();
     expect(view.host.querySelector('.team-card-create-error')?.textContent).toContain('noch nicht sichtbar');
@@ -634,7 +634,7 @@ it('shows a local terminal report awaiting coordinator confirmation without offe
 });
 
 it('retains the unsaved team agreement on Escape, backdrop and close until discard is confirmed', async () => {
-  const view = setup(false, true);
+  const view = setup(false, true, false, 'admin', { canAcceptPlan: true });
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   const save = vi.fn();
   Object.assign(window.studio, { teamCoordination: vi.fn().mockResolvedValue({
@@ -645,6 +645,7 @@ it('retains the unsaved team agreement on Escape, backdrop and close until disca
     const click = (selector: string) => act(async () => { view.host.querySelector<HTMLElement>(selector)!.click(); });
     await click('.task-card');
     await click('.team-coordination summary');
+    expect(window.studio.teamCoordination).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097') });
     await click('.team-coordination-actions .secondary-button');
     const editor = view.host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
     await act(async () => {
@@ -1152,6 +1153,96 @@ it('distinguishes card viewers, draft editors, the assignee and the reported age
   } finally { await view.cleanup(); }
 });
 
+it('jumps to a colleague from the table while keeping both personal filters and the original board intact', async () => {
+  const view = setup(false);
+  const ownId = uuid('000000000097');
+  const scope = encodeURIComponent(`team:${workspaceId}:${projectId}:${ownId}`);
+  const keys = ['branchloom:team-board-assignee:v1:', 'branchloom:board-layout:v1:'].map((key) => key + scope);
+  keys.forEach((key) => localStorage.removeItem(key));
+  const otherId = uuid('000000000085');
+  const editor: TeamPresenceMember = { memberId: uuid('000000000086'), displayName: 'Noor', view: 'board',
+    cardId, observedAt: board.observedAt, editing: true };
+  const second = { ...editor, memberId: uuid('000000000087'), displayName: 'Mila' };
+  const reader = { ...editor, memberId: uuid('000000000088'), displayName: 'Jan', editing: undefined };
+  const render = (teamPresence: TeamPresenceMember[]) => act(async () => view.root.render(<RemoteTeamBoardView
+    workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} teamPresence={teamPresence} />));
+  const click = (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  view.teamBoard.mockResolvedValue({ ...board, cards: [...board.cards,
+    { ...board.cards[0], id: otherId, title: 'Review menu', assigneeMemberId: ownId }] });
+  view.teamProjectMembers.mockResolvedValue([{ id: editor.memberId, displayName: editor.displayName, colorKey: 'green' }]);
+  try {
+    await render([editor, editor, { ...second, cardId: otherId }, reader, { ...editor, memberId: ownId }]);
+    const peers = view.host.querySelector<HTMLButtonElement>('.remote-board-peers-toggle')!;
+    expect(peers.textContent).toContain('3 Personen auf 2 Karten');
+    expect(peers.textContent).not.toContain('Gemeinsame Bearbeitung');
+    await render([editor, second, reader]);
+    expect(peers.textContent).toContain('Gemeinsame Bearbeitung');
+    await click('.board-layout-switch button:last-child');
+    const row = view.host.querySelector(`.team-planner-table [data-card-id="${cardId}"] .team-planner-table-task`)!;
+    expect(row.querySelector('button')?.getAttribute('aria-describedby')).toBe('team-card-presence-' + cardId);
+    expect(row.querySelector('[data-editing="true"] .remote-card-face')?.getAttribute('data-color')).toBe('green');
+    expect(row.textContent).toContain('Jan hat die Karte offen');
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
+    const filter = view.host.querySelector<HTMLSelectElement>('.remote-team-assignee-filter select')!;
+    await act(async () => {
+      filter.value = 'member:' + ownId;
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'menu');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.host.querySelector('.team-planner-table')?.textContent).not.toContain('Build sign-in');
+    await click('.remote-board-peers-toggle');
+    const target = `.remote-board-peers-list button[data-card-id="${cardId}"]`;
+    const entry = view.host.querySelector<HTMLButtonElement>(target)!;
+    expect(entry.textContent).toContain('Build sign-in');
+    expect(entry.textContent).toContain('bearbeiten gemeinsam den Entwurf');
+    expect(entry.textContent).toContain('Jan hat die Karte offen');
+    await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(peers);
+    expect(peers.getAttribute('aria-expanded')).toBe('false');
+    await click('.remote-board-peers-toggle');
+    await click(target);
+    expect(view.host.querySelector('[aria-label="Karte Build sign-in"]')?.textContent).toContain('Außerhalb deiner Filter');
+    expect(view.teamBoard).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector('.remote-board-peers-list')).toBeNull();
+    await click('[aria-label="Karte schließen"]');
+    expect(filter.value).toBe('member:' + ownId);
+    expect(search.value).toBe('menu');
+    await render([]);
+    expect(view.host.querySelector('.remote-board-peers-toggle')).toBeNull();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(view.assignTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); keys.forEach((key) => localStorage.removeItem(key)); }
+});
+
+it('requests a fresh authorized card only on a jump outside the truncated board and handles disappearance', async () => {
+  const view = setup(false);
+  const targetId = uuid('000000000076');
+  const viewer: TeamPresenceMember = { memberId: uuid('000000000077'), displayName: 'Alex', view: 'board',
+    cardId: targetId, observedAt: board.observedAt };
+  const partial = { ...board, truncated: true };
+  view.teamBoard.mockResolvedValueOnce(partial).mockResolvedValueOnce({ ...partial,
+    cards: [...board.cards, { ...board.cards[0], id: targetId, title: 'Review menu' }] }).mockResolvedValue(partial);
+  const click = (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} teamPresence={[viewer]} />));
+    await click('.remote-board-peers-toggle');
+    expect(view.teamBoard).toHaveBeenCalledTimes(1);
+    await click('.remote-board-peers-list button');
+    expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: targetId, expectedMemberId: uuid('000000000097') });
+    expect(view.host.querySelector('[aria-label="Karte Review menu"]')).not.toBeNull();
+    expect(view.host.textContent).not.toContain('Karte wird geladen');
+    await click('[aria-label="Karte schließen"]');
+    await click('.board-filters > .text-button');
+    await click('.remote-board-peers-toggle');
+    await click('.remote-board-peers-list button');
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+    expect(view.host.textContent).toContain('Die angeforderte Karte ist nicht mehr verfügbar.');
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('keeps large groups compact, includes their names in search and clears presence during an outage', async () => {
   const view = setup(false);
   const people: TeamPresenceMember[] = ['Alex', 'Sam', 'Frieda', 'Robin'].map((displayName, index) => ({
@@ -1183,6 +1274,7 @@ it('keeps large groups compact, includes their names in search and clears presen
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.querySelector('.remote-open-card-activity')).toBeNull();
     expect(view.host.querySelector('.remote-card-presence')).toBeNull();
+    expect(view.host.querySelector('.remote-board-peers-toggle')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')?.textContent).toContain('Read-only shared draft');
     expect(view.host.querySelectorAll('.task-card')).toHaveLength(0);
   } finally { await view.cleanup(); }
@@ -1291,7 +1383,7 @@ it('shows the saved human assignee on a collapsed card separately from the repor
     expect(card.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color')).toBe('green');
     expect(card.textContent).toContain('Ada · Laufend gemeldet');
     expect(card.textContent).toContain('Bert Novak');
-    expect(view.teamProjectMembers).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(view.teamProjectMembers).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097') });
   } finally { await view.cleanup(); }
 });
 

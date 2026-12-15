@@ -1,0 +1,41 @@
+.review-base {
+  border-block-start: 1px solid var(--border);
+  padding-block: 4px;
+  margin-top: 12px;
+}
+.review-base-toggle {
+  background: none;
+  border: none;
+  color: var(--text);
+  cursor: pointer;
+  width: 100%;
+  display: flex;
+  gap: 5px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  padding: 10px 0;
+  text-align: left;
+}
+.review-base-toggle span:first-child { margin-right: auto; }
+.review-base-toggle span + span { font-size: 13px; font-weight: 450; color: var(--muted); }
+.review-base-toggle:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.review-base-toggle svg { transition: transform 140ms ease-out; }
+.review-base-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.review-base-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-variant-numeric: tabular-nums; }
+.review-base-path span { color: var(--muted); }
+.review-base-path span:last-child { margin-left: auto; }
+.review-base-body { overflow-wrap: anywhere; }
+.review-base-body .review-base-impact { color: var(--text); }
+.review-base-body .review-base-prepare { margin-top: 8px; }
+.review-base-body [role=alert] { color: var(--warning); }
+.review-base-body :is(button,input), .review-base-accepted button { white-space: normal; }
+.review-base-accepted h3 { margin: 0 0 8px; font-size: 17px; font-weight: 560; }
+.review-base-accepted p { overflow-wrap: anywhere; line-height: 1.55; }
+@media (max-width: 600px), (pointer: coarse) {
+  .review-base button, .team-setup-confirm-local, .team-setup-local { min-height: 44px; }
+  .review-base-path span:last-child { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .review-base-toggle svg { transition: none; } }

@@ -2,7 +2,7 @@ import { jointMessage } from '../shared/team-joint-messages';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, readdir, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, readdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JointOverview, JointResult, JointReport, JointResultFile } from '../shared/team-joint-result';
 import { readTeamCheckoutHead } from './team-agent-checkout';
@@ -46,10 +46,10 @@ async function git(root: string, args: string[], input: Buffer | string = '', fe
   return new TextDecoder('utf-8', { fatal: true }).decode(result).replace(/\r?\n$/, '');
 }
 
-async function privateRoot(appData: string) {
+async function privateRoot(appData: string, name: 'joint-previews' | 'review-bases' = 'joint-previews') {
   if (!isAbsolute(appData)) throw Error(INVALID);
   const root = await realpath(appData);
-  const folder = join(root, 'joint-previews');
+  const folder = join(root, name);
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const stat = await lstat(folder);
   if (!stat.isDirectory() || relative(folder, await realpath(folder)) ||
@@ -138,21 +138,23 @@ async function compose(root: string, base: string, data: JointContribution[], ov
 type FileVisitor = (name: string, bytes: Buffer) => void;
 
 /** Bind the displayed checkout to actual file contents. Never run Git inside a reopened review folder. */
-async function checkoutHash(root: string, commit: string, file?: FileVisitor) {
+async function checkoutHash(root: string, commit: string, file?: FileVisitor, includeGit = false) {
   const head = readTeamResultFile(root, '.git/HEAD');
   if (!Buffer.isBuffer(head) || head.toString('utf8').trim() !== commit) throw Error(MOVED);
   const hash = createHash('sha256');
+  const limit = includeGit ? MAX_TREE_BYTES * 2 + 16 * 1024 * 1024 : MAX_TREE_BYTES + 5 * 1024 * 1024;
+  const maxEntries = includeGit ? MAX_ENTRIES * 3 : MAX_ENTRIES * 2;
   let count = 0, bytes = 0;
   async function visit(dir: string, prefix: string): Promise<void> {
     for (const name of (await readdir(dir)).sort()) {
-      if (!prefix && name === '.git') continue;
+      if (!includeGit && !prefix && name === '.git') continue;
       const path = join(dir, name);
       const entry = await lstat(path);
-      if (++count > MAX_ENTRIES * 2 || !inside(root, await realpath(path))) throw Error(MOVED);
+      if (++count > maxEntries || !inside(root, await realpath(path))) throw Error(MOVED);
       hash.update(JSON.stringify([prefix, name, entry.mode & 0o111]));
       if (entry.isDirectory()) await visit(path, prefix + name + '/');
       else {
-        if (!entry.isFile() || entry.nlink !== 1 || (bytes += entry.size) > MAX_TREE_BYTES + 5 * 1024 * 1024)
+        if (!entry.isFile() || entry.nlink !== 1 || (bytes += entry.size) > limit)
           throw Error(MOVED);
         const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
@@ -349,4 +351,103 @@ export async function createJointBranch({ appData, checkout, receipt, overview, 
     'start\nverify HEAD ' + baseCommit + '\noption no-deref\ncreate ' + ref + ' ' + commit + '\nprepare\ncommit\n');
   if (await existing() !== match) throw Error(jointMessage.branch);
   return { branch, commit, alreadyPresent: false };
+}
+
+/** Verify the already-created local branch without writing refs, checking it out, or using the preview as a Git source. */
+export async function assertReviewBranch(checkout: string, receipt: JointReceipt) {
+  const { commit, baseCommit } = receipt;
+  if (!COMMIT.test(commit) || !COMMIT.test(baseCommit) || await readTeamCheckoutHead(checkout) !== baseCommit)
+    throw Error(jointMessage.base);
+  const ref = 'refs/heads/' + reviewBranch(commit);
+  const [found, parents] = await Promise.all([
+    git(checkout, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', '--count=2', '--ignore-case', ref]),
+    git(checkout, ['rev-list', '--parents', '--max-count=1', commit, '--']),
+  ]);
+  if (found !== ref + ' ' + commit + ' ' || parents !== [commit, ...receipt.contributions.map(p => p.commit)].join(' '))
+    throw Error(jointMessage.branch);
+}
+
+export type ReviewCheckout = { directory: string; commit: string; hash: string };
+
+/** When a previous transfer was cancelled, an independently obtained local object is still
+ * usable. This is a read of one object name, with lazy fetch and replacements disabled. */
+export async function hasLocalReviewCommit(checkout: string, commit: string) {
+  if (!COMMIT.test(commit)) return false;
+  return await git(checkout, ['rev-parse', '--verify', commit + '^{commit}']).catch(() => '') === commit;
+}
+
+/** A previously staged checkout may have been edited. Verify even its Git metadata before trusting it.
+ * Never run Git in this directory while verifying the receipt. */
+export async function reviewCheckoutPath(appData: string, receipt: ReviewCheckout) {
+  if (!/^base-[A-Za-z0-9]{6}$/.test(receipt.directory) || !COMMIT.test(receipt.commit)) throw Error(MOVED);
+  const root = join(await privateRoot(appData, 'review-bases'), receipt.directory);
+  if (!(await lstat(root)).isDirectory() || relative(root, await realpath(root))
+    || await checkoutHash(root, receipt.commit, undefined, true) !== receipt.hash) throw Error(MOVED);
+  return root;
+}
+
+/** Only for a fresh private candidate which the creating operation never linked or released.
+ * If any file, Git metadata or the directory changed, leave the folder untouched. */
+export async function discardReviewCandidate(appData: string, receipt: ReviewCheckout): Promise<void> {
+  const folder = await reviewCheckoutPath(appData, receipt).catch(() => null);
+  if (folder) await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+}
+
+type ReviewSource = { overview: JointOverview; data: JointContribution[]; receipt?: JointReceipt };
+
+/** Later worker worktrees use this repository's local settings. Keep the same conversion and hook
+ * policy as during preparation, even on a machine with global smudge filters or auto-CRLF enabled. */
+async function configureReviewRepository(root: string) {
+  const info = join(root, '.git', 'info');
+  await mkdir(info, { mode: 0o700, recursive: true });
+  if (!(await lstat(info)).isDirectory() || relative(info, await realpath(info))) throw Error(INVALID);
+  await writeFile(join(info, 'attributes'), '* -filter\n', { flag: 'wx', mode: 0o600 });
+  // Git config takes an exclusive lock, so the writes are deliberately sequential.
+  await git(root, ['config', '--local', 'core.autocrlf', 'false']);
+  await git(root, ['config', '--local', 'core.fsmonitor', 'false']);
+  await git(root, ['config', '--local', 'core.hooksPath', empty]);
+}
+
+/** A new detached repository, never a worktree of the user's project. Either copy one commit
+ * already present locally or reconstruct the exact reviewed DAG on top of the local old base. */
+export async function makeReviewCheckout(appData: string, checkout: string, commit: string, source?: ReviewSource) {
+  if (!COMMIT.test(commit)) throw Error(INVALID);
+  const before = await readTeamCheckoutHead(checkout);
+  const original = await realpath(checkout);
+  if (inside(original, join(await realpath(appData), 'review-bases'))) throw Error(INVALID);
+  if (source && (source.overview.baseCommit !== before || source.overview.report?.commit !== commit ||
+    !source.overview.fingerprint || source.overview.parts.some(p => !p.branchConsent?.granted))) throw Error(MOVED);
+  const parent = await privateRoot(appData, 'review-bases');
+  const root = await mkdtemp(join(parent, 'base-'));
+  let keep = false;
+  try {
+    if (source) {
+      const { overview, data, receipt } = source;
+      const entries = await readBase(root, before, original);
+      const date = Math.floor(Date.parse(overview.report!.checkedAt) / 1000) + ' +0000';
+      const built = await compose(root, before, data, overview, entries, date);
+      if (built.commit !== commit || (receipt && (receipt.commitDate !== date ||
+        JSON.stringify(receipt.contributions) !== JSON.stringify(built.contributions)
+        || await checkoutHash(root, commit) !== receipt.checkoutHash))) throw Error(MOVED);
+      const fields = verifyFields(root, overview, checkedFiles(root, data, overview));
+      if ((fields ? !fields.passed || overview.report!.outcome !== 'fields-passed' : overview.report!.outcome !== 'assembled'))
+        throw Error(MOVED);
+    } else {
+      await readBase(root, commit, original);
+      await git(root, ['read-tree', commit]);
+      await git(root, ['update-ref', '--no-deref', 'HEAD', commit]);
+      await git(root, ['checkout-index', '--all']);
+      if (await git(root, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) throw Error(INVALID);
+    }
+    await configureReviewRepository(root);
+    if (original !== await realpath(checkout) || before !== await readTeamCheckoutHead(checkout)
+      || await readTeamCheckoutHead(root) !== commit) throw Error(MOVED);
+    const receipt: ReviewCheckout = { directory: relative(parent, root), commit,
+      hash: await checkoutHash(root, commit, undefined, true) };
+    keep = true;
+    return receipt;
+  } finally {
+    if (!keep && /^base-[A-Za-z0-9]{6}$/.test(relative(parent, root)) && (await lstat(root)).isDirectory()
+      && !relative(root, await realpath(root))) await rm(root, { force: true, recursive: true, maxRetries: 3 });
+  }
 }

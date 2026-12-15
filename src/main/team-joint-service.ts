@@ -1,4 +1,9 @@
 import { jointMessage } from '../shared/team-joint-messages';
+import { reviewBaseMessages } from '../shared/team-review-base';
+import type { ReviewBasePreview, ReviewBasePromote, ReviewBaseSharing, ReviewBaseStage,
+  ReviewBaseStaged, ReviewBaseConsent } from '../shared/team-review-base';
+import type { TeamAgentSetup } from '../shared/team-agent-setup';
+import { installLocalReviewBase, rememberStage, reviewPacket, stageKey } from './team-review-base-local';
 import { randomUUID } from 'node:crypto';
 import { TeamJointWatch } from './team-joint-watch';
 import { JointProjectSnapshot } from './team-joint-project';
@@ -15,13 +20,14 @@ import type { TeamRemoteClient } from './team-remote-client';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import { readTeamResultFile } from './team-result-file';
 import { readTeamCheckoutHead } from './team-agent-checkout';
-import { confirmedJointFolder, createJointBranch, reviewBranch, prepareJointCheckout, type JointReceipt } from './team-joint-checkout';
+import { assertReviewBranch, confirmedJointFolder, createJointBranch, discardReviewCandidate, makeReviewCheckout, reviewBranch,
+  reviewCheckoutPath, prepareJointCheckout, type JointReceipt, type ReviewCheckout } from './team-joint-checkout';
 import { COMMIT, SHA, JOINT_MAX_FILES, disjointPaths, jointDigest, jointFiles, jointHash, jointInfo, jointPath,
   jointScope, type JointContribution } from './team-joint-files';
 
-type Remote = Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'jointResult' | 'memberRunForCard'>;
+type Remote = Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'jointResult' | 'memberRunForCard' | 'teamAgentBase'>;
 type Actor = Awaited<ReturnType<Remote['checkoutSession']>>;
-type Device = Pick<TeamMemberDevice, 'deviceId' | 'checkout'>;
+type Device = Pick<TeamMemberDevice, 'deviceId' | 'checkout'> & Partial<Pick<TeamMemberDevice, 'setCheckout'>>;
 const INVALID = jointMessage.server;
 const CHANGED = jointMessage.changed;
 const INELIGIBLE = jointMessage.limits;
@@ -121,11 +127,13 @@ export class TeamJointService {
   private readonly approvals = new Map<string, { key: string; expires: number }>();
   private readonly active = new Set<string>();
   private readonly branchApprovals = new Map<string, { key: string; expires: number }>();
+  private readonly baseApprovals = new Map<string, { key: string; expires: number }>();
   private rendering = false;
 
   constructor(private readonly db: Database.Database, private readonly remote: Remote,
     private readonly device: Device, private readonly worktreeBase: string, private readonly appData: string,
     private readonly openFolder: (directory: string) => Promise<string>) {
+    installLocalReviewBase(db);
     db.exec(`CREATE TABLE IF NOT EXISTS local_joint_results (
       run_id TEXT PRIMARY KEY, scope TEXT NOT NULL, digest TEXT NOT NULL
     );
@@ -396,7 +404,7 @@ export class TeamJointService {
       runId: part.runId, files: readLocal(folder, receipt.paths![i] ?? []),
     })), overview);
     const key = jointHash([scope, actor.fingerprint, overview, receipt.checkoutHash, checkout]);
-    return { key, checkout, receipt, overview, data };
+    return { key, checkout, receipt, overview, data, scope, actor };
   }
 
   async prepareBranch(input: JointOpen): Promise<JointBranchPreview> {
@@ -425,6 +433,166 @@ export class TeamJointService {
       return await createJointBranch({ ...await current(), appData: this.appData,
         revalidate: async () => { await current(); } });
     } finally { this.active.delete(input.approval); }
+  }
+
+  private async reviewCommand(view: JointOverview, actor: Actor, action: string,
+    fields: Record<string, unknown> = {}) {
+    if (!view.fingerprint || !view.report || view.report.outcome === 'fields-failed'
+      || view.parts.some(p => !p.branchConsent?.granted)) throw Error(jointMessage.withdrawn);
+    return this.remote.jointResult(jointScope(view), { action, confirmed: true, deviceId: this.device.deviceId(),
+      commit: view.report.commit, selection: view.selection, fingerprint: view.fingerprint, ...fields }, actor);
+  }
+
+  private async reviewAccess(input: JointOpen) {
+    const scope = jointScope(input);
+    if (input.confirmed !== true || input.localOnly || !validHash(input.fingerprint)
+      || typeof input.commit !== 'string' || !COMMIT.test(input.commit)) throw Error(CHANGED);
+    const actor = await this.actor(scope);
+    const overview = await this.status(scope, actor);
+    if (overview.fingerprint !== input.fingerprint || overview.report?.commit !== input.commit) throw Error(CHANGED);
+    return { scope, actor, overview };
+  }
+
+  async reviewBaseSharing(input: JointOpen): Promise<ReviewBaseSharing | null> {
+    const { actor, overview } = await this.reviewAccess(input);
+    const raw = await this.reviewCommand(overview, actor, 'review-base');
+    return reviewPacket(raw, overview).sharing;
+  }
+
+  async setReviewBaseSharing(input: ReviewBaseConsent): Promise<ReviewBaseSharing> {
+    if (typeof input?.grant !== 'boolean' || !Number.isSafeInteger(input.expectedRevision)
+      || input.expectedRevision < 0 || !validHash(input.seal)) throw Error(CHANGED);
+    const { actor, overview } = await this.reviewAccess(input);
+    if (overview.owner && input.grant) {
+      const current = await this.approvedBranch(input);
+      if (current.actor.fingerprint !== actor.fingerprint || JSON.stringify(current.overview) !== JSON.stringify(overview))
+        throw Error(CHANGED);
+      await assertReviewBranch(current.checkout, current.receipt);
+    }
+    const raw = await this.reviewCommand(overview, actor, 'review-base-consent',
+      { grant: input.grant, expectedRevision: input.expectedRevision, seal: input.seal });
+    const { sharing } = reviewPacket(raw, overview);
+    if (!sharing || sharing.mine !== input.grant || sharing.revision !== input.expectedRevision + 1
+      || sharing.seal === input.seal || sharing.staged) throw Error(CHANGED);
+    return sharing;
+  }
+
+  /** Only the original second author can request this transfer. Never link the candidate before
+   * the owner actually changes the base and the recipient confirms on the same device. */
+  async stageReviewBase(input: ReviewBaseStage): Promise<ReviewBaseStaged> {
+    if (!validHash(input?.seal) || this.active.size) throw Error(CHANGED);
+    const lock = randomUUID();
+    this.active.add(lock);
+    let pending: ReviewCheckout | undefined;
+    try {
+      const { actor, scope, overview } = await this.reviewAccess(input);
+      if (overview.owner) throw Error(CHANGED);
+      const { workspaceId, projectId, memberId } = scope;
+      const device = this.device.deviceId();
+      const original = this.device.checkout(workspaceId, projectId, memberId);
+      const unchanged = async () => {
+        if (!original || await readTeamCheckoutHead(original) !== overview.baseCommit) throw Error(jointMessage.base);
+        await this.remote.checkoutSession(workspaceId, actor);
+        if (device !== this.device.deviceId() || this.device.checkout(workspaceId, projectId, memberId) !== original)
+          throw Error(CHANGED);
+        return original;
+      };
+      const path = await unchanged();
+      const raw = await this.reviewCommand(overview, actor, 'stage-review-base', { seal: input.seal });
+      const { sharing, baseRevision } = reviewPacket(raw, overview);
+      if (!object(raw) || !validManagerId(raw.stageId) || !sharing?.mine || !sharing.peer || sharing.staged || sharing.seal !== input.seal
+        || JSON.stringify(checkedJointOverview(raw.overview, scope)) !== JSON.stringify(overview)) throw Error(CHANGED);
+      const data = checkedContributions(raw.contributions, overview);
+      await unchanged();
+      const checkout = await makeReviewCheckout(this.appData, path, input.commit, { overview, data });
+      pending = checkout;
+      const { stageId } = raw;
+      const expectedRevision = baseRevision + 1;
+      await reviewCheckoutPath(this.appData, checkout);
+      await unchanged();
+      // Persist before the acknowledgement. A lost response must not strand the other author
+      // with a server-confirmed stage that this device cannot subsequently identify.
+      rememberStage(this.db, stageKey(scope, device, actor.fingerprint, input.commit, expectedRevision),
+        { scope, stageId, seal: input.seal, checkout, original: jointHash([path, overview.baseCommit]) });
+      pending = undefined;
+      const ack = await this.reviewCommand(overview, actor, 'review-base-ready', { stageId, seal: input.seal });
+      const next = reviewPacket(ack, overview);
+      if (!object(ack) || ack.stageId !== stageId || !next.sharing?.staged
+        || next.sharing.seal !== input.seal || next.baseRevision !== baseRevision) throw Error(CHANGED);
+      await unchanged();
+      return { commit: input.commit, expectedRevision, fileCount: data.reduce((n, item) => n + item.files.length, 0) };
+    } finally {
+      if (pending) await discardReviewCandidate(this.appData, pending);
+      this.active.delete(lock);
+    }
+  }
+
+  private async reviewCandidate(input: JointOpen) {
+    if (!this.device.setCheckout || input.localOnly) throw Error(NOT_READY);
+    const current = await this.approvedBranch(input);
+    const { overview, actor, checkout, receipt, scope } = current;
+    const packet = reviewPacket(await this.reviewCommand(overview, actor, 'review-base'), overview);
+    if (packet.sharing && (packet.sharing.mine || packet.sharing.peer) && !packet.sharing.staged)
+      throw Error(reviewBaseMessages.pending);
+    await assertReviewBranch(checkout, receipt);
+    await this.remote.checkoutSession(scope.workspaceId, actor);
+    if (this.device.checkout(scope.workspaceId, scope.projectId, scope.memberId) !== checkout) throw Error(CHANGED);
+    return { ...current, packet, key: jointHash([current.key, this.device.deviceId(), packet]) };
+  }
+
+  async prepareReviewBase(input: JointOpen): Promise<ReviewBasePreview> {
+    const { key, packet, data, receipt } = await this.reviewCandidate(input);
+    for (const [id, row] of this.baseApprovals) {
+      if (row.key === key || row.expires <= Date.now() || this.baseApprovals.size >= 8) this.baseApprovals.delete(id);
+    }
+    const approval = randomUUID(), expires = Date.now() + 120_000;
+    this.baseApprovals.set(approval, { key, expires });
+    return { approval, branch: reviewBranch(receipt.commit), commit: receipt.commit, baseCommit: receipt.baseCommit,
+      expectedRevision: packet.baseRevision, expiresAt: new Date(expires).toISOString(),
+      fileCount: data.reduce((n, entry) => n + entry.files.length, 0) };
+  }
+
+  async promoteReviewBase(input: ReviewBasePromote): Promise<TeamAgentSetup> {
+    const approval = this.baseApprovals.get(input?.approval);
+    this.baseApprovals.delete(input?.approval);
+    if (!approval || input.confirmed !== true || approval.expires <= Date.now()) throw Error(CHANGED);
+    if (this.active.size) throw Error(jointMessage.busy);
+    this.active.add(input.approval);
+    let pending: ReviewCheckout | undefined;
+    try {
+      const current = await this.reviewCandidate(input);
+      if (current.key !== approval.key || approval.expires <= Date.now()) throw Error(CHANGED);
+      const { scope, actor, overview, checkout, receipt, packet } = current;
+      const { workspaceId, projectId, memberId } = scope;
+      const device = this.device.deviceId();
+      const copy = await makeReviewCheckout(this.appData, checkout, receipt.commit, current);
+      pending = copy;
+      const next = await this.reviewCandidate(input);
+      if (next.key !== approval.key || approval.expires <= Date.now()) throw Error(CHANGED);
+      const path = await reviewCheckoutPath(this.appData, copy);
+      await assertReviewBranch(checkout, receipt);
+      if (device !== this.device.deviceId() || approval.expires <= Date.now()
+        || this.device.checkout(workspaceId, projectId, memberId) !== checkout) throw Error(CHANGED);
+      const raw = await this.reviewCommand(overview, actor, 'promote-base',
+        { proof: packet.proof, expectedRevision: packet.baseRevision });
+      if (!object(raw) || raw.workspaceId !== workspaceId || raw.projectId !== projectId || raw.memberId !== memberId
+        || raw.kind !== 'commit' || raw.commit !== receipt.commit || raw.revision !== packet.baseRevision + 1
+        || raw.canManage !== true || raw.proof !== packet.proof) throw Error(reviewBaseMessages.unconfirmed);
+      // A lost or ambiguous response is never retried. Re-read the active revision before switching
+      // the local pointer, preserving all existing files even when the network or account changed.
+      if (path !== await reviewCheckoutPath(this.appData, copy)) throw Error(CHANGED);
+      const base = await this.remote.teamAgentBase({ workspaceId, projectId }, memberId);
+      await this.remote.checkoutSession(workspaceId, actor);
+      if (base.kind !== 'commit' || !base.canManage || base.revision !== raw.revision || base.commit !== receipt.commit
+        || this.device.deviceId() !== device || this.device.checkout(workspaceId, projectId, memberId) !== checkout)
+        throw Error(CHANGED);
+      this.device.setCheckout!(workspaceId, projectId, memberId, path);
+      pending = undefined;
+      return { ...base, checkoutPath: path, localCommit: base.commit, ready: true };
+    } finally {
+      if (pending) await discardReviewCandidate(this.appData, pending);
+      this.active.delete(input.approval);
+    }
   }
 
   async open(input: JointOpen): Promise<boolean> {

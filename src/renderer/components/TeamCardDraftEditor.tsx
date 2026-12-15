@@ -7,6 +7,9 @@ import './team-member-color.css';
 
 type PendingUpdate = { mutationId: string; update: string };
 type PresentMember = { memberId: string; displayName: string; editing?: true };
+// The coordinator sends presence every five seconds, independently of draft reads and saves.
+const editingTimeoutMs = 10_000;
+const presenceTimeoutMs = 15_000;
 type SelectionAnchor = { doc: Y.Doc; start: Y.RelativePosition; end: Y.RelativePosition;
   direction: HTMLTextAreaElement['selectionDirection'] };
 type CompositionDraft = { doc: Y.Doc; original: string };
@@ -139,12 +142,34 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     const pending: PendingUpdate[] = [];
     const ydoc = new Y.Doc();
     const watchId = crypto.randomUUID();
+    let streamOpen = false;
+    let editingExpiry: ReturnType<typeof setTimeout> | undefined;
+    let presenceExpiry: ReturnType<typeof setTimeout> | undefined;
+    const clearExpiry = () => { clearTimeout(editingExpiry); clearTimeout(presenceExpiry); };
+    const showPresence = (people: PresentMember[]) => {
+      clearExpiry();
+      setStreamStatus('live');
+      setMembers(document.hidden ? [] : people);
+      if (people.some((person) => person.editing)) editingExpiry = setTimeout(() => {
+        if (active && visibleScopeRef.current === documentScope)
+          setMembers((current) => current.map(({ memberId, displayName }) => ({ memberId, displayName })));
+      }, editingTimeoutMs);
+      presenceExpiry = setTimeout(() => {
+        if (active && visibleScopeRef.current === documentScope) { setMembers([]); setStreamStatus('interrupted'); }
+      }, presenceTimeoutMs);
+    };
+    const interrupt = () => {
+      streamOpen = false; clearExpiry(); setMembers([]); setStreamStatus('interrupted');
+    };
+    const clearHiddenMembers = () => { if (document.hidden) setMembers([]); };
+    document.addEventListener('visibilitychange', clearHiddenMembers);
     documentRef.current = ydoc;
     const source = { workspaceId, projectId, cardId, expectedMemberId: '' };
     const loseAccess = (reason: unknown) => {
       if (!/Team account changed|team workspace is not saved|Team access was revoked|Team action is not permitted/i.test(messageOf(reason))) return false;
       if (!active || visibleScopeRef.current !== documentScope) return true;
       active = false;
+      clearExpiry();
       if (source.expectedMemberId) void window.studio.stopTeamDraftWatch(watchId);
       compositionRef.current?.doc.destroy(); compositionRef.current = null;
       visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
@@ -265,7 +290,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
           if (!connection?.memberId) throw new Error('This team workspace is not saved on this device.');
           source.expectedMemberId = connection.memberId;
           void window.studio.startTeamDraftWatch({ watchId, ...source })
-            .catch((reason: unknown) => { if (active && !loseAccess(reason)) setStreamStatus('interrupted'); });
+            .catch((reason: unknown) => { if (active && !loseAccess(reason)) interrupt(); });
         }
         const draft = await window.studio.teamCardDraft(source);
         if (!active || visibleScopeRef.current !== documentScope) return;
@@ -308,7 +333,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     const unsubscribe = window.studio.onTeamDraftEvent((event) => {
       if (!active || event.watchId !== watchId || visibleScopeRef.current !== documentScope) return;
       if ('event' in event) {
-        if (event.event.type === 'presence') setMembers(event.event.members);
+        if (event.event.type === 'presence' && streamOpen) showPresence(event.event.members);
         if (event.event.type === 'card') onCardChanged?.();
         if (event.event.type === 'draft' && loaded) {
           void window.studio.teamCardDraft(source).then((draft) => {
@@ -317,17 +342,18 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
           }).catch((reason: unknown) => syncFailed(reason));
         }
       } else if (event.type === 'connected') {
-        setMembers([]); setStreamStatus('live');
+        streamOpen = true; showPresence([]);
         if (loaded) void flush();
         else void loadInitial();
       } else if (!loseAccess(event.message)) {
-        setMembers([]); setStreamStatus('interrupted');
+        interrupt();
       }
     });
     return () => {
       if (active && source.expectedMemberId) void window.studio.stopTeamDraftWatch(watchId);
       active = false;
       clearInterval(timer);
+      clearExpiry(); document.removeEventListener('visibilitychange', clearHiddenMembers);
       unsubscribe();
       ydoc.off('update', onUpdate);
       ydoc.destroy();

@@ -28,6 +28,7 @@ export function TeamMemoryView(props: Props) {
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
 function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
   const viewer = useRef<string | null>(null);
+  const [reader, setReader] = useState<{ memberId: string; canManage: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
@@ -49,7 +50,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
     pendingIndex.current = null;
     pinned.current = undefined;
     setQuery(''); setChosen('');
-    setBoard(null); setOffline(false); setFailed(true);
+    setReader(null); setBoard(null); setOffline(false); setFailed(true);
   }, []);
   useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')),
     [registerLeaveGuard, editing]);
@@ -73,13 +74,15 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
         if (!active || pendingIndex.current !== updates) return;
         const project = projects.find((item) => item.id === projectId);
         if (!project || member.workspaceId !== workspaceId || !member.id || member.revokedAt) return clearDenied();
-        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}`;
+        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}`;
         if (viewer.current && viewer.current !== identity) return restart();
         viewer.current = identity;
         const focusCardId = pinned.current?.id;
-        let next = await window.studio.teamBoard({ workspaceId, projectId, ...(focusCardId ? { focusCardId } : {}) });
+        let next = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: member.id,
+          ...(focusCardId ? { focusCardId } : {}) });
         if (!active || pendingIndex.current !== updates) return;
         for (const [groupId, count] of updates) next = withQuestions(next, groupId, count);
+        setReader({ memberId: member.id, canManage: (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan });
         setBoard(next); setOffline(false); setFailed(false);
       } catch (reason) {
         if (!active || pendingIndex.current !== updates) return;
@@ -137,12 +140,13 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
       </button>
     </div>
     {offline && <p role="status">Offline. Der aktuelle Teamstand kann nicht geladen werden.</p>}
-    {board && !failed && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId}
+    {board && reader && !failed && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId}
+      memberId={reader.memberId} canManage={reader.canManage}
       board={board} offline={offline} refresh={refresh} cardEditing={cardEditing}
       onOpenCard={onOpenCard} onEditing={setManagerEditing} onAccessDenied={clearDenied}
       onSelect={selectFromManager} onSaved={(id) => { selectFromManager(id); reload(); }} />}
     {failed ? <p role="alert">Team-Memory ist gerade nicht verfügbar. Prüfe deinen Projektzugang.</p> :
-      !board ? !offline && <p role="status">Teamkarten werden geladen…</p> :
+      !board || !reader ? !offline && <p role="status">Teamkarten werden geladen…</p> :
       managerEditing ? null :
       !active ? <p>Lege im Board zunächst zwei Karten an, die zusammengehören.</p> :
       <div className="team-memory-layout">
@@ -162,6 +166,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
               onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
+            expectedMemberId={reader.memberId} canManage={reader.canManage} previewGate={active.runGate}
             offline={offline} initiallyOpen onEditing={setCardEditing} onSaved={reload} onOpenCard={onOpenCard}
             onQuestions={syncQuestions} onAccessDenied={clearDenied} />
         </div>

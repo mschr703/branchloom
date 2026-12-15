@@ -52,13 +52,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function install(cards: Card[]) {
+function install(cards: Card[], canManageAgreement = false) {
   const board: CollaborativeTeamBoard = { projectName: 'Katalog', observedAt: stamp, queueState: 'off', projectPauseState: 'active',
     truncated: false, columns: [{ id: columnId, name: 'Offen', startsAgent: false }], recentMemberRuns: [], cards };
-  const member = { id: memberId, displayName: 'Ada', role: 'developer', roleRevision: 0, projectAccess: 'edit',
+  const member = { id: memberId, displayName: 'Ada', role: canManageAgreement ? 'admin' : 'developer', roleRevision: 0, projectAccess: 'edit',
     canEditDraft: false, canManageTask: false, canStartAgent: true };
   const project = { id: scope.projectId, name: board.projectName, canEditDraft: false, canStartAgent: true,
-    canManageTask: false, canAcceptPlan: false, canProposePlan: false, canShareResult: false };
+    canManageTask: false, canAcceptPlan: canManageAgreement, canProposePlan: false, canShareResult: false };
   const api = {
     teamBoard: vi.fn().mockResolvedValue(board),
     teamWorkspace: vi.fn().mockResolvedValue({ member, workspaceName: 'Team', projects: [project] }),
@@ -152,9 +152,10 @@ it.each(['Kanban', 'Tabelle'])('links a filtered-out prerequisite in %s, preserv
 });
 
 it('keeps unsaved team agreements in place until the member confirms leaving for the prerequisite', async () => {
-  const { board, api } = install([parent, child]);
+  const { board, api } = install([parent, child], true);
   const save = vi.fn();
   Object.assign(api, {
+    pendingTeamCardCreate: vi.fn().mockResolvedValue(null),
     teamCoordination: vi.fn(async ({ cardId }: { cardId: string }) => ({ ...scope, cardId, canManage: true, group: null })),
     saveTeamCoordination: save,
   });

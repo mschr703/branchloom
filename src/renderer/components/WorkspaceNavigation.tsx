@@ -92,10 +92,14 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
 
 type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView'>;
 
+export function sharedViewName(id: View, language: 'de' | 'en') {
+  return id === 'activity' ? language === 'en' ? 'Activity' : 'Verlauf' : viewName(id, language);
+}
+
 function navigationItem({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, status, teammates = [] }:
-  NavigationProps & Partial<Pick<Props, 'decisionCount' | 'decisionHasMore' | 'status'>>) {
+  NavigationProps & Partial<Pick<Props, 'decisionCount' | 'decisionHasMore' | 'status'>>, nameFor = viewName) {
   return ({ id, icon: Icon }: typeof views[number]) => {
-    const name = viewName(id, language);
+    const name = nameFor(id, language);
     const runningOnBoard = id === 'board' && Boolean(status?.runningSessions);
     const viewers = navigationPresenceLabel(teammates, id, language);
     const baseLabel = id === 'decisions' && decisionCount === null ? `${name}: ${language === 'en' ? 'checking open items' : 'offene Einträge werden geprüft'}`
@@ -115,10 +119,10 @@ function navigationItem({ activeView, language = 'de', decisionCount, decisionHa
 }
 
 const sharedPlanning = primaryViews.filter(({ id }) => id === 'board' || id === 'whiteboard' || id === 'calendar');
-const sharedCollaboration = views.filter(({ id }) => id === 'team' || id === 'decisions' || id === 'memory');
+const sharedCollaboration = ['team', 'activity', 'decisions', 'memory'].map(id => views.find(view => view.id === id)!);
 
 export function SharedProjectNavigation(props: NavigationProps) {
-  const item = navigationItem(props);
+  const item = navigationItem(props, sharedViewName);
   const en = props.language === 'en';
   return <nav className="side-nav" aria-label={en ? 'Shared project' : 'Gemeinsames Projekt'}>
     <div className="nav-primary" role="group" aria-label={en ? 'Planning' : 'Planung'}>

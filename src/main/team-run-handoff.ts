@@ -32,8 +32,16 @@ export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamR
     const row = insert.get(runId, dep.runId, dep.prerequisiteCardId) as { local_id: string | null };
     if (!dep.runId && row.local_id) localSources.set(dep.prerequisiteCardId, row.local_id);
   }
+  return deriveRunHandoff(store, gate, group, localSources);
+}
+
+/** Preview the same in-group direction and note identities without claiming a run or writing
+ * prerequisites. At claim time reuse the exact local session IDs returned by the insert above. */
+export function deriveRunHandoff(store: StudioStore, gate: TeamRunGate, group: TeamCoordinationGroup | null,
+  captured?: ReadonlyMap<string, string>) {
   if (!group) return {};
   const peers = group.cards.map(c => c.id).filter(id => id !== gate.cardId);
+  const localSources = captured ?? latestLocalSources(store, gate);
   const predecessors = gate.dependencies.filter(dep => peers.includes(dep.prerequisiteCardId))
     .map(dep => {
       const cardId = dep.prerequisiteCardId;
@@ -47,6 +55,15 @@ export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamR
   if (!successors.length && !predecessors.length) return {};
   const handoff: TeamRunHandoff = { groupId: group.id, revision: group.revision, predecessors, successors };
   return { handoff };
+}
+
+function latestLocalSources(store: StudioStore, gate: TeamRunGate) {
+  const ids = gate.dependencies.filter(dep => !dep.runId && dep.status !== 'blocked').map(dep => dep.prerequisiteCardId);
+  if (!ids.length) return new Map<string, string>();
+  const rows = store.db.prepare(`SELECT s.card_id, s.id FROM json_each(?) d JOIN sessions s
+    ON s.id = (SELECT id FROM sessions WHERE card_id = d.value ORDER BY started_at DESC, rowid DESC LIMIT 1)`)
+    .all(JSON.stringify(ids)) as { card_id: string; id: string }[];
+  return new Map(rows.map(row => [row.card_id, row.id]));
 }
 
 type InputRow = {
@@ -111,7 +128,14 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
           WHERE started.run_id = source.id AND started.kind = 'running'
             AND started.sequence < ended.sequence AND ended.sequence < claimed.sequence)
         OR source.stop_requested_at IS NOT NULL OR source.card_title <> c.title OR source.card_brief <> c.description
-        OR source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision
+        OR ((source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision)
+          AND NOT EXISTS (
+            SELECT 1 FROM team_review_base_sources adopted
+            WHERE adopted.project_id = child.project_id AND adopted.base_revision = child.base_revision
+              AND adopted.base_commit = child.base_commit AND adopted.run_id = source.id
+              AND adopted.previous_revision = source.base_revision AND adopted.previous_commit = source.base_commit
+              AND adopted.group_id = scope.group_id AND adopted.group_revision = scope.group_revision
+          ))
         OR scope.run_id IS NULL OR scope.group_id IS NOT g.id OR scope.group_revision IS NOT g.revision
         OR (g.id IS NOT NULL AND binding.run_id IS NULL)
         OR m.id IS NULL OR m.revoked_at IS NOT NULL OR m.role_revision <> scope.role_revision

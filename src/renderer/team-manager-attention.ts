@@ -1,0 +1,155 @@
+import type { CollaborativeTeamBoard } from '../main/team-remote-client';
+import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../shared/team-manager-coordination';
+import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
+import { obviousTerminalColumnName } from '../shared/review-destination';
+
+type Card = CollaborativeTeamBoard['cards'][number];
+export type ManagerSignal = {
+  id: string;
+  kind: 'uncertain' | 'question' | 'failed' | 'changed' | 'blocked' | 'duplicate' | 'related' | 'handoff' | 'check';
+  title: string;
+  reason: string;
+  next: string;
+  target: string;
+  cards: Card[];
+  group?: TeamManagerGroupStatus;
+  proposal?: TeamManagerProposal;
+};
+const priority: Record<ManagerSignal['kind'], number> = {
+  uncertain: 0, question: 1, failed: 2, changed: 3, blocked: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
+};
+const normal = (text: string) => text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+const occupied = (c: Card) => Boolean(c.runningSince || c.memberRun);
+
+function problem(group: TeamManagerGroupStatus, cards: Card[]): ManagerSignal | null {
+  const { groupId, runs, detail, check, combinedTest } = group;
+  const item = (kind: ManagerSignal['kind'], title: string, next: string, target = cards[0]!.id): ManagerSignal =>
+    ({ id: 'group/' + groupId, kind, title, reason: detail, next, target, cards, group });
+  const uncertain = runs.find(r => r.state === 'uncertain');
+  if (uncertain) return item('uncertain', 'Lauf ohne aktuelle Bestätigung',
+    'Prüfe auf dem ausführenden Gerät, ob der Agent noch läuft. Warte damit, die Karte erneut zu starten.', uncertain.cardId);
+  if (group.stale) return item('changed', 'Absprache prüfen',
+    'Vergleiche die aktuellen Aufträge mit der Absprache, bevor die Agenten weiterarbeiten.');
+  if (group.state === 'blocked') return item('blocked', 'Zusammenarbeit blockiert',
+    'Öffne die beteiligten Karten und prüfe die Absprache und die letzten Laufbelege.');
+  if (group.state === 'failed') {
+    const failed = runs.find(r => r.state === 'failed');
+    if (failed) return item('failed', 'Lauf abgebrochen oder fehlgeschlagen',
+      'Öffne den letzten Lauf auf dem ausführenden Gerät und prüfe den ersten Fehler.', failed.cardId);
+    if (combinedTest?.state === 'failed') return item('failed', 'Gemeinsamer Test fehlgeschlagen',
+      'Prüfe den ersten Fehler im Bericht für den Stand ' + combinedTest.head.slice(0, 10) + '.');
+    if (check) return item('failed', 'Feldprüfung fehlgeschlagen',
+      'Vergleiche die Zuordnung mit den Datensätzen. Auf der Datenkarte kannst du eine begrenzte Nacharbeit prüfen.',
+      check.recordsCardId);
+    return item('failed', 'Ergebnisse passen noch nicht zusammen', 'Prüfe den letzten Bericht und die beteiligten Karten.');
+  }
+  if (group.state === 'unchecked' && !cards.some(c => c.coordination?.reportSharedAt) && runs.every(r => r.state === 'finished'))
+    return item('check', 'Gemeinsamer Test nicht belegt',
+      'Prüfe, ob die Ergebnisse zusammen funktionieren. Ein übernommener Git-Stand allein belegt das noch nicht.');
+  return null;
+}
+
+/** All references must still belong to this board. Never infer a launch, a defect or completion from a title. */
+export function managerSignals(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview | null): ManagerSignal[] {
+  const terminal = new Set(board.columns.filter(c => obviousTerminalColumnName(c.name)).map(c => c.id));
+  const active = board.cards.filter(c => !c.completedAt && !terminal.has(c.columnId));
+  const cards = new Map(active.map(c => [c.id, c]));
+  const signals: ManagerSignal[] = [];
+  const covered = new Set<string>();
+  const add = (s: ManagerSignal) => {
+    if (!s.cards.length || !s.cards.some(c => c.id === s.target)) return;
+    signals.push(s);
+    for (const card of s.cards) covered.add(card.id);
+  };
+  const sets = new Map<string, Card[]>();
+  const byTitle = new Map<string, Card[]>();
+  for (const card of active) {
+    if (card.coordination) {
+      const id = card.coordination.id;
+      if (!sets.has(id)) sets.set(id, []);
+      sets.get(id)!.push(card);
+    }
+    const label = normal(card.title);
+    if (label.length < 16 || label.split(' ').length < 3) continue;
+    if (!byTitle.has(label)) byTitle.set(label, []);
+    byTitle.get(label)!.push(card);
+  }
+  for (const [id, linked] of sets) {
+    const count = linked[0]!.coordination!.openQuestions;
+    if (count < 1 || !linked.every(c => c.coordination!.openQuestions === count)) continue;
+    const target = linked.find(c => (c.coordination!.askedHere ?? count) < count) ?? linked[0]!;
+    add({ id: 'question/' + id, kind: 'question', title: count === 1 ? 'Rückfrage offen' : count + ' offene Rückfragen',
+      reason: 'In der aktuellen Absprache fehlt eine Antwort.',
+      next: 'Prüfe die Frage im Kartenverlauf. Ein anderer beteiligter Agent kann sie dort beantworten.',
+      target: target.id, cards: linked });
+  }
+  for (const group of overview?.groups ?? []) {
+    const linked = sets.get(group.groupId);
+    if (!linked || linked.length !== group.cardIds.length || linked.some(c => covered.has(c.id)
+      || !group.cardIds.includes(c.id) || group.expectedCards[c.id] !== c.revision)) continue;
+    const aligned = linked.every(c => {
+      const run = group.runs.find(r => r.cardId === c.id);
+      if (!run) return false;
+      if (c.memberRun) return c.memberRun.runId === run.runId && (run.state === 'running' || run.state === 'uncertain');
+      return !c.runningSince || run.state === 'running';
+    });
+    if (!aligned) continue;
+    const signal = problem(group, linked);
+    if (signal) add(signal);
+  }
+  for (const matches of byTitle.values()) {
+    if (matches.length < 2 || matches.some(c => covered.has(c.id) || c.coordination)) continue;
+    const ids = new Set(matches.map(c => c.id));
+    if (matches.some(c => c.runGate?.dependencies.some(d => ids.has(d.prerequisiteCardId)))) continue;
+    add({ id: 'duplicate/' + [...ids].sort().join('/'), kind: 'duplicate', title: 'Mögliche Doppelarbeit',
+      reason: 'Diese offenen Karten haben denselben Titel. Ihre Aufträge können sich unterscheiden.',
+      next: matches.some(occupied) ? 'Mindestens eine Karte ist belegt. Vergleiche die Aufträge vor einem weiteren Start.'
+        : 'Vergleiche beide Aufträge, bevor du Agenten startest.', target: matches[0]!.id, cards: matches });
+  }
+  for (const proposal of overview?.proposals ?? []) {
+    if (proposal.source !== 'evidence') continue;
+    const pair = proposal.cardIds.map(id => cards.get(id)).filter((c): c is Card => !!c);
+    if (pair.length < 2 || pair.length !== proposal.cardIds.length || pair.some(c => covered.has(c.id)
+      || c.coordination || proposal.expectedCards[c.id] !== c.revision)) continue;
+    const busy = pair.some(occupied);
+    add({ id: 'relation/' + proposal.cardIds.slice().sort().join('/'), kind: 'related',
+      title: busy ? 'Zusammenhang während der Arbeit' : 'Absprache vorgeschlagen',
+      reason: proposal.reason, next: busy ? 'Prüfe die Aufträge. Eine neue Absprache ist nach dem Lauf möglich.'
+        : overview?.canManage ? 'Prüfe die gemeinsame Absprache vor dem ersten Start.' : 'Ein Projekt-Admin kann die Absprache bestätigen.',
+      target: pair[0]!.id, cards: pair, proposal: !busy && overview?.canManage ? proposal : undefined });
+  }
+  for (const child of active) {
+    const gate = child.runGate;
+    if (!gate || occupied(child) || covered.has(child.id)) continue;
+    const blocked = gate.dependencies.find(d => d.status === 'blocked' && d.detail !== TEAM_RUN_WAITING.active
+      && d.detail !== TEAM_RUN_WAITING.missing);
+    if (blocked) {
+      const source = cards.get(blocked.prerequisiteCardId);
+      if (!source || covered.has(source.id)) continue;
+      add({ id: 'blocked/' + child.id, kind: 'blocked', title: 'Voraussetzung offen', reason: blocked.detail,
+        next: 'Prüfe zuerst die Vorgängerkarte.', target: source.id, cards: [source, child] });
+    } else if (gate.canStart && child.coordination && gate.dependencies.length === 1) {
+      const previous = gate.dependencies[0]!;
+      const source = cards.get(previous.prerequisiteCardId);
+      const group = overview?.groups.find(g => g.groupId === child.coordination?.id);
+      if (!source || covered.has(source.id) || source.coordination?.id !== child.coordination.id
+        || !group || group.state !== 'waiting' || group.stale || group.locked || occupied(source)
+        || board.projectPauseState !== 'active' || board.queueState === 'running'
+        || group.expectedCards[source.id] !== source.revision || group.expectedCards[child.id] !== child.revision
+        || !previous.runId || !group.runs.some(r => r.cardId === source.id && r.runId === previous.runId && r.state === 'finished')
+        || !group.runs.some(r => r.cardId === child.id && r.state === 'waiting')) continue;
+      add({ id: 'handoff/' + child.id, kind: 'handoff', title: 'Vorgängerlauf bestätigt',
+        reason: previous.detail, next: 'Prüfe die Übergabe auf der Folgekarte und ob bereits ein Folgestart vorgemerkt ist.',
+        target: child.id, cards: [source, child], group });
+    }
+  }
+  return signals.sort((a, b) => priority[a.kind] - priority[b.kind] || Number(b.cards.some(occupied)) - Number(a.cards.some(occupied)));
+}
+
+// Do not fetch a manager report per board heartbeat. Invalidate on a changed plan, question or run.
+export function managerReportKey(board: CollaborativeTeamBoard) {
+  return JSON.stringify([board.projectPauseState, board.queueState, board.truncated,
+    board.cards.map(c => [c.id, c.revision, c.completedAt, c.coordination, c.memberRun?.runId,
+      c.memberRun?.state, c.memberRun?.stopRequestedAt, c.runningSince]),
+    board.recentMemberRuns?.map(r => [r.runId, r.state])]);
+}

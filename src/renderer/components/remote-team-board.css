@@ -3,6 +3,30 @@
 }
 .remote-team-board .board-project-identity { flex: 1 1 210px; }
 .remote-team-board .board-project-masthead > .text-button { color: var(--muted); font-weight: 500; }
+.remote-board-peers { display: contents; }
+.remote-team-board .remote-board-peers-toggle {
+  display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0;
+  color: var(--muted); font-size: 12px; font-weight: 500; white-space: normal;
+}
+.remote-board-peers-toggle strong { color: var(--text); font-weight: 600; }
+.remote-board-peers-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.remote-board-peers-list {
+  flex: 1 1 100%; order: 2; display: grid; min-width: 0; max-height: min(32vh, 260px);
+  overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--border);
+}
+.remote-board-peers-list > button {
+  display: grid; grid-template-columns: minmax(0, 1fr) 18px; align-items: center; gap: 4px 12px;
+  min-width: 0; padding: 8px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 12px; line-height: 1.5; text-align: left;
+  white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.remote-board-peers-list > button:hover { background: var(--surface); }
+.remote-board-peers-list > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.remote-board-peers-list > button > svg { grid-column: 2; grid-row: 1; }
+.remote-board-peer-title { color: var(--text); font-weight: 600; font-size: 13px; }
+.remote-board-peer-names { grid-column: 1; }
+.remote-board-peer-names[data-editing="true"] { color: var(--text); }
+.remote-board-peer-names .remote-card-face { display: inline-grid; margin-right: 5px; vertical-align: middle; }
 .remote-team-board .team-card-create-trigger { display: inline-flex; align-items: center; gap: 7px; }
 .remote-team-board .team-card-create-area:has(form, .team-card-create-pending, .team-card-create-error) {
   flex: 1 1 100%; max-width: 100%; margin-top: 6px;
@@ -32,6 +56,8 @@
 .remote-team-board .board-card-wrap{margin-bottom:7px}
 /* Keep the existing footer and reserve space for people only when a card is open elsewhere. */
 .remote-card-presence { display: grid; gap: 4px; min-width: 0; margin: 8px 0; }
+.team-planner-table-task .remote-card-presence { grid-column: 1 / -1; margin: 0; }
+.team-planner-table-task .remote-card-people { flex-wrap: wrap; }
 .remote-card-people, .remote-open-card-run {
   display: flex; align-items: center; gap: 6px; min-width: 0;
   color: var(--muted); font-size: 12px; line-height: 1.4;

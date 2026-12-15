@@ -6,22 +6,29 @@ import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWh
 import type { TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
 
+const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Controls: () => null, Handle: () => null,
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
-  ReactFlow: ({ nodes, edges, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick, children }: {
-    nodes: Array<{ id: string; selected?: boolean; data: { label: string; editor?: unknown }; position: { x: number; y: number } }>;
+  ReactFlow: ({ nodes, edges, onInit, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick, children }: {
+    nodes: Array<{ id: string; className?: string; selected?: boolean; data: { label: string; editor?: unknown }; position: { x: number; y: number } }>;
+    onInit: (api: unknown) => void;
     edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
     onNodeDragStop: (event: unknown, node: unknown) => void; onEdgeClick: (event: unknown, edge: unknown) => void;
     onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; onPaneClick: () => void;
-    children: unknown;
-  }) => <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
+    children: ReactNode;
+  }) => {
+    const React = require('react');
+    React.useEffect(() => onInit({ fitView, screenToFlowPosition: (point: unknown) => point }), []);
+    return <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} className={node.className} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
     {nodes.map((node) => node.data.editor ? <div key={`editor:${node.id}`}>{node.data.editor as ReactNode}</div> : null)}
     <button type="button" data-pane onClick={onPaneClick}>Canvas background</button>
-    <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>,
+    <button type="button" data-select-pair onClick={() => onSelectionChange({ nodes: [{ id: 'draft' }, { id: 'other' }] })}>Select pair</button>{children}</div>;
+  },
 }));
 
 async function waitForAutoSave() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); }); }
@@ -31,7 +38,8 @@ const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_EN
 const previousHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
 afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-  if (previousHidden) Object.defineProperty(document, 'hidden', previousHidden);
+  if (previousHidden) Object.defineProperty(document, 'hidden', previousHidden); else Reflect.deleteProperty(document, 'hidden');
+  fitView.mockClear();
   vi.useRealTimers(); });
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
@@ -69,7 +77,11 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards } as unknown as CollaborativeTeamBoard;
-  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member', projectMembers?: TeamProjectMember[]) => { await act(async () => { root.render(<TeamSharedWhiteboard workspaceId="w" projectId="p" memberId={memberId} board={board} canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} />); }); };
+  const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member',
+    projectMembers?: TeamProjectMember[], projectId = 'p') => { await act(async () => {
+    root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={board}
+      canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} />);
+  }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
@@ -503,6 +515,112 @@ it('does not mistake an older rejected request for confirmation of a new uncerta
     expect(view.host.textContent).toContain('Antrag noch ungeklärt');
     expect(view.host.textContent).toContain('Network lost');
     expect(view.host.textContent).not.toContain('Der Koordinator bestätigt den Antrag');
+  } finally { await view.cleanup(); }
+});
+
+it('centers a colleague’s current boxes without changing my draft, selecting their boxes or sending an update', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  vi.useFakeTimers();
+  const view = setup({ projectId: 'p', revision: 1, nodes: [node('draft'), node('right'), node('left')], edges: [] });
+  try {
+    await view.render();
+    await act(async () => view.emit({ type: 'connected' }));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Keep this draft');
+      description.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const sent = view.selection.mock.calls.length;
+    expect(view.selection.mock.lastCall?.[0].nodeIds).toEqual(['draft']);
+    await act(async () => view.emit({ event: { type: 'selection', members: [
+      { memberId: 'owner-member', clientId: 'my-other-device', displayName: 'Me', nodeIds: ['draft'] },
+      { memberId: 'peer', clientId: 'phone', displayName: 'Alex', nodeIds: ['left', 'removed'] },
+      { memberId: 'peer', clientId: 'pc', displayName: 'Alex', nodeIds: ['left', 'right'] },
+      { memberId: 'visitor', clientId: 'tablet', displayName: 'Sam', nodeIds: [] },
+    ] } }));
+    const panel = view.host.querySelector('.team-wb-presence')!;
+    expect(panel.querySelectorAll('button')).toHaveLength(1);
+    expect(panel.textContent).not.toContain('Me');
+    expect(panel.textContent).toContain('Sam am Whiteboard');
+    const jump = panel.querySelector('button')!;
+    expect(jump.getAttribute('aria-label')).toBe('Auswahl von Alex anzeigen · 2 Boxen');
+    expect(view.host.querySelectorAll('.remote-selected')).toHaveLength(2);
+    expect(view.host.querySelector('.team-wb-editing')).toBeNull();
+    expect(fitView).not.toHaveBeenCalled();
+    await act(async () => jump.click());
+    expect(fitView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'left' }, { id: 'right' }] }));
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')?.value).toBe('Keep this draft');
+    expect(view.selection).toHaveBeenCalledTimes(sent);
+    expect(view.mutate).not.toHaveBeenCalled();
+    expect(view.submitRequest).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('limits viewport jumps to fresh live selections, including read-only viewers and revised snapshots', async () => {
+  const visibility = (value: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  visibility(false);
+  vi.useFakeTimers();
+  const view = setup();
+  const pulse = () => view.emit({ event: { type: 'selection', members: [
+    { memberId: 'peer', clientId: 'window', displayName: 'Alex', nodeIds: ['draft', 'accepted'] },
+  ] } });
+  const jump = () => view.host.querySelector<HTMLButtonElement>('button.team-wb-presence-person');
+  try {
+    await view.render(false);
+    await act(async () => { view.emit({ type: 'connected' }); pulse(); });
+    expect(jump()).not.toBeNull();
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes: [node('draft')], edges: [] });
+    await act(async () => view.emit({ event: { type: 'revision', revision: 2 } }));
+    expect(jump()?.textContent).toContain('1 Box ausgewählt');
+    expect(view.host.querySelector('.remote-selected')?.getAttribute('data-node')).toBe('draft');
+    await act(async () => jump()!.click());
+    expect(fitView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'draft' }] }));
+    expect(view.selection.mock.lastCall?.[0].nodeIds).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); pulse(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_001); });
+    expect(jump()).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(jump()).toBeNull();
+    expect(view.host.querySelector('.remote-selected')).toBeNull();
+    await act(async () => { pulse(); visibility(true); pulse(); visibility(false); });
+    expect(jump()).toBeNull();
+    await act(async () => pulse());
+    expect(jump()).not.toBeNull();
+    await act(async () => view.emit({ type: 'error', message: 'Network unavailable' }));
+    expect(jump()).toBeNull();
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(jump()).toBeNull();
+    await act(async () => pulse());
+    expect(jump()).not.toBeNull();
+    view.load.mockRejectedValueOnce(new Error('403 project access revoked'));
+    await act(async () => view.emit({ event: { type: 'revision', revision: 3 } }));
+    expect(jump()).toBeNull();
+    expect(view.host.querySelector('.remote-selected')).toBeNull();
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('never sends the previous project’s selected boxes to a new project during a visible switch', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.emit({ type: 'connected' }));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    await act(async () => view.emit({ event: { type: 'selection', members: [
+      { memberId: 'peer', clientId: 'window', displayName: 'Alex', nodeIds: ['draft'] },
+    ] } }));
+    expect(view.selection.mock.lastCall?.[0].nodeIds).toEqual(['draft']);
+    expect(view.host.querySelector('.team-wb-presence-person')).not.toBeNull();
+    view.load.mockResolvedValue({ projectId: 'q', revision: 1, nodes: [], edges: [] });
+    await view.render(true, false, false, 'owner-member', undefined, 'q');
+    expect(view.selection).not.toHaveBeenCalledWith(expect.objectContaining({ projectId: 'q', nodeIds: ['draft'] }));
+    expect(view.host.querySelector('.team-wb-presence-person')).toBeNull();
+    expect(view.host.querySelector('.remote-selected')).toBeNull();
   } finally { await view.cleanup(); }
 });
 

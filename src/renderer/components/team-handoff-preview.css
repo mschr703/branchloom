@@ -1,0 +1,32 @@
+.team-handoff {
+  border-block: 1px solid var(--border);
+  padding-block: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.team-handoff .team-handoff-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  width: 100%;
+  min-height: 38px;
+  text-align: left;
+  padding: 5px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.team-handoff .team-handoff-toggle:hover { color: var(--focus); }
+.team-handoff-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.team-handoff-toggle small { margin-left: auto; }
+.team-handoff > div { padding: 2px 0 10px; }
+.team-handoff ul { margin: 0; padding: 0; list-style: none; }
+.team-handoff li { margin-top: 10px; }
+.team-handoff li > small { display: block; }
+.team-handoff .team-handoff-card { max-width: 100%; text-align: left; white-space: normal; display: inline-block; }
+.team-handoff .team-handoff-card svg { vertical-align: middle; }
+.team-handoff p.team-handoff-text { margin-top: 4px; white-space: pre-wrap; color: var(--text); }
+.team-handoff-error { color: var(--muted); }

@@ -500,7 +500,7 @@ function installIpc(): void {
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) =>
     teamRemoteClient.saveCalendarEvent(input));
-  bind('teamManagerSettings', (workspaceId: string) => teamRemoteClient.teamManagerSettings(workspaceId));
+  bind('teamManagerSettings', (workspaceId: string, expectedMemberId?: string) => teamRemoteClient.teamManagerSettings(workspaceId, expectedMemberId));
   bind('saveTeamManagerSettings', (input: Parameters<StudioAPI['saveTeamManagerSettings']>[0]) =>
     teamRemoteClient.saveTeamManagerSettings(input));
   bind('teamMemberRunEvents', (input: Parameters<StudioAPI['teamMemberRunEvents']>[0]) =>
@@ -521,7 +521,7 @@ function installIpc(): void {
     if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
-  });
+  }, db.db);
   const followPilot = new TeamFollowPilot(teamRemoteClient, teamMemberDevice, id => db.agent(id),
     (input, follow, controller) => startMemberWorker(input, undefined, controller, follow));
   app.once('before-quit', () => followPilot.dispose());
@@ -560,6 +560,14 @@ function installIpc(): void {
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
   bind('startTeamFollow', (input: Parameters<StudioAPI['startTeamFollow']>[0]) => followPilot.authorize(input));
   bind('stopTeamFollow', (input: Parameters<StudioAPI['stopTeamFollow']>[0]) => followPilot.stop(input));
+  bind('prepareReviewBase', (input: Parameters<StudioAPI['prepareReviewBase']>[0]) => jointResults.prepareReviewBase(input));
+  bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
+  bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) => agentSetup.useLocalReviewBase(input));
+  bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));
+  bind('reviewBaseHistory', (input: Parameters<StudioAPI['reviewBaseHistory']>[0]) => teamRemoteClient.reviewBaseHistory(input));
+  bind('reviewBaseSharing', (input: Parameters<StudioAPI['reviewBaseSharing']>[0]) => jointResults.reviewBaseSharing(input));
+  bind('setReviewBaseSharing', (input: Parameters<StudioAPI['setReviewBaseSharing']>[0]) => jointResults.setReviewBaseSharing(input));
+  bind('stageReviewBase', (input: Parameters<StudioAPI['stageReviewBase']>[0]) => jointResults.stageReviewBase(input));
   bind('openTeamJointResult', (input: Parameters<StudioAPI['openTeamJointResult']>[0]) => jointResults.open(input));
   bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
   bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));

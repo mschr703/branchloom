@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, GitBranch } from 'lucide-react';
 import type { JointOverview, JointPart, JointScope, JointBranchCreated, JointBranchPreview } from '../../shared/team-joint-result';
+import { TeamReviewBaseActions, type ReviewTransition, type PromoteReview } from './TeamReviewBaseActions';
 import './joint-branch-actions.css';
 
 type Props = {
   status: JointOverview; scope: JointScope; paused: boolean; disabled: boolean; viewed: boolean;
+  names?: Map<string, string>; onPromote?: PromoteReview; onTransition?: (value: ReviewTransition) => void;
   onApproved: (next: JointOverview) => void; onError: (reason: unknown) => void;
 };
 
@@ -17,7 +19,7 @@ export function JointBranchActions(props: Props) {
   return <BranchActions {...props} key={status.fingerprint + revision + paused} />;
 }
 
-function BranchActions({ status, scope, paused, disabled, viewed, onApproved, onError }: Props) {
+function BranchActions({ status, scope, paused, disabled, viewed, names, onTransition, onPromote, onApproved, onError }: Props) {
   const [confirm, setConfirm] = useState<JointPart | null>(null);
   const [preview, setPreview] = useState<JointBranchPreview | null>(null);
   const [created, setCreated] = useState<JointBranchCreated | null>(null);
@@ -88,7 +90,7 @@ function BranchActions({ status, scope, paused, disabled, viewed, onApproved, on
         <div className="joint-actions">
           {mine.map(part => part.branchConsent!.granted
             ? <button type="button" disabled={busy || disabled} className="text-button joint-branch-revoke" key={part.runId}
-              onClick={() => void act('revoke', part)}>Erlaubnis widerrufen{mine.length > 1 && ' · #' + part.cardId.slice(0,6)}</button>
+              onClick={() => void act('revoke', part)}>Branch-Freigabe widerrufen{mine.length > 1 && ' · #' + part.cardId.slice(0,6)}</button>
             : <button type="button" disabled={busy || disabled || paused} className="secondary-button small joint-branch-permit"
               key={part.runId} onClick={() => setConfirm(part)}>Beitrag erlauben{mine.length > 1 && ' · #' + part.cardId.slice(0,6)} …</button>)}
           {!created && status.owner && ready && viewed && <button type="button" disabled={busy || disabled || paused}
@@ -97,5 +99,8 @@ function BranchActions({ status, scope, paused, disabled, viewed, onApproved, on
       </>}
       {busy && <p role="status">Git-Stand und Freigaben werden abgeglichen …</p>}
     </div>
+    {ready && names && onPromote && onTransition && !confirm && !preview &&
+      <TeamReviewBaseActions status={status} target={target} disabled={disabled || busy} paused={paused}
+        created={!!created && viewed} names={names} onTransition={onTransition} onPromote={onPromote} />}
   </section>;
 }

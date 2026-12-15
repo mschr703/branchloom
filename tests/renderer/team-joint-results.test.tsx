@@ -6,6 +6,7 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/t
 import { TeamJointResults, TeamShareSwitch } from '../../src/renderer/components/TeamJointResults';
 import type { JointOverview, JointResult, JointSharePreview } from '../../src/shared/team-joint-result';
 import type { TeamManagerGroupStatus } from '../../src/shared/team-manager-coordination';
+import { jointMessage } from '../../src/shared/team-joint-messages';
 import type { StudioAPI } from '../../src/shared/types';
 
 const id = (n: number) => n.toString().padStart(8, '0') + '-0000-4000-8000-000000000001';
@@ -78,6 +79,8 @@ async function setup(status = draft, groups = [group]) {
     teamManagerCoordination: vi.fn<StudioAPI['teamManagerCoordination']>().mockResolvedValue({
       ...project, groups, proposals: [], canManage: status.owner, canAnalyze: false, truncated: false,
     }),
+    reviewBaseHistory: vi.fn<StudioAPI['reviewBaseHistory']>(),
+    teamAgentSetup: vi.fn<StudioAPI['teamAgentSetup']>(),
     teamJointOverview: vi.fn<StudioAPI['teamJointOverview']>().mockResolvedValue(status),
     previewTeamJointShare: vi.fn<StudioAPI['previewTeamJointShare']>().mockResolvedValue(preview),
     confirmTeamJointShare: vi.fn<StudioAPI['confirmTeamJointShare']>().mockResolvedValue(shared),
@@ -121,7 +124,7 @@ it('opens only on request, previews only the local contribution and binds explic
   const { api, open } = await setup();
   expect(api.teamManagerCoordination).not.toHaveBeenCalled();
   await open();
-  expect(api.teamManagerCoordination).toHaveBeenCalledExactlyOnceWith(project);
+  expect(api.teamManagerCoordination).toHaveBeenCalledExactlyOnceWith({ ...project, expectedMemberId: developer });
   expect(api.teamJointOverview).toHaveBeenCalledExactlyOnceWith(scope);
   expect(text()).toContain('1 von 2 Ergebnissen geteilt');
   expect(text()).toContain('Ada');
@@ -550,4 +553,84 @@ it('counts each reported agreement once and opens the newest reported pair, rech
   expect(text()).not.toContain('Vom Owner gemeldet');
   expect(text()).toContain('Feldzuordnung');
   expect(find('.joint-rows span[title]')?.textContent).toBe('#' + group.cardIds[0]!.slice(0, 6));
+});
+
+const adopted = {
+  revision: 3, commit: 'e'.repeat(40), adoptedAt: stamp, groupId: group.groupId, groupRevision: group.revision,
+  sources: group.runs.map(run => ({ cardId: run.cardId, runId: run.runId! })),
+};
+
+it('shows the exact historical receipt when a switch retired this selection and keeps the current base separate', async () => {
+  const { api, open, onCard } = await setup();
+  api.teamJointOverview.mockRejectedValue(Error(jointMessage.conflict));
+  api.reviewBaseHistory.mockResolvedValue({ projectId: project.projectId, entries: [adopted], truncated: false });
+  api.teamAgentSetup.mockResolvedValue({ kind: 'commit', revision: 4, localCommit: baseCommit, commit: baseCommit,
+    ready: true, checkoutPath: '/fixture/current', canManage: false });
+  await open();
+  expect(api.reviewBaseHistory).toHaveBeenCalledExactlyOnceWith({ ...project, expectedMemberId: developer });
+  expect(text()).toContain('Als Projektstand übernommen');
+  expect(text()).toContain(adopted.commit.slice(0, 12));
+  expect(text()).toContain(baseCommit.slice(0, 10));
+  expect(find('.joint-review, .joint-branch, .joint-build, .joint-error')).toBeNull();
+  await tick(16_000);
+  expect(api.teamJointOverview).toHaveBeenCalledOnce();
+  await click(find('.review-base-accepted .joint-actions button'));
+  expect(onCard).toHaveBeenCalledWith(adopted.sources[0]!.cardId);
+});
+
+it.each([
+  { groupId: id(90) }, { groupRevision: 9 },
+  { sources: adopted.sources.map(s => ({ ...s, runId: id(88) })) },
+  { sources: adopted.sources.map((s, i) => ({ ...s, runId: adopted.sources[1 - i]!.runId })) },
+])('never matches a different agreement or a reused card by title or id alone (%j)', async mismatch => {
+  const { api, open } = await setup();
+  api.teamJointOverview.mockRejectedValue(Error(jointMessage.conflict));
+  api.reviewBaseHistory.mockResolvedValue({ projectId: project.projectId, entries: [{ ...adopted, ...mismatch }], truncated: false });
+  await open();
+  expect(text()).not.toContain('Als Projektstand übernommen');
+  expect(text()).toContain(jointMessage.conflict);
+  expect(api.teamAgentSetup).not.toHaveBeenCalled();
+});
+
+it('does not request past switches to recover a revoked membership', async () => {
+  const { api, open } = await setup();
+  api.teamJointOverview.mockRejectedValue(Error('HTTP 403'));
+  await open();
+  expect(api.reviewBaseHistory).not.toHaveBeenCalled();
+  expect(text()).toContain('Projektberechtigung');
+});
+
+it('retains the open peer confirmation if the adoption receipt arrives before the setup poll', async () => {
+  const { api, open } = await setup({
+    ...shared, report: { outcome: 'fields-passed', checkedAt: stamp, sharedAt: stamp, commit: adopted.commit },
+    parts: shared.parts.map(p => ({ ...p, branchConsent: { granted: true, revision: 1 } })),
+  });
+  const oldSetup = { kind: 'commit' as const, revision: 2, localCommit: baseCommit, commit: baseCommit,
+    ready: true, checkoutPath: '/fixture/old', canManage: false };
+  const switched = { ...oldSetup, revision: 3, commit: adopted.commit, ready: false };
+  const late = pending<typeof switched>();
+  const useLocalReviewBase = vi.fn().mockResolvedValue({ ...switched, ready: true, checkoutPath: '/fixture/new',
+    localCommit: adopted.commit });
+  Object.assign(api, {
+    setJointBranchConsent: vi.fn(), prepareReviewBase: vi.fn(), stageReviewBase: vi.fn(),
+    promoteReviewBase: vi.fn(), setReviewBaseSharing: vi.fn(), useLocalReviewBase,
+    reviewBaseSharing: vi.fn().mockResolvedValue({ commit: adopted.commit, baseCommit, baseRevision: 2,
+      peerId: owner, mine: true, peer: true, staged: true, revision: 1, seal: 'd'.repeat(64), expiresAt: stamp }),
+  });
+  api.teamAgentSetup.mockReturnValueOnce(late.promise).mockResolvedValue(switched);
+  api.reviewBaseHistory.mockResolvedValue({ projectId: project.projectId, entries: [adopted], truncated: false });
+  await open();
+  expect(api.teamAgentSetup).toHaveBeenCalledExactlyOnceWith({ ...project, expectedMemberId: developer });
+  api.teamJointOverview.mockRejectedValue(Error(jointMessage.conflict));
+  await tick();
+  await click(find('.team-setup-local'));
+  expect(find('.team-setup-confirm-local')).not.toBeNull();
+  await act(async () => late.resolve(switched));
+  await tick();
+  expect(find('.team-setup-confirm-local')).not.toBeNull();
+  await click(find('.team-setup-confirm-local'));
+  expect(useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({
+    ...project, memberId: developer, confirmed: true, commit: adopted.commit, expectedRevision: 3,
+  });
+  expect(text()).toContain('Arbeitskopie bereit');
 });

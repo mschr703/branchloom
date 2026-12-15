@@ -36,6 +36,8 @@ import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
+import { teamHandoffPreview } from './team-handoff-preview';
+import { reviewBaseHistory } from './team-review-base';
 import { grantResultSharing, jointResultRequest } from './team-joint-results';
 import { JOINT_MAX_BODY } from './team-joint-files';
 import { suggestManagerRelations } from './team-manager-relations';
@@ -307,6 +309,12 @@ export class TeamCoordinatorHttp {
           ? readTeamMemberReviewRoute(this.store, actorCredential, projectId)
           : saveTeamMemberReviewRoute(this.store, actorCredential, projectId, await body(request)));
       }
+      const bases = /^\/v1\/projects\/([0-9a-f-]{36})\/review-bases$/.exec(path);
+      if (bases && request.method === 'GET') {
+        const projectId = bases[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, reviewBaseHistory(this.store, actorCredential, projectId));
+      }
       const agentBase = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-base$/.exec(path);
       if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = agentBase[1]!;
@@ -348,8 +356,15 @@ export class TeamCoordinatorHttp {
         const projectId = joint[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw Error('Invalid request body');
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
-        return reply(response, 200, jointResultRequest(this.store, actorCredential, projectId,
-          this.hostedAccountsRequired, await body(request, JOINT_MAX_BODY), this.now()));
+        const value = await body(request, JOINT_MAX_BODY);
+        try {
+          return reply(response, 200, jointResultRequest(this.store, actorCredential, projectId,
+            this.hostedAccountsRequired, value, this.now()));
+        } catch (reason) {
+          if (reason instanceof Error && reason.message === 'Team agent base is locked while a run is active.')
+            return reply(response, 424, { error: 'A project run is active.' });
+          throw reason;
+        }
       }
       const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);
       if (memberResult && UUID.test(memberResult[1]!) && UUID.test(memberResult[2]!) &&
@@ -799,6 +814,12 @@ export class TeamCoordinatorHttp {
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
         return reply(response, result.repeated ? 200 : 201, result);
+      }
+      const handoffPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/handoff-preview$/.exec(path);
+      if (handoffPreview && request.method === 'GET') {
+        const projectId = handoffPreview[1]!, cardId = handoffPreview[2]!;
+        if (!UUID.test(projectId) || !UUID.test(cardId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, teamHandoffPreview(this.store, actorCredential, projectId, cardId, this.hostedAccountsRequired));
       }
       const coordination = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/coordination(?:\/(read|messages|ordered))?$/.exec(path);
       if (coordination && (request.method === 'POST' || (!coordination[3] && request.method === 'GET'))) {

@@ -51,6 +51,7 @@ import { installTeamFollowStarts } from './team-follow-start';
 import { installTeamRunGate } from './team-run-gate';
 import { installTeamRepairs } from './team-repair';
 import { installTeamCoordination } from './team-coordination';
+import { installTeamReviewBase } from './team-review-base';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
 import { installTeamManagerSettings } from './team-manager-settings';
@@ -290,6 +291,7 @@ export class StudioStore {
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
     installTeamCoordination(this.db);
+    installTeamReviewBase(this.db);
     installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
     installTeamWhiteboard(this.db);

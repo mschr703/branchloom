@@ -17,6 +17,7 @@ vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
 }));
 
 const scope = { workspaceId: 'ws', projectId: 'shared' };
+const ownerScope = { ...scope, expectedMemberId: 'owner' };
 const stamp = '2026-04-04T10:00:00Z';
 const card = (id: string, title: string, coordination?: { id: string; openQuestions: number }) => ({
   id, title, coordination, columnId: 'todo', priority: 'none' as const, planningArea: null, nextStep: null,
@@ -84,8 +85,8 @@ it('reads one board index and opens and polls only the selected agreement, prior
   vi.useFakeTimers();
   const { host, render, list, teamBoard, teamCoordination } = setup();
   await render();
-  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
-  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: api.id });
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(ownerScope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...ownerScope, cardId: api.id });
   expect(list()).toHaveLength(board.cards.length);
   expect(list()[0]?.textContent).toContain('1 offene Frage');
   expect(list()[0]?.getAttribute('aria-current')).toBe('true');
@@ -97,7 +98,7 @@ it('reads one board index and opens and polls only the selected agreement, prior
   await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
   expect(teamBoard).toHaveBeenCalledTimes(1);
   expect(teamCoordination).toHaveBeenCalledTimes(2);
-  expect(teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: api.id });
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...ownerScope, cardId: api.id });
 });
 
 it('clears both question indicators as soon as the answer appears and drops the index when access is revoked', async () => {
@@ -167,8 +168,8 @@ it('explains the next step for one unlinked card while leaving its board link av
   teamBoard.mockResolvedValue({ ...board, cards: [only] });
   await render();
   expect(host.textContent).toContain('zweite Karte');
-  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
-  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: only.id });
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(ownerScope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...ownerScope, cardId: only.id });
   await click(button('Zur Karte'));
   expect(onOpenCard).toHaveBeenCalledExactlyOnceWith(only.id);
 });
@@ -182,7 +183,7 @@ it('keeps an active editor bound to its card while the refreshed board is trunca
   await input(editor, 'Lokaler Zwischenstand');
   teamBoard.mockResolvedValue({ ...board, truncated: true, cards: [icons] });
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
-  expect(teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: api.id });
+  expect(teamBoard).toHaveBeenLastCalledWith({ ...ownerScope, focusCardId: api.id });
   expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(api.title);
   expect(host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')?.value).toBe('Lokaler Zwischenstand');
   await click(button('Abbrechen'));
@@ -204,7 +205,7 @@ it('drops private agreement edits and the pinned card before loading a new membe
   await click(host.querySelector('[aria-label="Team-Memory aktualisieren"]')!);
   expect(host.querySelector('.team-coordination-editor')).toBeNull();
   expect(host.textContent).not.toContain(icons.title);
-  expect(teamBoard).toHaveBeenLastCalledWith(scope);
+  expect(teamBoard).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: 'replacement' });
   await act(async () => { finish(board); });
   expect(host.querySelector<HTMLInputElement>('[aria-label="Teamkarten durchsuchen"]')?.value).toBe('');
   expect(host.querySelector('.team-memory-reading h3')?.textContent).toBe(api.title);
@@ -246,7 +247,7 @@ it('searches by title and short ID locally, then opens the chosen agreement and 
   await click(list()[0]!);
   expect(teamBoard).toHaveBeenCalledTimes(1);
   expect(teamCoordination).toHaveBeenCalledTimes(2);
-  expect(teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: icons.id });
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...ownerScope, cardId: icons.id });
   expect(host.querySelector('.team-coordination-agreement')?.textContent).toBe(otherAgreement);
   expect(host.textContent).not.toContain(agreement);
   await click(button('Zur Karte'));
@@ -272,9 +273,9 @@ it('ignores a late board refresh and agreement response after switching projects
   expect(host.textContent).toContain(otherAgreement);
   expect(host.textContent).not.toContain(api.title);
   expect(host.textContent).not.toContain(agreement);
-  expect(teamBoard).toHaveBeenLastCalledWith(next);
+  expect(teamBoard).toHaveBeenLastCalledWith({ ...next, expectedMemberId: 'owner' });
   expect(teamCoordination).toHaveBeenCalledTimes(2);
-  expect(teamCoordination).toHaveBeenLastCalledWith({ ...next, cardId: icons.id });
+  expect(teamCoordination).toHaveBeenLastCalledWith({ ...next, expectedMemberId: 'owner', cardId: icons.id });
 });
 
 it('keeps unsaved local notes out of the team view and requests, and guards an unfinished team edit', async () => {
@@ -300,8 +301,8 @@ it('keeps unsaved local notes out of the team view and requests, and guards an u
   expect(host.textContent).toContain(agreement);
   expect(host.textContent).not.toMatch(/Private Idee|Lokaler Inhalt|Privater Entwurf|#privat/);
   expect(host.querySelector('.memory-body, .memory-transfer, .memory-preview')).toBeNull();
-  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
-  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: api.id });
+  expect(teamBoard).toHaveBeenCalledExactlyOnceWith(ownerScope);
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ ...ownerScope, cardId: api.id });
   await click(button('Absprache bearbeiten'));
   const editor = host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
   await input(editor, 'Technischer Entwurf');
@@ -339,7 +340,7 @@ it('opens shared Memory from a member-only sidebar and routes the selected card 
   await click(host.querySelector('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Memory"]')!);
   expect(host.textContent).toContain(agreement);
   expect(host.querySelector('.memory-areas, .memory-transfer')).toBeNull();
-  expect(teamCoordination).toHaveBeenCalledWith({ ...scope, cardId: api.id });
+  expect(teamCoordination).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'guest', cardId: api.id });
   await click(button('Zur Karte'));
   expect(host.querySelector<HTMLElement>('[data-testid="member-board"]')?.dataset)
     .toMatchObject({ project: scope.projectId, card: api.id });

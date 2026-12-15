@@ -39,6 +39,7 @@ function setup(initial = unset, me = owner) {
     teamProjectMembers: vi.fn().mockResolvedValue([owner, me.id === owner.id ? developer : me]),
     hostedTeamProject: vi.fn().mockResolvedValue(null),
     teamAgentSetup: vi.fn().mockResolvedValue(initial),
+    useLocalReviewBase: vi.fn(),
     chooseTeamAgentFolder: vi.fn().mockResolvedValue(null),
     publishTeamAgentBase: vi.fn().mockResolvedValue(ready),
     prepareTeamAgentCheckout: vi.fn().mockResolvedValue({ ...ready, canManage: false }),
@@ -184,7 +185,8 @@ it('reveals setup after a live grant and removes it on revocation without leavin
     }
   }
   // The mounted panel also rechecks its base on the visibility event that refreshes rights.
-  expect(api.teamAgentSetup.mock.calls).toEqual([[scope], [scope]]);
+  const actorScope = { ...scope, expectedMemberId: developer.id };
+  expect(api.teamAgentSetup.mock.calls).toEqual([[actorScope], [actorScope]]);
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(api.teamAgentSetup).toHaveBeenCalledTimes(2);
 });
@@ -256,5 +258,40 @@ it.each([['Kein Zugriff.', 'Kein Zugriff.'], ['Coordinator is unavailable.', 'De
   await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(visible);
   expect(api.teamMemberCheckout).not.toHaveBeenCalled();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+});
+
+it('confirms the exact peer copy locally and never republishes the project base', async () => {
+  const next = 'e'.repeat(40);
+  const old: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, ready: false, canManage: false };
+  const { api, click, render, button } = setup(old, developer);
+  const onCheckoutChange = vi.fn();
+  const copy = 'C:\\synthetic\\copy';
+  api.useLocalReviewBase.mockResolvedValue({ ...old, localCommit: next, ready: true, checkoutPath: copy });
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact onCheckoutChange={onCheckoutChange} />);
+  await click('Neuen Stand verwenden …');
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  await click('Zurück');
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  await click('Neuen Stand verwenden …');
+  await click('Arbeitskopie verwenden');
+  expect(api.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: developer.id, commit: next,
+    confirmed: true, expectedRevision: 3 });
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('forgets a pending activation on account switch and rejects a different local revision', async () => {
+  const old: TeamAgentSetup = { ...ready, kind: 'commit', commit: 'e'.repeat(40), ready: false, canManage: false };
+  const { api, click, render, button, host } = setup(old);
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} memberId={owner.id} compact onCheckoutChange={onCheckoutChange} />);
+  await click('Neuen Stand verwenden …');
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact onCheckoutChange={onCheckoutChange} />);
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  await click('Neuen Stand verwenden …');
+  api.useLocalReviewBase.mockResolvedValue({ ...old, localCommit: old.commit, revision: 9, ready: true });
+  await click('Arbeitskopie verwenden');
+  expect(host.querySelector('[role=alert]')).toBeTruthy();
   expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
 });

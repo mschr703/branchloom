@@ -1,3 +1,4 @@
+import { TeamHandoffPreview } from './TeamHandoffPreview';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MessagesSquare } from 'lucide-react';
 import {
@@ -21,7 +22,9 @@ interface BoardCard {
 }
 
 interface Props extends TeamCoordinationTarget {
+  previewGate?: import('../../shared/team-run-gate').TeamRunGate;
   cards: readonly BoardCard[];
+  canManage?: boolean;
   offline?: boolean;
   initiallyOpen?: boolean;
   onOpenCard?: (cardId: string) => void;
@@ -41,6 +44,8 @@ const displayTime = (stamp: string) => Number.isFinite(Date.parse(stamp)) ? cloc
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const disconnected = (reason: unknown) =>
   /(?:^|: )(?:Coordinator is unavailable|Team agent worker is unavailable|Coordinator request failed \(HTTP 5\d\d\))\.$/.test(message(reason));
+const denied = (reason: unknown) =>
+  /Team access was revoked|Team action is not permitted|Team account changed|Teamkonto hat sich geändert|HTTP 40[13]/.test(message(reason));
 const hasRun = (card?: BoardCard) => Boolean(card?.runningSince || card?.memberRun);
 const sameCards = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
 
@@ -178,10 +183,10 @@ function CardChoices({ board, cardId, draft, group, onChange }: {
 
 export function TeamCoordinationPanel(props: Props) {
   if (typeof window === 'undefined' || typeof window.studio?.teamCoordination !== 'function') return null;
-  return <CardCoordination key={`${props.workspaceId}:${props.projectId}:${props.cardId}`} {...props} />;
+  return <CardCoordination key={[props.workspaceId, props.projectId, props.cardId, props.expectedMemberId, props.canManage].join('/')} {...props} />;
 }
 
-function CardCoordination({ workspaceId, projectId, cardId, cards, offline = false, initiallyOpen = false,
+function CardCoordination({ previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
   onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
@@ -192,7 +197,8 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
   const [failure, setFailure] = useState('');
   const writing = useRef(false);
   const generation = useRef(0);
-  const target = { workspaceId, projectId, cardId };
+  const target = { workspaceId, projectId, cardId, ...(expectedMemberId ? { expectedMemberId } : {}) };
+  useLayoutEffect(() => () => { generation.current++; }, []);
   useEffect(() => {
     onEditing?.(Boolean(draft));
     return () => onEditing?.(false);
@@ -219,7 +225,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
         // A missing endpoint or denied access cannot justify displaying a previous group's data.
         unavailable = true;
         setSnapshot(null); setDraft(null); setFailure(''); setState('unavailable');
-        if (/Team access was revoked|Team action is not permitted/.test(message(reason))) onAccessDenied?.();
+        if (denied(reason)) onAccessDenied?.();
       } finally { pending = false; }
     }
     void read(true);
@@ -227,7 +233,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
     const timer = window.setInterval(visible, 5_000);
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [workspaceId, projectId, cardId, offline, retry, onAccessDenied]);
+  }, [workspaceId, projectId, cardId, expectedMemberId, offline, retry, onAccessDenied]);
 
   const board = new Map(cards.filter((card) => !card.archivedAt && (!card.projectId || card.projectId === projectId))
     .map((card) => [card.id, card]));
@@ -238,7 +244,7 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
       board.set(card.id, { ...row, title: card.title, revision: card.revision });
     }
   }
-  const canManage = snapshot?.canManage === true && typeof window.studio.saveTeamCoordination === 'function';
+  const canManage = workspaceAllows !== false && snapshot?.canManage === true && typeof window.studio.saveTeamCoordination === 'function';
   const ready = state === 'ready' && !offline;
   const running = Boolean(snapshot?.locked || hasRun(board.get(cardId)) || group?.cards.some((card) => hasRun(board.get(card.id))));
   const pending = unanswered(group?.messages ?? []);
@@ -288,7 +294,8 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!draft || !valid || locked || writing.current) return;
-    writing.current = true; generation.current++;
+    writing.current = true;
+    const request = ++generation.current;
     setBusy(true); setFailure('');
     try {
       const { original, expectedCards, expectedMessages, ...changes } = draft;
@@ -297,9 +304,14 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
         ...(expectedMessages === undefined ? {} : { expectedMessages }),
         ...(!draft.remove && expectedCards && draft.cardIds.every((id) => expectedCards[id] !== undefined) ? { expectedCards } : {}),
       }), target);
+      if (request !== generation.current) return;
       setSnapshot(next); setDraft(null); setState('ready');
       onSaved?.();
     } catch (reason) {
+      if (request !== generation.current) return;
+      if (denied(reason)) {
+        setSnapshot(null); setDraft(null); setState('unavailable'); onAccessDenied?.(); return;
+      }
       if (disconnected(reason)) setState('offline');
       else { setState('loading'); setRetry((value) => value + 1); }
       const detail = message(reason);
@@ -403,6 +415,9 @@ function CardCoordination({ workspaceId, projectId, cardId, cards, offline = fal
         </div>
       </form>}
       {failure && !changed && <p role="alert">{failure}</p>}
+      {open && ready && previewGate && expectedMemberId && !draft && <TeamHandoffPreview
+        workspaceId={workspaceId} projectId={projectId} cardId={cardId} expectedMemberId={expectedMemberId}
+        gate={previewGate} group={group} onOpenCard={onOpenCard} />}
       {group && <CoordinationHistory key={`${group.id}:${group.revision}`} group={group} board={board} pending={pending} ready={ready} />}
     </div>
   </details>;

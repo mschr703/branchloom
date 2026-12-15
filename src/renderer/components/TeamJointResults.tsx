@@ -1,6 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { ReviewBaseHistory } from '../../shared/team-review-base';
 import { jointMessage } from '../../shared/team-joint-messages';
 import { JointBranchActions } from './JointBranchActions';
+import { useReviewPromotion, type PromoteReview, type ReviewTransition } from './TeamReviewBaseActions';
+import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { createPortal } from 'react-dom';
@@ -194,6 +197,29 @@ function ResultsDialog(props: DialogProps) {
   const [selected, setSelected] = useState(props.groupId ?? props.watch?.groupId ?? props.latest);
   const [failure, setFailure] = useState('');
   const [reload, setReload] = useState(0);
+  const [transition, setTransition] = useState<ReviewTransition | null>(null);
+  const [activated, setActivated] = useState<ReviewTransition | null>(null);
+  const clearWait = () => { setTransition(null); setActivated(null); };
+  const promotion = useReviewPromotion(setTransition);
+  useEffect(() => {
+    if (!transition || transition.local || activated === transition || !window.studio.teamAgentSetup) return;
+    let active = true;
+    let pending = false;
+    const verify = async () => {
+      if (!active || pending || document.hidden) return;
+      pending = true;
+      try {
+        const observed = await window.studio.teamAgentSetup({ workspaceId, projectId, expectedMemberId: memberId });
+        if (active && observed.kind === 'commit' && observed.commit === transition.commit
+          && observed.revision === transition.revision) setActivated(transition);
+      } catch { /* The regular authenticated result refresh handles loss of access. */ }
+      finally { pending = false; }
+    };
+    void verify();
+    const timer = setInterval(verify, 5_000);
+    document.addEventListener('visibilitychange', verify);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', verify); };
+  }, [transition, workspaceId, projectId, memberId, activated]);
   const [truncated, setTruncated] = useState(false);
   useLayoutEffect(() => {
     const node = ref.current!;
@@ -207,7 +233,7 @@ function ResultsDialog(props: DialogProps) {
       if (!active || pending || document.hidden) return;
       pending = true;
       try {
-        const report = await window.studio.teamManagerCoordination({ workspaceId, projectId });
+        const report = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
         if (!active) return;
         if (report.workspaceId !== workspaceId || report.projectId !== projectId) throw Error();
         setFailure(''); setGroups(report.groups); setTruncated(report.truncated);
@@ -227,7 +253,8 @@ function ResultsDialog(props: DialogProps) {
     card.coordination?.reportSharedAt ? [card.coordination.id] : []));
   const label = (id: string) => names.get(id) || 'Karte ' + cardNumber(id);
   const version = group && [group.groupId, group.revision, ...group.runs.map(run => run.runId),
-    ...group.cardIds.map(id => group.expectedCards[id])].join('/');
+    ...group.cardIds.map(id => group.expectedCards[id]),
+    ...props.members?.filter(m => m.id === memberId).map(m => [m.roleRevision, m.canShareResult].join(':')) ?? []].join('/');
   return <dialog ref={ref} className="joint-sheet" aria-labelledby={heading} onCancel={event => {
     event.preventDefault(); close();
   }} onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
@@ -240,10 +267,25 @@ function ResultsDialog(props: DialogProps) {
         showGroup={watched && watched.groupId !== selected ? () => setSelected(watched.groupId) : undefined} />}
       {failure ? <div role="alert">{failure} <button type="button" className="text-button"
         onClick={() => setReload(x => x + 1)}>Neu laden</button></div>
-        : !groups ? <p role="status">Absprachen werden geladen …</p>
+        : promotion.pending ? <p role="status">Projektstand wird gewechselt und auf diesem Gerät geprüft …</p>
+        : promotion.error ? <div className="review-base-accepted">
+          <p role="alert">{promotion.error}</p>
+          <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId} compact />
+          <button type="button" className="secondary-button" onClick={() => {
+            promotion.reset(); setReload(value => value + 1);
+          }}>Zurück zu den Ergebnissen</button>
+        </div>
+        : transition && (transition.local || activated === transition) ? <section className="review-base-accepted">
+          <h3 role="status">Der Projektstand wurde geändert</h3>
+          <p>Der gemeinsame Stand ist jetzt Commit <code title={transition.commit}>{short(transition.commit)}</code>.
+            Die bisherigen Arbeitsordner bleiben erhalten.</p>
+          {transition.local ? <p>Deine neue Arbeitskopie ist bereit. Andere Teammitglieder müssen auf ihrem Gerät den Stand bestätigen.</p>
+            : <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId} compact />}
+          <div className="joint-actions"><button type="button" className="secondary-button" onClick={close}>Schließen</button></div>
+        </section> : !groups ? <p role="status">Absprachen werden geladen …</p>
         : !groups.length ? <p>Aktuell gibt es keine bestätigte Absprache im Projekt.</p> : <>
           {(groups.length > 1 || !group) && <label className="joint-choice">Absprache
-            <select value={selected ?? ''} onChange={event => setSelected(event.target.value)}>
+            <select value={selected ?? ''} onChange={event => { clearWait(); setSelected(event.target.value); }}>
               {!group && <option value={selected ?? ''}>Absprache nicht mehr verfügbar</option>}
               {groups.map(g => <option key={g.groupId} value={g.groupId}>
                 {g.cardIds.map(label).join(' · ')} — {reported.has(g.groupId) ? 'Prüfbericht geteilt' : states[g.state]}
@@ -252,7 +294,8 @@ function ResultsDialog(props: DialogProps) {
           </label>}
           {truncated && <p>Die 40 zuletzt aktualisierten Absprachen werden angezeigt.</p>}
           {group && (ready(group)
-            ? <ContributionReview key={version} {...props} group={group} />
+            ? <ContributionReview key={version} {...props} group={group} onTransition={setTransition}
+                onRecorded={clearWait} onPromote={promotion.promote} />
             : <div className="joint-wait">
               <h3>{board.projectPauseState === 'active' ? states[group.state] : 'Projekt pausiert'}</h3>
               <p>{group.detail}</p>
@@ -293,11 +336,14 @@ function CardRows({ group, board, members, close, onCard, status, result, action
   })}</ol>;
 }
 
-function ContributionReview(props: GroupProps) {
+function ContributionReview(props: GroupProps & {
+  onPromote: PromoteReview; onTransition: (value: ReviewTransition) => void; onRecorded: () => void;
+}) {
   const { group, memberId, workspaceId, projectId } = props;
   const { groupId, revision } = group;
   const scope: JointScope = { workspaceId, projectId, memberId, groupId, revision };
   const [status, setStatus] = useState<JointOverview | null>(null);
+  const [adopted, setAdopted] = useState<ReviewBaseHistory['entries'][number] | null>(null);
   const [preview, setPreview] = useState<JointSharePreview | null>(null);
   const [result, setResult] = useState<JointResult | null>(null);
   const [withdraw, setWithdraw] = useState<(JointPart & { selection: string }) | null>(null);
@@ -332,6 +378,9 @@ function ContributionReview(props: GroupProps) {
   }
 
   useEffect(() => {
+    // A confirmed switch retires the file grants. Historical metadata is enough for the
+    // selected runs. The parent still checks access and re-keys this view on any new run.
+    if (adopted) return;
     let pending = false;
     async function read() {
       if (document.hidden || pending || operation.current) return;
@@ -340,14 +389,33 @@ function ContributionReview(props: GroupProps) {
       try {
         const next = await window.studio.teamJointOverview({ workspaceId, projectId, memberId, groupId, revision });
         if (ticket === generation.current) { accept(next); if (!actionError.current) setError(''); }
-      } catch (reason) { if (ticket === generation.current) invalidate(reason); }
-      finally { pending = false; if (ticket === generation.current) setBusy(null); }
+      } catch (reason) {
+        if (ticket !== generation.current) return;
+        if (message(reason) === jointMessage.conflict && window.studio.reviewBaseHistory) {
+          setStatus(null); setPreview(null); setResult(null); setWithdraw(null); setError(''); setBusy('loading');
+          try {
+            const history = await window.studio.reviewBaseHistory({ workspaceId, projectId, expectedMemberId: memberId });
+            if (ticket !== generation.current) return;
+            const receipt = history.projectId === projectId && history.entries.find(entry =>
+              entry.groupId === groupId && entry.groupRevision === revision && entry.sources.length === group.runs.length
+              && group.runs.every(run => entry.sources.some(s => s.cardId === run.cardId && s.runId === run.runId)));
+            if (receipt) {
+              // If the historical read wins the race with the peer's setup poll, keep this
+              // panel mounted. A late poll must not replace an open checkout confirmation.
+              props.onRecorded();
+              setAdopted(receipt);
+              return;
+            }
+          } catch { /* Older servers cannot attest to a switch. Keep the original error. */ }
+        }
+        if (ticket === generation.current) invalidate(reason);
+      } finally { pending = false; if (ticket === generation.current) setBusy(null); }
     }
     void read();
     const timer = setInterval(read, 5_000);
     document.addEventListener('visibilitychange', read);
     return () => { generation.current++; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [workspaceId, projectId, memberId, groupId, revision, runs, retry]);
+  }, [workspaceId, projectId, memberId, groupId, revision, runs, retry, adopted]);
   useLayoutEffect(() => { if (preview || withdraw || result) focus.current?.focus(); }, [preview, withdraw, result]);
 
   async function act(kind: Busy, part?: JointPart) {
@@ -393,6 +461,20 @@ function ContributionReview(props: GroupProps) {
   const paused = props.board.projectPauseState !== 'active';
   const awaiting = status?.parts.filter(part => !part.digest) ?? [];
   const own = awaiting.find(part => part.actorId === memberId);
+  if (adopted) return <section className="review-base-accepted">
+    <h3>Als Projektstand übernommen</h3>
+    <p>Revision {adopted.revision} · <code title={adopted.commit}>{adopted.commit.slice(0, 12)}</code>
+      {' · '}<time dateTime={adopted.adoptedAt}>{date(adopted.adoptedAt)}</time></p>
+    <p>Die Dateifreigaben für diese Läufe sind beim Wechsel abgelaufen. Der Beleg bleibt im Verlauf.</p>
+    <div className="joint-actions">{adopted.sources.map(source => {
+      const card = props.board.cards.find(item => item.id === source.cardId);
+      return card && <button className="text-button" type="button" disabled={!props.onCard} key={card.id}
+        onClick={() => { props.close(); props.onCard?.(card.id); }}>
+        {cardNumber(card.id)} · {card.title}</button>;
+    })}</div>
+    {props.members?.some(m => m.id === memberId && m.canStartAgent) &&
+      <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId} compact />}
+  </section>;
   const count = status?.parts.length ?? 0;
   const currentWatch = props.watch?.groupId === groupId && props.watch.revision === revision ? props.watch : null;
   const activeCheck = currentWatch?.state === 'waiting' || currentWatch?.state === 'checking';
@@ -453,6 +535,7 @@ function ContributionReview(props: GroupProps) {
           </div>;
         }} />
         <JointBranchActions status={status} scope={scope} paused={paused} disabled={!!busy}
+          names={new Map(props.members?.map(m => [m.id, m.displayName]))} onTransition={props.onTransition} onPromote={props.onPromote}
           viewed={Boolean(reportHere)} onApproved={next => { generation.current++; accept(next); }} onError={rejectProject} />
         {!result && <div className="joint-actions"><span className="joint-base">Git-Basis <code title={status.baseCommit}>{short(status.baseCommit)}</code></span>
           {status.fingerprint && status.owner && !activeCheck && <button className="primary-button joint-build" type="button" disabled={!!busy || paused}

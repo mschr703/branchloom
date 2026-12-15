@@ -127,7 +127,7 @@ it('polls presence only on Members and keeps a single roster interval across Man
   try {
     const { host, api, click } = await setup();
     const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-    expect(api.teamProjectPresence).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(api.teamProjectPresence).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: owner.id });
     await click('[data-area="manager"]');
     await tick();
     await tick();

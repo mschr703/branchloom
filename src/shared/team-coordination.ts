@@ -1,4 +1,5 @@
 export interface TeamCoordinationTarget {
+  expectedMemberId?: string;
   workspaceId: string;
   projectId: string;
   cardId: string;

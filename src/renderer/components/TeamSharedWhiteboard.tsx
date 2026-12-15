@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Focus, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { WhiteboardNodeShape } from '../../shared/types';
@@ -18,6 +18,7 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
 ];
 const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
 const draftNodeId = 'team-whiteboard-new-draft';
+const selectionTimeoutMs = 15_000;
 type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
 type NodeDraft = NodeFields & { id: string; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
@@ -84,11 +85,19 @@ function nodeDraftOperation(draft: NodeDraft): TeamWhiteboardOperation {
     ...fields, ...(Object.keys(fields).length ? { base } : {}) };
 }
 
-export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false, canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: {
+type TeamSharedWhiteboardProps = {
   workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard | null; canEdit: boolean; canProposePlan?: boolean; canAcceptPlan?: boolean; onOpenCard?: (cardId: string) => void; openNodeId?: string | null;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   projectMembers?: TeamProjectMember[] | null;
-}) {
+};
+
+export function TeamSharedWhiteboard(props: TeamSharedWhiteboardProps) {
+  // A new scope must never start its heartbeat with the previous render's selected boxes.
+  return <WhiteboardSession key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
+}
+
+function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false,
+  canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: TeamSharedWhiteboardProps) {
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -203,7 +212,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       setError(`${messageOf(reason)} · Angezeigter Stand ist möglicherweise veraltet.`); setLoading(false); setStale(true);
       // A stale or revoked snapshot must not leave a previously selected AI
       // source (and any answer based on it) shareable during reconnect.
-      selectedIdsRef.current = []; setSelectedIds([]);
+      selectedIdsRef.current = []; setSelectedIds([]); setSelections([]);
       setNodes((current) => current.map((node) => ({ ...node, selected: false })));
       // Keep a dirty local edit visible. A failed or oversized initial snapshot never renders partial data.
     } finally {
@@ -245,17 +254,27 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     void refresh();
     const watchId = crypto.randomUUID();
     let active = true;
+    let selectionExpiry: ReturnType<typeof setTimeout> | undefined;
+    const clearSelections = () => { clearTimeout(selectionExpiry); setSelections([]); };
+    document.addEventListener('visibilitychange', clearSelections);
     const unsubscribe = window.studio.onTeamWhiteboardEvent((event) => {
       if (!active || event.watchId !== watchId) return;
-      if ('type' in event && event.type === 'connected') { setConnection('live'); void refresh(); return; }
-      if ('type' in event && event.type === 'error') { setConnection('offline'); setSelections([]); setError(event.message); return; }
+      if ('type' in event && event.type === 'connected') { clearSelections(); setConnection('live'); void refresh(); return; }
+      if ('type' in event && event.type === 'error') { clearSelections(); setConnection('offline'); setError(event.message); return; }
       if ('event' in event && event.event.type === 'revision') { void refresh(); return; }
-      if ('event' in event && event.event.type === 'selection') setSelections(event.event.members.filter((member) => member.clientId !== clientId.current));
+      if ('event' in event && event.event.type === 'selection' && !document.hidden) {
+        // A successful snapshot refresh alone cannot renew the separate stream's selection evidence.
+        clearTimeout(selectionExpiry);
+        const peers = event.event.members.filter((member) => member.memberId !== memberId && member.clientId !== clientId.current);
+        setSelections(peers);
+        if (peers.length) selectionExpiry = setTimeout(clearSelections, selectionTimeoutMs);
+      }
     });
     void window.studio.startTeamWhiteboardWatch({ workspaceId, projectId, clientId: clientId.current, watchId })
       .catch((reason: unknown) => { if (active) { setConnection('offline'); setError(messageOf(reason)); } });
     const timer = setInterval(() => { if (active && !document.hidden) void refresh(); }, 5_000);
     return () => { active = false; generation.current++; clearInterval(timer); unsubscribe();
+      clearTimeout(selectionExpiry); document.removeEventListener('visibilitychange', clearSelections);
       void window.studio.setTeamWhiteboardSelection({ workspaceId, projectId, clientId: clientId.current, nodeIds: [] }).catch(() => undefined);
       void window.studio.stopTeamWhiteboardWatch(watchId).catch(() => undefined); };
   }, [workspaceId, projectId, memberId, refresh, setNodes]);
@@ -300,9 +319,23 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
     return () => clearInterval(timer);
   }, [workspaceId, projectId, selectedIds, Boolean(snapshot), connection]);
 
-  useEffect(() => { setNodes((current) => current.map((node) => ({ ...node,
-    className: `${node.className?.replace(/ remote-selected\b/g, '') ?? ''}${selections.some((member) => member.nodeIds.includes(node.id)) ? ' remote-selected' : ''}`,
-  }))); }, [selections, setNodes]);
+  // Several windows may belong to one person. Only aim at boxes in the current authorized snapshot.
+  const peers = useMemo(() => {
+    if (!snapshot || stale || connection !== 'live' || !selections.length) return [];
+    const ids = new Set(snapshot.nodes.map((node) => node.id));
+    const byMember = new Map<string, { memberId: string; displayName: string; nodeIds: Set<string> }>();
+    for (const { memberId, displayName, nodeIds } of selections) {
+      const peer = byMember.get(memberId) ?? { memberId, displayName, nodeIds: new Set<string>() };
+      for (const id of nodeIds) if (ids.has(id)) peer.nodeIds.add(id);
+      byMember.set(memberId, peer);
+    }
+    return [...byMember.values()].sort((a, b) => Number(b.nodeIds.size > 0) - Number(a.nodeIds.size > 0));
+  }, [selections, snapshot, stale, connection]);
+  const highlightedNodes = useMemo(() => {
+    if (!peers.length) return nodes;
+    const selected = new Set(peers.flatMap((peer) => [...peer.nodeIds]));
+    return nodes.map((node) => selected.has(node.id) ? { ...node, className: `${node.className} remote-selected` } : node);
+  }, [nodes, peers]);
 
   const selected = snapshot?.nodes.find((node) => node.id === selectedId);
   const selectedEdge = snapshot?.edges.find((edge) => edge.id === selectedEdgeId);
@@ -310,7 +343,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const existingCard = promotionMode === 'link' ? board?.cards.find((card) => card.id === promotionExistingCardId) : null;
   const selectedTargetColumnId = promotionMode === 'link' ? existingCard?.columnId ?? '' : promotionColumnId;
   const selectedExistingCardId = promotionMode === 'link' ? promotionExistingCardId : null;
-  const remoteForSelected = selections.filter((member) => member.nodeIds.includes(selectedId));
+  const remoteForSelected = peers.filter((member) => member.nodeIds.has(selectedId));
   const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const writable = canEdit && !stale;
   const selectedEditable = writable && selected?.planState === 'draft';
@@ -352,7 +385,7 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
   const flowEdges = useMemo<Edge[]>(() => snapshot?.edges.map((edge) => ({ id: edge.id, source: edge.sourceId, target: edge.targetId,
     label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
     markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined })) ?? [], [snapshot]);
-  const canvasNodes = useMemo<Node[]>(() => newShape ? [...nodes, { id: draftNodeId, type: 'sharedBox', position: newPosition,
+  const canvasNodes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', position: newPosition,
     className: `team-wb-node team-wb-new-draft shape-${newShape}`, selectable: false, draggable: writable,
     data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
       ? <textarea autoFocus className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
@@ -363,8 +396,8 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
       : <input autoFocus className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
           placeholder={`${shapes.find((item) => item.id === newShape)?.label} beschriften…`} maxLength={120} value={newTitle}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
-          onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : nodes,
-    [nodes, newShape, newPosition, newTitle, newDescription, writable]);
+          onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : highlightedNodes,
+    [highlightedNodes, newShape, newPosition, newTitle, newDescription, writable]);
 
   useEffect(() => {
     if (!newShape || !newTitle.trim() || !writable || busy || pending) return;
@@ -653,9 +686,19 @@ export function TeamSharedWhiteboard({ workspaceId, projectId, memberId, board, 
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
           fitView minZoom={0.25} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
-        {selections.length ? <div className="team-wb-presence" aria-label="Aktive Auswahl anderer Mitglieder">{selections.map((member) =>
-          <span key={`${member.memberId}:${member.clientId}`} className="team-wb-presence-person"
-            data-color={projectMemberColor(member.memberId, colorMembers)}>{member.displayName}: {member.nodeIds.length ? `${member.nodeIds.length} Box${member.nodeIds.length === 1 ? '' : 'en'} ausgewählt` : 'am Whiteboard'}</span>)}</div> : null}
+        {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
+          {peers.map(({ memberId, displayName, nodeIds }) => {
+            const color = projectMemberColor(memberId, colorMembers);
+            if (!nodeIds.size) return <span key={memberId} className="team-wb-presence-person" data-color={color}>
+              <bdi>{displayName}</bdi> am Whiteboard</span>;
+            const count = `${nodeIds.size} Box${nodeIds.size === 1 ? '' : 'en'}`;
+            const label = `Auswahl von ${displayName} anzeigen · ${count}`;
+            return <button key={memberId} type="button" className="team-wb-presence-person" data-color={color}
+              title={label} aria-label={label} onClick={() => {
+                void flowApi.current?.fitView({ nodes: [...nodeIds].map((id) => ({ id })), padding: 0.25, maxZoom: 1.15 });
+              }}><bdi>{displayName}</bdi> · {count} ausgewählt <Focus size={14} aria-hidden="true" /></button>;
+          })}
+        </div>}
       </div>
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
         {newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,

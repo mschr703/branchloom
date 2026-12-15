@@ -65,6 +65,8 @@ it('links two private copies to the hosted empty base, survives restart and resp
   const t = await fixture();
   const { owner, scope, grant, guest } = t;
   try {
+    await expect(owner.setup.read({ ...scope, expectedMemberId: randomUUID() })).rejects.toThrow();
+    await expect(owner.setup.localCheckout({ ...scope, expectedMemberId: randomUUID() })).rejects.toThrow();
     expect(await owner.setup.read(scope)).toMatchObject({ kind: 'unset', ready: false, canManage: true });
     await expect(guest.setup.prepare(scope)).rejects.toThrow('Startberechtigung');
     await expect(guest.setup.choose(scope)).rejects.toThrow('Startberechtigung');

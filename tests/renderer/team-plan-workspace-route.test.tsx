@@ -109,12 +109,12 @@ it('routes member activity to the shared board, preserving a card beyond the fir
   await v.click('[aria-label="Zuletzt geänderte Karte The exact target öffnen"]');
   await v.click('[aria-label="Geöffnete Karte laden"]');
   expect(open.mock.calls).toEqual([[farCard.id], [farCard.id]]);
-  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
   await v.remote(open.mock.calls[0]![0]);
   expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: farCard.id });
   expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(farCard.title);
   await refresh();
-  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: farCard.id });
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: farCard.id, expectedMemberId: 'member' });
   expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(farCard.title);
   v.teamBoard.mockResolvedValueOnce(board);
   await refresh();
@@ -129,7 +129,7 @@ it('does not reopen an old focused card after selecting a visible card while the
   await v.click('[aria-label="Karte schließen"]');
   await v.click('.task-card');
   await refresh();
-  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id, expectedMemberId: 'member' });
   expect(v.host.textContent).not.toContain(farCard.title);
   let release!: (value: typeof board) => void;
   v.teamBoard.mockReturnValueOnce(new Promise<typeof board>((resolve) => { release = resolve; }));
@@ -138,7 +138,7 @@ it('does not reopen an old focused card after selecting a visible card while the
   await act(async () => release(focused));
   expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(card.title);
   await refresh();
-  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id, expectedMemberId: 'member' });
   expect(v.host.textContent).not.toContain(farCard.title);
 });
 
@@ -153,7 +153,7 @@ it('drops roster and presence synchronously when the selected project changes be
     expect(v.host.textContent).not.toContain('Noa');
     expect(v.host.textContent).not.toContain('Online · Board');
   });
-  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, projectId: 'other' });
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, projectId: 'other', expectedMemberId: 'member' });
   expect(v.host.textContent).not.toContain('Noa');
 });
 
@@ -267,8 +267,29 @@ it('does not silently substitute another project after project access is revoked
   expect(v.host.querySelector('[role="alert"]')?.textContent).toContain('nicht mehr für dich freigegeben');
   expect(v.host.textContent).not.toContain('Noa');
   expect(v.host.querySelector('.team-work-area-switch, [aria-label="Zugriff verwalten"]')).toBeNull();
-  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
-  expect(v.teamProjectMembers).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
+  expect(v.teamProjectMembers).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
+});
+
+it('recovers under the verified new identity when the pinned board rejects before the workspace reply', async () => {
+  const v = setup();
+  await v.remote();
+  await v.click('.task-card');
+  expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith({ ...scope, focusCardId: undefined });
+  expect(v.teamProjectMembers).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'member' });
+  const next = { ...v.workspace, member: { ...v.workspace.member, id: 'next-member' } };
+  let release!: (value: typeof next) => void;
+  v.teamWorkspace.mockResolvedValue(next).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  v.teamBoard.mockRejectedValueOnce(new Error('Team action is not permitted for this project.'));
+  await refresh();
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id, expectedMemberId: 'member' });
+  expect(v.host.querySelector('.task-card, [role="dialog"]')).toBeNull();
+  await act(async () => release(next));
+  expect(v.host.querySelector('.task-card')).not.toBeNull();
+  expect(v.host.querySelector('[role="dialog"]')).toBeNull();
+  await refresh();
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: undefined, expectedMemberId: 'next-member' });
+  expect(v.teamProjectMembers).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: 'next-member' });
 });
 
 it('keeps the card during a transport outage and clears it after an authorization failure', async () => {

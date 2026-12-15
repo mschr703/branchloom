@@ -1,0 +1,185 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, ArrowUpRight, ChevronRight, GitPullRequestArrow, X } from 'lucide-react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
+import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
+import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
+import './team-manager-attention.css';
+
+type Props = {
+  workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard; offline: boolean;
+  onOpenCard: (id: string) => void;
+  /** A fresh workspace denial overrides an older report. Only a report can grant a review. */
+  canManage?: boolean;
+  roleRevision?: number;
+  /** A timeline already reads this data. null means no confirmed report yet. */
+  overview?: TeamManagerCoordinationOverview | null;
+};
+
+const noop = () => {};
+type Review = { proposal: TeamManagerProposal; current: boolean; cancel: () => void; saving: (pending: boolean) => void };
+
+function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, overview }: Props, refresh: number, close: () => void) {
+  const localRead = overview === undefined && !offline && board.cards.length > 1
+    && typeof window.studio?.teamManagerCoordination === 'function';
+  const key = useMemo(() => localRead ? managerReportKey(board) : '', [board, localRead]);
+  const [last, setLast] = useState<{ key: string; data: TeamManagerCoordinationOverview } | null>(null);
+  useEffect(() => {
+    setLast(null);
+    if (!localRead) return;
+    let active = true;
+    let pending = false;
+    async function read() {
+      if (!active || pending || document.hidden) return;
+      pending = true;
+      try {
+        const data = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
+        if (!active) return;
+        if (data?.workspaceId !== workspaceId || data.projectId !== projectId) { setLast(null); close(); }
+        else setLast({ key, data });
+      } catch (reason) {
+        if (!active) return;
+        setLast(null);
+        if (managerAccessDenied(reason)) close();
+      } finally { pending = false; }
+    }
+    const start = setTimeout(read, 200);
+    const timer = setInterval(read, 20_000);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      active = false;
+      clearTimeout(start); clearInterval(timer);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [localRead, workspaceId, projectId, memberId, key, refresh, close]);
+  if (offline) return null;
+  if (overview !== undefined)
+    return overview?.workspaceId === workspaceId && overview.projectId === projectId ? overview : null;
+  return localRead && last?.key === key ? last.data : null;
+}
+
+function SignalRow({ signal, open, onReview }: {
+  signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
+}) {
+  const { proposal, group } = signal;
+  return <li>
+    <strong>{signal.title}</strong>
+    <p>{signal.reason}</p>
+    <p>{signal.next}</p>
+    <div className="manager-signal-cards">{signal.cards.map(card => {
+      const row = group?.runs.find(r => r.cardId === card.id);
+      return <button key={card.id} type="button" className="text-button" onClick={() => open(card.id)}>
+        <span>#{card.id.slice(0, 6)}</span><bdi>{card.title}</bdi>
+        {row?.runId && <small>Lauf #{row.runId.slice(0, 6)}</small>}
+        <ArrowUpRight size={14} aria-hidden="true" />
+      </button>;
+    })}</div>
+    {proposal && typeof window.studio.saveTeamCoordination === 'function' &&
+      <button type="button" className="secondary-button small manager-signal-review" data-signal={signal.id}
+        onClick={() => onReview(proposal)}>
+        Absprache vorbereiten
+      </button>}
+  </li>;
+}
+
+function SignalDialog({ scope, signals, limited, close, refresh }: {
+  scope: Props; signals: ManagerSignal[]; limited: boolean; close: () => void; refresh: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const returnTo = useRef<string | null>(null);
+  const title = useId();
+  const [draft, setDraft] = useState<TeamManagerProposal | null>(null);
+  const [saved, setSaved] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const deny = useCallback(() => { setDraft(null); setSaving(false); setDenied(true); }, []);
+  const closeDialog = () => {
+    if (saving) return;
+    if (draft && !denied) { setDraft(null); return; }
+    close();
+  };
+  const cancel = useCallback(() => setDraft(null), []);
+  // The timeline/board may learn of a changed suggestion before the editor's next authenticated read.
+  const current = !!draft && signals.some(({ proposal }) => proposal && proposal.agreement === draft.agreement
+    && proposal.reason === draft.reason && proposal.cardIds.length === draft.cardIds.length
+    && proposal.cardIds.every(id => draft.cardIds.includes(id) && proposal.expectedCards[id] === draft.expectedCards[id]));
+  const review = useMemo<Review | undefined>(() => draft
+    ? { proposal: draft, current, cancel, saving: setSaving } : undefined, [draft, current, cancel]);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (node) {
+      if (!draft && !saved && !denied && returnTo.current) {
+        const trigger = [...node.querySelectorAll<HTMLButtonElement>('.manager-signal-review')]
+          .find(button => button.dataset.signal === returnTo.current);
+        returnTo.current = null;
+        if (trigger) { trigger.focus(); return; }
+      }
+      node.scrollTop = 0;
+      (node.querySelector<HTMLElement>('textarea') ?? node.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    }
+  }, [draft, saved, denied]);
+  const open = (id: string) => { close(); scope.onOpenCard(id); };
+  const back = !!draft && !denied;
+  return <dialog ref={ref} className="manager-signal-dialog" aria-labelledby={title}
+    onCancel={e => { e.preventDefault(); closeDialog(); }}>
+    <header>
+      {back && <button type="button" className="icon-button" disabled={saving} aria-label="Zurück zu den Hinweisen"
+        title="Zurück zu den Hinweisen" onClick={closeDialog}><ArrowLeft size={18} aria-hidden="true" /></button>}
+      <h2 tabIndex={-1} id={title}>{back ? 'Absprache prüfen' : 'Hinweise des Team-Managers'}</h2>
+      {!back && <button type="button" className="icon-button" aria-label="Hinweise schließen"
+        onClick={closeDialog}><X size={18} aria-hidden="true" /></button>}
+    </header>
+    {denied ? <p role="alert">Zugriff nicht bestätigt. Bitte prüfe die Projektfreigabe.</p>
+      : review ? <TeamManagerCoordination workspaceId={scope.workspaceId} projectId={scope.projectId} memberId={scope.memberId}
+        board={scope.board} offline={scope.offline} standalone review={review} refresh={0} cardEditing={false}
+        onEditing={noop} onAccessDenied={deny} onSelect={noop} onSaved={id => {
+          setSaved(id); setDraft(null); refresh();
+        }} />
+      : saved ? <div className="manager-signal-saved">
+        <p role="status">Die Absprache ist im Projekt gespeichert. Es wurde kein Agent gestartet.</p>
+        <button type="button" className="secondary-button small" onClick={() => open(saved)}>Zur Karte</button>
+      </div> : <>
+        <p className="manager-signal-source">Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.</p>
+        {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
+        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open}
+          onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />)}</ul>
+          : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}
+      </>}
+  </dialog>;
+}
+
+function Attention(props: Props) {
+  const [open, setOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const close = useCallback(() => setOpen(false), []);
+  const evidence = useManagerEvidence(props, revision, close);
+  const report = useMemo(() => evidence?.canManage && props.canManage === false
+    ? { ...evidence, canManage: false, canAnalyze: false } : evidence, [props.canManage, evidence]);
+  const signals = useMemo(() => managerSignals(props.board, report), [props.board, report]);
+  const top = signals[0];
+  const target = top?.cards.find(c => c.id === top.target);
+  return <>
+    {top && <button className="manager-signal-summary" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <GitPullRequestArrow size={16} aria-hidden="true" />
+      <span className="manager-signal-name">Team-Manager</span>
+      <span className="manager-signal-reason">{top.title}{target && <> · <bdi>{target.title}</bdi></>}</span>
+      {signals.length > 1 && <span className="manager-signal-more">+{signals.length - 1} weitere</span>}
+      <ChevronRight size={15} aria-hidden="true" />
+    </button>}
+    {open && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
+      limited={props.board.truncated || !!report?.truncated || !report} close={close}
+      refresh={() => setRevision(r => r + 1)} />, document.body)}
+  </>;
+}
+
+export function TeamManagerAttention(props: Props) {
+  if (props.offline || !props.memberId || (props.overview &&
+    (props.overview.projectId !== props.projectId || props.overview.workspaceId !== props.workspaceId))) return null;
+  return <Attention key={[props.workspaceId, props.projectId, props.memberId, props.roleRevision, props.canManage].join('/')} {...props} />;
+}

@@ -1,4 +1,5 @@
 export interface TeamAgentScope {
+  expectedMemberId?: string;
   workspaceId: string;
   projectId: string;
 }

@@ -105,6 +105,49 @@ it('shows simultaneous work only for overlapping confirmed draft edits and clear
   } finally { await view.cleanup(); }
 });
 
+it('expires a silent stream even while draft reads succeed and waits for fresh presence after visibility or connection changes', async () => {
+  const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const visibility = (value: boolean) => {
+    Object.defineProperty(document, 'hidden', { value, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  vi.useFakeTimers();
+  const view = setup();
+  const pulse = () => view.emit({ event: { type: 'presence', members: [
+    { memberId: 'member-a', displayName: 'Alex', editing: true },
+    { memberId: 'member-b', displayName: 'Sam', editing: true },
+  ] } });
+  const together = () => view.host.querySelector('[data-together="true"]');
+  const present = () => view.host.querySelectorAll('.team-card-presence-person');
+  try {
+    await act(async () => view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Plan the flow" canEdit />));
+    await act(async () => { visibility(false); view.emit({ type: 'connected' }); pulse(); });
+    expect(together()).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); pulse(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_001); });
+    expect(together()).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(together()).toBeNull();
+    expect(view.host.textContent).toContain('Geöffnet von: Alex, Sam');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(present()).toHaveLength(0);
+    expect(view.host.textContent).toContain('Live-Verbindung unterbrochen');
+    await act(async () => pulse());
+    expect(together()).not.toBeNull();
+    await act(async () => { visibility(true); pulse(); visibility(false); });
+    expect(present()).toHaveLength(0);
+    await act(async () => { view.emit({ type: 'error', message: 'Connection lost' }); pulse(); });
+    expect(present()).toHaveLength(0);
+    await act(async () => { view.emit({ type: 'connected' }); pulse(); });
+    expect(together()).not.toBeNull();
+    expect(view.update).not.toHaveBeenCalled();
+  } finally {
+    await view.cleanup(); vi.useRealTimers();
+    if (hidden) Object.defineProperty(document, 'hidden', hidden); else Reflect.deleteProperty(document, 'hidden');
+  }
+});
+
 it('keeps an unconfirmed local edit visible and retries the original mutation without remounting', async () => {
   const update = vi.fn().mockRejectedValueOnce(new Error('Coordinator unavailable'))
     .mockResolvedValueOnce({ update: '', revision: 1, repeated: true });

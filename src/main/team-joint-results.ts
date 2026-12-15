@@ -9,6 +9,8 @@ import { assertProjectCanStart } from './project-pause';
 import { requireTeamProjectCapability, setTeamCapabilityGrant, teamMemberHasProjectCapability,
   teamMemberRunForCard } from './team-workspace';
 import { resolveTeamAgentBase } from './team-agent-base';
+import { reviewBaseAction } from '../shared/team-review-base';
+import { activeReviewBase, reviewBaseRequest } from './team-review-base-request';
 import { COMMIT, disjointPaths, JOINT_CHANGED, JOINT_DENIED, JOINT_INVALID, JOINT_MAX_FILES, jointDigest,
   jointFiles, jointHash, jointPath, jointScope, type JointFile } from './team-joint-files';
 
@@ -50,20 +52,23 @@ function checkFiles(scope: JointScope, base: string, part: JointPart, paths: str
 }
 
 /**
- * The public status contains no file data. Only the authenticated project owner can collect the
- * exact, explicitly selected contributions. No commands from a project ever run on the coordinator.
+ * The public status contains no file data. The owner can collect the selected contributions.
+ * A separate bilateral permission is required for delivery to the second original author.
  */
 export function jointResultRequest(store: StudioStore, credential: string, projectId: string,
   hosted: boolean, input: Request, now = Date.now()) {
   const scope = jointScope({ ...input, projectId } as JointScope);
   const { action } = input;
-  if (action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share' && action !== 'collect' && action !== 'withdraw' && action !== 'branch-consent')
+  const review = reviewBaseAction(action);
+  if (!review && action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share'
+    && action !== 'collect' && action !== 'withdraw' && action !== 'branch-consent')
     throw Error(JOINT_INVALID);
   const db = store.db;
   return db.transaction(() => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (actor.workspaceId !== scope.workspaceId || actor.id !== scope.memberId ||
       ((action === 'collect' || action === 'verify' || action === 'publish') && actor.role !== 'owner')) throw Error(JOINT_DENIED);
+    if (action === 'review-base-active') return activeReviewBase(store, credential, hosted, scope, input);
     if (action === 'share' || action === 'collect' || action === 'verify' || action === 'publish') assertProjectCanStart(store, projectId);
     const link = db.prepare(`SELECT c.card_id FROM team_coordination_groups g
       JOIN team_coordination_cards c ON c.group_id = g.id
@@ -201,9 +206,9 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         .run(part.runId, fingerprint, overview.report.commit, revision, Number(input.grant));
       part.branchConsent = { revision, granted: input.grant };
     }
-    if (action !== 'collect') return overview;
+    if (!review && action !== 'collect') return overview;
     if (!fingerprint || fingerprint !== input.fingerprint || input.confirmed !== true) throw Error(JOINT_CHANGED);
-    const contributions = parts.map((part, i) => {
+    const contributions = () => parts.map((part, i) => {
       const row = db.prepare('SELECT files_json FROM team_joint_contributions WHERE run_id = ?')
         .get(part.runId) as { files_json: string };
       const files = jointFiles(JSON.parse(row.files_json));
@@ -211,6 +216,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         status.runs[i]?.digest) !== part.digest) throw Error(JOINT_CHANGED);
       return { runId: part.runId, files };
     });
-    return { overview, contributions };
+    if (review) return reviewBaseRequest(store, credential, hosted, input, overview, base, runs, now, WINDOW_MS, contributions);
+    return { overview, contributions: contributions() };
   }).immediate();
 }

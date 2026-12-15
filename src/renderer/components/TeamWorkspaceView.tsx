@@ -10,6 +10,8 @@ import { TeamAccessDialog, TeamEntry } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
+import { TeamManagerAttention } from './TeamManagerAttention';
+import { TeamProjectActivity } from './TeamProjectActivity';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
@@ -281,13 +283,13 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         <p className="team-agent-request">Frag den Team-Owner nach der Freigabe, wenn du eigene Agenten auf diesem Gerät starten möchtest.</p>}
     </div>
     {projectSetup && <div ref={setup} id={setupId} tabIndex={-1} className="team-people-setup">
-      <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId}
+      <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId || undefined}
         owner={agentAccess === 'owner'} onGrantsAvailable={setCanManageAgents} />
     </div>}
   </section>;
 }
 
-type ProjectArea = 'team' | 'calendar' | 'whiteboard' | 'reviews';
+type ProjectArea = 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity';
 interface Props {
   projectId?: string;
   projectName?: string;
@@ -423,9 +425,10 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         setWorkspace(next);
         const startedAt = Date.now();
         const includePresence = readPresence.current;
+        const readScope = { workspaceId, projectId, expectedMemberId: next.member.id };
         const [boardResult, roster, locations] = await Promise.allSettled([
-          window.studio.teamBoard({ workspaceId, projectId }), window.studio.teamProjectMembers({ workspaceId, projectId }),
-          includePresence ? window.studio.teamProjectPresence({ workspaceId, projectId }) : Promise.resolve([]),
+          window.studio.teamBoard(readScope), window.studio.teamProjectMembers(readScope),
+          includePresence ? window.studio.teamProjectPresence(readScope) : Promise.resolve([]),
         ]);
         if (!active) return;
         if (boardResult.status === 'rejected') throw boardResult.reason;
@@ -476,6 +479,18 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
     <p className="team-workspace-muted" role="status">Verbindung wird hergestellt…</p> : !selectedProject ?
     <p className="team-workspace-muted">Noch kein Projekt freigegeben. Der Team-Owner kann dir Zugriff geben.</p> : null;
 
+  if (area === 'activity') return <>
+    {status}
+    {selectedProject && memberId && board && <TeamProjectActivity key={memberId} {...scoped}
+      memberId={memberId} board={board} boardReadAt={readStartedAt} offline={Boolean(error)}
+      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent}
+      results={!managerOffline && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
+        board={board} memberId={memberId} members={members} onCard={openCard} />}
+      attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} board={board}
+        roleRevision={members?.find(member => member.id === memberId)?.roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
+        offline={Boolean(error)} overview={overview} onOpenCard={openCard} />} />}
+    {!status && !board && <p className="team-workspace-muted" role="status">Verlauf wird geladen …</p>}
+  </>;
   if (area === 'whiteboard') return <>
     {status}
     {selectedProject && memberId && <TeamSharedWhiteboard key={memberId} {...scoped} memberId={memberId} board={board}

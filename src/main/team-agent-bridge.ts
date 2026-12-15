@@ -1,4 +1,5 @@
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
+import { TEAM_LAUNCH_MESSAGE_BUDGET, teamHandoffExcerpt } from '../shared/team-handoff-preview';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -190,22 +191,25 @@ function launchMessages({ messages }: TeamCoordinationGroup, cardId: string, ord
     return marker(m).currentHandoff ?? (index >= messages.length - 3 || Boolean(m.replyTo && own.has(m.replyTo)));
   });
   const pairs = relevant.filter((m) => m.replyTo && own.has(m.replyTo)).length;
-  const limit = Math.min(TEAM_MESSAGE_LIMIT, Math.floor(2400 / Math.max(1, relevant.length + pairs)));
-  const excerpt = (text: string, max = limit, keepEnd = false) => {
-    if (text.length <= max) return text;
-    // Long answers often end with the actual field name or decision.
-    const tail = keepEnd ? text.slice(-Math.floor(max / 3)).replace(/^[\udc00-\udfff]/, '') : '';
-    const gap = tail ? ' […] ' : '…';
-    return text.slice(0, max - tail.length - gap.length).replace(/[\ud800-\udbff]$/, '') + gap + tail;
-  };
-  return relevant.map((m) => {
+  const limit = Math.min(TEAM_MESSAGE_LIMIT, Math.floor(TEAM_LAUNCH_MESSAGE_BUDGET / Math.max(1, relevant.length + pairs)));
+  const selected = relevant.map((m) => {
     const question = m.replyTo && own.get(m.replyTo);
     const current = marker(m).currentHandoff === true;
     return { kind: m.kind, cardId: m.cardId, ...(m.kind === 'question' || current ? { id: m.id } : {}),
       ...(current ? { currentHandoff: true } : {}),
-      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(question ? { yourQuestion: excerpt(question) } : {}),
-      text: excerpt(m.text, m.kind === 'note' && !current ? Math.min(limit, 200) : limit, m.kind === 'answer' || current) };
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(question ? { yourQuestion: teamHandoffExcerpt(question, limit, false) } : {}),
+      text: teamHandoffExcerpt(m.text, m.kind === 'note' && !current ? Math.min(limit, 200) : limit, m.kind === 'answer' || current) };
   });
+  return { messages: selected, limit };
+}
+
+/** Project only references after allocating the real launch budget, including questions and answers. */
+export function launchHandoffReferences(group: TeamCoordinationGroup, cardId: string, handoff: TeamRunHandoff) {
+  requireCurrentGroup(group, cardId, group);
+  const order = checkedRunHandoff(handoff, cardId, group);
+  const { messages, limit } = launchMessages(group, cardId, order);
+  return messages.flatMap(m => m.currentHandoff && m.id
+    ? [{ cardId: m.cardId, messageId: m.id, characters: m.text.length, limit }] : []);
 }
 
 export function teamAgentContext(group: TeamCoordinationGroup, cardId: string, readOnly = false, codex = false,
@@ -216,7 +220,7 @@ export function teamAgentContext(group: TeamCoordinationGroup, cardId: string, r
   const known = new Set(group.cards.map(c => c.id));
   if (order && (order.predecessors.some(p => !known.has(p.cardId)) || order.successors.some(id => !known.has(id))))
     throw new Error('Invalid coordination scope.');
-  const messages = launchMessages(group, cardId, order);
+  const { messages } = launchMessages(group, cardId, order);
   // An answer may embed this card's earlier question. Count both sources once. Compare only
   // the message bodies, including truncation marks, separately from the entire launch suffix.
   const measured = (suffix: string) => {

@@ -6,11 +6,14 @@ import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../../src/shared/team-manager-coordination';
 import type { TeamCoordinationSave, TeamCoordinationTarget } from '../../src/shared/team-coordination';
 import { checkedAgreementOrder, TEAM_ORDER_CYCLE } from '../../src/shared/team-run-order';
-import { TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
+import { TeamManagerAttention } from '../../src/renderer/components/TeamManagerAttention';
+import { managerSignals, managerReportKey } from '../../src/renderer/team-manager-attention';
+import { TEAM_RUN_READY, TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
 import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
 import { TeamMemoryView } from '../../src/renderer/components/TeamMemoryView';
 
 const scope = { projectId: 'project', workspaceId: 'workspace' };
+const managerScope = { ...scope, expectedMemberId: 'manager' };
 const shop = '10000000-0000-4000-8000-000000000001';
 const stock = '20000000-0000-4000-8000-000000000002';
 const docs = '30000000-0000-4000-8000-000000000003';
@@ -95,7 +98,7 @@ async function setup(report = overview, index = board) {
 
 it('loads deterministic suggestions in a collapsed row for members without an AI or write request', async () => {
   const ui = await setup({ ...overview, canManage: false, proposals: [proposal, { ...proposal, cardIds: [stock, shop] }] });
-  expect(ui.read).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(ui.read).toHaveBeenCalledExactlyOnceWith(managerScope);
   expect(ui.toggle().getAttribute('aria-expanded')).toBe('false');
   expect(ui.toggle().textContent).toContain('1 Vorschlag');
   await ui.click(ui.toggle());
@@ -123,7 +126,7 @@ it('requires a separate confirmation and sends the reviewed agreement and exact 
   await ui.enter('textarea', '  Eine konkrete Absprache  ');
   expect(ui.save).not.toHaveBeenCalled();
   await ui.click(ui.button('Absprache bestätigen'));
-  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: shop, groupId: null, expectedRevision: 0,
+  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...managerScope, cardId: shop, groupId: null, expectedRevision: 0,
     cardIds: [shop, stock], expectedCards: proposal.expectedCards, agreement: 'Eine konkrete Absprache' });
   expect(ui.onEditing).toHaveBeenLastCalledWith(false);
   expect(ui.host.querySelector('.team-coordination')).not.toBeNull();
@@ -147,7 +150,7 @@ it('requires two explicit file roles and safe distinct paths before sharing a fi
   expect(ui.save).not.toHaveBeenCalled();
   await ui.enter('[placeholder="inventory.json"]', 'inventory.json');
   await ui.click(ui.button('Absprache bestätigen'));
-  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: shop, groupId: null, expectedRevision: 0,
+  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...managerScope, cardId: shop, groupId: null, expectedRevision: 0,
     cardIds: [shop, stock], expectedCards: proposal.expectedCards, agreement: proposal.agreement, check, expectedMessages: 0 });
 });
 
@@ -160,7 +163,7 @@ it('offers a check for an existing pair with a history warning and guards its me
   expect(ui.panel().textContent).toContain('offene Fragen');
   await ui.chooseCheck();
   await ui.click(ui.button('Absprache bestätigen'));
-  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: shop, groupId: 'group', expectedRevision: 4,
+  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...managerScope, cardId: shop, groupId: 'group', expectedRevision: 4,
     expectedMessages: 3, cardIds: [shop, stock], expectedCards: proposal.expectedCards, agreement: proposal.agreement, check });
 });
 
@@ -208,11 +211,11 @@ it('keeps automatic evidence visible while an explicit, profile-bound analysis r
   ui.analyze.mockReturnValue(result.promise);
   expect(ui.analyze).not.toHaveBeenCalled();
   await ui.click(ui.toggle());
-  expect(ui.profile).toHaveBeenCalledWith(scope.workspaceId);
+  expect(ui.profile).toHaveBeenCalledWith(scope.workspaceId, managerScope.expectedMemberId);
   expect(ui.panel().textContent).toContain('Kosten');
   expect(ui.analyze).not.toHaveBeenCalled();
   await ui.click(ui.button('KI-Vorschläge anfordern'));
-  expect(ui.analyze).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedManagerId: 'manager', expectedManagerRevision: 2 });
+  expect(ui.analyze).toHaveBeenCalledExactlyOnceWith({ ...managerScope, expectedManagerId: 'manager', expectedManagerRevision: 2 });
   expect(ui.panel().textContent).toContain(proposal.reason);
   expect(ui.button('Analysiert…').disabled).toBe(true);
   await act(async () => { result.resolve([{ ...proposal, cardIds: [stock, shop], source: 'manager' },
@@ -382,7 +385,7 @@ it('treats the private manager direction as advice only and sends the unchanged 
   await ui.choose('');
   expect(ui.api.saveTeamCoordination).not.toHaveBeenCalled();
   await ui.click('Absprache bestätigen');
-  expect(ui.api.saveTeamCoordination).toHaveBeenCalledExactlyOnceWith({ workspaceId: device.workspaceId,
+  expect(ui.api.saveTeamCoordination).toHaveBeenCalledExactlyOnceWith({ workspaceId: device.workspaceId, expectedMemberId: device.memberId,
     projectId: device.projectId, groupId: null, expectedRevision: 0, cardIds: [shop, stock],
     cardId: shop, expectedCards: pair.expectedCards, agreement: pair.agreement });
 });
@@ -465,4 +468,139 @@ it('keeps a saved group outside the new-pair order editor', async () => {
   await ui.click('Feldprüfung einrichten');
   expect(ui.choice()).toBeNull();
   expect(ui.host.querySelector('.manager-check')).not.toBeNull();
+});
+
+function linkedBoard(): CollaborativeTeamBoard {
+  return { ...board, cards: board.cards.slice(0, 2).map(c => ({ ...c, coordination: { id: group.groupId, openQuestions: 0 } })) };
+}
+
+it('flags an actual repeated title conservatively and does not infer a duplicate from topics, archived work or explicit order', () => {
+  const title = 'Inventar im Shop auslesen';
+  const data = { ...board, cards: [card(shop, title), card(stock, '  Inventar im   SHOP auslesen  ')] };
+  expect(managerSignals(data, null)).toMatchObject([{ kind: 'duplicate' }]);
+  for (const patch of [{ title: 'Inventar im Shop schreiben' }, { completedAt: stamp }, { columnId: 'done' },
+    { coordination: { id: 'group', openQuestions: 0 } }]) {
+    expect(managerSignals({ ...data, columns: [...data.columns, { id: 'done', name: 'Done' }],
+      cards: [data.cards[0]!, { ...data.cards[1]!, ...patch }] }, null)).toEqual([]);
+  }
+  expect(managerSignals({ ...board, cards: [card(shop, 'UI'), card(stock, 'UI')] }, null)).toEqual([]);
+  expect(managerSignals({ ...data, cards: [data.cards[0]!, { ...data.cards[1]!, runGate: {
+    cardId: stock, canStart: false, dependencies: [{ source: 'manual', prerequisiteCardId: shop,
+      status: 'blocked', detail: TEAM_RUN_WAITING.missing, runId: null }] } }] }, null)).toEqual([]);
+});
+
+it('links the proof to the correct card, hides pre-change reports and never marks a completed worker as accepted', () => {
+  const data = linkedBoard();
+  const report: TeamManagerCoordinationOverview = { ...overview, proposals: [], groups: [{ ...group, check,
+    state: 'failed', detail: 'Verschiedene Typen', runs: group.runs.map(r => ({ ...r, state: 'finished', runId: r.cardId })) }] };
+  expect(managerSignals(data, report)).toMatchObject([{ kind: 'failed', target: stock, reason: 'Verschiedene Typen' }]);
+  data.cards[0]!.revision++;
+  expect(managerSignals(data, report)).toEqual([]);
+  data.cards[0]!.revision--;
+  report.groups[0]!.runs[0]!.state = 'uncertain';
+  expect(managerSignals(data, report)).toMatchObject([{ kind: 'uncertain', target: shop }]);
+  data.cards[0]!.coordination = { id: group.groupId, openQuestions: 1, askedHere: 1 };
+  data.cards[1]!.coordination = { id: group.groupId, openQuestions: 1, askedHere: 0 };
+  expect(managerSignals(data, report)).toMatchObject([{ kind: 'question', target: stock }]);
+  expect(managerSignals({ ...data, cards: [data.cards[0]!] }, report)).toMatchObject([{ kind: 'question', target: shop }]);
+});
+
+it('requires the exact latest producer for a handoff and never suggests starting during a pause', () => {
+  const data = linkedBoard();
+  const report: TeamManagerCoordinationOverview = { ...overview, proposals: [], groups: [{ ...group, state: 'waiting' }] };
+  const predecessor = { source: 'manual' as const, prerequisiteCardId: shop, status: 'member' as const,
+    detail: TEAM_RUN_READY.member, runId: 'shop-run' };
+  data.cards[1]!.runGate = { cardId: stock, canStart: true, dependencies: [predecessor] };
+  expect(managerSignals(data, report)).toMatchObject([{ kind: 'handoff', target: stock }]);
+  expect(managerSignals({ ...data, projectPauseState: 'paused' }, report)).toEqual([]);
+  expect(managerSignals({ ...data, queueState: 'running' }, report)).toEqual([]);
+  predecessor.runId = 'later';
+  expect(managerSignals(data, report)).toEqual([]);
+  expect(managerReportKey({ ...data, observedAt: 'later' })).toBe(managerReportKey(data));
+});
+
+async function attention() {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const oldShow = HTMLDialogElement.prototype.showModal;
+  const oldClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const read = vi.fn(async () => overview);
+  const save = vi.fn(async (input: TeamCoordinationSave) => ({ ...scope, cardId: input.cardId, group: { id: 'new' } }));
+  const analyze = vi.fn();
+  const open = vi.fn();
+  vi.stubGlobal('studio', { teamManagerCoordination: read, saveTeamCoordination: save, analyzeTeamCoordination: analyze });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    HTMLDialogElement.prototype.showModal = oldShow; HTMLDialogElement.prototype.close = oldClose;
+    host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
+  });
+  const render = (memberId = 'owner', latest: TeamManagerCoordinationOverview | undefined | null = undefined,
+    data = board, offline = false) => act(async () => root.render(
+      <TeamManagerAttention {...scope} board={data} memberId={memberId} offline={offline} overview={latest} onOpenCard={open} />));
+  const find = (selector: string) => document.querySelector<HTMLButtonElement>(selector);
+  const click = (selector: string) => act(async () => find(selector)!.click());
+  const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  return { render, read, save, analyze, open, find, click, advance };
+}
+
+it('reviews the exact evidence suggestion through the existing editor without an implicit save or model call', async () => {
+  const ui = await attention();
+  await ui.render();
+  await ui.advance();
+  expect(ui.read).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'owner' });
+  await ui.click('.manager-signal-summary');
+  await ui.click('.manager-signal-review');
+  expect(ui.read).toHaveBeenCalledTimes(2);
+  expect(ui.find('.manager-agreement textarea')?.value).toBe(proposal.agreement);
+  expect(ui.save).not.toHaveBeenCalled();
+  await ui.click('.manager-agreement button[type=submit]');
+  expect(ui.save).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'owner', cardId: shop,
+    expectedCards: proposal.expectedCards, cardIds: [shop, stock], groupId: null, expectedRevision: 0, agreement: proposal.agreement });
+  expect(ui.analyze).not.toHaveBeenCalled();
+  expect(ui.find('.manager-signal-saved')).not.toBeNull();
+});
+
+it('reuses the timeline overview, never offers a member a binding action, and checks access again on editing', async () => {
+  const ui = await attention();
+  await ui.render('member', { ...overview, canManage: false });
+  await ui.click('.manager-signal-summary');
+  expect(ui.find('.manager-signal-review')).toBeNull();
+  expect(ui.read).not.toHaveBeenCalled();
+  await ui.click('.manager-signal-cards button');
+  expect(ui.open).toHaveBeenCalledWith(shop);
+  await ui.render('owner', overview);
+  await ui.click('.manager-signal-summary');
+  ui.read.mockResolvedValueOnce({ ...overview, proposals: [] });
+  await ui.click('.manager-signal-review');
+  expect(ui.find('.manager-agreement button[type=submit]')?.disabled).toBe(true);
+  await ui.render('owner', overview, board, true);
+  expect(ui.find('.manager-signal-dialog')).toBeNull();
+  expect(ui.save).not.toHaveBeenCalled();
+});
+
+it('discards late results for another account and consults the server only after material board changes', async () => {
+  const ui = await attention();
+  const pending = deferred<typeof overview>();
+  ui.read.mockReturnValueOnce(pending.promise);
+  await ui.render();
+  await ui.advance();
+  await ui.render('other');
+  await act(async () => pending.resolve(overview));
+  expect(ui.find('.manager-signal-summary')).toBeNull();
+  ui.read.mockResolvedValueOnce({ ...overview, canManage: false });
+  await ui.advance();
+  await ui.render('other', undefined, { ...board, observedAt: 'later' });
+  await ui.advance();
+  expect(ui.read).toHaveBeenCalledTimes(2);
+  expect(ui.find('.manager-signal-summary')).toBeTruthy();
+  await ui.render('other', undefined, { ...board, cards: board.cards.map(c => ({ ...c, revision: 2 })) });
+  expect(ui.find('.manager-signal-summary')).toBeNull();
+  await ui.advance();
+  expect(ui.find('.manager-signal-summary')).toBeNull();
+  expect(ui.read).toHaveBeenCalledTimes(3);
 });

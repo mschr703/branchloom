@@ -26,6 +26,7 @@ export interface TeamManagerScope {
   projectId: string;
 }
 export interface TeamManagerAnalysis extends TeamManagerScope {
+  expectedMemberId?: string;
   expectedManagerId: string;
   expectedManagerRevision: number;
 }

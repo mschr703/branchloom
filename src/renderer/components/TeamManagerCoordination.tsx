@@ -13,11 +13,14 @@ import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
 interface Props extends TeamManagerScope {
-  memberId?: string;
+  memberId: string;
+  canManage?: boolean;
   board: CollaborativeTeamBoard;
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
   standalone?: boolean;
+  /** A board hint opens the same editor. The authenticated read must still contain the exact suggestion. */
+  review?: { proposal: TeamManagerProposal; current: boolean; cancel: () => void; saving: (pending: boolean) => void };
   refresh: number;
   cardEditing: boolean;
   onEditing: (value: boolean) => void;
@@ -38,7 +41,8 @@ const runState = { waiting: 'Lauf fehlt', running: 'Läuft', uncertain: 'Lauf un
 const status = { waiting: 'Wartet', running: 'Läuft', failed: 'Prüfung fehlgeschlagen', blocked: 'Blockiert',
   unchecked: 'Ungeprüft', passed: 'Feldnamen stimmen überein' };
 const isOffline = (reason: unknown) => /Coordinator is unavailable|HTTP 5\d\d|worker is unavailable/.test(String(reason));
-const denied = (reason: unknown) => /Team access was revoked|Team action is not permitted/.test(String(reason));
+export const managerAccessDenied = (reason: unknown) =>
+  /Team access was revoked|Team action is not permitted|Team account changed|Teamkonto hat sich geändert|HTTP 40[13]/.test(String(reason));
 const asDate = (stamp: string) => Number.isFinite(Date.parse(stamp))
   ? new Date(stamp).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -204,12 +208,12 @@ function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<strin
 }
 
 export function TeamManagerCoordination(props: Props) {
-  if (typeof window.studio?.teamManagerCoordination !== 'function') return null;
-  return <ProjectManager key={[props.workspaceId, props.projectId, props.memberId].join('/')} {...props} />;
+  if (!props.memberId || typeof window.studio?.teamManagerCoordination !== 'function') return null;
+  return <ProjectManager key={[props.workspaceId, props.projectId, props.memberId, props.canManage].join('/')} {...props} />;
 }
 
-function ProjectManager({ workspaceId, projectId, memberId, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied, deviceSuggestions, standalone = false }: Props) {
+function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, review, standalone = false }: Props) {
   const panelId = useId();
   const [expanded, setExpanded] = useState(standalone);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
@@ -219,7 +223,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [results, setResults] = useState<TeamManagerProposal[] | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
-  const [draft, setDraft] = useState<Editor | null>(null);
+  const [draft, setDraft] = useState<Editor | null>(() => review ? startEdit(review.proposal) : null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
@@ -227,17 +231,17 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
   const analysis = useRef(0);
   const writes = useRef(0);
   const writing = useRef(false);
-  const scope = { workspaceId, projectId };
+  const scope = { workspaceId, projectId, expectedMemberId: memberId };
   const ready = state === 'ready' && !offline;
-  const canAnalyze = !standalone && report?.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
+  const canAnalyze = workspaceAllows !== false && !standalone && report?.canManage && report.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
     && typeof window.studio.teamManagerSettings === 'function';
-  const canManage = report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
+  const canManage = workspaceAllows !== false && report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
 
   useLayoutEffect(() => {
     onEditing(Boolean(draft));
     return () => onEditing(false);
   }, [Boolean(draft), onEditing]);
-  useEffect(() => () => { reads.current++; writes.current++; analysis.current++; }, []);
+  useLayoutEffect(() => () => { reads.current++; writes.current++; analysis.current++; }, []);
 
   useEffect(() => {
     let active = true;
@@ -250,12 +254,12 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
       pending = true;
       const request = ++reads.current;
       try {
-        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId });
+        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
         if (!active || request !== reads.current) return;
         if (next.workspaceId !== workspaceId || next.projectId !== projectId) throw new Error('Invalid project');
         setReport(next); setState('ready');
         if (!next.canManage) { setDraft(null); setNotice(''); }
-        if (!next.canAnalyze) { analysis.current++; setAnalyzing(false); setResults(null); }
+        if (!next.canManage || !next.canAnalyze) { analysis.current++; setAnalyzing(false); setResults(null); }
       } catch (reason) {
         if (!active || request !== reads.current) return;
         const missing = /HTTP (404|405|501)|unterstützt noch keine Agentenabsprachen/.test(String(reason));
@@ -264,14 +268,14 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
         analysis.current++;
         setReport(null); setDraft(null); setResults(null); setAnalyzing(false); setNotice('');
         setState(missing ? 'unsupported' : 'failed');
-        if (denied(reason)) onAccessDenied();
+        if (managerAccessDenied(reason)) onAccessDenied();
       } finally { pending = false; }
     }
     void read();
     const timer = window.setInterval(read, 15_000);
     document.addEventListener('visibilitychange', read);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [workspaceId, projectId, offline, refresh, retry, onAccessDenied]);
+  }, [workspaceId, projectId, memberId, offline, refresh, retry, onAccessDenied]);
 
   // A settings read is never a request to run the model.
   useEffect(() => {
@@ -282,11 +286,13 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
       const current = ++generation;
       setSettings(null);
       try {
-        const profile = await window.studio.teamManagerSettings(workspaceId);
+        const profile = await window.studio.teamManagerSettings(workspaceId, memberId);
         if (live && current === generation && profile.workspaceId === workspaceId && profile.agentId
           && profile.agentEnabled !== false && (!profile.agentKind || profile.agentKind === 'codex'))
           setSettings(profile);
-      } catch { /* Without a confirmed profile only automatic suggestions are available. */ }
+      } catch (reason) {
+        if (live && current === generation && managerAccessDenied(reason)) onAccessDenied();
+      }
     }
     function changed(event: Event) {
       if ((event as CustomEvent).detail?.workspaceId !== workspaceId) return;
@@ -295,7 +301,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
     void load();
     window.addEventListener('branchloom:team-manager-settings-changed', changed);
     return () => { live = false; window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
-  }, [workspaceId, canAnalyze, expanded, ready]);
+  }, [workspaceId, memberId, canAnalyze, expanded, ready, onAccessDenied]);
 
   const cards = new Map(board.cards.map(card => [card.id, card]));
   const proposals = report ? proposalsFor(report, deviceSuggestions ?? results ?? [], cards, standalone) : [];
@@ -312,6 +318,8 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
   const orderLocked = board.queueState === 'running' || board.projectPauseState !== 'active';
   const conflict = Boolean(row && (orderChanged || !latest || identity(row) !== identity(latest) || unavailable(row, cards)
     || row.cardIds.some(id => row.expectedCards[id] !== latest.expectedCards[id])
+    || (review && (!review.current || 'groupId' in latest || latest.source !== 'evidence' || latest.agreement !== row.agreement
+      || latest.reason !== review.proposal.reason || row.cardIds.some(id => !cards.has(id) || cards.get(id)?.completedAt)))
     || (saved && 'groupId' in latest && (saved.revision !== latest.revision || saved.expectedMessages !== latest.expectedMessages))));
   const locked = Boolean(latest && running(latest, cards));
   const check = draft?.enabled ? draft.check : null;
@@ -331,6 +339,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
       if (request === analysis.current) setResults(items);
     } catch (reason) {
       if (request !== analysis.current) return;
+      if (managerAccessDenied(reason)) { onAccessDenied(); return; }
       setNotice('Die KI-Analyse ist fehlgeschlagen. Prüfe das Managerprofil und die Verbindung.');
       setRetry(value => value + 1);
     } finally { if (request === analysis.current) setAnalyzing(false); }
@@ -342,13 +351,14 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
     const { cardIds, expectedCards } = draft.item;
     const cardId = cardIds[0]!;
     const order: TeamRunOrderChange | undefined = draft.order && selection && memberId ? {
-      ...scope, expectedMemberId: memberId, action: 'add', confirmed: true, mutationId: draft.order.mutationId,
+      workspaceId, projectId, expectedMemberId: memberId, action: 'add', confirmed: true, mutationId: draft.order.mutationId,
       childCardId: selection.after.id, expectedChildRevision: selection.after.revision,
       prerequisiteCardId: selection.before.id, expectedPrerequisiteRevision: selection.before.revision,
     } : undefined;
     if (draft.order && !order) return;
     const request = ++writes.current;
     writing.current = true;
+    review?.saving(true);
     reads.current++;
     setSaving(true); setNotice('');
     try {
@@ -364,6 +374,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
       onSaved(cardId);
     } catch (reason) {
       if (request !== writes.current) return;
+      if (managerAccessDenied(reason)) { onAccessDenied(); return; }
       if (isOffline(reason)) setState('offline');
       setNotice(isOffline(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden den aktuellen Stand.'
         : order && String(reason).includes(TEAM_ORDER_CYCLE) ? 'Diese Reihenfolge würde einen Kreis bilden. Prüfe die Vorgänger beider Karten.'
@@ -372,7 +383,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
         : 'Änderung nicht bestätigt. Prüfe die beteiligten Karten und die aktuelle Absprache.');
     } finally {
       if (request === writes.current) {
-        writing.current = false; setSaving(false); setRetry(value => value + 1);
+        writing.current = false; review?.saving(false); setSaving(false); setRetry(value => value + 1);
       }
     }
   }
@@ -414,6 +425,7 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
     </li>;
   }
 
+  if (review && (!draft || state === 'unsupported')) return <p role="status">Die Absprache ist nicht mehr verfügbar. Prüfe deinen Zugriff und die beteiligten Karten.</p>;
   if (state === 'unsupported') return null;
   const summary = !ready ? state === 'offline' || offline ? 'Offline' : state === 'failed' ? 'Nicht verfügbar' : 'Wird geladen…'
     : draft ? 'Entwurf' : !entries.length ? 'Keine Beziehungen erkannt'
@@ -443,12 +455,12 @@ function ProjectManager({ workspaceId, projectId, memberId, board, offline, refr
           <p>Die Agenten erhalten die Absprache und dürfen Fragen, Antworten und Hinweise austauschen. Es startet kein Lauf.</p>
           {saved && <p className="manager-wait">Die Bestätigung erstellt eine neue Version. Bisherige Meldungen und offene Fragen entfallen.</p>}
         </fieldset>
-        {conflict ? <p role="alert">Der Teamstand hat sich geändert. Kopiere bei Bedarf deinen Text und prüfe den aktuellen Stand vor einer neuen Bestätigung.</p>
+        {review && state === 'loading' ? <p role="status">Kartenstand wird geprüft …</p> : conflict ? <p role="alert">Der Teamstand hat sich geändert. Kopiere bei Bedarf deinen Text und prüfe den aktuellen Stand vor einer neuen Bestätigung.</p>
           : locked && <p role="status">Warte auf das Ende der beteiligten Läufe.</p>}
         <div className="manager-actions">
           <button type="submit" className="secondary-button small" disabled={!canSave}>{saving ? 'Speichert…'
             : draft.order ? 'Absprache und Reihenfolge bestätigen' : 'Absprache bestätigen'}</button>
-          <button type="button" className="text-button" disabled={saving} onClick={() => { setDraft(null); setNotice(''); }}>Abbrechen</button>
+          <button type="button" className="text-button" disabled={saving} onClick={() => { setDraft(null); setNotice(''); review?.cancel(); }}>Abbrechen</button>
         </div>
       </form> : <>
         {settings && canAnalyze && <div className="manager-ai">

@@ -1,14 +1,21 @@
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup } from '../shared/team-agent-setup';
+import type Database from 'better-sqlite3';
+import type { ReviewBaseLocal } from '../shared/team-review-base';
+import { reviewBaseMessages } from '../shared/team-review-base';
+import { validManagerId } from '../shared/team-manager-check-validation';
+import { COMMIT, jointHash } from './team-joint-files';
+import { discardReviewCandidate, hasLocalReviewCommit, makeReviewCheckout, reviewCheckoutPath } from './team-joint-checkout';
+import { installLocalReviewBase, savedStage, stageKey } from './team-review-base-local';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import type { TeamRemoteClient } from './team-remote-client';
 import { emptyTeamCommit } from './team-agent-seed';
 import { needsShortCheckout, prepareEmptyTeamCheckout, readTeamCheckoutHead } from './team-agent-checkout';
 
-type Remote = Pick<TeamRemoteClient, 'workspace' | 'teamAgentBase' | 'saveTeamAgentBase' | 'checkoutSession' | 'memberRunForCard'>;
+type Remote = Pick<TeamRemoteClient, 'workspace' | 'teamAgentBase' | 'saveTeamAgentBase' | 'checkoutSession' | 'memberRunForCard' | 'jointResult'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout' | 'deviceId'>;
 type Session = Awaited<ReturnType<Remote['checkoutSession']>>;
 
-const changed = 'Der gemeinsame Projektstand hat sich geändert. Bitte neu laden.';
+const changed = reviewBaseMessages.changed;
 const noAccess = 'Für dieses Projekt fehlt die Startberechtigung. Bitte den Owner um Freigabe.';
 
 export class TeamAgentSetupService {
@@ -16,15 +23,19 @@ export class TeamAgentSetupService {
   private readonly candidates = new Map<string, { actor: string; path: string; head: string; revision: number }>();
 
   constructor(private readonly remote: Remote, private readonly device: Device,
-    private readonly userDataDirectory: string, private readonly pickFolder: () => Promise<string | null>) {}
+    private readonly userDataDirectory: string, private readonly pickFolder: () => Promise<string | null>,
+    private readonly db?: Database.Database) {
+    if (db) installLocalReviewBase(db);
+  }
 
-  private async access(scope: TeamAgentScope, ownerOnly = false, previous?: Session) {
+  private async access(scope: TeamAgentScope, ownerOnly = false, previous?: Session, denied: string = noAccess) {
     const { workspaceId, projectId } = scope;
     const actor = previous ?? await this.remote.checkoutSession(workspaceId);
+    if (scope.expectedMemberId !== undefined && scope.expectedMemberId !== actor.memberId) throw new Error(denied);
     const workspace = await this.remote.workspace(workspaceId);
     const project = workspace.projects.find((item) => item.id === projectId);
     if (workspace.member.id !== actor.memberId || !project?.canStartAgent ||
-      (ownerOnly && workspace.member.role !== 'owner')) throw new Error(noAccess);
+      (ownerOnly && workspace.member.role !== 'owner')) throw new Error(denied);
     return this.remote.checkoutSession(workspaceId, actor);
   }
 
@@ -104,6 +115,68 @@ export class TeamAgentSetupService {
     await this.access(scope, false, actor);
     this.device.setCheckout(scope.workspaceId, scope.projectId, actor.memberId, path);
     return this.status(scope, current, actor);
+  }
+
+  /** Link a private copy of the exact current commit. Never reset, switch or clean a user's checkout. */
+  async useLocalReviewBase(input: ReviewBaseLocal): Promise<TeamAgentSetup> {
+    if (!input || input.confirmed !== true || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)
+      || typeof input.commit !== 'string' || !COMMIT.test(input.commit)
+      || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw Error(changed);
+    const { workspaceId, projectId, memberId, commit, expectedRevision } = input;
+    const project = { workspaceId, projectId };
+    const actor = await this.access(project, false, undefined, reviewBaseMessages.denied);
+    if (actor.memberId !== memberId) throw Error(reviewBaseMessages.denied);
+    const device = this.device.deviceId();
+    const selected = this.device.checkout(workspaceId, projectId, memberId);
+    if (!selected) throw Error(reviewBaseMessages.missing);
+    const head = await readTeamCheckoutHead(selected);
+    const key = stageKey(input, device, actor.fingerprint, commit, expectedRevision);
+    const local = head === commit || await hasLocalReviewCommit(selected, commit);
+    // Prefer a separately acquired Git object over a prior (possibly withdrawn) transfer.
+    // A prepared folder is a separate repository and cannot supply objects to the selected one.
+    const stage = !local && this.db ? savedStage(this.db, key, input, commit) : null;
+    const verify = async () => {
+      if (await readTeamCheckoutHead(selected) !== head) throw Error(changed);
+      await this.access(project, false, actor, reviewBaseMessages.denied);
+      const current = await this.remote.teamAgentBase(project, actor.memberId);
+      if (current.kind !== 'commit' || current.commit !== commit || current.revision !== expectedRevision) throw Error(changed);
+      if (stage) {
+        if (stage.original !== jointHash([selected, head])) throw Error(changed);
+        const approval = await this.remote.jointResult(stage.scope, { action: 'review-base-active', confirmed: true,
+          deviceId: device, seal: stage.seal, stageId: stage.stageId, commit, expectedRevision }, actor) as Record<string, unknown>;
+        if (!approval || Object.entries(stage.scope).some(([k, v]) => approval[k] !== v)
+          || approval.seal !== stage.seal || approval.stageId !== stage.stageId || approval.commit !== commit
+          || approval.baseRevision !== expectedRevision) throw Error(changed);
+      }
+      await this.remote.checkoutSession(workspaceId, actor);
+      if (this.device.deviceId() !== device || this.device.checkout(workspaceId, projectId, memberId) !== selected)
+        throw Error(changed);
+      return current;
+    };
+    const before = await verify();
+    if (head === commit) return this.status(project, before, actor);
+    if (!local && !stage) throw Error(reviewBaseMessages.missing);
+    const copy = stage?.checkout ?? await makeReviewCheckout(this.userDataDirectory, selected, commit)
+      .catch(() => { throw Error(reviewBaseMessages.missing); });
+    let linked = false;
+    try {
+      const directory = await reviewCheckoutPath(this.userDataDirectory, copy);
+      const current = await verify();
+      if (await reviewCheckoutPath(this.userDataDirectory, copy) !== directory) throw Error(changed);
+      await this.remote.checkoutSession(workspaceId, actor);
+      if (this.device.deviceId() !== device || this.device.checkout(workspaceId, projectId, memberId) !== selected)
+        throw Error(changed);
+      const link = () => {
+        this.device.setCheckout(workspaceId, projectId, memberId, directory);
+        this.db?.prepare('DELETE FROM local_review_base_stages WHERE id = ?').run(key);
+      };
+      if (this.db) this.db.transaction(link).immediate();
+      else link();
+      linked = true;
+      return { ...current, checkoutPath: directory, localCommit: commit, ready: true };
+    } finally {
+      if (!stage && !linked) await discardReviewCandidate(this.userDataDirectory, copy);
+    }
   }
 
   async publish(input: PublishTeamAgentBase): Promise<TeamAgentSetup> {
