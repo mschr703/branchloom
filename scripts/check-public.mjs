@@ -11,7 +11,9 @@ const files = stagedInventory.toString('utf8').split('\0').filter(Boolean).map((
   return { hash: match[2], file: entry.slice(separator + 1) };
 });
 const forbiddenPath = /(^|\/)(?:\.env(?:\..*)?|\.kangentic|\.claude|\.codex|data|browser-profile|transcripts?|team-[^/]+\.bin(?:\.[^/]+\.tmp)?)(\/|$)|\.(?:secret|bundle|sqlite(?:-wal|-shm)?|pem|p12|key|log)$/i;
+const accessCode = /(?:BL[CS]1\.[a-zA-Z0-9_-]{12,}|BL1\.[a-zA-Z0-9_-]{1,400}\.[a-zA-Z0-9_-]{12,})/;
 const forbiddenText = [
+  { category: 'Branchloom access code', pattern: new RegExp(accessCode.source, 'g') },
   { category: 'private key', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
   { category: 'credential token', pattern: /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/g },
   { category: 'environment credential', pattern: /\b(?:OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY)\s*[:=]\s*["']?[^\s"'#]{16,}/gi },
@@ -34,6 +36,10 @@ function checkContent(label, content) {
 const stagedBlobs = [];
 for (const { file, hash } of files) {
   const normalized = file.replaceAll('\\', '/');
+  if (accessCode.test(normalized)) {
+    failures.push('Branchloom access code in a staged path');
+    continue;
+  }
   if (forbiddenPath.test(normalized)) {
     failures.push(`${file}: forbidden staged path`);
     continue;
@@ -113,7 +119,9 @@ if (entries.length) {
     if (!match || match[1] !== entry.hash) throw new Error('Invalid Git object inventory');
     if (match[2] !== 'blob') continue;
     const size = Number(match[3]);
-    const label = entry.path || entry.hash.slice(0, 12);
+    const privatePath = accessCode.test(entry.path);
+    if (privatePath) failures.push('Branchloom access code in a historical path');
+    const label = !privatePath && entry.path || entry.hash.slice(0, 12);
     const historical = `${label} [history ${entry.hash.slice(0, 12)}]`;
     if (forbiddenPath.test(label.replaceAll('\\', '/'))) failures.push(`${historical}: forbidden historical path`);
     if (size > 10 * 1024 * 1024) failures.push(`${historical}: blob exceeds 10 MiB`);

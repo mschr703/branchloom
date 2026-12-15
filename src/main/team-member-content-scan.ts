@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
 
+// Kept with the dependency-free scanner so its source worker can run directly in Node.
+export const branchloomAccessCode = /(?:BL[CS]1\.[a-zA-Z0-9_-]{12,}|BL1\.[a-zA-Z0-9_-]{1,400}\.[a-zA-Z0-9_-]{12,})/;
+
 const HASH = /^[0-9a-f]{40,64}$/i;
 const MAX_COMMITS = 30;
 const MAX_TREE_ENTRIES = 20_000;
@@ -31,7 +34,7 @@ export interface MemberContentScan {
 interface TreeEntry { mode: string; type: string; oid: string; path: string }
 
 function safePath(path: string): string {
-  if (!path || path.length > 300 || path.startsWith('/') || /^[a-z]:/i.test(path) ||
+  if (!path || path.length > 300 || branchloomAccessCode.test(path) || path.startsWith('/') || /^[a-z]:/i.test(path) ||
       /[\\\x00-\x1f\x7f\ufffd]/.test(path) ||
       path.split('/').some((part) => !part || part === '.' || part === '..') ||
       /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})/.test(path)) {
@@ -46,7 +49,7 @@ function sensitivePath(path: string): boolean {
 }
 
 export function containsKnownCredential(text: string): boolean {
-  return /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i.test(text) ||
+  return branchloomAccessCode.test(text) || /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i.test(text) ||
     /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/.test(text) ||
     /\b(?:OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN)\s*[:=]\s*["']?[^\s"'#]{16,}/i.test(text) ||
     /\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?key)\s*["']?\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{20,}/i.test(text) ||

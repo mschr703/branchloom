@@ -28,6 +28,15 @@ describe('public repository guard', () => {
     expect(checkedFile('readme.md', '# Jarvis Studio\n').status).toBe(0);
   });
 
+  it.each(['BLS1.', 'BLC1.', 'BL1.' + 'x'.repeat(30) + '.'])('blocks %s access codes in content and paths without echoing', prefix => {
+    const example = prefix + 'x'.repeat(42) + '-';
+    for (const result of [checkedFile('sample.txt', example), checkedFile(example + '.txt', 'ordinary text')]) {
+      expect(result.status).toBe(1);
+      expect(result.output).toContain('Branchloom access code');
+      expect(result.output).not.toContain(example);
+    }
+  });
+
   it('rejects a staged token without printing it', () => {
     const token = 'sk-' + 'x'.repeat(24);
     const result = checkedFile('config.ts', `export const example = '${token}';\n`);

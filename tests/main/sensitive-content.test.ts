@@ -8,7 +8,8 @@ import { discussTaskDraft } from '../../src/main/task-draft';
 import { discussIdea } from '../../src/main/ideas';
 import { proposeWorkflow } from '../../src/main/workflow-planner';
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
-import { assertSafeModelContext, scanModelContext } from '../../src/main/sensitive-content';
+import { containsKnownCredential } from '../../src/main/team-member-content-scan';
+import { assertSafeModelContext, scanModelContext, sharedTeamTitle, redactSensitiveText } from '../../src/main/sensitive-content';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -25,6 +26,15 @@ function fixture() {
 }
 
 describe('model handoff guard', () => {
+  it.each(['BLS1.', 'BLC1.', 'BL1.' + 'x'.repeat(48) + '.'])('hides %s codes in titles, handoffs and Git changes', prefix => {
+    const code = prefix + 'a'.repeat(42) + '-';
+    const text = 'Karte ' + code;
+    expect(containsKnownCredential(text)).toBe(true);
+    expect(redactSensitiveText(text)).toEqual({ text: 'Karte [ausgeblendet: Branchloom-Zugangscode]', redacted: true });
+    expect(sharedTeamTitle('a'.repeat(151) + text)).toEqual('[Sensitive title hidden]');
+    expect(() => assertSafeModelContext([{ field: 'Karte', text }])).toThrow('Branchloom-Zugangscode');
+  });
+
   it('names field, line and category without returning detected values', () => {
     const token = 'sk-' + 'q'.repeat(24);
     const fields = [{ field: 'Beschreibung', text: `First line\nuse ${token}` }];
