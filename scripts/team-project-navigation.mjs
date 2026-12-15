@@ -95,14 +95,17 @@ export function teamProjectNavigation(waitFor) {
     await waitFor(() => page.evaluate(`document.querySelector('.team-workspace-code-join input')?.checkVisibility()`),
       'one-code join form');
     const code = `BL1.${Buffer.from(invite.coordinatorUrl, 'ascii').toString('base64url')}.${invite.inviteSecret}`;
-    await page.evaluate(`(() => {
-      const fields = document.querySelectorAll('.team-workspace-code-join input');
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      for (const [field, value] of [[fields[0], ${JSON.stringify(code)}], [fields[1], 'Member']]) {
-        set.call(field, value);
+    // A configured build initially asks only for the code. Wait for the
+    // self-hosted name field after the form has identified that code.
+    for (const [selector, value] of [['input[autocomplete="off"]', code], ['input[autocomplete="name"]', 'Member']]) {
+      await waitFor(() => page.evaluate(`(() => {
+        const field = document.querySelector('.team-workspace-code-join ' + ${JSON.stringify(selector)});
+        if (!field?.checkVisibility() || field.disabled) return false;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
         field.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    })()`);
+        return true;
+      })()`), 'available invitation field');
+    }
     await waitFor(() => page.evaluate(`(() => {
       const form = document.querySelector('.team-workspace-code-join');
       const submit = form?.querySelector('button[type="submit"]:not(:disabled)');
