@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ShieldCheck, Square } from 'lucide-react';
-import type { CardDisclosureCategory, CardDisclosureCheck } from '../../shared/card-disclosure-check';
+import type { CardDisclosureCategory, CardDisclosureCheck, CardDisclosureMonitor } from '../../shared/card-disclosure-check';
+import { notifyInboxChanged } from '../decision-navigation';
 
 const summary = {
   clear: 'Keine bekannten Muster gefunden',
@@ -21,9 +22,74 @@ const categories: Record<CardDisclosureCategory, string> = {
   unreadable: 'Nicht vollständig lesbare Inhalte',
 };
 
-export function CardDisclosurePanel({ cardId, paused }: { cardId: string; paused: boolean }) {
-  const [result, setResult] = useState<CardDisclosureCheck>();
+type Props = { projectId: string; cardId: string; paused: boolean; reviewId?: string };
+
+function useDisclosureMonitor({ projectId, cardId, paused, reviewId }: Props, manual: boolean) {
+  const [monitor, setMonitor] = useState<CardDisclosureMonitor>();
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  useEffect(() => {
+    if (!window.studio.cardDisclosureMonitor || saving || manual) return;
+    let live = true;
+    let reading = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      if (reading || document.hidden) return;
+      clearTimeout(timer);
+      reading = true;
+      let delay = 20_000;
+      try {
+        const next = await window.studio.cardDisclosureMonitor({ cardId, reviewId });
+        if (!live) return;
+        setLoadError(false);
+        const result = next.result;
+        if (result && 'fingerprint' in result && (result.cardId !== cardId || (reviewId && result.fingerprint !== reviewId))) {
+          setMonitor({ enabled: next.enabled, pending: false, result: { state: 'stale' } });
+        } else setMonitor(next);
+        if (next.pending) delay = 2_000;
+      } catch {
+        if (live) {
+          setMonitor(previous => previous && { enabled: previous.enabled, pending: false });
+          setLoadError(true);
+        }
+      } finally {
+        reading = false;
+        if (live && !paused) timer = setTimeout(read, delay);
+      }
+    };
+    void read();
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      live = false; clearTimeout(timer);
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [cardId, reviewId, paused, saving, manual]);
+
+  async function change(enabled: boolean) {
+    if (!monitor || saving) return;
+    setSaving(true); setSaveError(false);
+    try {
+      const saved = await window.studio.setDisclosureMonitorEnabled({ projectId, enabled });
+      setMonitor({ enabled: saved, pending: false });
+      notifyInboxChanged();
+    } catch { setSaveError(true); }
+    finally { setSaving(false); }
+  }
+  const error = saveError ? 'Die Einstellung konnte nicht gespeichert werden.'
+    : loadError ? 'Lokaler Prüfstand konnte nicht geladen werden.' : '';
+  return { monitor, saving, error, change };
+}
+
+export function CardDisclosurePanel(props: Props) {
+  const { cardId, paused } = props;
+  const [manual, setManual] = useState<CardDisclosureCheck>();
   const [busy, setBusy] = useState(false);
+  const { monitor, saving, error, change } = useDisclosureMonitor(props, busy || !!manual);
+  const result = manual ?? monitor?.result;
+  const loading = !!window.studio.cardDisclosureMonitor && !monitor && !error;
   const [stopping, setStopping] = useState(false);
   const generation = useRef(0);
   const active = useRef(false);
@@ -42,16 +108,16 @@ export function CardDisclosurePanel({ cardId, paused }: { cardId: string; paused
   }, [cardId]);
 
   useEffect(() => {
-    if (!result || !('fingerprint' in result)) return;
-    if (paused) { setResult({ state: 'stale' }); return; }
+    if (!manual || !('fingerprint' in manual)) return;
+    if (paused) { setManual({ state: 'stale' }); return; }
     let live = true;
     let pending = false;
-    const source = { cardId, fingerprint: result.fingerprint };
+    const source = { cardId, fingerprint: manual.fingerprint };
     const recheck = async () => {
       if (document.hidden || pending) return;
       pending = true;
       const same = await window.studio.cardDisclosureCurrent(source).catch(() => false);
-      if (live && !same) setResult({ state: 'stale' });
+      if (live && !same) setManual({ state: 'stale' });
       pending = false;
     };
     void recheck();
@@ -63,19 +129,19 @@ export function CardDisclosurePanel({ cardId, paused }: { cardId: string; paused
       document.removeEventListener('visibilitychange', recheck);
       window.removeEventListener('focus', recheck);
     };
-  }, [cardId, result, paused]);
+  }, [cardId, manual, paused]);
 
   async function check() {
-    if (busy || paused || active.current) return;
+    if (busy || paused || active.current || loading || monitor?.pending) return;
     const call = ++generation.current;
     restoreFocus.current = document.activeElement === control.current;
-    setBusy(true); setResult(undefined);
+    setBusy(true); setManual(undefined);
     active.current = true;
     try {
       const next = await window.studio.checkCardDisclosure(cardId);
       if (generation.current !== call) return;
-      setResult('fingerprint' in next && next.cardId !== cardId ? { state: 'stale' } : next);
-    } catch { if (generation.current === call) setResult({ state: 'failed' }); }
+      setManual('fingerprint' in next && next.cardId !== cardId ? { state: 'stale' } : next);
+    } catch { if (generation.current === call) setManual({ state: 'failed' }); }
     finally {
       if (generation.current === call) { active.current = false; setBusy(false); setStopping(false); }
     }
@@ -89,25 +155,38 @@ export function CardDisclosurePanel({ cardId, paused }: { cardId: string; paused
   }
 
   return <section className="card-disclosure-panel" aria-label="Lokaler Schutz vor unbeabsichtigter Veröffentlichung">
-    <h3>Sensible Inhalte vor der Übernahme</h3>
-    <p>Prüft die Commits zwischen Ziel und Ergebnis auf mögliche Zugangsdaten und vertrauliche Dateipfade. Auch später gelöschte Zwischenstände zählen.</p>
-    <small>Die Prüfung läuft lokal. Sie zeigt nur Kategorien und Anzahlen und erteilt keine Freigabe.</small>
+    {!busy && !paused && result && 'fingerprint' in result ? null : <>
+      <h3>Sensible Inhalte vor der Übernahme</h3>
+      <p>Prüft die Commits zwischen Ziel und Ergebnis auf mögliche Zugangsdaten und vertrauliche Dateipfade. Auch später gelöschte Zwischenstände zählen.</p>
+      <small>Die Prüfung läuft lokal. Sie zeigt nur Kategorien und Anzahlen und erteilt keine Freigabe.</small>
+    </>}
     {busy ? <div className="card-check-working">
       <span role="status">{stopping ? 'Stopp angefordert…' : 'Commits werden geprüft…'}</span>
       <button ref={control} type="button" className="secondary-button" disabled={stopping} onClick={() => void stop()}>
         <Square size={14} aria-hidden="true" />Stoppen</button>
-    </div> : paused ? <p role="status">Das Projekt ist angehalten.</p> : <>
+    </div> : paused ? <p role="status">Das Projekt ist angehalten.</p>
+      : loading ? <p role="status">Prüfstand wird geladen…</p>
+      : monitor?.pending ? <p role="status">Lokale Prüfung vorgemerkt. Das Ergebnis erscheint hier.</p> : <>
       {result && ('fingerprint' in result ? <div className="card-disclosure-report" role="status">
         <h3>{summary[result.state]}</h3>
         <p>Ziel <code>{result.targetHead.slice(0, 8)}</code> → Ergebnis <code>{result.sourceHead.slice(0, 8)}</code></p>
-        <small>{result.scannedBlobs} {result.scannedBlobs === 1 ? 'Dateiversion geprüft' : 'Dateiversionen geprüft'} · <time dateTime={result.checkedAt}>{new Date(result.checkedAt).toLocaleString('de-DE')}</time></small>
+        <small>{manual ? 'Lokal' : 'Automatisch lokal geprüft'} · {result.scannedBlobs} {result.scannedBlobs === 1 ? 'Dateiversion' : 'Dateiversionen'} · <time dateTime={result.checkedAt}>{new Date(result.checkedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></small>
         {!!result.findings.length && <ul>{result.findings.map(item =>
           <li key={item.category}>{categories[item.category]} <strong>{item.count}</strong></li>)}</ul>}
         {result.state !== 'clear' && <p>Prüfe die Änderungen lokal, bevor du den Stand teilst.</p>}
+        <small>Die Prüfung erteilt keine Freigabe.</small>
       </div> : <p role="status">{reasons[result.state]}</p>)}
       <button ref={control} type="button" className="primary-button" onClick={() => void check()}>
         <ShieldCheck size={16} aria-hidden="true" />{result ? 'Erneut prüfen' : 'Commits lokal prüfen'}
       </button>
     </>}
+    {monitor && <label className="card-design-notices">
+      <input type="checkbox" checked={monitor.enabled} disabled={saving} onChange={event => void change(event.currentTarget.checked)} />
+      <span>Neue Integrationsstände automatisch prüfen
+        <small>Nur für lokale Karten dieses Projekts auf diesem Gerät. Bei Funden oder Prüflücken erscheint ein Hinweis unter „Entscheidungen“. Kein Modellaufruf.</small>
+        {monitor.enabled && <small>Ausschalten stoppt die automatischen Prüfungen und löscht ihre Ergebnisse.</small>}
+      </span>
+    </label>}
+    {error && <p className="inline-error" role="alert">{error}</p>}
   </section>;
 }

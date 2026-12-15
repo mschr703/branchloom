@@ -17,6 +17,8 @@ import { TeamProjectDiscussion } from './TeamProjectDiscussion';
 import { DeviceTeamManager } from './DeviceTeamManager';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
+import { TeamJointResults, TeamShareSwitch } from './TeamJointResults';
+import { TeamMemberReviewRoutePanel } from './TeamMemberReviewRoutePanel';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
 import './team-workspace-view.css';
@@ -203,9 +205,11 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
       (member.role !== 'developer' && member.role !== 'editor')) {
       return projectMemberAccess(member);
     }
-    return <>{projectMemberAccess(member, false)}
+    return <><span className="team-grant-description">{projectMemberAccess(member, false)}</span>
       <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
-        workspaceId={workspaceId} projectId={projectId} member={member} onSaved={onRoleChanged} /></>;
+        workspaceId={workspaceId} projectId={projectId} member={member} onSaved={onRoleChanged} />
+      {currentMemberId && <TeamShareSwitch workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId}
+        member={member} onSaved={onRoleChanged} />}</>;
   }
 
   return <section className="team-members-overview team-people" aria-label="Mitglieder" data-setup={Boolean(projectSetup)}>
@@ -356,6 +360,16 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   const [rosterError, setRosterError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
   const refreshMembers = () => setRefreshToken((value) => value + 1);
+  const membersVisible = area === 'team' && workArea === 'members';
+  const readPresence = useRef(membersVisible);
+  useLayoutEffect(() => {
+    if (readPresence.current === membersVisible) return;
+    readPresence.current = membersVisible;
+    setPresence([]); setPresenceState('loading');
+    // Keep the roster timer running across tabs. On return, renew the snapshot
+    // together because board reports and presence leases share one read start.
+    if (membersVisible) setRefreshToken(value => value + 1);
+  }, [membersVisible]);
   const [managerRunFocus, setManagerRunFocus] = useState<{ cardId: string; runId: string; token: number } | null>(null);
   const selectedProject = workspace?.projects.find((item) => item.id === projectId);
   const owner = workspace?.member.role === 'owner';
@@ -406,16 +420,19 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         }
         setWorkspace(next);
         const startedAt = Date.now();
+        const includePresence = readPresence.current;
         const [boardResult, roster, locations] = await Promise.allSettled([
           window.studio.teamBoard({ workspaceId, projectId }), window.studio.teamProjectMembers({ workspaceId, projectId }),
-          area === 'team' ? window.studio.teamProjectPresence({ workspaceId, projectId }) : Promise.resolve([]),
+          includePresence ? window.studio.teamProjectPresence({ workspaceId, projectId }) : Promise.resolve([]),
         ]);
         if (!active) return;
         if (boardResult.status === 'rejected') throw boardResult.reason;
         setBoard(boardResult.value); setError('');
         setReadStartedAt(startedAt);
-        setPresence(locations.status === 'fulfilled' ? locations.value : []);
-        setPresenceState(locations.status === 'fulfilled' ? 'live' : 'unavailable');
+        if (includePresence && readPresence.current) {
+          setPresence(locations.status === 'fulfilled' ? locations.value : []);
+          setPresenceState(locations.status === 'fulfilled' ? 'live' : 'unavailable');
+        }
         if (roster.status === 'rejected') {
           setMembers(null); setHosted(null); setRosterError(messageOf(roster.reason)); previousRoster = '';
           return;
@@ -516,12 +533,16 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
           canAssignColors={owner} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
         {workArea === 'manager' && <>
+          {board && memberId && !managerOffline && <TeamJointResults key={memberId} {...scoped} memberId={memberId}
+            board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
           {deviceManager ? board && (!managerOffline || managerEditing)
             ? <DeviceTeamManager key={memberId} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">Für den Manager wird der aktuelle Teamzugriff benötigt.</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />}
-          <TeamManagerActivity {...scoped} isOwner={owner} visibleCards={board?.cards.map((card) => card.id) ?? []}
+          {owner && memberId && !localOwner && typeof window.studio.teamMemberReviewRoute === 'function' &&
+            <TeamMemberReviewRoutePanel key={memberId} {...scoped} memberId={memberId} offline={managerOffline} />}
+          <TeamManagerActivity {...scoped} isOwner={owner} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
             onOpenCard={openCard} onOpenRun={(cardId, runId) => {
               if (!allowLeave()) return;
               setManagerRunFocus((current) => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));

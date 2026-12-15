@@ -1,0 +1,130 @@
+import { savedCardPlanningContext } from '../shared/card-planning-context';
+import type Database from 'better-sqlite3';
+import type { TeamCoordinationRef } from '../shared/team-coordination';
+import { projectPauseRequested } from './project-pause';
+import type { StudioStore } from './store';
+import { resolveTeamAgentBase } from './team-agent-base';
+import { coordinationForCard } from './team-coordination';
+import { managerGroupResult } from './team-manager-results';
+import { activeMemberReviewRoute } from './team-member-review-route';
+import { teamMemberHasProjectCapability, type TeamMemberRun } from './team-workspace';
+
+type Route = NonNullable<ReturnType<typeof activeMemberReviewRoute>>;
+type Move = (store: StudioStore, cardId: string, targetId: string, revision: number) => number;
+
+/** Only an owner-approved field check can authorize a grouped move on behalf of an agent-only member. */
+function approvedGroup(store: StudioStore, projectId: string, ownerId: string, group: TeamCoordinationRef) {
+  return !!store.db.prepare(`SELECT 1 FROM team_coordination_groups g
+    JOIN team_manager_checks c ON c.group_id = g.id AND c.revision = g.revision
+    WHERE g.project_id = ? AND g.id = ? AND g.revision = ? AND g.updated_by = ?`)
+    .get(projectId, group.id, group.revision, ownerId);
+}
+
+/** Restoring a withdrawn permission later must not revive an earlier, waiting result. */
+export function withdrawMemberReview(db: Database.Database, projectId: string, memberId: string, individualOnly = false) {
+  db.prepare(`DELETE FROM team_member_review_candidates WHERE moved_at IS NULL AND (? = 0 OR group_id IS NULL)
+    AND run_id IN (SELECT id FROM team_member_runs WHERE project_id = ? AND actor_id = ?)`)
+    .run(Number(individualOnly), projectId, memberId);
+}
+
+/** A repeat reservation never refreshes this snapshot or opts an older run into a new rule. */
+export function reserveMemberReview(store: StudioStore, run: TeamMemberRun, group?: TeamCoordinationRef): void {
+  const route = activeMemberReviewRoute(store.db, run.projectId);
+  if (!route || (group ? !approvedGroup(store, run.projectId, route.ownerId, group)
+    : !teamMemberHasProjectCapability(store.db, run.actorId, run.projectId, 'manage_task'))) return;
+  const card = store.card(run.cardId);
+  if (card.columnId !== route.columns.sourceColumnId || card.completedAt) return;
+  store.db.prepare(`INSERT INTO team_member_review_candidates
+    (run_id, owner_id, route_revision, source_column_id, target_column_id, group_id, group_revision,
+      actor_account_id, role_revision, card_updated_at, latest_session_id)
+    SELECT ?, ?, ?, ?, ?, ?, ?, hosted_account_id, role_revision, ?, ? FROM team_members
+    WHERE id = ? AND workspace_id = ? AND role <> 'viewer' AND revoked_at IS NULL`)
+    .run(run.id, route.ownerId, route.revision, card.columnId, route.columns.targetColumnId,
+      group?.id ?? null, group?.revision ?? null, card.updatedAt, store.latestSession(card.id)?.id ?? null,
+      run.actorId, run.workspaceId);
+}
+
+type Candidate = {
+  run_id: string; card_id: string; actor_id: string; card_revision: number; card_plan_context: string;
+  base_commit: string; base_revision: number; latest_session_id: string | null;
+};
+
+/** Recheck every participant, including a peer that may have reported before a restart. */
+function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, group: TeamCoordinationRef | null, runId: string) {
+  const { projectId } = reporting;
+  const row = store.db.prepare(`SELECT p.run_id, p.latest_session_id, r.card_id, r.actor_id, r.card_revision,
+      r.card_plan_context, r.base_commit, r.base_revision
+    FROM team_member_review_candidates p
+    JOIN team_member_runs r ON r.id = p.run_id AND r.project_id = @projectId
+    JOIN team_projects t ON t.project_id = r.project_id AND t.workspace_id = r.workspace_id
+    JOIN team_members m ON m.id = r.actor_id AND m.workspace_id = t.workspace_id
+    JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id
+    JOIN team_member_run_events started ON started.run_id = r.id AND started.kind = 'running'
+      AND started.actor_id = r.actor_id AND started.project_id = r.project_id AND started.card_id = r.card_id
+    WHERE p.run_id = @runId AND p.reported = @alreadyReported AND p.moved_at IS NULL
+      AND p.owner_id = @ownerId AND p.route_revision = @revision
+      AND p.source_column_id = @sourceColumnId AND p.target_column_id = @targetColumnId
+      AND p.group_id IS @groupId AND p.group_revision IS @groupRevision
+      AND m.hosted_account_id IS p.actor_account_id AND m.role_revision = p.role_revision AND m.role <> 'viewer'
+      AND c.archived_at IS NULL AND c.completed_at IS NULL AND c.column_id = p.source_column_id
+      AND c.updated_at = p.card_updated_at AND c.content_revision = r.card_revision
+      AND r.state = 'succeeded' AND r.exit_code = 0 AND r.stop_requested_at IS NULL
+      AND r.updated_at <= @reportedAt AND json_array_length(r.changed_paths_json) BETWEEN 1 AND 99
+      AND NOT EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM team_member_runs newer WHERE newer.card_id = r.card_id AND newer.rowid > r.rowid)
+      AND NOT EXISTS (SELECT 1 FROM team_agent_launches WHERE card_id = r.card_id AND state IN ('pending','dispatching'))
+      AND NOT EXISTS (SELECT 1 FROM integration_items WHERE card_id = r.card_id AND state <> 'integrated')`)
+    .get({ runId, projectId, alreadyReported: Number(runId !== reporting.id), reportedAt: reporting.updatedAt,
+      ownerId: route.ownerId, revision: route.revision, ...route.columns,
+      groupId: group?.id ?? null, groupRevision: group?.revision ?? null }) as Candidate | undefined;
+  if (!row || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
+    || (!group && !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'manage_task'))
+    || (store.latestSession(row.card_id)?.id ?? null) !== row.latest_session_id
+    || savedCardPlanningContext(store.card(row.card_id)) !== row.card_plan_context) return null;
+  return row;
+}
+
+/** Called once, inside the authenticated terminal report transaction. A savepoint protects the report
+ * from a failed move and ensures that a pair is either moved together or left unchanged. */
+export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move: Move): void {
+  if (run.state !== 'succeeded' || run.exitCode !== 0 || run.stopRequestedAt || !run.changedPaths.length
+    || run.changedPaths.length >= 100) return;
+  const { db } = store;
+  const { projectId } = run;
+  try {
+    db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM team_member_review_candidates WHERE run_id = ? AND reported = 0').get(run.id)
+        || projectPauseRequested(store, projectId) || store.projectQueue(projectId).state === 'running') return;
+      const route = activeMemberReviewRoute(db, projectId);
+      if (!route) return;
+      const group = coordinationForCard(store, run.cardId);
+      if (group && (group.stale || !group.check || !approvedGroup(store, projectId, route.ownerId, group))) return;
+      const current = eligible(store, run, route, group, run.id);
+      if (!current) return;
+      db.prepare('UPDATE team_member_review_candidates SET reported = 1 WHERE run_id = ?').run(run.id);
+      const moves = [current];
+      if (group) {
+        const status = managerGroupResult(db, group);
+        if (status.state !== 'passed' || status.runs.length !== 2
+          || !status.runs.some(r => r.cardId === run.cardId && r.runId === run.id)) return;
+        const peer = status.runs.find(r => r.cardId !== run.cardId);
+        if (!peer?.runId) return;
+        const other = eligible(store, run, route, group, peer.runId);
+        if (!other || other.card_id !== peer.cardId) return;
+        moves.push(other);
+      }
+      const base = resolveTeamAgentBase(store, projectId, current.base_revision > 0);
+      if (!base.commit || moves.some(row => row.base_commit !== base.commit || row.base_revision !== base.revision)) return;
+      const receipt = db.prepare(`UPDATE team_member_review_candidates SET committed_revision = ?, moved_at = ?
+        WHERE run_id = ? AND moved_at IS NULL`);
+      const movedAt = new Date().toISOString();
+      if (movedAt < run.updatedAt) return;
+      for (const row of moves) {
+        const revision = move(store, row.card_id, route.columns.targetColumnId, row.card_revision);
+        if (receipt.run(revision, movedAt, row.run_id).changes !== 1) throw new Error('Review move was already recorded.');
+      }
+    })();
+  } catch {
+    // Keep the accepted device report. A retry of that report must never trigger a second move.
+  }
+}

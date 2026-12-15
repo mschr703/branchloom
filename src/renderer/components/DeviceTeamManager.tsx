@@ -5,6 +5,7 @@ import { deviceManagerErrors as codes } from '../../shared/device-manager';
 import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
 import { AgentIdentity } from './AgentIdentity';
+import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './device-team-manager.css';
 
@@ -87,9 +88,15 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
   const current = useRef(version);
   const generation = useRef(0);
   const running = useRef(false);
+  const pendingProfile = useRef<(DeviceManagerSettings['profiles'][number] & { revision: number }) | null>(null);
+  const profileChoice = useRef<HTMLSelectElement>(null);
+  const focusProfile = useRef(false);
   const questionBox = useRef<HTMLTextAreaElement>(null);
   const previewPanel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (projection) previewPanel.current?.focus(); }, [projection]);
+  useLayoutEffect(() => {
+    if (!busy && focusProfile.current) { focusProfile.current = false; profileChoice.current?.focus(); }
+  }, [busy, agentId]);
   const dirty = Boolean(settings && agentId !== (settings.agentId ?? ''));
   const selected = settings?.profiles.find(p => p.id === agentId);
   const available = selected && !choosing && !dirty && settings;
@@ -122,9 +129,22 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
   }, [scope]);
   useEffect(() => {
     const key = ++generation.current;
+    const created = pendingProfile.current;
+    pendingProfile.current = null;
     setBusy('load');
     void window.studio.deviceManagerSettings(scope).then(next => {
-      if (key === generation.current) acceptSettings(next);
+      if (key !== generation.current) return;
+      acceptSettings(next);
+      // Saving a local profile neither grants manager access nor assigns it to a team.
+      if (!created) return;
+      if (next.revision !== created.revision) {
+        setNotice('Die Managerauswahl hat sich geändert. Prüfe das aktuelle Profil.');
+      } else if (!next.profiles.some(p => p.id === created.id && p.name === created.name && p.model === created.model)) {
+        setNotice('Das Profil wurde lokal gespeichert. Es ist für den Manager nicht verfügbar.');
+      } else {
+        focusProfile.current = true;
+        setAgentId(created.id);
+      }
     }).catch(reason => {
       if (key === generation.current) { setSettings(null); setNotice(messages[safeCode(reason)]); }
     }).finally(() => { if (key === generation.current) setBusy(null); });
@@ -185,7 +205,7 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
         <span><LockKeyhole size={13} aria-hidden="true" /> Nur für dich</span>
       </header>
       {settings ? <>
-        <div className="device-manager-profile">
+        {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
           {available ? <>
             <AgentIdentity agentId={selected.id} name={selected.name} kind="codex" role="management" />
             {selected.model && <span>{selected.model}</span>}
@@ -193,7 +213,7 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
               onClick={() => setChoosing(true)}>Profil ändern</button>}
           </> : <>
           <label>Festes Profil
-            <select value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
+            <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
               clear(); setAgentId(event.currentTarget.value);
             }}>
               <option value="">Kein Agent</option>
@@ -208,9 +228,16 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
             setChoosing(false); setAgentId(settings.agentId ?? '');
           }}>Abbrechen</button>}
           </>}
-        </div>
-        {!available && <p>{!settings.profiles.length ? 'Für den Manager brauchst du ein aktives Codex-CLI-Standardprofil auf diesem Gerät.'
-          : 'Wähle dein Profil für dieses Team. Die Antwort ist privat. Absprachen teilst du separat.'}</p>}
+        </div>}
+        {!settings.profiles.length ? <div className="device-manager-create">
+          <p role="status">{busy === 'load' ? 'Profil wird geprüft …'
+            : 'Für den Manager brauchst du ein aktives Codex-CLI-Standardprofil auf diesem Gerät.'}</p>
+          {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
+            onSaved={({ id, name, model }) => {
+              pendingProfile.current = { id, name, model, revision: settings.revision };
+              clear(); setRetry(value => value + 1);
+            }} />}
+        </div> : !available && <p>Wähle dein Profil für dieses Team. Die Antwort ist privat. Absprachen teilst du separat.</p>}
         {available && <>
           {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>Frage zum Projekt
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}

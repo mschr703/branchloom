@@ -51,7 +51,8 @@ export function showInboxNotification(item: GlobalInboxItem, preferences: Notifi
   if (item.agentId && preferences.mutedAgentIds.includes(item.agentId)) return false;
   if (item.kind === 'session') return preferences.agentRuns;
   if (item.kind === 'workflow' || item.kind === 'queue') return preferences.workflows;
-  if (item.kind === 'plan' || item.kind === 'diff' || item.kind === 'qa' || item.kind === 'guest' || item.kind === 'design') return preferences.reviews;
+  if (item.kind === 'plan' || item.kind === 'diff' || item.kind === 'qa' || item.kind === 'guest'
+    || item.kind === 'design' || item.kind === 'disclosure') return preferences.reviews;
   return false;
 }
 

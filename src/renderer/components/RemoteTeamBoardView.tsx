@@ -2,7 +2,7 @@ import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Layers2, Play, Search } from 'lucide-react';
+import { Files, Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -32,6 +32,7 @@ import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
+import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
 import './team-workspace-view.css';
@@ -82,6 +83,9 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{CARD_PRIORITIES.find((item) => item.value === card.priority)?.label ?? card.priority}</span> : null}</span>
     <strong>{card.title}</strong>
     <TeamQuestionHint cardId={card.id} link={card.coordination} />
+    {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
+      <Files size={13} aria-hidden="true" /> Prüfbericht geteilt
+    </span>}
     {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
     <CardPresenceLines cardId={card.id} people={people} members={members} />
     {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
@@ -221,16 +225,20 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
       if (loading) return;
       loading = true;
       try {
-        const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, afterSequence: cursor });
+        const afterSequence = cursor;
+        const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, afterSequence });
         if (!active) return;
-        cursor = page.events.at(-1)?.sequence ?? cursor;
-        setRunEvents((current) => cursor && current.length
-          ? [...current, ...page.events.filter((event) => !current.some((item) => item.sequence === event.sequence))].slice(-30)
-          : page.events.slice(-30));
+        // A group completion can attach a review receipt to an earlier success. Use the
+        // next scheduled poll for one bounded snapshot, never re-arm from a snapshot.
+        const added = page.events.filter(event => event.sequence > afterSequence);
+        const refreshReceipts = afterSequence > 0 && added.some(event => event.kind === 'succeeded');
+        cursor = refreshReceipts ? 0 : (added.at(-1)?.sequence ?? afterSequence);
+        if (!afterSequence) setRunEvents(added.slice(-30));
+        else if (added.length) setRunEvents(current => [...current, ...added].slice(-30));
         setRunEventsError(false);
       } catch (reason) {
         if (!active) return;
-        if (!isTransportOutage(errorText(reason))) setRunEvents([]);
+        if (!isTransportOutage(errorText(reason))) { cursor = 0; setRunEvents([]); }
         setRunEventsError(true);
       } finally { loading = false; }
     };
@@ -531,6 +539,8 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
         {board.cards.length}{board.truncated ? '+' : ''} {board.cards.length === 1 && !board.truncated ? 'Karte' : 'Karten'}
         {' · '}{board.columns.length} {board.columns.length === 1 ? 'Spalte' : 'Spalten'}
       </> : 'Verbindung wird geprüft'}</span></div>
+      {board && ownMemberId && !offline && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          board={board} members={members} key={ownMemberId} onCard={selectCard} />}
       <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button>
       {board && rights && ownMemberId && !offline && (rights.canCreateCard || (rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
@@ -615,12 +625,21 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
         requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
         onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
           void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
+      {selected.coordination && ownMemberId && !offline && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          board={board} members={members} key={ownMemberId + selected.id} groupId={selected.coordination.id} />}
       {visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
         visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}
           projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult && !offline} /> : null}
       {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? 'Der lokale Agentenlauf ist beendet.' : 'Der lokale Agentenlauf ist fehlgeschlagen oder wurde gestoppt.'} Der Abschlussbericht für Lauf #{pendingReport.runId.slice(0, 8)} wartet auf Bestätigung. Nach einer Wiederverbindung wird nur dieser Bericht erneut gesendet.</p> : null}
       {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice('Priorität gespeichert.')} />
         <TeamCardColumnControl key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? 'Spalte gespeichert. Agent auf dem Host gestartet.' : state ? 'Spalte gespeichert. Prüfe den Agentenstart im Host.' : 'Spalte gespeichert. Kein Agent gestartet.')} /></> : null}
+      {rights.canStartAgent === false && rights.canEditDraft && !offline && !workerBusy && board.projectPauseState === 'active' &&
+        members?.some(member => member.id === ownMemberId && member.projectAccess === 'edit' && member.canEditDraft &&
+          member.canStartAgent === false && (member.role === 'developer' || member.role === 'editor')) &&
+        <p className="remote-agent-permission" role="note">
+          Bitte den Team-Owner <bdi>{members.find(member => member.role === 'owner')?.displayName}</bdi> um die
+          Freigabe „Agentenstart“ für dieses Projekt. Danach kannst du hier einen Agenten auf deinem Gerät starten.
+        </p>}
       {rights.canStartAgent ? <section className="remote-member-worker" aria-label="Eigener Agent">
         <div className="remote-member-worker-heading"><strong>Auf meinem Gerät ausführen</strong>
           <span>{visibleMemberRun ? 'Lauf auf dieser Karte vorhanden' : 'Noch kein Mitgliederlauf'}</span></div>

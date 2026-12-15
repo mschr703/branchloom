@@ -61,28 +61,77 @@
   font-size: 13px;
 }
 .team-manager-activity :is(.team-activity-person, .team-active-run-identity) > * { min-width: 0; }
-.team-manager-activity .team-activity-recent { margin: 10px 0 4px; }
-.team-manager-activity .team-manager-update-list { margin-top: 6px; }
+.team-manager-activity .team-activity-recent { margin: 16px 0 4px; }
+.team-manager-activity .team-activity-recent > p { max-width: 72ch; margin: 4px 0; color: var(--muted); }
+.team-manager-activity .team-active-member-runs h4 {
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.team-manager-activity .team-active-member-runs li .text-button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border);
+  padding-inline: 0;
+  min-width: 0;
+  font-weight: 500;
+}
+.team-manager-activity .team-active-member-runs li .text-button:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
+.team-manager-activity .team-active-member-runs li .text-button:active { transform: scale(.98); }
+.team-manager-activity .team-activity-entry,
+.team-manager-activity .team-activity-reference { min-width: 0; }
+.team-manager-activity .team-activity-reference {
+  display: grid;
+  justify-items: end;
+  text-align: right;
+  gap: 2px;
+}
+.team-manager-activity .team-activity-entry p {
+  max-width: 72ch;
+  margin: 4px 0;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.team-manager-activity .team-activity-entry details[open] {
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  margin-top: 4px;
+}
 .team-manager-activity .team-manager-update-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) auto auto minmax(72px, .7fr);
+  grid-template-columns: 108px minmax(0, 1fr) minmax(140px, 18%);
   align-items: baseline;
-  gap: 3px 14px;
+  gap: 4px 16px;
   font-size: 13px;
   padding: 8px 0;
 }
-.team-manager-activity .team-manager-update-list .team-manager-activity-kind { min-width: 0; }
+.team-manager-activity .team-manager-update-list li > time { grid-column: 1; grid-row: 1; margin: 0; }
+.team-manager-activity .team-manager-update-list .team-manager-activity-kind { min-width: 0; font-weight: 500; }
+.team-manager-activity .team-activity-question-count,
+.team-manager-activity .team-manager-update-list li[data-event-kind="question"] .team-manager-activity-kind {
+  color: var(--warning);
+}
 .team-manager-activity .team-manager-update-list :is(time, small) { font-size: 12px; }
-.team-manager-activity .team-manager-update-list small { grid-column: -2; text-align: right; }
+.team-manager-activity .team-activity-entry time { margin: 0; }
+.team-manager-activity .team-activity-review-move { display: block; margin-top: 4px; }
 .team-manager-activity .team-member-run-counts p { font-size: 13px; }
 .team-manager-activity .team-manager-event-details li,
 .team-manager-activity .team-member-run-counts li { font-size: 13px; }
 .team-manager-activity p.inline-error { color: var(--danger); }
-@container team-activity (max-width: 690px) {
-  .team-manager-activity .team-manager-update-list li { grid-template-columns: minmax(0, 1fr) auto; }
-  .team-manager-activity .team-manager-update-list time { grid-column: 2; grid-row: 1; }
-  .team-manager-activity .team-manager-update-list small { grid-column: 1; text-align: left; }
-  .team-manager-activity .team-manager-update-list li > button { justify-self: end; }
+@container team-activity (max-width: 610px) {
+  .team-manager-activity .team-manager-update-list li { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
+  .team-manager-activity .team-activity-entry { grid-column: 1 / -1; }
+  .team-manager-activity .team-manager-update-list li > time { grid-row: 2; }
+  .team-manager-activity .team-activity-reference {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+  }
 }
 @container team-activity (max-width: 360px) {
   .team-manager-activity .team-activity-heading h3 { flex-basis: 100%; }

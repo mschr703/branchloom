@@ -11,6 +11,7 @@ import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import './card-checks.css';
 
 type Mode = 'proof' | 'design' | 'disclosure';
+type CheckRequest = { mode: 'design' | 'disclosure'; id: string; token: number };
 type Props = {
   card: Card;
   agents: AgentPreset[];
@@ -18,6 +19,7 @@ type Props = {
   paused: boolean;
   focusReportId?: string;
   focusDesignReview?: { id: string; token: number } | null;
+  focusDisclosureReview?: { id: string; token: number } | null;
   hasPrompt?: boolean;
   onDraft: (question: string, agentId: string) => void;
   onOpenQa: () => void;
@@ -33,21 +35,23 @@ function automatic(projectId: string) {
 export function CardChecks(props: Props) {
   const { card } = props;
   const [open, setOpen] = useState(false);
-  const [designRequest, setDesignRequest] = useState<{ id: string; token: number } | null>(null);
-  const requestId = props.focusDesignReview?.id;
-  const requestToken = props.focusDesignReview?.token;
+  const [request, setRequest] = useState<CheckRequest | null>(null);
+  const requested = props.focusDisclosureReview ?? props.focusDesignReview;
+  const requestMode = props.focusDisclosureReview ? 'disclosure' : 'design';
+  const requestId = requested?.id;
+  const requestToken = requested?.token;
   useEffect(() => {
     if (!requestId || requestToken === undefined) return;
-    setDesignRequest({ id: requestId, token: requestToken });
+    setRequest({ mode: requestMode, id: requestId, token: requestToken });
     setOpen(true);
-  }, [requestId, requestToken]);
+  }, [requestMode, requestId, requestToken]);
   const [auto, setAuto] = useState(() => automatic(card.projectId));
   const [proof, setProof] = useState<CardProofCheck>();
   const [problem, setProblem] = useState('');
   const [generation, setGeneration] = useState(0);
   const enabled = !card.archivedAt && typeof window !== 'undefined' && typeof window.studio?.cardProofReview === 'function';
   useEffect(() => {
-    if (!enabled || (!auto && !open)) return;
+    if (!enabled || ((!auto || props.paused) && !open)) return;
     let live = true;
     let pending = false;
     const read = async () => {
@@ -61,10 +65,10 @@ export function CardChecks(props: Props) {
       } finally { pending = false; }
     };
     void read();
-    const timer = auto ? setInterval(read, 8_000) : undefined;
+    const timer = auto && !props.paused ? setInterval(read, 8_000) : undefined;
     document.addEventListener('visibilitychange', read);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [auto, open, enabled, card.id, card.updatedAt, generation]);
+  }, [auto, open, enabled, props.paused, card.id, card.updatedAt, generation]);
 
   if (!enabled) return null;
   function setAutomatic(value: boolean) {
@@ -75,12 +79,12 @@ export function CardChecks(props: Props) {
   }
   return <>
     <button type="button" className="text-button card-check-trigger" onClick={() => {
-      setDesignRequest(null); setProof(undefined); setProblem(''); setOpen(true);
+      setRequest(null); setProof(undefined); setProblem(''); setOpen(true);
     }} aria-haspopup="dialog" title="Zweitmeinung zu Nachweisen und Design">
       <ShieldCheck size={16} aria-hidden="true" />
       {auto && proof ? labels[proof.state] : 'Zweitmeinung'}
     </button>
-    {open && <CheckDialog key={designRequest?.token ?? 'normal'} {...props} focusDesignReview={designRequest}
+    {open && <CheckDialog key={request ? request.mode + ':' + request.id + ':' + request.token : 'normal'} {...props} request={request}
       auto={auto} proof={proof} problem={problem}
       onDismiss={() => setOpen(false)} onRefresh={() => setGeneration(i => i + 1)} onAuto={setAutomatic} />}
   </>;
@@ -100,15 +104,16 @@ function ImagePreview({ image }: { image: string }) {
   </div>;
 }
 
-type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: string;
+type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: string; request: CheckRequest | null;
   onDismiss: () => void; onRefresh: () => void; onAuto: (value: boolean) => void };
 
-function CheckDialog({ card, agents, agentId, paused, focusReportId, focusDesignReview, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
+function CheckDialog({ card, agents, agentId, paused, focusReportId, request, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
   proof, problem, onRefresh }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const running = useRef<VisualCheckSource | null>(null);
   const serial = useRef(0);
-  const [mode, setMode] = useState<Mode>(focusDesignReview ? 'design' : 'proof');
+  const [mode, setMode] = useState<Mode>(request?.mode ?? 'proof');
+  const focusDesignReview = request?.mode === 'design' ? request : null;
   const [captures, setCaptures] = useState<CardQaReport[]>([]);
   const [reportId, setReportId] = useState(focusDesignReview?.id ?? '');
   const preferredReport = useRef(focusDesignReview?.id || focusReportId);
@@ -259,7 +264,8 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, focusDesign
         <RefreshCw size={15} aria-hidden="true" /></button>}
     </div>
 
-    {mode === 'disclosure' ? <CardDisclosurePanel cardId={card.id} paused={paused} /> : mode === 'proof' ? <>
+    {mode === 'disclosure' ? <CardDisclosurePanel projectId={card.projectId} cardId={card.id} paused={paused}
+      reviewId={request?.mode === 'disclosure' ? request.id : undefined} /> : mode === 'proof' ? <>
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {proof ? <div className="card-check-answer" role="status">
         <h3>{proof.state === 'documented' && <Check size={16} />} {labels[proof.state]}</h3>

@@ -29,6 +29,9 @@ async function setup() {
     teamBoard: vi.fn().mockResolvedValue(board),
     teamProjectMembers: vi.fn().mockResolvedValue([owner, teammate]),
     teamProjectPresence: vi.fn().mockResolvedValue(presence),
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: scope.workspaceId, revision: 1, initiative: 'attentive' }),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
+    teamActiveMemberRuns: vi.fn().mockResolvedValue({ observedAt, runs: [], truncated: false }),
     teamAgentSetup: vi.fn().mockResolvedValue({ kind: 'unset', canManage: true, revision: 0, ready: false }),
     pendingTeamJoin: vi.fn().mockResolvedValue(null),
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
@@ -117,6 +120,51 @@ it('keeps the existing project navigation and links a member report to the canon
   await click('.team-people-setup-jump');
   expect(document.activeElement).toBe(host.querySelector('.team-people-setup'));
   expect(host.querySelector('.team-people-setup')?.textContent).toContain('Git-Ordner wählen');
+});
+
+it('polls presence only on Members and keeps a single roster interval across Manager and Discussion', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const { host, api, click } = await setup();
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(api.teamProjectPresence).toHaveBeenCalledExactlyOnceWith(scope);
+    await click('[data-area="manager"]');
+    await tick();
+    await tick();
+    await click('[data-area="discussion"]');
+    await tick();
+    expect(api.teamProjectPresence).toHaveBeenCalledTimes(1);
+    expect(api.teamProjectMembers).toHaveBeenCalledTimes(4);
+    expect(api.teamWorkspace).toHaveBeenCalledTimes(4);
+    expect(api.teamBoard).toHaveBeenCalledTimes(4);
+    await click('[data-area="members"]');
+    expect(api.teamProjectPresence).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('Online · Board');
+    await tick();
+    await tick();
+    expect(api.teamProjectPresence).toHaveBeenCalledTimes(4);
+    expect(api.teamProjectMembers).toHaveBeenCalledTimes(7);
+  } finally { vi.useRealTimers(); }
+});
+
+it('ignores a delayed presence answer from the previous visit until a fresh snapshot is available', async () => {
+  const { host, api, click } = await setup();
+  let releasePrevious!: () => void;
+  let releaseCurrent!: () => void;
+  api.teamProjectPresence
+    .mockReturnValueOnce(new Promise(resolve => { releasePrevious = () => resolve(presence); }))
+    .mockReturnValueOnce(new Promise(resolve => { releaseCurrent = () => resolve([]); }));
+  await poll();
+  await click('[data-area="discussion"]');
+  await click('[data-area="members"]');
+  expect(host.textContent).toContain('Live-Status wird geladen');
+  expect(host.textContent).not.toContain('Online · Board');
+  await act(async () => { releasePrevious(); });
+  expect(host.querySelector('.team-online-count')).toBeNull();
+  expect(host.textContent).not.toContain('Entwurf gerade bearbeitet');
+  await act(async () => { releaseCurrent(); });
+  expect(host.querySelector('.team-online-count')?.textContent).toBe('0 online');
+  expect(api.teamProjectPresence).toHaveBeenCalledTimes(3);
 });
 
 it('immediately clears people and controls if the authenticated viewer changes before a delayed roster read', async () => {

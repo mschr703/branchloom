@@ -1,9 +1,12 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import type { CardDisclosureCheck, CardDisclosureSource, CardDisclosureSummary } from '../shared/card-disclosure-check';
+import type { CardDisclosureCheck, CardDisclosureMonitor, CardDisclosureSource, CardDisclosureSummary } from '../shared/card-disclosure-check';
+import { cardDisclosure, claimPendingDisclosure, disclosureMonitorEnabled, finishDisclosure,
+  releaseDisclosure, setDisclosureMonitorEnabled, type DisclosureReview } from './disclosure-monitor';
 import { cardFingerprint, currentPreparedIntegration } from './integration-queue';
 import { projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
@@ -39,10 +42,12 @@ function snapshot(store: StudioStore, cardId: string) {
 type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
 type Visible = { source: Snapshot; controller: AbortController; reading?: Promise<boolean> };
 
-function inspect(source: Snapshot, signal: AbortSignal, timeout: number): Promise<CardDisclosureSummary | null> {
+type Range = { worktreePath: string; baseCommit: string; headCommit: string };
+function inspect(range: Range, signal: AbortSignal, timeout: number): Promise<CardDisclosureSummary | null> {
   return new Promise(resolve => {
+    if (signal.aborted) { resolve(null); return; }
     const worker = new Worker(join(__dirname, 'card-disclosure-worker' + extname(__filename)), {
-      workerData: { worktreePath: source.worktreePath, baseCommit: source.item.targetHead, headCommit: source.item.sourceHead },
+      workerData: range,
       env: localEnvironment(), execArgv: [], stdout: true, stderr: true,
       resourceLimits: { maxOldGenerationSizeMb: 96 },
     });
@@ -68,25 +73,102 @@ function inspect(source: Snapshot, signal: AbortSignal, timeout: number): Promis
   });
 }
 
-async function sameHead(path: string, expected: string, signal: AbortSignal, targetBranch?: string) {
-  const { stdout } = await git('git', ['--no-pager', 'rev-parse', 'HEAD', '--abbrev-ref', 'HEAD'], {
+async function sameHead(path: string, expected: string, signal: AbortSignal, targetBranch?: string, repositoryKey?: string) {
+  const { stdout } = await git('git', ['--no-pager', 'rev-parse', 'HEAD', '--abbrev-ref', 'HEAD',
+    ...(repositoryKey ? ['--path-format=absolute', '--git-common-dir'] : [])], {
     cwd: path, signal, encoding: 'utf8', windowsHide: true, timeout: 3_000, maxBuffer: 4096, env: localEnvironment(),
   });
-  const [head, branch] = stdout.trim().split(/\r?\n/);
+  const [head, branch, directory] = stdout.trim().split(/\r?\n/);
+  if (repositoryKey) {
+    if (!directory) return false;
+    const common = await realpath(directory);
+    if ((process.platform === 'win32' ? common.toLowerCase() : common) !== repositoryKey) return false;
+  }
   return head === expected && (targetBranch === undefined || branch === targetBranch);
 }
 
-/** One opt-in check and one ephemeral display per app. No database writes or approval side effects. */
+/** Manual checks stay ephemeral. Project opt-in work shares the worker slot, never the displayed manual result. */
 export class CardDisclosureCheckService {
-  private active?: { cardId: string; projectId: string; controller: AbortController };
+  private active?: { cardId: string; projectId: string; controller: AbortController; automatic?: boolean };
   private visible?: Visible;
   private closed = false;
 
   constructor(private readonly store: StudioStore, private readonly timeout = deadline) {}
 
+  setMonitor(input: { projectId: string; enabled: boolean }) {
+    const enabled = setDisclosureMonitorEnabled(this.store, input);
+    if (!enabled && this.active?.automatic && this.active.projectId === input.projectId) this.active.controller.abort();
+    return enabled;
+  }
+
+  /** Poll only pending rows, never Git or images on an inbox refresh. */
+  async runNext(): Promise<void> {
+    if (this.closed || this.active) return;
+    const next = claimPendingDisclosure(this.store);
+    if (!next) return;
+    const controller = new AbortController();
+    this.active = { controller, projectId: next.project_id, cardId: next.card_id, automatic: true };
+    try {
+      if (!await this.matchesReview(next, controller.signal)) {
+        if (!controller.signal.aborted) finishDisclosure(this.store, next, 'stale');
+        return;
+      }
+      const summary = await inspect({ worktreePath: next.worktree_path, baseCommit: next.target_head,
+        headCommit: next.source_head }, controller.signal, this.timeout).catch(() => null);
+      if (controller.signal.aborted) return;
+      const current = await this.matchesReview(next, controller.signal);
+      if (!controller.signal.aborted) finishDisclosure(this.store, next, current ? summary ?? 'failed' : 'stale');
+    } finally {
+      this.active = undefined;
+      releaseDisclosure(this.store, next);
+    }
+  }
+
+  // Unlike a manual integration preview, background work never runs a synchronous Git status or diff.
+  private async matchesReview(review: DisclosureReview, signal: AbortSignal) {
+    if (!review.repository_key || ![review.source_head, review.target_head].every(hash => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash))) return false;
+    const same = await Promise.all([
+      sameHead(review.worktree_path, review.source_head, signal, review.worktree_branch, review.repository_key),
+      sameHead(review.target_path, review.target_head, signal, review.target_branch, review.repository_key),
+    ]).catch(() => null);
+    if (signal.aborted || this.closed || !same?.every(Boolean)) return false;
+    const current = cardDisclosure(this.store, review.card_id);
+    return current?.id === review.id && current.worktree_path === review.worktree_path &&
+      current.target_path === review.target_path && current.repository_key === review.repository_key &&
+      current.worktree_branch === review.worktree_branch && current.target_branch === review.target_branch &&
+      cardFingerprint(this.store, review.card_id) === review.card_fingerprint;
+  }
+
+  async monitor(input: { cardId: string; reviewId?: string }): Promise<CardDisclosureMonitor> {
+    if (!input || typeof input.cardId !== 'string' || !input.cardId || input.cardId.length > 128 ||
+      (input.reviewId !== undefined && (typeof input.reviewId !== 'string' || !/^[a-f0-9]{32}$/.test(input.reviewId))))
+      throw new Error('Ungültiger Datenschutzhinweis.');
+    const { cardId, reviewId } = input;
+    const { projectId } = this.store.card(cardId);
+    const enabled = disclosureMonitorEnabled(this.store, projectId);
+    const item = enabled ? cardDisclosure(this.store, cardId) : undefined;
+    if (!item || (reviewId && reviewId !== item.id))
+      return { enabled, pending: false, ...(reviewId ? { result: { state: 'stale' } as const } : {}) };
+    if (item.state === 'pending') return { enabled, pending: true };
+    if (item.state === 'stale' || item.state === 'failed') return { enabled, pending: false, result: { state: item.state } };
+    if (!await this.matchesReview(item, new AbortController().signal)) {
+      return { enabled: !this.closed && disclosureMonitorEnabled(this.store, projectId), pending: false, result: { state: 'stale' } };
+    }
+    const findings: CardDisclosureSummary['findings'] = [
+      { category: 'credential', count: item.credentials }, { category: 'sensitive-path', count: item.paths },
+      { category: 'metadata', count: item.metadata }, { category: 'unreadable', count: item.unreadable },
+    ];
+    return { enabled, pending: false, result: {
+      cardId, fingerprint: item.id, targetHead: item.target_head, sourceHead: item.source_head,
+      checkedAt: item.checked_at, state: item.state, scannedBlobs: item.scanned,
+      findings: findings.filter(finding => finding.count > 0),
+    } };
+  }
+
   async check(cardId: string): Promise<CardDisclosureCheck> {
     if (this.closed) return { state: 'cancelled' };
-    if (this.active) return { state: 'busy' };
+    if (typeof cardId !== 'string' || !cardId || cardId.length > 128) return { state: 'unavailable' };
+    if (this.active || cardDisclosure(this.store, cardId)?.state === 'pending') return { state: 'busy' };
     this.cancel();
     const source = snapshot(this.store, cardId);
     if (!source) return { state: 'unavailable' };
@@ -94,7 +176,8 @@ export class CardDisclosureCheckService {
     const controller = new AbortController();
     this.active = { controller, cardId, projectId: item.projectId };
     try {
-      const summary = await inspect(source, controller.signal, this.timeout);
+      const summary = await inspect({ worktreePath: source.worktreePath, baseCommit: item.targetHead,
+        headCommit: item.sourceHead }, controller.signal, this.timeout);
       if (controller.signal.aborted) return { state: 'cancelled' };
       if (!summary) return { state: 'failed' };
       if (snapshot(this.store, cardId)?.fingerprint !== fingerprint) return { state: 'stale' };
@@ -113,7 +196,7 @@ export class CardDisclosureCheckService {
     visible.reading = this.matches(visible).catch(() => false).then(matches => {
       visible.reading = undefined;
       if (visible !== this.visible) return false;
-      if (!matches) this.cancel();
+      if (!matches) this.clearVisible();
       return matches;
     });
     return visible.reading;
@@ -137,15 +220,21 @@ export class CardDisclosureCheckService {
   }
 
   cancelCard(cardId: string) {
-    if (this.active?.cardId === cardId || this.visible?.source.item.cardId === cardId) this.cancel();
+    if (this.active?.cardId === cardId) this.active.controller.abort();
+    if (this.visible?.source.item.cardId === cardId) this.clearVisible();
   }
 
   cancelProject(projectId: string) {
-    if (this.active?.projectId === projectId || this.visible?.source.item.projectId === projectId) this.cancel();
+    if (this.active?.projectId === projectId) this.active.controller.abort();
+    if (this.visible?.source.item.projectId === projectId) this.clearVisible();
   }
 
   cancel() {
     this.active?.controller.abort();
+    this.clearVisible();
+  }
+
+  private clearVisible() {
     this.visible?.controller.abort();
     this.visible = undefined;
   }

@@ -18,6 +18,7 @@ import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
+import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
@@ -29,6 +30,8 @@ import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
+import { grantResultSharing, jointResultRequest } from './team-joint-results';
+import { JOINT_MAX_BODY } from './team-joint-files';
 import { suggestManagerRelations } from './team-manager-relations';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { listTeamManagerReplies, requestTeamManagerReply, teamManagerReplySource } from './team-manager-replies';
@@ -198,7 +201,17 @@ export class TeamCoordinatorHttp {
       });
     } catch (error) { server.close(); throw error; }
     this.server = server;
-    this.heartbeat = setInterval(() => { this.refreshPresence(); this.refreshWhiteboard(); }, 5_000);
+    let lastPrune = -Infinity;
+    this.heartbeat = setInterval(() => {
+      this.refreshPresence(); this.refreshWhiteboard();
+      const now = this.now();
+      if (now - lastPrune >= 60_000) {
+        lastPrune = now;
+        // Availability expires at read time even if a busy database delays this purge.
+        try { this.store.db.prepare('DELETE FROM team_joint_contributions WHERE shared_at <= ?').run(now - 86_400_000); }
+        catch { /* Retry at the next maintenance interval. */ }
+      }
+    }, 5_000);
     this.heartbeat.unref();
     this.address = `http://${host}:${(server.address() as AddressInfo).port}`;
     return this.address;
@@ -260,6 +273,14 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      const reviewRoute = /^\/v1\/projects\/([0-9a-f-]{36})\/member-review-route$/.exec(path);
+      if (reviewRoute && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = reviewRoute[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, request.method === 'GET'
+          ? readTeamMemberReviewRoute(this.store, actorCredential, projectId)
+          : saveTeamMemberReviewRoute(this.store, actorCredential, projectId, await body(request)));
+      }
       const agentBase = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-base$/.exec(path);
       if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = agentBase[1]!;
@@ -289,6 +310,20 @@ export class TeamCoordinatorHttp {
           memberQuestionsEnabled: value.memberQuestionsEnabled as boolean | undefined,
         });
         return reply(response, 200, { ...settings, repliesSupported: this.managerExecutor !== null });
+      }
+      const shareGrant = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/result-sharing$/.exec(path);
+      if (shareGrant && request.method === 'POST') {
+        if (!UUID.test(shareGrant[1]!) || requestUrl.search) throw Error('Invalid request body');
+        return reply(response, 200, grantResultSharing(this.store, actorCredential, shareGrant[1]!, shareGrant[2]!,
+          this.hostedAccountsRequired, await body(request)));
+      }
+      const joint = /^\/v1\/projects\/([0-9a-f-]{36})\/joint-results$/.exec(path);
+      if (joint && request.method === 'POST') {
+        const projectId = joint[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw Error('Invalid request body');
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        return reply(response, 200, jointResultRequest(this.store, actorCredential, projectId,
+          this.hostedAccountsRequired, await body(request, JOINT_MAX_BODY), this.now()));
       }
       const memberResult = /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/([0-9a-f-]{36})$/.exec(path);
       if (memberResult && UUID.test(memberResult[1]!) && UUID.test(memberResult[2]!) &&
@@ -685,7 +720,7 @@ export class TeamCoordinatorHttp {
           const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
           const visibleCardIds = snapshot.cards.map((card) => card.id);
           // Only the authenticated project board carries group links. Shared viewer links stay unchanged.
-          const groups = projectCoordinationLinks(this.store.db, board[1]!, visibleCardIds);
+          const groups = projectCoordinationLinks(this.store.db, board[1]!, visibleCardIds, this.now());
           const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
             FROM cards WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
             .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }> : [];
@@ -997,7 +1032,13 @@ export class TeamCoordinatorHttp {
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (message === 'Whiteboard object changed. Reload before retrying.' ||
+      if (message === 'Unsupported joint result paths.') {
+        reply(response, 422, { error: message });
+      } else if (message === 'Overlapping joint result paths.') {
+        reply(response, 412, { error: message });
+      } else if (message === 'Joint result storage full.') {
+        reply(response, 413, { error: message });
+      } else if (message === 'Whiteboard object changed. Reload before retrying.' ||
         message === 'A plan request for this box is already pending.' ||
         message === 'Team plan request has already been decided.' ||
         message === 'Team plan requester no longer has project access.') {
@@ -1119,6 +1160,7 @@ export class TeamCoordinatorHttp {
       } else if (message === 'Team coordination needs review.') {
         reply(response, 409, { error: message });
       } else if (message === 'Host Git base changed. Reserve again after review.' ||
+        message === 'Team review route changed. Reload before saving.' ||
         message === 'Team agent base is unavailable.' || message === 'Host project has no readable Git HEAD.' ||
         message === 'Team agent base changed. Reload before saving.' || message === 'Team agent permission changed. Reload before saving.' ||
         message === 'Team member run state changed. Reload before reporting.') {

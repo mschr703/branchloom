@@ -16,6 +16,22 @@ const run: Omit<TeamMemberRun, 'cardBrief'> = {
   exitCode: 0, changedPaths: ['src/view.ts'],
 };
 
+it('shows only a confirmed historical review move without implying approval', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const reviewMove = { movedAt: run.updatedAt, committedRevision: 1, afterGroupCheck: true };
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} />); });
+    expect(host.textContent).not.toContain('automatisch nach');
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, reviewMove }} />); });
+    expect(host.textContent).toContain('Nach gemeinsamer Feldprüfung automatisch nach „Review“ verschoben');
+    expect(host.textContent).toContain('Kartenrevision 1');
+    expect(host.textContent).toContain('keine Freigabe');
+    expect(host.querySelector('time')?.dateTime).toBe(run.updatedAt);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('names only exact reported path overlaps and labels the comparison as incomplete evidence', async () => {
   const assessment: TeamMemberCollisionAssessment = { runId: run.id, source: 'member-reported-paths',
     state: 'reported', comparedRuns: 1, incomplete: true,

@@ -62,6 +62,7 @@ import { installReviewRules } from './review-rules';
 import { installReviewInbox } from './review-inbox';
 import { installVisualChecks } from './visual-check-storage';
 import { installDesignInvitations } from './design-invitations';
+import { installDisclosureMonitor } from './disclosure-monitor';
 import { installAgentQuestions } from './agent-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
@@ -376,6 +377,7 @@ export class StudioStore {
     this.db.prepare('DELETE FROM queue_launch_retries').run();
     installActiveCardIndex(this.db);
     installIntegrationQueue(this);
+    installDisclosureMonitor(this.db);
     installManualRevisions(this);
     installIntegrationEvidence(this);
     installQueueAutoQa(this.db);

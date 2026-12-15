@@ -140,6 +140,28 @@ type DraftEditorTarget = import('../main/team-draft-outbox').TeamDraftTarget & {
 type DraftReadTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId?: string };
 
 export interface StudioAPI {
+  teamJointWatch(input: import('./team-joint-result').JointProject):
+    Promise<import('./team-joint-result').JointWatchState | null>;
+  scheduleTeamJointCheck(input: import('./team-joint-result').JointWatchRequest):
+    Promise<import('./team-joint-result').JointWatchState>;
+  cancelTeamJointCheck(input: import('./team-joint-result').JointCancelWatch):
+    Promise<void>;
+  setTeamResultSharing(input: import('./team-joint-result').JointShareGrant):
+    Promise<boolean>;
+  teamJointOverview(input: import('./team-joint-result').JointScope):
+    Promise<import('./team-joint-result').JointOverview>;
+  previewTeamJointShare(input: import('./team-joint-result').JointTarget):
+    Promise<import('./team-joint-result').JointSharePreview>;
+  confirmTeamJointShare(input: import('./team-joint-result').JointConfirmShare):
+    Promise<import('./team-joint-result').JointOverview>;
+  withdrawTeamJointShare(input: import('./team-joint-result').JointWithdrawal):
+    Promise<import('./team-joint-result').JointOverview>;
+  prepareTeamJointResult(input: import('./team-joint-result').JointBuild):
+    Promise<import('./team-joint-result').JointResult>;
+  publishTeamJointReport(input: import('./team-joint-result').JointOpen):
+    Promise<import('./team-joint-result').JointOverview>;
+  openTeamJointResult(input: import('./team-joint-result').JointOpen):
+    Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
@@ -207,6 +229,10 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     revision: number; repeated: boolean }>;
   teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  teamMemberReviewRoute(input: import('./team-member-review-route').TeamMemberReviewScope):
+    Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
+  saveTeamMemberReviewRoute(input: import('./team-member-review-route').SaveTeamMemberReviewRoute):
+    Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
   createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
   pendingTeamCardCreate(input: { workspaceId: string; projectId: string }):
@@ -711,6 +737,9 @@ export interface StudioAPI {
   checkCardDisclosure(cardId: string): Promise<import('./card-disclosure-check').CardDisclosureCheck>;
   cardDisclosureCurrent(input: import('./card-disclosure-check').CardDisclosureSource): Promise<boolean>;
   stopCardDisclosure(cardId: string): Promise<void>;
+  cardDisclosureMonitor(input: { cardId: string; reviewId?: string }): Promise<import('./card-disclosure-check').CardDisclosureMonitor>;
+  setDisclosureMonitorEnabled(input: { projectId: string; enabled: boolean }): Promise<boolean>;
+  dismissDisclosureNotice(input: import('./card-disclosure-check').DisclosureNotice): Promise<void>;
   previewDesignDelivery(input: import('./card-checks').VisualCheckSource): Promise<import('./card-check-delivery').CardCheckDeliveryPreview | null>;
   submitDesignDelivery(input: import('./card-check-delivery').SubmitCardCheckDelivery): Promise<import('./card-check-delivery').CardCheckDeliveryReceipt>;
   cancelDesignDelivery(input: import('./card-check-delivery').CancelCardCheckDelivery): Promise<import('./card-check-delivery').CardCheckDeliveryReceipt>;

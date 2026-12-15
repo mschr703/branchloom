@@ -4,7 +4,7 @@ import { chmodSync, closeSync, constants, copyFileSync, createReadStream, exists
   mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Stats } from 'node:fs';
-import { verifyCoordinatorDatabaseBackup } from './team-coordinator-backup';
+import { prepareStagedCoordinatorCopy, verifyCoordinatorDatabaseBackup } from './team-coordinator-backup';
 import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 
 const MAX_FILES = 10_000;
@@ -189,10 +189,9 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
     const stagedDb = join(staging, DB);
     const db = new Database(dbPath, { readonly: true, fileMustExist: true });
     try { await db.backup(stagedDb); } finally { db.close(); }
-    const snapshot = new Database(stagedDb);
-    try { snapshot.pragma('wal_checkpoint(TRUNCATE)'); snapshot.pragma('journal_mode = DELETE'); }
-    finally { snapshot.close(); }
     if (process.platform !== 'win32') chmodSync(stagedDb, 0o600);
+    const snapshot = new Database(stagedDb, { fileMustExist: true });
+    try { prepareStagedCoordinatorCopy(snapshot, 'backup'); } finally { snapshot.close(); }
     sync(stagedDb);
     copyFileSync(join(source, SECRET), join(staging, SECRET), constants.COPYFILE_EXCL);
     if (process.platform !== 'win32') chmodSync(join(staging, SECRET), 0o600);
@@ -254,11 +253,13 @@ export async function restoreOfflineHostedBundle(input: { bundleDirectory: strin
     try {
       const previous = projectRecord(db, resolve(manifest.sourceProjectPath));
       if (previous.id !== manifest.projectId) throw new Error('Hosted bundle project identity changed.');
+      prepareStagedCoordinatorCopy(db, 'restore');
       const changed = db.prepare('UPDATE projects SET path = ? WHERE id = ? AND path = ?')
         .run(join(target, PROJECT), previous.id, previous.path);
       if (changed.changes !== 1) throw new Error('Hosted project path could not be relocated.');
       assertHostedOwnerSecret(db, join(staging, SECRET));
     } finally { db.close(); }
+    sync(join(staging, DB));
     await verifyCoordinatorDatabaseBackup(join(staging, DB));
     if (existsNoFollow(target)) throw new Error('Hosted restore target appeared while copying.');
     renameSync(staging, target);

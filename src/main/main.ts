@@ -16,6 +16,7 @@ import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryI
 import { createDiagnosticCard } from './error-catcher';
 import { cardProofReview } from './card-proof-review';
 import { CardDisclosureCheckService } from './card-disclosure-check';
+import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
@@ -44,6 +45,7 @@ import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamMemberDevice } from './team-member-device';
+import { TeamJointService } from './team-joint-service';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
 import { runTeamMemberWorker } from './team-member-worker';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
@@ -282,6 +284,12 @@ function installIpc(): void {
     runner?.hasLiveProcess(sessionId) === true && agentCardMetadataBridge?.hasDesignGrant(sessionId) === true);
   agentCardMetadataBridge?.setDesignDelivery(designDelivery);
   const disclosures = new CardDisclosureCheckService(db);
+  const disclosureTimer = setInterval(() => {
+    if (!window || window.isDestroyed() || window.webContents.isCrashed()) return;
+    void disclosures.runNext().catch(() => console.error('[Branchloom] Lokale Datenschutzprüfung nicht verfügbar.'));
+  }, 5_000);
+  disclosureTimer.unref();
+  app.once('before-quit', () => clearInterval(disclosureTimer));
   app.once('before-quit', () => { visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
@@ -509,6 +517,24 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   });
+  const jointResults = new TeamJointService(db.db, teamRemoteClient, teamMemberDevice, db.worktreeBase,
+    userDataDirectory, path => shell.openPath(path));
+  const jointTimer = setInterval(() => { void jointResults.watch.tick(); }, 10_000);
+  jointTimer.unref();
+  app.once('before-quit', () => { clearInterval(jointTimer); jointResults.watch.dispose(); });
+  bind('teamJointWatch', (input: Parameters<StudioAPI['teamJointWatch']>[0]) => jointResults.watchState(input));
+  bind('scheduleTeamJointCheck', (input: Parameters<StudioAPI['scheduleTeamJointCheck']>[0]) => jointResults.schedule(input));
+  bind('cancelTeamJointCheck', (input: Parameters<StudioAPI['cancelTeamJointCheck']>[0]) => jointResults.cancel(input));
+  bind('setTeamResultSharing', (input: Parameters<StudioAPI['setTeamResultSharing']>[0]) => teamRemoteClient.setTeamResultSharing(input));
+  bind('teamJointOverview', (input: Parameters<StudioAPI['teamJointOverview']>[0]) => jointResults.overview(input));
+  bind('previewTeamJointShare', (input: Parameters<StudioAPI['previewTeamJointShare']>[0]) => jointResults.preview(input));
+  bind('confirmTeamJointShare', (input: Parameters<StudioAPI['confirmTeamJointShare']>[0]) => jointResults.confirm(input));
+  bind('withdrawTeamJointShare', (input: Parameters<StudioAPI['withdrawTeamJointShare']>[0]) => jointResults.withdraw(input));
+  bind('prepareTeamJointResult', (input: Parameters<StudioAPI['prepareTeamJointResult']>[0]) => jointResults.build(input));
+  bind('publishTeamJointReport', (input: Parameters<StudioAPI['publishTeamJointReport']>[0]) => jointResults.publish(input));
+  bind('openTeamJointResult', (input: Parameters<StudioAPI['openTeamJointResult']>[0]) => jointResults.open(input));
+  bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
+  bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));
   bind('teamAgentSetup', (input: Parameters<StudioAPI['teamAgentSetup']>[0]) => agentSetup.read(input));
   bind('chooseTeamAgentFolder', (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => agentSetup.choose(input));
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
@@ -579,6 +605,7 @@ function installIpc(): void {
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
+        onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {
           memberActivity.append({ workspaceId: input.workspaceId, projectId: input.projectId,
             cardId: input.cardId, ...event });
@@ -1469,6 +1496,9 @@ function installIpc(): void {
   bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));
   bind('cardDisclosureCurrent', (input: Parameters<StudioAPI['cardDisclosureCurrent']>[0]) => disclosures.current(input));
   bind('stopCardDisclosure', (cardId: string) => disclosures.cancelCard(cardId));
+  bind('cardDisclosureMonitor', (input: Parameters<StudioAPI['cardDisclosureMonitor']>[0]) => disclosures.monitor(input));
+  bind('setDisclosureMonitorEnabled', (input: Parameters<StudioAPI['setDisclosureMonitorEnabled']>[0]) => disclosures.setMonitor(input));
+  bind('dismissDisclosureNotice', (input: Parameters<StudioAPI['dismissDisclosureNotice']>[0]) => dismissDisclosureNotice(db, input));
   bind('previewDesignDelivery', (input: Parameters<StudioAPI['previewDesignDelivery']>[0]) => designDelivery.preview(input));
   bind('submitDesignDelivery', (input: Parameters<StudioAPI['submitDesignDelivery']>[0]) => designDelivery.submit(input));
   bind('cancelDesignDelivery', (input: Parameters<StudioAPI['cancelDesignDelivery']>[0]) => designDelivery.cancel(input));

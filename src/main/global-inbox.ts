@@ -88,6 +88,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       'Neue Aufnahme · ' || d.dimensions || ' · Designprüfung optional', d.ended_at, NULL
     FROM (${designInvitationSources('all')}) d JOIN projects p ON p.id = d.project_id
     UNION ALL
+    SELECT 'disclosure:' || d.id, 'disclosure', 'review', p.id, p.name, d.card_id, substr(d.title, 1, 160),
+      'Datenschutz · ' || d.location || ' · ' || d.body, d.checked_at, NULL
+    FROM disclosure_notices d JOIN projects p ON p.id = d.project_id
+    UNION ALL
     SELECT 'guest:' || tc.id, 'guest', 'review',
       p.id, p.name, c.id, substr(c.title, 1, 160),
       'Gastfeedback von ' || substr(tc.display_name, 1, 80) || ': ' || tc.body,

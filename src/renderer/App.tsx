@@ -53,7 +53,7 @@ const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) 
 const BrowserView = lazy(() => import('./components/BrowserView').then((module) => ({ default: module.BrowserView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
-type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; qaSetup?: boolean };
+type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean };
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -409,10 +409,11 @@ export function App() {
     setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, reviewCommentId: commentId }));
   }
 
-  function navigateToQaReport(cardId: string, reportId: string, intent?: 'design') {
+  function navigateToQaReport(cardId: string, reportId: string, intent?: 'design' | 'disclosure') {
     if (!setView('board')) return;
     setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1,
-      ...(intent === 'design' ? { designReviewId: reportId } : { qaReportId: reportId }) }));
+      ...(intent === 'design' ? { designReviewId: reportId }
+        : intent === 'disclosure' ? { disclosureReviewId: reportId } : { qaReportId: reportId }) }));
   }
 
   function navigateToQaSetup(cardId: string) {
@@ -450,6 +451,7 @@ export function App() {
     else if (item.kind === 'plan') { setOpenPlan((old) => ({ id: item.sourceId, token: (old?.token ?? 0) + 1 })); setView('workflows'); }
     else if (item.kind === 'diff') navigateToDiffComment(item.sourceId, item.id.slice(5));
     else if (item.kind === 'guest') navigateToEntity('card', item.sourceId);
+    else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');
     else if (item.kind === 'design') navigateToQaReport(item.sourceId, item.id.slice('design:'.length), 'design');
     else navigateToQaReport(item.sourceId, item.id.slice(3));
   }, [pendingGlobalItem, projectId, snapshot?.project.id]);

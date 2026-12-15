@@ -1,4 +1,7 @@
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
+import { jointMessage } from '../shared/team-joint-messages';
+import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
+import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
 import { emptyTeamCommit } from './team-agent-seed';
 import { createHash } from 'node:crypto';
 import type { SavedTeamConnection } from './team-connection-store';
@@ -19,6 +22,8 @@ import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE
   type TeamCoordinationTarget, type TeamCoordinationSave, type TeamCoordinationPost, type TeamCoordinationSnapshot } from '../shared/team-coordination';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
+import { validReviewColumns, type SaveTeamMemberReviewRoute, type TeamMemberReviewRoute,
+  type TeamMemberReviewScope } from '../shared/team-member-review-route';
 import { validManagerExpectation, type TeamManagerSettings, type TeamManagerInitiative } from './team-manager-settings';
 import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
@@ -161,6 +166,7 @@ export interface TeamProjectMember {
   canEditDraft: boolean;
   canManageTask: boolean;
   canStartAgent: boolean;
+  canShareResult?: boolean;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -557,6 +563,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     const link = record(card.coordination);
     if (card.coordination !== undefined && (!link || !coordinationId(link.id) ||
       typeof link.openQuestions !== 'number' || !Number.isSafeInteger(link.openQuestions)
+      || (link.reportSharedAt !== undefined && (typeof link.reportSharedAt !== 'string' || link.reportSharedAt.length !== 24 ||
+        !Number.isFinite(Date.parse(link.reportSharedAt)) || new Date(link.reportSharedAt).toISOString() !== link.reportSharedAt))
       || (link.askedHere !== undefined && (typeof link.askedHere !== 'number' || !Number.isSafeInteger(link.askedHere)
         || link.askedHere < 0 || link.askedHere > link.openQuestions))
       || link.openQuestions < 0 || link.openQuestions > TEAM_HISTORY_LIMIT / 2)) throw new Error('Coordinator returned an invalid team board.');
@@ -572,6 +580,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     }
     return { id: card.id, columnId: card.columnId, title: card.title,
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
+        ...(link.reportSharedAt ? { reportSharedAt: String(link.reportSharedAt) } : {}),
         ...(link.askedHere === undefined ? {} : { askedHere: Number(link.askedHere) }) } } : {}),
       priority: card.priority as TeamBoardSnapshot['cards'][number]['priority'],
       planningArea: card.planningArea as string | null ?? null, nextStep: card.nextStep as string | null ?? null,
@@ -606,6 +615,15 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     truncated: item.truncated, recentMemberRuns };
 }
 
+function validReviewMove(value: unknown, state: unknown, at: unknown, revision?: number): boolean {
+  if (value === undefined) return true;
+  const move = record(value);
+  return state === 'succeeded' && !!move && Object.keys(move).length === 3 && typeof move.afterGroupCheck === 'boolean'
+    && coordinationTime(move.movedAt) && typeof at === 'string' && Date.parse(move.movedAt) >= Date.parse(at)
+    && Number.isSafeInteger(move.committedRevision) && Number(move.committedRevision) > 0
+    && (revision === undefined || move.committedRevision === revision + 1);
+}
+
 export function checkedMemberRunEvents(value: unknown, afterSequence: number, projectId: string,
   beforeSequence = 0):
   { events: TeamMemberRunEvent[]; hasMore: boolean } {
@@ -624,6 +642,7 @@ export function checkedMemberRunEvents(value: unknown, afterSequence: number, pr
       typeof event.actorName !== 'string' || !event.actorName.trim() || event.actorName.length > 80 ||
       !['reserved', 'dispatching', 'running', 'succeeded', 'failed', 'cancelled', 'expired',
         'stop_requested', 'owner_resolved'].includes(String(event.kind)) ||
+      !validReviewMove(event.reviewMove, event.kind, event.occurredAt) ||
       typeof event.occurredAt !== 'string' || !Number.isFinite(Date.parse(event.occurredAt))) {
       throw new Error('Coordinator returned invalid member events.');
     }
@@ -790,6 +809,8 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     !['id', 'workspaceId', 'cardId', 'actorId', 'deviceId', 'mutationId'].every((key) =>
       typeof item[key] === 'string' && UUID.test(item[key] as string)) ||
     !Number.isSafeInteger(item.cardRevision) || Number(item.cardRevision) < 0 ||
+    !validReviewMove(item.reviewMove, item.state, item.updatedAt, Number(item.cardRevision)) ||
+    (item.reviewMove !== undefined && (includeBrief || item.exitCode !== 0 || item.stopRequestedAt != null)) ||
     typeof item.baseCommit !== 'string' || !/^[0-9a-f]{40,64}$/i.test(item.baseCommit) ||
     typeof item.cardTitle !== 'string' || item.cardTitle.length > 200 ||
     includeBrief && (typeof item.cardBrief !== 'string' || item.cardBrief.length > 100_000 ||
@@ -800,6 +821,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     (item.stopRequestedAt != null && (typeof item.stopRequestedAt !== 'string' || !Number.isFinite(Date.parse(item.stopRequestedAt)))) ||
     item.exitCode !== null && (!Number.isSafeInteger(item.exitCode) || Number(item.exitCode) < 0 || Number(item.exitCode) > 255) ||
     !Array.isArray(item.changedPaths) || item.changedPaths.length > 100 ||
+    (item.reviewMove !== undefined && (!item.changedPaths.length || item.changedPaths.length >= 100)) ||
     item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
     throw new Error('Coordinator returned an invalid team member run.');
   }
@@ -1648,7 +1670,11 @@ export class TeamRemoteClient {
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
     if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
-    return value.run === null ? null : checkedMemberRun(value.run, input.projectId, false);
+    if (value.run === null) return null;
+    const run = checkedMemberRun(value.run, input.projectId, false);
+    if (run.workspaceId !== input.workspaceId || run.cardId !== input.cardId)
+      throw new Error('Coordinator returned an unrelated member run status.');
+    return run;
   }
 
   async requestMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }):
@@ -1837,6 +1863,37 @@ export class TeamRemoteClient {
     return { memberId: connection.memberId, fingerprint };
   }
 
+  async teamMemberReviewRoute(input: TeamMemberReviewScope): Promise<TeamMemberReviewRoute> {
+    return this.reviewRoute(input);
+  }
+
+  async saveTeamMemberReviewRoute(input: SaveTeamMemberReviewRoute): Promise<TeamMemberReviewRoute> {
+    return this.reviewRoute(input, input);
+  }
+
+  private async reviewRoute(scope: TeamMemberReviewScope, change?: SaveTeamMemberReviewRoute): Promise<TeamMemberReviewRoute> {
+    checkSetupScope(scope);
+    const { workspaceId, projectId, memberId } = scope;
+    if (typeof memberId !== 'string' || !UUID.test(memberId) || (change && (!Number.isSafeInteger(change.expectedRevision)
+      || change.expectedRevision < 0 || typeof change.enabled !== 'boolean'
+      || (change.enabled ? !validReviewColumns(change.columns) : change.columns !== null))))
+      throw new Error('Ungültige Team-Review-Einstellung.');
+    const session = await this.checkoutSession(workspaceId);
+    if (session.memberId !== memberId) throw new Error('Team account changed before the request was sent.');
+    const route = record(await this.authenticated(workspaceId, `/v1/projects/${projectId}/member-review-route`,
+      change ? { workspaceId, memberId, expectedRevision: change.expectedRevision, enabled: change.enabled,
+        columns: change.columns } : undefined, 2048, memberId));
+    await this.checkoutSession(workspaceId, session);
+    if (!route || route.workspaceId !== workspaceId || route.projectId !== projectId || route.memberId !== memberId
+      || typeof route.enabled !== 'boolean' || !Number.isSafeInteger(route.revision) || Number(route.revision) < (route.enabled ? 1 : 0)
+      || (route.columns !== null && !validReviewColumns(route.columns))
+      || (change && (route.revision !== change.expectedRevision + 1 || route.enabled !== change.enabled
+        || (change.enabled && (!route.columns || route.columns.sourceColumnId !== change.columns?.sourceColumnId
+          || route.columns.targetColumnId !== change.columns.targetColumnId)))))
+      throw new Error('Der Teamserver hat die Review-Einstellung nicht bestätigt.');
+    return { workspaceId, projectId, memberId, enabled: route.enabled, revision: Number(route.revision), columns: route.columns };
+  }
+
   async teamAgentBase(input: TeamAgentScope, expectedMemberId?: string): Promise<TeamAgentBase> {
     checkSetupScope(input);
     return checkedAgentBase(input.projectId, await this.authenticated(input.workspaceId,
@@ -1855,6 +1912,30 @@ export class TeamRemoteClient {
       throw new Error('Der Server hat die Änderung des Projektstands nicht bestätigt.');
     }
     return saved;
+  }
+
+  async setTeamResultSharing(input: JointShareGrant): Promise<boolean> {
+    const { workspaceId, projectId, memberId, targetId, grant, expectedRoleRevision } = input;
+    if (![workspaceId, projectId, memberId, targetId].every(id => typeof id === 'string' && UUID.test(id)) ||
+      typeof grant !== 'boolean' || !Number.isSafeInteger(expectedRoleRevision) || expectedRoleRevision < 0)
+      throw Error('Ungültige Freigabe.');
+    const result = record(await this.authenticated(workspaceId,
+      `/v1/projects/${projectId}/members/${targetId}/result-sharing`,
+      { memberId, grant, expectedRoleRevision }, 2048, memberId));
+    if (result?.memberId !== targetId || result.canShareResult !== grant)
+      throw Error('Die Freigabe wurde nicht bestätigt.');
+    return grant;
+  }
+
+  /** Internal transport only. UI actions never supply file data, paths or an endpoint. */
+  async jointResult(scope: JointScope, request: Record<string, unknown>, expected: { memberId: string; fingerprint: string }) {
+    const current = jointScope(scope);
+    await this.checkoutSession(scope.workspaceId, expected);
+    const data = await this.authenticated(current.workspaceId, `/v1/projects/${current.projectId}/joint-results`,
+      { ...request, ...current }, request.action === 'collect' ? TEAM_CARD_LIMIT * JOINT_MAX_BODY : 16_384,
+      current.memberId, 30_000, expected);
+    await this.checkoutSession(scope.workspaceId, expected);
+    return data;
   }
 
   async setTeamAgentStart(input: TeamAgentStartGrant): Promise<TeamAgentStartResult> {
@@ -1886,7 +1967,8 @@ export class TeamRemoteClient {
         (member.projectAccess !== 'read' && member.projectAccess !== 'edit') ||
         typeof member.canEditDraft !== 'boolean' || typeof member.canManageTask !== 'boolean' ||
         typeof member.canStartAgent !== 'boolean') throw new Error('Coordinator returned an invalid project roster.');
-      if ((member.colorKey !== undefined && !TEAM_MEMBER_COLORS.includes(member.colorKey as TeamMemberColor)) ||
+      if ((member.canShareResult !== undefined && typeof member.canShareResult !== 'boolean') ||
+        (member.colorKey !== undefined && !TEAM_MEMBER_COLORS.includes(member.colorKey as TeamMemberColor)) ||
         (member.colorRevision !== undefined && (!Number.isSafeInteger(member.colorRevision) || Number(member.colorRevision) < 0)) ||
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
           (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
@@ -1904,6 +1986,7 @@ export class TeamRemoteClient {
         roleRevision: member.roleRevision as number,
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
+        ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
         lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,
@@ -2371,9 +2454,13 @@ export class TeamRemoteClient {
   }
 
   private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
-    maxResponse = MAX_RESPONSE, expectedMemberId?: string, timeoutMs = 15_000): Promise<unknown> {
+    maxResponse = MAX_RESPONSE, expectedMemberId?: string, timeoutMs = 15_000,
+    expectedSession?: { memberId: string; fingerprint: string }): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
+    if (expectedSession && expectedSession.fingerprint !== createHash('sha256').update(JSON.stringify([
+      connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
+    ])).digest('hex')) throw new TeamRemoteAccessDeniedError(403);
     if (expectedMemberId && connection.memberId !== expectedMemberId)
       throw new Error('Team account changed before the request was sent.');
     let response: Response;
@@ -2388,6 +2475,16 @@ export class TeamRemoteClient {
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Coordinator is unavailable.');
+    }
+    if (!response.ok && (path.endsWith('/result-sharing') || path.endsWith('/joint-results'))) {
+      if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+      if ([404, 405, 501].includes(response.status)) throw Error('Bitte den Teamserver aktualisieren.');
+      if (response.status === 409) throw Error(jointMessage.conflict);
+      if (response.status === 422) throw Error(jointMessage.unavailable);
+      if (response.status === 412) throw Error(jointMessage.overlap);
+      if (response.status === 413) throw Error(jointMessage.storage);
+      if (response.status === 423) throw Error(PROJECT_PAUSE_MESSAGE);
+      throw Error('Der Teamserver konnte die gemeinsame Vorschau nicht bestätigen.');
     }
     if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {
       if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver aktualisieren.');

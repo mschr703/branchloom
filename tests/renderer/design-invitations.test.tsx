@@ -14,9 +14,11 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, showInboxNotification } from '../../s
 vi.mock('../../src/renderer/components/AgentQuestions', () => ({ AgentQuestions: () => null }));
 vi.mock('../../src/renderer/components/RequirementConflictsPanel', () => ({ RequirementConflictsPanel: () => null }));
 vi.mock('../../src/renderer/components/CardPanel', () => ({
-  CardPanel: ({ card, focusDesignReview, onClose }: {
+  CardPanel: ({ card, focusDesignReview, focusDisclosureReview, onClose }: {
+    focusDisclosureReview?: { id: string; token: number } | null;
     card: { id: string }; focusDesignReview?: { id: string; token: number } | null; onClose: () => void;
-  }) => <button className="fixture-drawer" onClick={onClose}>{card.id}/{focusDesignReview?.id}/{focusDesignReview?.token}</button>,
+  }) => <button className="fixture-drawer" data-disclosure={focusDisclosureReview?.id}
+    onClick={onClose}>{card.id}/{focusDesignReview?.id}/{focusDesignReview?.token}</button>,
 }));
 
 const createdAt = '2026-01-01T10:00:00.000Z';
@@ -134,5 +136,45 @@ it('opens the exact design request once and clears it on a later ordinary card c
     expect(drawer()?.textContent).toBe('card//');
     await act(async () => render(2));
     expect(drawer()?.textContent).toBe('card/report/2');
+    await act(async () => f.root.render(<BoardView snapshot={snapshot} mutate={action => action()}
+      openCard={{ id: 'card', token: 3, disclosureReviewId: 'private-check' }} />));
+    expect(drawer()?.textContent).toBe('card//');
+    expect(drawer()?.getAttribute('data-disclosure')).toBe('private-check');
+    await f.click('.fixture-drawer');
+    await f.click('#board-card-card');
+    expect(drawer()?.hasAttribute('data-disclosure')).toBe(false);
+  } finally { await act(async () => f.root.unmount()); }
+});
+
+it.each(['project', 'all'] as const)('opens and dismisses a local disclosure notice from the %s inbox', async scope => {
+  const f = fixture();
+  const check: GlobalInboxItem = { ...item, kind: 'disclosure', id: 'disclosure:check', detail: 'Prüflücke' };
+  let visible = true;
+  const dismiss = vi.fn(async () => { visible = false; });
+  Object.assign(window.studio, {
+    dismissDisclosureNotice: dismiss,
+    reviewInboxItems: async () => ({ items: visible ? [{ kind: 'disclosure', id: 'check', projectId, sourceId: 'card',
+      sourceTitle: 'Interface', createdAt, location: 'Git-Stand 12345678', body: 'Prüflücke' }] : [], hasMore: false }),
+    globalInboxItems: async () => ({ items: visible ? [check] : [], hasMore: false, limitReached: false }),
+  });
+  expect(showInboxNotification(check, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(true);
+  expect(showInboxNotification(check, { ...DEFAULT_NOTIFICATION_PREFERENCES, reviews: false })).toBe(false);
+  try {
+    await act(async () => f.root.render(scope === 'all' ? <CrossProjectInbox onOpen={f.open} />
+      : <DecisionInbox snapshot={snapshot} onOpenQaReport={f.open} onOpenWorkflow={vi.fn()} onOpenQueue={vi.fn()}
+        onOpenSession={vi.fn()} onOpenCard={vi.fn()} onOpenDiffComment={vi.fn()} onAcknowledgeSession={vi.fn()} onOpenPlan={vi.fn()} />));
+    await f.settle();
+    const row = scope === 'all' ? '[data-global-inbox-id="disclosure:check"]' : '[data-disclosure-id="check"]';
+    expect(f.host.querySelector(row)?.textContent).toContain('Lokaler Datenschutzcheck');
+    expect(f.host.querySelector(row)?.textContent).not.toContain('Als geprüft markieren');
+    await f.click(row + ' .secondary-button');
+    if (scope === 'all') expect(f.open).toHaveBeenCalledExactlyOnceWith(check);
+    else expect(f.open).toHaveBeenCalledExactlyOnceWith('card', 'check', 'disclosure');
+    await f.click(row + ' .decision-subaction');
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith({ projectId, cardId: 'card', reviewId: 'check' });
+    expect(f.host.querySelector(row)).toBeNull();
+    expect(f.ack).not.toHaveBeenCalled();
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.dismiss).not.toHaveBeenCalled();
   } finally { await act(async () => f.root.unmount()); }
 });

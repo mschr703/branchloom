@@ -20,3 +20,16 @@ export type CardDisclosureCheck =
       targetHead: string;
       checkedAt: string;
     });
+
+/** Project preference plus the local review for the requested card and prepared revision. */
+export interface CardDisclosureMonitor {
+  enabled: boolean;
+  pending: boolean;
+  result?: CardDisclosureCheck;
+}
+
+export interface DisclosureNotice {
+  projectId: string;
+  cardId: string;
+  reviewId: string;
+}

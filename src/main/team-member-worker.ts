@@ -40,6 +40,8 @@ export interface TeamMemberWorkerInput {
   remote: TeamMemberRunRemote;
   /** Optional local protected store for terminal-report-only recovery. */
   reportOutbox?: Pick<TeamMemberReportOutboxStore, 'enqueue' | 'acknowledge'>;
+  /** A device-only fingerprint of a completed, coordinated run. Does not publish any files. */
+  onCoordinatedResult?: (run: TeamMemberRun, group: TeamCoordinationRef, paths: string[]) => void;
   workspaceId: string; projectId: string; cardId: string; expectedRevision: number;
   mutationId: string; deviceId: string;
   /** Explicitly selected on this member's device. Never sent to the coordinator. */
@@ -370,6 +372,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const proof = check && binding && state === 'succeeded'
       ? collectManagerProof({ check, groupId: binding.id, revision: binding.revision, cardId: run.cardId,
         worktreePath: path, changedPaths: paths }) : null;
+    if (binding && state === 'succeeded' && input.onCoordinatedResult) {
+      try { input.onCoordinatedResult(run, binding, paths); }
+      catch { emit('state', 'Für die gemeinsame Vorschau konnte kein lokaler Dateinachweis erstellt werden.'); }
+    }
     const receipt = proof ? { managerProof: proof } : {};
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,

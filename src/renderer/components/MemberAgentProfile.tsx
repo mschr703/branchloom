@@ -6,6 +6,7 @@ import './member-agent-profile.css';
 
 interface Props {
   disabled: boolean;
+  forManager?: boolean;
   onSaved: (profile: AgentPreset) => void;
 }
 
@@ -27,16 +28,17 @@ function problemFor(input: ReturnType<typeof agentProfileInput>) {
 
 // Only create a new device profile. Editing an existing launcher here could
 // change other projects that already depend on it.
-export function MemberAgentProfile({ disabled, onSaved }: Props) {
+export function MemberAgentProfile({ disabled, onSaved, forManager = false }: Props) {
   const [open, setOpen] = useState(false);
   return <>
     <button className="text-button member-profile-add" type="button" disabled={disabled}
-      aria-haspopup="dialog" onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />Agent anlegen</button>
-    {open && <NewProfileDialog disabled={disabled} onSaved={onSaved} close={() => setOpen(false)} />}
+      aria-haspopup="dialog" onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />
+      {forManager ? 'Codex-Profil anlegen' : 'Agent anlegen'}</button>
+    {open && <NewProfileDialog disabled={disabled} onSaved={onSaved} forManager={forManager} close={() => setOpen(false)} />}
   </>;
 }
 
-function NewProfileDialog({ disabled, onSaved, close }: Props & { close: () => void }) {
+function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { close: () => void }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState({ ...emptyAgentDraft, command: memberPrograms.codex });
@@ -52,9 +54,15 @@ function NewProfileDialog({ disabled, onSaved, close }: Props & { close: () => v
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || disabled) return;
-    const input = agentProfileInput(draft);
+    // The device manager only accepts a standard Codex profile, never a custom launcher.
+    const input = agentProfileInput(forManager ? { ...emptyAgentDraft, name: draft.name, role: 'management',
+      command: memberPrograms.codex, model: draft.model } : draft);
     const invalid = problemFor(input);
     if (invalid) { setProblem(invalid); return; }
+    if (forManager && input.model && !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(input.model)) {
+      setProblem('Verwende eine Modellkennung mit bis zu 128 Buchstaben, Ziffern, Punkten, Bindestrichen oder Unterstrichen.');
+      return;
+    }
     pending.current = true;
     setSaving(true); setProblem('');
     try {
@@ -75,11 +83,17 @@ function NewProfileDialog({ disabled, onSaved, close }: Props & { close: () => v
     onCancel={event => { event.preventDefault(); if (!pending.current) close(); }}
     onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <form onSubmit={event => void save(event)} autoComplete="off">
-      <header><h2 id={title}>Lokalen Agenten anlegen</h2>
-        <p>Das Profil steht auf diesem Gerät in allen Projekten zur Verfügung. Die Auswahl gilt nur für dich in diesem Teamprojekt.</p>
+      <header><h2 id={title}>{forManager ? 'Lokales Codex-Profil anlegen' : 'Lokalen Agenten anlegen'}</h2>
+        <p>Das Profil steht auf diesem Gerät in allen Projekten zur Verfügung. {forManager
+          ? 'Du legst es anschließend separat als Manager fest.' : 'Die Auswahl gilt nur für dich in diesem Teamprojekt.'}</p>
       </header>
       <fieldset disabled={disabled || saving}>
-        <AgentProfileFields draft={draft} member onChange={next => { setDraft(next); setProblem(''); }} />
+        {forManager ? <>
+          <label>Name<input name="name" autoFocus required maxLength={80} value={draft.name} placeholder="Codex"
+            onChange={event => { setDraft({ ...draft, name: event.target.value }); setProblem(''); }} /></label>
+          <label>Modell (optional)<input name="model" maxLength={128} value={draft.model ?? ''} placeholder="CLI-Standard"
+            onChange={event => { setDraft({ ...draft, model: event.target.value }); setProblem(''); }} /></label>
+        </> : <AgentProfileFields draft={draft} member onChange={next => { setDraft(next); setProblem(''); }} />}
       </fieldset>
       {draft.kind !== 'custom' && <p>Das Programm <code>{draft.command}</code> muss auf diesem Gerät installiert sein.
         Prüfe vor dem Start, ob du dort angemeldet bist.</p>}
@@ -88,7 +102,7 @@ function NewProfileDialog({ disabled, onSaved, close }: Props & { close: () => v
       <footer>
         <button className="secondary-button" type="button" onClick={close} disabled={saving}>Abbrechen</button>
         <button className="primary-button" type="submit" disabled={disabled || saving}>
-          {saving ? 'Speichert…' : 'Speichern und auswählen'}
+          {saving ? 'Speichert…' : forManager ? 'Profil speichern' : 'Speichern und auswählen'}
         </button>
       </footer>
     </form>

@@ -17,18 +17,23 @@
 .team-active-member-runs .team-active-run-list {
   list-style: none;
   padding: 0;
-  margin: 6px 0;
+  margin: 4px 0;
 }
 .team-active-member-runs .team-active-run-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  grid-template-columns: 108px minmax(0, 1.3fr) minmax(0, 1fr);
   align-items: baseline;
-  gap: 4px 14px;
+  gap: 4px 16px;
   padding: 8px 0;
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
-.team-active-run-identity {
+.team-active-member-runs .team-active-run-list li.team-active-run {
+  grid-template-columns: 108px minmax(0, 1fr) minmax(140px, 18%);
+}
+.team-active-run .team-active-run-identity { display: contents; }
+.team-active-run .team-active-run-identity > button { justify-self: end; }
+.team-active-run-checkpoints .team-active-run-identity {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -37,6 +42,8 @@
 }
 .team-active-run-state { color: var(--muted); }
 .team-active-run-state[data-fresh="true"] { color: var(--text); }
+.team-active-run-state[data-attention="true"] { color: var(--warning); font-weight: 500; }
+.team-active-member-runs .team-active-run-list li > time { grid-column: 1; grid-row: 1; margin: 0; }
 .team-active-member-runs .team-active-run-list time,
 .team-active-member-runs .team-active-runs-heading {
   color: var(--muted);
@@ -49,7 +56,9 @@
   max-width: 76ch;
 }
 @container team-activity (max-width: 610px) {
-  .team-active-member-runs .team-active-run-list li { grid-template-columns: minmax(0, 1fr) auto; }
-  .team-active-run-state { grid-column: 1 / -1; grid-row: 2; }
-  .team-active-member-runs .team-active-run-list time { grid-column: 2; grid-row: 1; }
+  .team-active-member-runs .team-active-run-list li { grid-template-columns: minmax(0, 1fr); }
+  .team-active-member-runs .team-active-run-list li > time { grid-row: 3; }
+  .team-active-member-runs .team-active-run-list li.team-active-run { grid-template-columns: auto minmax(0, 1fr); }
+  .team-active-run .team-activity-entry { grid-column: 1 / -1; }
+  .team-active-member-runs .team-active-run-list li.team-active-run > time { grid-row: 2; }
 }

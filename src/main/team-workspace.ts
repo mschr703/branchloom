@@ -14,6 +14,9 @@ import { coordinationForCard } from './team-coordination';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
+import { installTeamMemberReviewRoute } from './team-member-review-route';
+import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
+import { reserveMemberReview, settleMemberReview, withdrawMemberReview } from './team-member-auto-review';
 import { assertProjectCanStart } from './project-pause';
 import { assertSafeModelContext, redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 
@@ -40,6 +43,7 @@ export interface TeamProjectMember {
   canEditDraft: boolean;
   canManageTask: boolean;
   canStartAgent: boolean;
+  canShareResult?: boolean;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -64,13 +68,16 @@ export interface TeamMemberRun {
 }
 
 /** Generic status and review view. The reserved CLI prompt is only for its owning worker. */
-export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext'>;
+export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext'> & {
+  reviewMove?: TeamMemberReviewMove;
+};
 
 export type TeamMemberRunEventKind = 'reserved' | 'dispatching' | 'running' | 'succeeded' |
   'failed' | 'cancelled' | 'expired' | 'stop_requested' | 'owner_resolved';
 export interface TeamMemberRunEvent {
   sequence: number; projectId: string; cardId: string; cardTitle: string; runId: string;
   actorId: string; actorName: string; kind: TeamMemberRunEventKind; occurredAt: string;
+  reviewMove?: TeamMemberReviewMove;
 }
 /** A coordinator-authored card-topic post, permanently keyed to its source event. */
 export interface TeamRunSystemMessage {
@@ -346,6 +353,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     PRIMARY KEY (workspace_id, mutation_id)
   );`);
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
+  installTeamMemberReviewRoute(db);
   const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
   if (!planningColumns.some((column) => column.name === 'source_message_id'))
     db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_message_id TEXT');
@@ -428,6 +436,28 @@ function recordMemberRunEvent(db: Database.Database, row: Pick<TeamMemberRunRow,
   }
 }
 
+/** Fetch only completed moves for this authenticated page. Keep owner and device details out of the timeline. */
+function reviewMoves(db: Database.Database, projectId: string, ids: string[]) {
+  const moves = new Map<string, TeamMemberReviewMove>();
+  if (!ids.length) return moves;
+  const rows = db.prepare(`SELECT p.run_id, p.moved_at, p.committed_revision, p.group_id IS NOT NULL AS grouped
+    FROM team_member_review_candidates p JOIN team_member_runs r ON r.id = p.run_id
+    WHERE r.project_id = ? AND r.state = 'succeeded' AND p.moved_at IS NOT NULL
+      AND p.committed_revision = r.card_revision + 1 AND p.run_id IN (${ids.map(() => '?').join(',')})`)
+    .all(projectId, ...ids) as { run_id: string; moved_at: string; committed_revision: number; grouped: number }[];
+  for (const row of rows) moves.set(row.run_id, { movedAt: row.moved_at, committedRevision: row.committed_revision,
+    afterGroupCheck: row.grouped === 1 });
+  return moves;
+}
+
+function visibleMemberRunEvents(db: Database.Database, projectId: string, events: TeamMemberRunEvent[]) {
+  const moves = reviewMoves(db, projectId, events.filter(event => event.kind === 'succeeded').map(event => event.runId));
+  return events.map(event => {
+    const reviewMove = event.kind === 'succeeded' && moves.get(event.runId);
+    return { ...event, cardTitle: sharedTeamTitle(event.cardTitle), ...(reviewMove ? { reviewMove } : {}) };
+  });
+}
+
 /** Read bounded transition facts: latest, newer after a cursor, or older before one.
  * hasMore follows the requested direction. No CLI text or changed paths leave the host. */
 export function listTeamMemberRunEvents(db: Database.Database, credential: string,
@@ -448,8 +478,7 @@ export function listTeamMemberRunEvents(db: Database.Database, credential: strin
     WHERE event.project_id = ? ${cursorClause}
     ORDER BY event.sequence ${order} LIMIT 101`)
     .all(projectId, ...(cursorClause ? [cursor] : [])) as TeamMemberRunEvent[];
-  const events = rows.slice(0, 100).map((event) => ({ ...event,
-    cardTitle: sharedTeamTitle(event.cardTitle) }));
+  const events = visibleMemberRunEvents(db, projectId, rows.slice(0, 100));
   return { events: afterSequence === 0 ? events.reverse() : events, hasMore: rows.length > 100 };
 }
 
@@ -478,8 +507,7 @@ export function listTeamCardRunEvents(db: Database.Database, credential: string,
       AND (? = 0 OR event.sequence < ?)
     ORDER BY event.sequence DESC LIMIT 101`)
     .all(projectId, cardId, ...(runId ? [runId] : []), beforeSequence, beforeSequence) as TeamMemberRunEvent[];
-  const events = rows.slice(0, 100).reverse().map((event) => ({ ...event,
-    cardTitle: sharedTeamTitle(event.cardTitle) }));
+  const events = visibleMemberRunEvents(db, projectId, rows.slice(0, 100).reverse());
   const systemMessages = events.length ? db.prepare(`SELECT post.event_sequence AS sourceSequence,
       event.project_id AS projectId, event.card_id AS cardId, card.title AS cardTitle,
       event.run_id AS runId, event.actor_id AS actorId, member.display_name AS actorName,
@@ -615,7 +643,9 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
-    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow), repeated: false, ...confirmedBinding };
+    const run = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow);
+    reserveMemberReview(store, run, confirmedBinding.coordination);
+    return { run, repeated: false, ...confirmedBinding };
   }).immediate();
 }
 
@@ -730,7 +760,9 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
       .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), row.id);
     recordMemberRunEvent(store.db, row, input.state, timestamp);
-    return memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+    const result = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
+    if (row.state === 'running' && result.state === 'succeeded') settleMemberReview(store, result, moveTeamCardPosition);
+    return result;
   }).immediate();
 }
 
@@ -784,11 +816,12 @@ export function teamMemberRunForCard(db: Database.Database, credential: string, 
   cardId: string): TeamMemberRunSummary | null {
   requireTeamProjectCapability(db, credential, projectId, 'read');
   expireMemberReservations(db, new Date().toISOString());
-  const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC LIMIT 1')
+  const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;
   const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = memberRun(row);
-  return visible;
+  const reviewMove = row.state === 'succeeded' && reviewMoves(db, projectId, [row.id]).get(row.id);
+  return reviewMove ? { ...visible, reviewMove } : visible;
 }
 
 /** Project-wide coordinator reports, bounded and without worker secrets or local output. */
@@ -1078,7 +1111,22 @@ export function finishTeamAgentLaunch(db: Database.Database, workspaceId: string
   if (changed.changes !== 1) throw new Error('Team agent launch is no longer dispatching.');
 }
 
-/** Moving a shared card is revisioned; an auto-start is a separately recorded host action. */
+/** Both authorized move paths share the board and revision checks. This step never starts an agent. */
+function moveTeamCardPosition(store: StudioStore, cardId: string, columnId: string, expectedRevision: number): number {
+  const card = store.card(cardId);
+  const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
+  if (current.content_revision !== expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
+  if (store.projectQueue(card.projectId).state === 'running' ||
+    store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id) ||
+    store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
+      .get(card.projectId, `%"${card.id}"%`)) throw new Error('Team card is active. Pause the queue and finish its run before moving it.');
+  if (card.columnId === columnId) throw new Error('Team card is already in this column.');
+  store.moveCard({ id: card.id, columnId });
+  if (store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ? AND column_id = ? AND content_revision = ?')
+    .run(card.id, columnId, expectedRevision).changes !== 1) throw new Error('Card changed. Reload before applying this team action.');
+  return expectedRevision + 1;
+}
+
 export function moveTeamCard(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; columnId: string;
   expectedRevision: number; mutationId: string; agentStarterAvailable?: boolean;
@@ -1108,20 +1156,11 @@ export function moveTeamCard(store: StudioStore, input: {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
       if (!column.agentId || !input.agentStarterAvailable) throw new Error('Team agent worker is unavailable.');
     }
-    const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
-    if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
-    if (store.projectQueue(input.projectId).state === 'running' ||
-      store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id) ||
-      store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
-        .get(input.projectId, `%"${card.id}"%`)) throw new Error('Team card is active. Pause the queue and finish its run before moving it.');
-    if (card.columnId === column.id) throw new Error('Team card is already in this column.');
-    store.moveCard({ id: card.id, columnId: column.id });
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(card.id);
-    const after = current.content_revision + 1;
+    const after = moveTeamCardPosition(store, card.id, column.id, input.expectedRevision);
     store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'move_card', payload,
-        current.content_revision, after, new Date().toISOString());
+        input.expectedRevision, after, new Date().toISOString());
     if (column.autoStart && column.agentId) store.db.prepare(`INSERT INTO team_agent_launches
       (workspace_id, mutation_id, project_id, card_id, agent_id, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)`)
       .run(actor.workspaceId, input.mutationId, input.projectId, card.id, column.agentId, new Date().toISOString());
@@ -1269,6 +1308,7 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
     return [{ id: row.id, displayName: row.display_name, role: row.role, roleRevision: row.role_revision,
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
       canEditDraft, canManageTask, canStartAgent,
+      ...(actor.role === 'owner' ? { canShareResult: row.role !== 'viewer' && can('share_result') } : {}),
       colorKey: memberColor(row.id, row.color_key), colorRevision: row.color_revision,
       lastCardChangeAt: lastChange?.changed_at ?? null,
       lastCardChangeCard: lastChange?.title ? { id: lastChange.card_id, title: sharedTeamTitle(lastChange.title) } : null }];
@@ -1420,8 +1460,12 @@ export function setTeamCapabilityGrant(db: Database.Database, ownerCredential: s
     }
     if (grant) db.prepare('INSERT OR IGNORE INTO team_project_capability_grants (project_id, member_id, capability) VALUES (?, ?, ?)')
       .run(projectId, memberId, capability);
-    else db.prepare('DELETE FROM team_project_capability_grants WHERE project_id = ? AND member_id = ? AND capability = ?')
-      .run(projectId, memberId, capability);
+    else {
+      const removed = db.prepare('DELETE FROM team_project_capability_grants WHERE project_id = ? AND member_id = ? AND capability = ?')
+        .run(projectId, memberId, capability);
+      if (removed.changes && (capability === 'start_agent' || capability === 'manage_task'))
+        withdrawMemberReview(db, projectId, memberId, capability === 'manage_task');
+    }
   }).immediate();
 }
 
@@ -1461,6 +1505,8 @@ export function setTeamProjectAccess(db: Database.Database, actorCredential: str
       db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access) VALUES (?, ?, ?)
         ON CONFLICT(project_id, member_id) DO UPDATE SET access = excluded.access`).run(projectId, memberId, access);
     }
+    if (!teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent'))
+      withdrawMemberReview(db, projectId, memberId);
   }).immediate();
 }
 

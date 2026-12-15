@@ -10,6 +10,8 @@ import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './
 import { validManagerCheck } from '../shared/team-manager-check-validation';
 import { bindManagerRun, readManagerCheck, managerGroupResult } from './team-manager-results';
 import { obviousTerminalColumnName } from '../shared/review-destination';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
+import { jointHash } from './team-joint-files';
 
 type Auth = { credential: string };
 type LocalPost = Omit<TeamCoordinationPost, 'deviceId'>;
@@ -60,6 +62,64 @@ export function installTeamCoordination(db: Database.Database): void {
     group_id TEXT NOT NULL REFERENCES team_coordination_groups(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL, card_id TEXT NOT NULL, proof_json TEXT, path_hashes TEXT
   );
+  CREATE TABLE IF NOT EXISTS team_joint_contributions (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES team_coordination_groups(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    selection TEXT NOT NULL, digest TEXT NOT NULL, files_json TEXT NOT NULL,
+    shared_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_joint_at ON team_joint_contributions(shared_at);
+  CREATE INDEX IF NOT EXISTS idx_joint_group ON team_joint_contributions(group_id);
+  CREATE TABLE IF NOT EXISTS team_joint_reports (
+    group_id TEXT PRIMARY KEY REFERENCES team_coordination_groups(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, checked_at TEXT NOT NULL,
+    shared_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('assembled','fields-passed','fields-failed'))
+  );
+  CREATE TABLE IF NOT EXISTS team_joint_versions (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS clear_joint_override AFTER INSERT ON team_project_permissions
+    WHEN NEW.access <> 'edit' BEGIN
+    DELETE FROM team_joint_contributions WHERE actor_id = NEW.member_id AND project_id = NEW.project_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_access AFTER UPDATE OF access ON team_project_permissions
+    WHEN NEW.access <> 'edit' BEGIN
+    DELETE FROM team_joint_contributions WHERE actor_id = NEW.member_id AND project_id = NEW.project_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_inherited AFTER DELETE ON team_project_permissions
+    WHEN EXISTS (SELECT 1 FROM team_project_defaults WHERE project_id = OLD.project_id AND access <> 'edit') BEGIN
+    DELETE FROM team_joint_contributions WHERE actor_id = OLD.member_id AND project_id = OLD.project_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_default_insert AFTER INSERT ON team_project_defaults
+    WHEN NEW.access <> 'edit' BEGIN
+    DELETE FROM team_joint_contributions WHERE project_id = NEW.project_id AND actor_id NOT IN
+      (SELECT member_id FROM team_project_permissions WHERE project_id = NEW.project_id AND access = 'edit');
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_default_change AFTER UPDATE OF access ON team_project_defaults
+    WHEN NEW.access <> 'edit' BEGIN
+    DELETE FROM team_joint_contributions WHERE project_id = NEW.project_id AND actor_id NOT IN
+      (SELECT member_id FROM team_project_permissions WHERE project_id = NEW.project_id AND access = 'edit');
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_permission AFTER DELETE ON team_project_capability_grants
+    WHEN OLD.capability = 'share_result' BEGIN
+    -- Revoke outstanding previews that have not yet transferred a single byte as well.
+    INSERT INTO team_joint_versions(run_id, generation)
+      SELECT r.id, 1 FROM team_member_runs r JOIN team_manager_runs b ON r.id = b.run_id
+        WHERE r.actor_id = OLD.member_id AND r.project_id = OLD.project_id AND b.origin = 'member'
+          AND r.state = 'succeeded' AND NOT EXISTS (SELECT 1 FROM team_joint_contributions WHERE run_id = r.id)
+      ON CONFLICT(run_id) DO UPDATE SET generation = generation + 1;
+    DELETE FROM team_joint_contributions WHERE actor_id = OLD.member_id AND project_id = OLD.project_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_membership AFTER UPDATE OF role, revoked_at ON team_members BEGIN
+    DELETE FROM team_joint_contributions WHERE actor_id = OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS clear_joint_agreement AFTER UPDATE OF revision ON team_coordination_groups BEGIN
+    DELETE FROM team_joint_contributions WHERE group_id = OLD.id;
+  END;
   CREATE INDEX IF NOT EXISTS idx_manager_runs_group ON team_manager_runs(group_id, revision, card_id);
   -- Keep only the receipt fingerprint after detaching, so an identical offline retry can still be acknowledged.
   CREATE TABLE IF NOT EXISTS team_manager_member_receipts (
@@ -67,6 +127,84 @@ export function installTeamCoordination(db: Database.Database): void {
     fingerprint TEXT NOT NULL
   );
   `);
+  db.transaction(() => {
+    const upgrade = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'clear_joint_run'").get();
+    if (upgrade) db.exec('DROP TRIGGER IF EXISTS advance_joint_consent');
+    db.exec(`
+      -- A previous selection may still exist on upgrade. Its expiry must not erase a newer report.
+      CREATE TRIGGER IF NOT EXISTS advance_joint_consent AFTER DELETE ON team_joint_contributions
+        WHEN EXISTS (SELECT 1 FROM team_member_runs WHERE id = OLD.run_id) BEGIN
+        DELETE FROM team_joint_reports WHERE group_id = OLD.group_id AND NOT EXISTS
+          (SELECT 1 FROM team_joint_contributions WHERE group_id = OLD.group_id AND selection <> OLD.selection);
+        INSERT INTO team_joint_versions(run_id, generation) VALUES (OLD.run_id, 1)
+          ON CONFLICT(run_id) DO UPDATE SET generation = generation + 1;
+      END;
+      -- Consent covers the whole selection, even when only one member has uploaded files.
+      CREATE TRIGGER IF NOT EXISTS clear_joint_run AFTER INSERT ON team_manager_runs
+        WHEN NEW.revision = (SELECT revision FROM team_coordination_groups WHERE id = NEW.group_id) BEGIN
+        DELETE FROM team_joint_contributions WHERE group_id = NEW.group_id;
+      END;
+      -- Even an unclaimed reservation replaces the previous member run for this card.
+      CREATE TRIGGER IF NOT EXISTS clear_joint_reservation AFTER INSERT ON team_member_runs BEGIN
+        DELETE FROM team_joint_contributions WHERE group_id = (SELECT group_id FROM team_coordination_cards WHERE card_id = NEW.card_id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_joint_card AFTER UPDATE OF content_revision, planned_due_date, archived_at ON cards
+        WHEN OLD.content_revision <> NEW.content_revision OR OLD.planned_due_date IS NOT NEW.planned_due_date
+          OR OLD.archived_at IS NOT NEW.archived_at BEGIN
+        DELETE FROM team_joint_contributions WHERE group_id = (SELECT group_id FROM team_coordination_cards WHERE card_id = NEW.id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_joint_card_delete BEFORE DELETE ON cards BEGIN
+        DELETE FROM team_joint_contributions WHERE group_id = (SELECT group_id FROM team_coordination_cards WHERE card_id = OLD.id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_joint_base_insert AFTER INSERT ON team_project_agent_bases BEGIN
+        DELETE FROM team_joint_contributions WHERE project_id = NEW.project_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_joint_base AFTER UPDATE ON team_project_agent_bases
+        WHEN NEW.revision <> OLD.revision OR NEW.base_commit <> OLD.base_commit OR NEW.kind <> OLD.kind BEGIN
+        DELETE FROM team_joint_contributions WHERE project_id = NEW.project_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_joint_base_delete AFTER DELETE ON team_project_agent_bases BEGIN
+        DELETE FROM team_joint_contributions WHERE project_id = OLD.project_id;
+      END;
+    `);
+    if (upgrade) pruneLegacyJointResults(db);
+  }).immediate();
+}
+
+/** Reconstruct the original selection from metadata only. The card revision in the selection
+ * already includes any automatic Review move, unlike the revision captured at reservation. */
+function pruneLegacyJointResults(db: Database.Database): void {
+  const groups = db.prepare(`SELECT g.id, g.workspace_id, g.project_id, g.revision, a.base_commit, a.revision AS base_revision
+    FROM team_coordination_groups g LEFT JOIN team_project_agent_bases a ON a.project_id = g.project_id
+    WHERE g.id IN (SELECT group_id FROM team_joint_contributions UNION SELECT group_id FROM team_joint_reports)`).all() as
+    { id: string; workspace_id: string; project_id: string; revision: number; base_commit: string | null; base_revision: number | null }[];
+  if (!groups.length) return;
+  const lookup = db.prepare(`SELECT l.card_id, c.content_revision, c.planning_area, c.next_step, c.planned_due_date,
+      r.id, r.actor_id, r.base_commit, r.card_plan_context, p.selection, p.digest, COALESCE(v.generation, 0) AS generation
+    FROM team_coordination_cards l LEFT JOIN cards c ON c.id = l.card_id AND c.archived_at IS NULL
+    LEFT JOIN team_member_runs r ON r.id = (SELECT run_id FROM team_manager_runs
+      WHERE group_id = l.group_id AND revision = ? AND card_id = l.card_id ORDER BY rowid DESC LIMIT 1)
+      AND r.id = (SELECT id FROM team_member_runs WHERE card_id = l.card_id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+    LEFT JOIN team_joint_contributions p ON p.run_id = r.id LEFT JOIN team_joint_versions v ON v.run_id = r.id
+    WHERE l.group_id = ? ORDER BY l.position`);
+  const prune = db.prepare('DELETE FROM team_joint_contributions WHERE group_id = ? AND selection <> ?');
+  const clear = db.prepare('DELETE FROM team_joint_reports WHERE group_id = ? AND fingerprint <> ?');
+  for (const group of groups) {
+    const rows = lookup.all(group.revision, group.id) as Array<{
+      card_id: string; content_revision: number | null; planning_area: string | null; next_step: string | null;
+      planned_due_date: string | null; id: string | null; actor_id: string | null; base_commit: string | null;
+      card_plan_context: string | null; selection: string | null; digest: string | null; generation: number }>;
+    const valid = rows.length >= 2 && rows.every(r => r.id && r.content_revision !== null &&
+      r.card_plan_context === savedCardPlanningContext({ planningArea: r.planning_area,
+        nextStep: r.next_step, plannedDueDate: r.planned_due_date }));
+    const selection = valid ? jointHash([group.workspace_id, group.project_id, group.id, group.revision,
+      group.base_commit ?? rows[0]!.base_commit, group.base_revision ?? 0,
+      rows.map(c => [c.card_id, c.content_revision]), rows.map(r => [r.id, r.actor_id])]) : '';
+    const fingerprint = selection && rows.every(r => r.selection === selection)
+      ? jointHash([selection, rows.map(r => [r.generation, r.digest])]) : '';
+    prune.run(group.id, selection);
+    clear.run(group.id, fingerprint);
+  }
 }
 
 function sensitive(text: string): boolean {
@@ -96,18 +234,28 @@ function target(input: TeamCoordinationTarget): TeamCoordinationTarget {
 
 /** Counts for an already authenticated project. No message bodies or private card details in board refreshes. */
 export function projectCoordinationLinks(db: Database.Database, projectId: string,
-  visible?: string[]): Record<string, TeamCoordinationLink> {
+  visible?: string[], now = Date.now()): Record<string, TeamCoordinationLink> {
   if (visible && !visible.length) return {};
   const filter = visible ? `AND l.card_id IN (${visible.map(() => '?').join(',')})` : '';
   const rows = db.prepare(`SELECT l.card_id AS cardId, g.id, COUNT(m.id) AS openQuestions,
-      COUNT(CASE WHEN m.card_id = l.card_id THEN 1 END) AS askedHere
+      COUNT(CASE WHEN m.card_id = l.card_id THEN 1 END) AS askedHere,
+      CASE WHEN r.group_id IS NOT NULL AND
+        (SELECT COUNT(*) FROM team_joint_contributions p
+          WHERE p.group_id = g.id AND p.project_id = g.project_id AND p.shared_at > ?) =
+        (SELECT COUNT(*) FROM team_coordination_cards mbr WHERE mbr.group_id = g.id)
+      THEN r.shared_at END AS reportSharedAt
     FROM team_coordination_groups g JOIN team_coordination_cards l ON l.group_id = g.id
     JOIN cards c ON c.id = l.card_id AND c.project_id = g.project_id AND c.archived_at IS NULL
+    LEFT JOIN team_joint_reports r ON r.group_id = g.id AND EXISTS
+      (SELECT 1 FROM team_members t WHERE t.id = r.owner_id AND t.workspace_id = g.workspace_id
+        AND t.role = 'owner' AND t.revoked_at IS NULL)
     LEFT JOIN team_coordination_messages m ON m.group_id = g.id AND m.revision = g.revision
       AND m.kind = 'question' AND NOT EXISTS (SELECT 1 FROM team_coordination_messages a WHERE a.reply_to = m.id)
     WHERE g.project_id = ? ${filter} GROUP BY g.id, l.card_id`)
-    .all(projectId, ...(visible ?? [])) as Array<{ cardId: string } & TeamCoordinationLink>;
-  return Object.fromEntries(rows.map(({ cardId, ...link }) => [cardId, link]));
+    .all(now - 86_400_000, projectId, ...(visible ?? [])) as Array<{ cardId: string; reportSharedAt: string | null }
+      & Omit<TeamCoordinationLink, 'reportSharedAt'>>;
+  return Object.fromEntries(rows.map(({ cardId, reportSharedAt, ...link }) => [cardId,
+    reportSharedAt ? { ...link, reportSharedAt } : link]));
 }
 
 /** Host-only lookup. Only the title projection crosses the project boundary, never a peer's brief. */

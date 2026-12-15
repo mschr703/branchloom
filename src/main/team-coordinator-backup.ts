@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, createReadStream, chmodSync, existsSync, fsyncSync, lstatSync,
   mkdirSync, openSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -63,6 +63,52 @@ function syncFile(file: string): void {
   try { fsyncSync(handle); } finally { closeSync(handle); }
 }
 
+/** Only for the private staging copy. Source files and previously published backups remain read-only. */
+export function prepareStagedCoordinatorCopy(db: Database.Database, phase: 'backup' | 'restore'): void {
+  const table = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  const joint = table('team_joint_contributions');
+  if (phase === 'restore' && !joint) return;
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
+    throw new Error('Coordinator snapshot cannot be made self-contained.');
+  if (!joint) return;
+
+  const versions = table('team_joint_versions');
+  const boundRuns = table('team_manager_runs') && !!db.prepare("SELECT 1 FROM team_manager_runs WHERE origin = 'member' LIMIT 1").get();
+  // Keep the byte-identical restore contract for clean snapshots with no sharing history.
+  if (phase === 'restore' && versions && !boundRuns && !db.pragma('freelist_count', { simple: true })
+    && !db.prepare('SELECT 1 FROM team_joint_versions LIMIT 1').get()
+    && !db.prepare('SELECT 1 FROM team_joint_contributions LIMIT 1').get()) return;
+
+  db.pragma('secure_delete = ON');
+  db.transaction(() => {
+    // Older snapshots can contain files but predate both the counter and the withdrawal trigger.
+    if (!versions) db.exec(`CREATE TABLE team_joint_versions (
+      run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+      generation INTEGER NOT NULL
+    )`);
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'advance_joint_consent'").get())
+      db.exec(`INSERT INTO team_joint_versions (run_id, generation)
+        SELECT run_id, 1 FROM team_joint_contributions WHERE true
+        ON CONFLICT(run_id) DO UPDATE SET generation = generation + 1`);
+    db.exec('DELETE FROM team_joint_contributions');
+    if (db.prepare('SELECT 1 FROM team_joint_contributions LIMIT 1').get())
+      throw new Error('Temporary review files could not be removed from the coordinator snapshot.');
+    if (phase === 'restore') {
+      // Include previews that were still local at backup time. A new counter range also separates
+      // different restores of the same snapshot and later consents on the original coordinator.
+      if (boundRuns) db.exec(`INSERT OR IGNORE INTO team_joint_versions (run_id, generation)
+        SELECT b.run_id, 0 FROM team_manager_runs b JOIN team_member_runs r ON r.id = b.run_id WHERE b.origin = 'member'`);
+      db.prepare('UPDATE team_joint_versions SET generation = generation + ?').run(randomInt(2 ** 39, 2 ** 40));
+    }
+    if (db.prepare(`SELECT 1 FROM team_joint_versions WHERE typeof(generation) <> 'integer'
+      OR generation < 0 OR generation >= ? LIMIT 1`).get(Number.MAX_SAFE_INTEGER))
+      throw new Error('Coordinator snapshot contains invalid review versions.');
+  }).immediate();
+  // Rebuild pages as well. A previous deletion might have left data in free blocks or overflow pages.
+  db.exec('VACUUM');
+}
+
 /** Read-only validation. It does not run migrations or return workspace contents. */
 export async function verifyCoordinatorDatabaseBackup(file: string): Promise<CoordinatorDatabaseCheck> {
   const path = absolute(file, 'Backup file');
@@ -94,6 +140,8 @@ export async function createCoordinatorDatabaseBackup(input: {
   try {
     await db.backup(partial);
     if (process.platform !== 'win32') chmodSync(partial, 0o600);
+    const snapshot = new Database(partial, { fileMustExist: true });
+    try { prepareStagedCoordinatorCopy(snapshot, 'backup'); } finally { snapshot.close(); }
     syncFile(partial);
     await verifyCoordinatorDatabaseBackup(partial);
     if (lstatExisting(destination)) throw new Error('Coordinator backup destination already exists.');
@@ -123,9 +171,13 @@ export async function restoreCoordinatorDatabaseBackup(input: {
     const copied = await verifyCoordinatorDatabaseBackup(stagedFile);
     if (copied.sha256 !== backup.sha256 || copied.bytes !== backup.bytes)
       throw new Error('Restored database does not match the verified backup.');
+    const snapshot = new Database(stagedFile, { fileMustExist: true });
+    try { prepareStagedCoordinatorCopy(snapshot, 'restore'); } finally { snapshot.close(); }
+    syncFile(stagedFile);
+    const restored = await verifyCoordinatorDatabaseBackup(stagedFile);
     if (lstatExisting(target)) throw new Error('Restore target appeared while copying; nothing was overwritten.');
     renameSync(staging, target);
-    return { ...copied, file: join(target, DATABASE_NAME) };
+    return { ...restored, file: join(target, DATABASE_NAME) };
   } finally {
     if (lstatExisting(staging) && dirname(resolve(staging)) === parent) {
       const info = lstatSync(staging);

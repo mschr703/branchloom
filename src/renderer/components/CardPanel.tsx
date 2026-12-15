@@ -56,6 +56,7 @@ const SessionTerminal = lazy(() => import('./SessionTerminal').then((module) => 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
 
 interface Props {
+  focusDisclosureReview?: { id: string; token: number } | null;
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
@@ -72,7 +73,7 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -132,7 +133,7 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
   const cleanupRequest = useRef(0);
   const [showDiffReview, setShowDiffReview] = useState(false);
   const [directDesign, setDirectDesign] = useState<{ id: string; cardId: string; token: number } | null>(null);
-  useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token]);
+  useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token, focusDisclosureReview?.token]);
   const [criterionQaFocus, setCriterionQaFocus] = useState<{ id: string; token: number } | null>(null);
   const [criterionReviewFocus, setCriterionReviewFocus] = useState<{ id: string; token: number } | null>(null);
   const [conflictRadar, setConflictRadar] = useState<ConflictRadarResult | null>(null);
@@ -442,6 +443,7 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
     }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
+            focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}
             focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
             paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
             onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}

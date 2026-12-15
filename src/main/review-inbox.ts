@@ -67,6 +67,9 @@ export function reviewInboxItems(store: StudioStore, input: ReviewInboxQuery): R
       'Design prüfen? Du entscheidest, ob du das Bild an ein Modell sendest.', d.ended_at, NULL
     FROM (${designInvitationSources('project')}) d
     UNION ALL
+    SELECT id, 'disclosure', project_id, card_id, title, location, body, checked_at, NULL
+    FROM disclosure_notices WHERE project_id = ?
+    UNION ALL
     SELECT tc.id, 'guest' AS kind, tc.project_id, c.id AS source_id,
       c.title AS source_title, 'Gastfeedback von ' || tc.display_name AS location,
       tc.body, tc.created_at, NULL AS qa_status
@@ -75,7 +78,7 @@ export function reviewInboxItems(store: StudioStore, input: ReviewInboxQuery): R
     WHERE tc.project_id = ? AND c.archived_at IS NULL AND ack.comment_id IS NULL
   ) WHERE (? = '' OR instr(review_search_fold(source_title), ?) > 0 OR instr(review_search_fold(location), ?) > 0 OR instr(review_search_fold(body), ?) > 0)
     ORDER BY created_at DESC, id DESC, kind DESC LIMIT ? OFFSET ?`)
-    .all(projectId, projectId, projectId, projectId, projectId, query, query, query, query, LIMIT + 1, input.offset ?? 0) as Row[];
+    .all(projectId, projectId, projectId, projectId, projectId, projectId, query, query, query, query, LIMIT + 1, input.offset ?? 0) as Row[];
   return { items: rows.slice(0, LIMIT).map(fromRow), hasMore: rows.length > LIMIT };
 }
 

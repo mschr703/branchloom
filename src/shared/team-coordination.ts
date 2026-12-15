@@ -8,6 +8,8 @@ export type TeamCoordinationRef = Pick<TeamCoordinationGroup, 'id' | 'revision'>
 export interface TeamCoordinationLink {
   id: string;
   openQuestions: number;
+  /** A hint to open the result. The current report and permissions are revalidated on demand. */
+  reportSharedAt?: string;
   /** Omitted by older coordinators. A card cannot answer its own questions. */
   askedHere?: number;
 }

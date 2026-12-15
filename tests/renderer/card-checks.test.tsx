@@ -71,8 +71,9 @@ async function setup(options: { focusReportId?: string; hasPrompt?: boolean } = 
     if (stubDialog) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
   };
   const draft = vi.fn(), openQa = vi.fn();
-  const render = async (item = card, target?: { id: string; token: number }) => act(async () => root.render(<CardChecks {...options} key={item.id} card={item} focusDesignReview={target}
-    agents={agents} agentId="first" paused={false} onDraft={draft} onOpenQa={openQa} />));
+  const render = async (item = card, target?: { id: string; token: number }, disclosure?: { id: string; token: number }, paused = false) =>
+    act(async () => root.render(<CardChecks {...options} key={item.id} card={item} focusDesignReview={target}
+      focusDisclosureReview={disclosure} agents={agents} agentId="first" paused={paused} onDraft={draft} onOpenQa={openQa} />));
   const click = async (selector: string) => {
     const node = host.querySelector<HTMLElement>(selector);
     expect(node, selector).not.toBeNull();
@@ -477,6 +478,70 @@ it.each(['unavailable','failed','busy','stale'] as const)('never displays a posi
   await click('.card-disclosure-panel .primary-button');
   expect(host.querySelector('.card-disclosure-panel [role=status]')).not.toBeNull();
   expect(host.querySelector('.card-disclosure-report')).toBeNull();
+});
+
+it('opts in per project, reflects a pending check and can turn it off during pause', async () => {
+  const { host, api, open, click, render } = await setup();
+  let enabled = false;
+  const cardDisclosureMonitor = vi.fn(async () => ({ enabled, pending: enabled }));
+  const setDisclosureMonitorEnabled = vi.fn(async input => { enabled = input.enabled; return enabled; });
+  const checkCardDisclosure = vi.fn();
+  Object.assign(api, { cardDisclosureMonitor, setDisclosureMonitorEnabled, checkCardDisclosure });
+  await open();
+  await click('[data-check=disclosure]');
+  const option = '.card-disclosure-panel input[type=checkbox]';
+  expect(host.querySelector<HTMLInputElement>(option)?.checked).toBe(false);
+  await click(option);
+  expect(setDisclosureMonitorEnabled).toHaveBeenCalledExactlyOnceWith({ projectId: card.projectId, enabled: true });
+  expect(host.textContent).toContain('Lokale Prüfung vorgemerkt');
+  expect(host.querySelector('.card-disclosure-panel .primary-button')).toBeNull();
+  await render(card, undefined, undefined, true);
+  expect(host.textContent).toContain('Projekt ist angehalten');
+  await click(option);
+  expect(setDisclosureMonitorEnabled).toHaveBeenLastCalledWith({ projectId: card.projectId, enabled: false });
+  expect(host.querySelector<HTMLInputElement>(option)?.checked).toBe(false);
+  expect(checkCardDisclosure).not.toHaveBeenCalled();
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+  expect(api.startSession).not.toHaveBeenCalled();
+});
+
+it('opens an exact local notice without scanning, loading images or authorizing a model, and expires it on change', async () => {
+  vi.useFakeTimers();
+  const { host, api, click, render, open } = await setup();
+  const checkCardDisclosure = vi.fn();
+  const cardDisclosureMonitor = vi.fn()
+    .mockResolvedValueOnce({ enabled: true, pending: false, result: consentReport })
+    .mockResolvedValue({ enabled: true, pending: false, result: { ...consentReport, fingerprint: 'different' } });
+  Object.assign(api, { cardDisclosureMonitor, checkCardDisclosure });
+  const target = { id: consentReport.fingerprint, token: 22 };
+  await render(card, undefined, target);
+  expect(cardDisclosureMonitor).toHaveBeenCalledExactlyOnceWith({ cardId: card.id, reviewId: target.id });
+  expect(host.querySelector('[data-check=disclosure]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('Automatisch lokal geprüft');
+  expect(host.textContent).toContain('Mögliche Zugangsdaten');
+  await act(async () => { vi.advanceTimersByTime(20_001); });
+  expect(host.textContent).toContain('haben sich geändert');
+  expect(host.querySelector('.card-disclosure-report')).toBeNull();
+  await click('[aria-label="Zweitmeinung schließen"]');
+  await open();
+  expect(host.querySelector('[data-check=proof]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(api.cardQaReports).not.toHaveBeenCalled();
+  expect(api.previewVisualCheck).not.toHaveBeenCalled();
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+  expect(checkCardDisclosure).not.toHaveBeenCalled();
+});
+
+it('lets a failed preference save stay off without exposing private error details', async () => {
+  const { host, api, open, click } = await setup();
+  Object.assign(api, { cardDisclosureMonitor: vi.fn().mockResolvedValue({ enabled: false, pending: false }),
+    setDisclosureMonitorEnabled: vi.fn().mockRejectedValue(new Error('private-error')) });
+  await open();
+  await click('[data-check=disclosure]');
+  const option = '.card-disclosure-panel input[type=checkbox]';
+  await click(option);
+  expect(host.querySelector<HTMLInputElement>(option)?.checked).toBe(false);
+  expect(host.textContent).toContain('Einstellung konnte nicht gespeichert werden');
+  expect(host.textContent).not.toContain('private-error');
 });
 
 it('persists new screenshot notices separately from model consent', async () => {

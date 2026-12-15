@@ -951,6 +951,13 @@ try {
     ?.textContent.includes('read synthetic project')`), 'member CLI output in the card', 20_000);
   await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
   await member.page.evaluate(`document.querySelector('.remote-team-board .board-filters .text-button')?.click()`);
+  const openMemberActivity = () => waitFor(() => member.page.evaluate(`(() => {
+    const toggle = document.querySelector('.team-member-activity-dock .board-session-toggle');
+    if (!toggle?.checkVisibility()) return false;
+    if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+    return true;
+  })()`), 'open member activity on the Board', 20_000);
+  await openMemberActivity();
   try {
     await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
       'member activity after closing the card', 20_000);
@@ -965,6 +972,7 @@ try {
     ?.textContent.includes('edit src/member-result.txt')`), 'local CLI transcript in the shared Board dock', 20_000);
   await navigateTeam(member.page);
   await openMemberBoard(member.page);
+  await openMemberActivity();
   await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-member-activity-open-log'))`),
     'local CLI activity after leaving and returning to the shared Board', 20_000);
   await member.page.evaluate(`[...document.querySelectorAll('.remote-team-board .task-card')]

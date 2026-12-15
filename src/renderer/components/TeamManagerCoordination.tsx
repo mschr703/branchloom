@@ -7,6 +7,7 @@ import { validManagerCheck, validManagerFile } from '../../shared/team-manager-c
 import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
 } from '../../shared/team-manager-coordination';
+import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
@@ -343,6 +344,8 @@ function ProjectManager({ workspaceId, projectId, board, offline, refresh, cardE
         </div>
       </div>
       {'reason' in item ? <p>{item.reason}</p> : <GroupEvidence group={item} cards={cards} />}
+      {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
+        onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
     </li>;
   }

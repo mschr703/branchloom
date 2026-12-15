@@ -1,0 +1,516 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { jointMessage } from '../../shared/team-joint-messages';
+import { TeamManagerNextStep } from './TeamManagerNextStep';
+import { createPortal } from 'react-dom';
+import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, RefreshCw, X } from 'lucide-react';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
+import type { JointOverview, JointPart, JointProject, JointResult, JointScope, JointSharePreview, JointWatchState } from '../../shared/team-joint-result';
+import type { TeamManagerGroupStatus } from '../../shared/team-manager-coordination';
+import './team-joint-results.css';
+
+type Props = JointProject & {
+  board: CollaborativeTeamBoard;
+  members: TeamProjectMember[] | null;
+  groupId?: string;
+  onCard?: (cardId: string) => void;
+};
+type Busy = 'loading' | 'reading' | 'sending' | 'withdrawing' | 'building' | 'publishing' | 'opening';
+const progress: Record<Busy, string> = {
+  loading: 'Freigaben werden geladen …', reading: 'Dateien werden lokal geprüft …',
+  sending: 'Dateien werden freigegeben …', withdrawing: 'Freigabe wird zurückgezogen …',
+  publishing: 'Prüfbericht wird geteilt …',
+  building: 'Gemeinsame Git-Kopie wird erstellt und geprüft …', opening: 'Der Ordner wird geprüft …',
+};
+const date = (time: string) => new Date(time).toLocaleString('de-DE', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+const size = (n: number) => n < 1024 ? n + ' B' : (n / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' KiB';
+const short = (id: string) => id.slice(0, 8);
+const cardNumber = (id: string) => '#' + id.slice(0, 6);
+const states = { waiting: 'Wartet', running: 'In Arbeit', blocked: 'Klärung nötig', failed: 'Nacharbeit nötig',
+  unchecked: 'Läufe beendet', passed: 'Feldprüfung bestanden' };
+const ready = (group: TeamManagerGroupStatus) => !group.stale && !group.locked &&
+  (group.state === 'passed' || (group.state === 'unchecked' && !group.check)) &&
+  group.runs.length === group.cardIds.length && group.runs.every(r => !!r.runId && r.state === 'finished');
+const safeMessages = new Set<string>(Object.values(jointMessage));
+const message = (reason: unknown) => {
+  const value = (reason instanceof Error ? reason.message : String(reason))
+    .replace(/^Error invoking remote method '[\w:-]+':\s*/, '').replace(/^Error:\s*/, '');
+  if (safeMessages.has(value)) return value;
+  if (/revoked|not permitted|account changed|unavailable|HTTP 40[13]/i.test(value))
+    return 'Prüfe deine Verbindung und die Projektberechtigung.';
+  if (/teamserver aktualisieren/i.test(value)) return 'Bitte aktualisiere den Teamserver für die gemeinsame Vorschau.';
+  return 'Der aktuelle Stand konnte nicht bestätigt werden. Prüfe die Absprache und lade die Ergebnisse neu.';
+};
+
+export function TeamShareSwitch({ member, onSaved, ...scope }: JointProject & {
+  member: TeamProjectMember; onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (typeof member.canShareResult !== 'boolean' || typeof window.studio.setTeamResultSharing !== 'function') return null;
+  const grant = !member.canShareResult;
+  async function toggle() {
+    if (busy) return;
+    setBusy(true); setFailed(false);
+    try {
+      await window.studio.setTeamResultSharing({ ...scope, grant, targetId: member.id, expectedRoleRevision: member.roleRevision });
+      onSaved();
+    } catch { setFailed(true); onSaved(); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="team-agent-start team-result-grant" role="switch" aria-checked={member.canShareResult}
+      aria-label={'Ergebnisse teilen für ' + member.displayName} aria-busy={busy} disabled={busy}
+      title="Erlaubt, selbst geprüfte Dateien und Git-Pakete mit dem Team-Host zu teilen. Überträgt noch keine Dateien."
+      aria-description="Erlaubt die Weitergabe von Dateien und Git-Paketen nach persönlicher Freigabe. Der Schalter allein überträgt keine Dateien."
+      onClick={() => void toggle()}><span aria-hidden="true" />{busy ? 'Speichert …' : 'Ergebnisse teilen'}</button>
+    {failed && <span className="inline-error" role="alert">Freigabe nicht bestätigt. Bitte Projektzugang prüfen.</span>}
+  </>;
+}
+
+type WatchProps = { watch: JointWatchState | null; refreshWatch: () => void };
+const statusText = { waiting: 'Prüfung vorgemerkt', checking: 'Kopie wird geprüft …', completed: 'Prüfung beendet', stopped: 'Prüfung angehalten' };
+
+function useWatch({ workspaceId, projectId, memberId }: JointProject, visible: boolean): WatchProps {
+  const [watch, setWatch] = useState<JointWatchState | null>(null);
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    let current = true, pending = false;
+    setWatch(null);
+    if (!visible || typeof window.studio.teamJointWatch !== 'function') return;
+    async function read() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const value = await window.studio.teamJointWatch({ workspaceId, projectId, memberId });
+        if (current) setWatch(value);
+      } catch { if (current) setWatch(null); }
+      finally { pending = false; }
+    }
+    void read();
+    const timer = setInterval(read, 5_000);
+    document.addEventListener('visibilitychange', read);
+    return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
+  }, [workspaceId, projectId, memberId, visible, revision]);
+  return { watch, refreshWatch: () => retry(x => x + 1) };
+}
+
+function JointNotice({ watch, refreshWatch, workspaceId, projectId, memberId, showGroup }: WatchProps & JointProject & {
+  showGroup?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  if (!watch) return null;
+  const { id, state, expiresAt } = watch;
+  const pending = state === 'checking' || state === 'waiting';
+  async function dismiss() {
+    if (busy) return;
+    setBusy(true); setProblem('');
+    try {
+      await window.studio.cancelTeamJointCheck({ workspaceId, projectId, memberId, id });
+      refreshWatch();
+    } catch (reason) { setProblem(message(reason)); }
+    finally { setBusy(false); }
+  }
+  return <div className="joint-watch joint-notice">
+    <p role="status">{state === 'waiting' ? 'Prüfung vorgemerkt bis ' + date(expiresAt) + ' Uhr.'
+      : state === 'stopped' ? 'Prüfung angehalten. Prüfe die Freigaben vor einem neuen Versuch.'
+      : state === 'completed' ? 'Einmalige Prüfung beendet.' : statusText.checking}</p>
+    {showGroup && <button type="button" className="text-button" onClick={showGroup}>Zur Absprache</button>}
+    <button type="button" className="text-button" disabled={busy} onClick={() => void dismiss()}>
+      {pending ? 'Prüfung abbrechen' : 'Hinweis schließen'}</button>
+    {problem && <p role="alert">{problem}</p>}
+  </div>;
+}
+
+function JointWaitControl({ view, disabled, watch, refreshWatch }: WatchProps & {
+  view: JointOverview; disabled: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [confirm, setConfirm] = useState(false);
+  if (!view.owner || typeof window.studio.scheduleTeamJointCheck !== 'function') return null;
+  const { workspaceId, projectId, memberId, groupId, revision, selection, parts } = view;
+  const pending = watch?.state === 'checking' || watch?.state === 'waiting';
+  if (pending || watch?.groupId === groupId || view.fingerprint || !parts.every(part => part.canShare)) return null;
+  async function act() {
+    if (busy) return;
+    setBusy(true); setProblem('');
+    try {
+      await window.studio.scheduleTeamJointCheck({ workspaceId, projectId, memberId, groupId,
+        revision, selection, generations: parts.map(p => p.generation), confirmed: true });
+      setConfirm(false);
+      refreshWatch();
+    } catch (reason) { setProblem(message(reason)); }
+    finally { setBusy(false); }
+  }
+  return <div className="joint-watch">
+    {!confirm ? <button type="button" className="text-button" disabled={disabled || busy}
+      onClick={() => setConfirm(true)}>Bei letzter Freigabe prüfen …</button> : <>
+      <p>Nur für diese Läufe darf Branchloom die freigegebenen Dateien einmalig abrufen, lokal zusammenführen und prüfen.
+        Das gilt für eine Stunde, solange die App geöffnet bleibt. Kein Projektcode wird ausgeführt.</p>
+      <div className="joint-actions">
+        <button type="button" className="secondary-button" disabled={disabled || busy}
+          onClick={() => void act()}>Einmalige Prüfung erlauben</button>
+        <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(false)}>Abbrechen</button>
+      </div>
+    </>}
+    {problem && <p role="alert">{problem}</p>}
+  </div>;
+}
+
+export function TeamJointResults(props: Props) {
+  const [open, setOpen] = useState(false);
+  const shared = !!props.groupId || props.board.cards.some(card => card.coordination);
+  const reports = new Map<string, string>();
+  for (const { coordination } of props.board.cards) {
+    if (coordination?.reportSharedAt) reports.set(coordination.id, coordination.reportSharedAt);
+  }
+  const latest = [...reports.entries()].sort((a, b) => b[1].localeCompare(a[1]))[0]?.[0];
+  const monitoring = useWatch(props, !props.groupId && props.members?.some(m =>
+    m.id === props.memberId && m.role === 'owner') === true);
+  if ((!shared && !monitoring.watch) || typeof window.studio.teamJointOverview !== 'function') return null;
+  return <>
+    <button type="button" className="text-button joint-trigger" aria-haspopup="dialog"
+      onClick={() => setOpen(true)}><Files size={16} aria-hidden="true" />{props.groupId ? 'Ergebnis öffnen' : 'Ergebnisse'}
+      {!props.groupId && (monitoring.watch || reports.size > 0) && <span className="joint-watch-label" role="status">
+        {monitoring.watch ? statusText[monitoring.watch.state] : reports.size === 1 ? '1 Prüfbericht' : reports.size + ' Prüfberichte'}
+      </span>}
+    </button>
+    {open && createPortal(<ResultsDialog key={[props.workspaceId, props.projectId, props.memberId, props.groupId].join('/')}
+      {...props} {...monitoring} latest={latest} close={() => setOpen(false)} />, document.body)}
+  </>;
+}
+
+type DialogProps = Props & WatchProps & { latest?: string; close: () => void };
+function ResultsDialog(props: DialogProps) {
+  const { workspaceId, projectId, memberId, close, board } = props;
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  const [groups, setGroups] = useState<TeamManagerGroupStatus[] | null>(null);
+  const [selected, setSelected] = useState(props.groupId ?? props.watch?.groupId ?? props.latest);
+  const [failure, setFailure] = useState('');
+  const [reload, setReload] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    async function read() {
+      if (!active || pending || document.hidden) return;
+      pending = true;
+      try {
+        const report = await window.studio.teamManagerCoordination({ workspaceId, projectId });
+        if (!active) return;
+        if (report.workspaceId !== workspaceId || report.projectId !== projectId) throw Error();
+        setFailure(''); setGroups(report.groups); setTruncated(report.truncated);
+        setSelected(id => id ?? report.groups[0]?.groupId);
+      } catch (reason) { if (active) { setFailure(message(reason)); setGroups(null); } }
+      finally { pending = false; }
+    }
+    void read();
+    const timer = window.setInterval(read, 8_000);
+    document.addEventListener('visibilitychange', read);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
+  }, [workspaceId, projectId, memberId, reload]);
+  const group = groups?.find(item => item.groupId === selected);
+  const watched = groups?.find(item => item.groupId === props.watch?.groupId && item.revision === props.watch.revision);
+  const names = new Map(board.cards.map(card => [card.id, card.title]));
+  const reported = new Set(board.cards.flatMap(card =>
+    card.coordination?.reportSharedAt ? [card.coordination.id] : []));
+  const label = (id: string) => names.get(id) || 'Karte ' + cardNumber(id);
+  const version = group && [group.groupId, group.revision, ...group.runs.map(run => run.runId),
+    ...group.cardIds.map(id => group.expectedCards[id])].join('/');
+  return <dialog ref={ref} className="joint-sheet" aria-labelledby={heading} onCancel={event => {
+    event.preventDefault(); close();
+  }} onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
+    <div className="joint-head">
+      <div><h2 id={heading}>Gemeinsame Ergebnisse</h2><p>{board.projectName}</p></div>
+      <button className="icon-button" aria-label="Ergebnisse schließen" type="button" onClick={close}><X size={19} /></button>
+    </div>
+    <div className="joint-body">
+      {props.watch && <JointNotice key={props.watch.id} {...props}
+        showGroup={watched && watched.groupId !== selected ? () => setSelected(watched.groupId) : undefined} />}
+      {failure ? <div role="alert">{failure} <button type="button" className="text-button"
+        onClick={() => setReload(x => x + 1)}>Neu laden</button></div>
+        : !groups ? <p role="status">Absprachen werden geladen …</p>
+        : !groups.length ? <p>Aktuell gibt es keine bestätigte Absprache im Projekt.</p> : <>
+          {(groups.length > 1 || !group) && <label className="joint-choice">Absprache
+            <select value={selected ?? ''} onChange={event => setSelected(event.target.value)}>
+              {!group && <option value={selected ?? ''}>Absprache nicht mehr verfügbar</option>}
+              {groups.map(g => <option key={g.groupId} value={g.groupId}>
+                {g.cardIds.map(label).join(' · ')} — {reported.has(g.groupId) ? 'Prüfbericht geteilt' : states[g.state]}
+              </option>)}
+            </select>
+          </label>}
+          {truncated && <p>Die 40 zuletzt aktualisierten Absprachen werden angezeigt.</p>}
+          {group && (ready(group)
+            ? <ContributionReview key={version} {...props} group={group} />
+            : <div className="joint-wait">
+              <h3>{board.projectPauseState === 'active' ? states[group.state] : 'Projekt pausiert'}</h3>
+              <p>{group.detail}</p>
+              <TeamManagerNextStep group={group} cards={board.cards}
+                onOpenCard={props.onCard ? id => { close(); props.onCard?.(id); } : undefined} />
+              <CardRows {...props} group={group} />
+            </div>)}
+        </>}
+    </div>
+  </dialog>;
+}
+
+type GroupProps = DialogProps & { group: TeamManagerGroupStatus };
+function CardRows({ group, board, members, close, onCard, status, result, action }: GroupProps & {
+  status?: JointOverview | null; result?: JointResult | null; action?: (part: JointPart) => React.ReactNode;
+}) {
+  return <ol className="joint-rows">{group.runs.map(run => {
+    const card = board.cards.find(row => row.id === run.cardId);
+    const part = status?.parts.find(row => row.runId === run.runId);
+    const actor = members?.find(item => item.id === part?.actorId)?.displayName ??
+      board.recentMemberRuns.find(item => item.runId === run.runId)?.actorName;
+    const commit = result?.contributions.find(item => item.runId === run.runId)?.commit;
+    const title = card?.title || 'Karte ' + cardNumber(run.cardId);
+    return <li key={run.cardId}>
+      <div>{card && onCard ? <button className="joint-link" type="button" onClick={() => {
+        close(); onCard(run.cardId);
+      }}>{title} <ArrowUpRight size={14} aria-hidden="true" /></button> : <strong>{title}</strong>}
+        <div className="joint-meta">
+          <span title={run.cardId}>{cardNumber(run.cardId)}</span>
+          {actor && <span>{actor}</span>}
+          {run.runId && <span title={run.runId}>Lauf {short(run.runId)}</span>}
+          {commit && <code title={commit}>{short(commit)}</code>}
+        </div></div>
+      {part && action ? action(part) :
+        <span>{{ waiting: 'Offen', uncertain: 'Unbestätigt', running: 'Läuft', failed: 'Fehlgeschlagen',
+          finished: 'Beendet' }[run.state]}</span>}
+    </li>;
+  })}</ol>;
+}
+
+function ContributionReview(props: GroupProps) {
+  const { group, memberId, workspaceId, projectId } = props;
+  const { groupId, revision } = group;
+  const scope: JointScope = { workspaceId, projectId, memberId, groupId, revision };
+  const [status, setStatus] = useState<JointOverview | null>(null);
+  const [preview, setPreview] = useState<JointSharePreview | null>(null);
+  const [result, setResult] = useState<JointResult | null>(null);
+  const [withdraw, setWithdraw] = useState<(JointPart & { selection: string }) | null>(null);
+  const [busy, setBusy] = useState<Busy | null>('loading');
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const generation = useRef(0);
+  const operation = useRef(false);
+  const actionError = useRef(false);
+  const focus = useRef<HTMLDivElement>(null);
+  const runs = group.runs.map(r => [r.cardId, r.runId].join('/')).join('|');
+
+  function accept(next: JointOverview) {
+    if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.memberId !== memberId ||
+      next.groupId !== groupId || next.revision !== revision ||
+      next.parts.map(p => [p.cardId, p.runId].join('/')).join('|') !== runs) throw Error();
+    setStatus(next);
+    setResult(value => value && next.owner && value.fingerprint === next.fingerprint ? value : null);
+    setPreview(value => value && value.selection === next.selection &&
+      next.parts.some(p => p.runId === value.runId && p.actorId === memberId && p.generation === value.generation && p.canShare && !p.digest) ? value : null);
+    setWithdraw(value => value && value.selection === next.selection && next.parts.some(p =>
+      p.runId === value.runId && p.actorId === memberId && p.generation === value.generation && p.digest === value.digest) ? value : null);
+  }
+  function invalidate(reason: unknown) {
+    setStatus(null); setPreview(null); setResult(null); setWithdraw(null); setError(message(reason));
+  }
+
+  useEffect(() => {
+    let pending = false;
+    async function read() {
+      if (document.hidden || pending || operation.current) return;
+      pending = true;
+      const ticket = ++generation.current;
+      try {
+        const next = await window.studio.teamJointOverview({ workspaceId, projectId, memberId, groupId, revision });
+        if (ticket === generation.current) { accept(next); if (!actionError.current) setError(''); }
+      } catch (reason) { if (ticket === generation.current) invalidate(reason); }
+      finally { pending = false; if (ticket === generation.current) setBusy(null); }
+    }
+    void read();
+    const timer = setInterval(read, 5_000);
+    document.addEventListener('visibilitychange', read);
+    return () => { generation.current++; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
+  }, [workspaceId, projectId, memberId, groupId, revision, runs, retry]);
+  useLayoutEffect(() => { if (preview || withdraw || result) focus.current?.focus(); }, [preview, withdraw, result]);
+
+  async function act(kind: Busy, part?: JointPart) {
+    if (operation.current || !status) return;
+    operation.current = true; actionError.current = false;
+    const ticket = ++generation.current;
+    setError(''); setBusy(kind);
+    try {
+      if (part && kind === 'reading') {
+        const view = await window.studio.previewTeamJointShare({ ...scope, runId: part.runId, cardId: part.cardId });
+        if (ticket !== generation.current) return;
+        if (view.selection !== status.selection || view.generation !== part.generation || view.memberId !== memberId ||
+          view.workspaceId !== workspaceId || view.projectId !== projectId || view.runId !== part.runId ||
+          view.cardId !== part.cardId || view.groupId !== groupId || view.revision !== revision) throw Error();
+        setPreview(view);
+      } else if (kind === 'sending' && preview) {
+        const { runId, cardId, selection, digest, approval } = preview;
+        const next = await window.studio.confirmTeamJointShare({ ...scope, runId, cardId, selection, digest, approval, confirmed: true });
+        if (ticket === generation.current) { accept(next); setPreview(null); }
+      } else if (kind === 'withdrawing' && withdraw?.digest) {
+        const next = await window.studio.withdrawTeamJointShare({ ...scope, runId: withdraw.runId, cardId: withdraw.cardId,
+          digest: withdraw.digest, selection: status.selection, generation: withdraw.generation, confirmed: true });
+        if (ticket === generation.current) { accept(next); setWithdraw(null); }
+      } else if (kind === 'building' && status.fingerprint && status.owner) {
+        const next = await window.studio.prepareTeamJointResult({ ...scope, fingerprint: status.fingerprint,
+          ...(prepared ? { localOnly: true as const } : {}), confirmed: true });
+        if (ticket !== generation.current) return;
+        if (next.fingerprint !== status.fingerprint || next.baseCommit !== status.baseCommit) throw Error();
+        setResult(next);
+      } else if (kind === 'publishing' && status.owner && status.fingerprint && result && !status.report) {
+        const next = await window.studio.publishTeamJointReport({ ...scope, fingerprint: status.fingerprint,
+          commit: result.commit, confirmed: true });
+        if (ticket === generation.current) accept(next);
+      } else if (kind === 'opening' && status.owner && status.fingerprint && result) {
+        await window.studio.openTeamJointResult({ ...scope, fingerprint: status.fingerprint, commit: result.commit, confirmed: true });
+      }
+    } catch (reason) {
+      if (ticket === generation.current) { actionError.current = true; invalidate(reason); }
+    }
+    finally { operation.current = false; if (ticket === generation.current) setBusy(null); }
+  }
+
+  const paused = props.board.projectPauseState !== 'active';
+  const awaiting = status?.parts.filter(part => !part.digest) ?? [];
+  const own = awaiting.find(part => part.actorId === memberId);
+  const count = status?.parts.length ?? 0;
+  const currentWatch = props.watch?.groupId === groupId && props.watch.revision === revision ? props.watch : null;
+  const activeCheck = currentWatch?.state === 'waiting' || currentWatch?.state === 'checking';
+  const prepared = currentWatch?.state === 'completed' && currentWatch.fingerprint === status?.fingerprint;
+  return <>
+    {error && <div role="alert" className="joint-error">{error}
+      <button type="button" className="text-button" disabled={!!busy} onClick={() => { actionError.current = false; setBusy('loading'); setError(''); setRetry(x => x + 1); }}>
+        <RefreshCw size={14} aria-hidden="true" />Neu laden</button>
+    </div>}
+    {status && <>
+      {paused && <p role="status">Projekt pausiert. Freigaben können weiterhin zurückgezogen werden.</p>}
+      {status.report && !preview && !withdraw && <div className="joint-shared-report" role="status">
+        <GitMerge size={17} aria-hidden="true" />
+        <div><strong>Vom Owner gemeldet · {status.report.outcome === 'assembled' ? 'Dateien zusammengeführt'
+          : status.report.outcome === 'fields-passed' ? 'JSON-Test bestanden' : 'JSON-Test fehlgeschlagen'}</strong>
+          <p>Prüfstand <code title={status.report.commit}>{short(status.report.commit)}</code> · geprüft am {date(status.report.checkedAt)}
+            {' · '}Keine Übernahme ins Projekt</p>
+        </div></div>}
+      {!preview && !withdraw && !result && !status.report && <div className="joint-summary">
+        <h3>{awaiting.length ? (count - awaiting.length) + ' von ' + count + ' Ergebnissen geteilt' : prepared ? 'Gemeinsame Kopie geprüft' : 'Bereit für die gemeinsame Prüfung'}</h3>
+        <p>{own ? own.canShare ? 'Prüfe deine Änderungen, bevor du sie mit dem Owner teilst.'
+          : 'Der Owner kann bei deinem Namen unter Team → Mitglieder „Ergebnisse teilen“ erlauben.'
+          : awaiting.length ? 'Jede Person gibt ihre eigenen Änderungen auf dem Gerät frei, auf dem ihr Agent lief.'
+          : prepared ? 'Beim Öffnen werden die Freigaben und der lokale Prüfstand nochmals abgeglichen.'
+          : status.owner ? 'Die freigegebenen Dateien kommen in eine eigene Git-Kopie auf deinem Gerät. Das Projekt bleibt unverändert.'
+          : 'Der Owner kann die freigegebenen Dateien jetzt in einer eigenen Kopie prüfen.'}</p>
+      </div>}
+      {preview || withdraw || result ? <div ref={focus} tabIndex={-1} className="joint-focus">
+        {preview && <ShareReview preview={preview} title={props.board.cards.find(c => c.id === preview.cardId)?.title}
+          disabled={!!busy} paused={paused} onSend={() => void act('sending')} onCancel={() => setPreview(null)} />}
+        {withdraw && <div className="joint-summary">
+          <h3>Freigabe zurückziehen?</h3>
+          <p>Der Owner kann deinen Beitrag danach nicht erneut abrufen. Der gemeinsame Bericht entfällt. Bereits erstellte Kopien bleiben bestehen.</p>
+          <div className="joint-actions">
+            <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void act('withdrawing')}>Freigabe zurückziehen</button>
+            <button type="button" className="text-button" disabled={!!busy} onClick={() => setWithdraw(null)}>Abbrechen</button>
+          </div>
+        </div>}
+        {result && <ResultView key={String(paused)} result={result} disabled={!!busy || paused} open={() => void act('opening')}
+          publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
+            ? () => void act('publishing') : undefined} />}
+      </div> : null}
+      {!preview && !withdraw && <>
+        <CardRows {...props} status={status} result={result} action={part => {
+          const mine = part.actorId === memberId;
+          if (!part.digest) return !part.canShare ? <span>Recht fehlt</span> : !mine ? <span>Freigabe offen</span> :
+            <button type="button" className="secondary-button small joint-review" disabled={!!busy || paused}
+              onClick={() => void act('reading', part)}>Dateien prüfen</button>;
+          return <div className="joint-part-status">
+            <span title={part.digest}><Check size={14} aria-hidden="true" />Geteilt {part.sharedAt && date(part.sharedAt)}</span>
+            {mine && <button type="button" className="text-button" disabled={!!busy}
+              onClick={() => { setResult(null); setWithdraw({ ...part, selection: status.selection }); }}>Zurückziehen</button>}
+          </div>;
+        }} />
+        {!result && <div className="joint-actions"><span className="joint-base">Git-Basis <code title={status.baseCommit}>{short(status.baseCommit)}</code></span>
+          {status.fingerprint && status.owner && !activeCheck && <button className="primary-button joint-build" type="button" disabled={!!busy || paused}
+            onClick={() => void act('building')}><GitMerge size={16} aria-hidden="true" />{prepared ? 'Prüfbericht ansehen' : 'Zusammenführen und prüfen'}</button>}
+        </div>}
+        {!result && !props.groupId && <JointWaitControl key={status.selection + ':' + status.parts.map(p => p.generation).join('/') + ':' + paused} view={status} disabled={paused || !!busy}
+          watch={currentWatch ?? (props.watch?.state === 'checking' || props.watch?.state === 'waiting' ? props.watch : null)} refreshWatch={props.refreshWatch} />}
+      </>}
+    </>}
+    {busy && <p className="joint-progress" role="status">{progress[busy]}</p>}
+  </>;
+}
+
+function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
+  preview: JointSharePreview; title?: string; disabled: boolean; paused: boolean; onSend: () => void; onCancel: () => void;
+}) {
+  const [agreed, setAgreed] = useState(false);
+  useEffect(() => { if (paused) setAgreed(false); }, [paused]);
+  return <section className="joint-summary">
+    <h3>{title ?? 'Eigene Änderungen'}</h3>
+    <p>Du teilst die vollständigen Textdateien einschließlich unveränderter Abschnitte und die aufgeführten Löschungen. Prüfe jede Datei auf vertrauliche Daten. Die Vorschau gilt fünf Minuten.</p>
+    <div className="joint-files">{preview.files.map(file =>
+      <details key={file.path} open={preview.files.length === 1}>
+        <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{file.deleted ? 'Gelöscht' : size(file.bytes)}</small></summary>
+        <pre>{file.deleted ? 'Diese Datei wird in der Vorschau entfernt.' : file.text || 'Leere Datei'}</pre>
+      </details>)}</div>
+    <label className="joint-consent"><input type="checkbox" checked={agreed && !paused} disabled={disabled || paused}
+      onChange={event => setAgreed(event.currentTarget.checked)} />
+      <span>Diese Dateien dürfen zum Teamserver und von dort zum Owner. Sie sind 24 Stunden abrufbar. Lokale Kopien können länger bestehen.</span>
+    </label>
+    <div className="joint-actions">
+      <button className="primary-button joint-share" type="button" disabled={!agreed || disabled || paused} onClick={onSend}>Für die Vorschau teilen</button>
+      <button type="button" className="text-button" disabled={disabled} onClick={onCancel}>Abbrechen</button>
+    </div>
+  </section>;
+}
+
+function ResultView({ result, open, disabled, publish }: {
+  result: JointResult; open: () => void; disabled: boolean; publish?: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const test = result.fieldTest;
+  return <section className="joint-result">
+    <div className="joint-summary">
+      <h3>Gemeinsamer Prüfstand</h3>
+      <p>Eigene Git-Kopie · {date(result.builtAt)} · Keine Übernahme ins Projekt</p>
+    </div>
+    <div className="joint-proof">
+      <div><GitMerge size={17} aria-hidden="true" /><span>Git-Basis <code title={result.baseCommit}>{short(result.baseCommit)}</code>
+        <span aria-hidden="true"> → </span>Prüfstand <code title={result.commit}>{short(result.commit)}</code></span></div>
+      <div><Check size={17} aria-hidden="true" /><span>{result.files.length} Dateiänderungen stimmen mit den Freigaben überein.</span></div>
+      {test && <div data-failed={!test.passed}>{test.passed && <Check size={17} aria-hidden="true" />}<span>
+        {test.passed ? 'JSON-Test bestanden · ' + test.rows + (test.rows === 1 ? ' Datensatz, ' : ' Datensätze, ') + test.fields + (test.fields === 1 ? ' zugeordnetes Feld' : ' zugeordnete Felder') : test.detail}
+      </span></div>}
+    </div>
+    <p>Es wurden keine Projektskripte gestartet. Prüfe die Funktionen in deiner Anwendung.</p>
+    <div className="joint-actions"><button type="button" className="primary-button joint-open" disabled={disabled}
+      onClick={open}><FolderOpen size={16} aria-hidden="true" />Ordner öffnen</button>
+      {publish && !confirm && <button className="text-button joint-publish" type="button" disabled={disabled}
+        onClick={() => setConfirm(true)}>Prüfbericht teilen …</button>}
+    </div>
+    {publish && confirm && <div className="joint-publish-review">
+      <p>Das Team sieht den Prüfstatus, den Commit und die Prüfzeit. Beim Teilen des Berichts werden keine weiteren Dateiinhalte gesendet.</p>
+      <div className="joint-actions">
+        <button className="secondary-button joint-publish-confirm" type="button" disabled={disabled} onClick={publish}>
+          Mit Team teilen</button>
+        <button className="text-button" type="button" disabled={disabled} onClick={() => setConfirm(false)}>Abbrechen</button>
+      </div>
+    </div>}
+    <div className="joint-files">{result.files.map(file => <details key={file.path}>
+      <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{cardNumber(file.cardId)} · {file.deleted ? 'Gelöscht' : size(file.bytes)}</small></summary>
+      <pre>{file.deleted ? 'Gelöscht' : file.excerpt || 'Leere Datei'}</pre>
+      {file.truncated && <p>Die vollständige Datei liegt im Vorschauordner.</p>}
+    </details>)}</div>
+  </section>;
+}

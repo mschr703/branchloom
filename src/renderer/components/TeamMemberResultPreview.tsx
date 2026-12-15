@@ -110,7 +110,7 @@ export function TeamMemberResultPreview({ workspaceId, projectId, cardId, runId,
         const manifest = await window.studio.prepareTeamMemberResultShare({ workspaceId, projectId, cardId, runId,
           confirmedHeadCommit: preview.headCommit });
         setPending(manifest);
-      })}>{shareBusy ? 'Prüfe…' : 'Weitergabe vorbereiten'}</button> : <p>Ein Projekt-Admin muss dir das Recht zum Teilen von Ergebnissen geben.</p>}
+      })}>{shareBusy ? 'Prüfe…' : 'Weitergabe vorbereiten'}</button> : <p>Der Owner kann dir unter „Team → Mitglieder“ das Teilen von Ergebnissen erlauben.</p>}
     </div> : null}
     {shareNotice ? <p className="inline-note" role="status">{shareNotice}</p> : null}
     {shareError ? <p className="inline-error" role="alert">Ergebnisübergabe: {shareError}</p> : null}

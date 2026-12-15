@@ -8,9 +8,10 @@ import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 const label: Record<GlobalInboxItem['kind'], string> = {
   workflow: 'Workflow', queue: 'Warteschlange', session: 'Agentenlauf',
   plan: 'Plan-Review', diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback', design: 'Designprüfung möglich',
+  disclosure: 'Lokaler Datenschutzcheck',
 };
-const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' | 'design' =>
-  kind === 'plan' || kind === 'diff' || kind === 'qa' || kind === 'guest' || kind === 'design';
+const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' | 'design' | 'disclosure' =>
+  kind === 'plan' || kind === 'diff' || kind === 'qa' || kind === 'guest' || kind === 'design' || kind === 'disclosure';
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 /** A separate, explicitly selected view. Every row carries its actual project identity. */
@@ -91,12 +92,16 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
       else if (item.kind === 'design') await window.studio.dismissDesignInvitation({
         projectId: item.projectId, cardId: item.sourceId, reportId: item.id.slice('design:'.length),
       });
+      else if (item.kind === 'disclosure') await window.studio.dismissDisclosureNotice({
+        projectId: item.projectId, cardId: item.sourceId, reviewId: item.id.slice('disclosure:'.length),
+      });
       else await window.studio.acknowledgeReviewInboxComment({ projectId: item.projectId, kind: item.kind, commentId: item.id.slice(item.kind.length + 1) });
       const next = await window.studio.globalInboxItems({ query: query.trim(), category });
       if (generation.current === current) {
         setPage(next); setResultKey(currentKey);
         setUpdateAvailable(false);
         setNotice(item.kind === 'design' ? 'Hinweis ausgeblendet. Die Aufnahme bleibt auf der Karte.'
+          : item.kind === 'disclosure' ? 'Hinweis ausgeblendet. Das Prüfergebnis bleibt auf der Karte.'
           : item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt an der Karte.' : 'Eintrag lokal als geprüft markiert. Quelle und Workflow bleiben erhalten.');
         notifyInboxChanged();
       }
@@ -122,9 +127,9 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
         <h3>{item.title}</h3><p>{item.detail}</p>
       </div>
       <div className="decision-actions">
-        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? 'Aufnahme ansehen' : 'Quelle öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>
+        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? 'Aufnahme ansehen' : item.kind === 'disclosure' ? 'Prüfung ansehen' : 'Quelle öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>
         {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>
-          {busy === item.id ? 'Speichert…' : item.kind === 'design' ? 'Hinweis ausblenden' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}
+          {busy === item.id ? 'Speichert…' : item.kind === 'design' || item.kind === 'disclosure' ? 'Hinweis ausblenden' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}
         </button> : null}
       </div>
     </article>)}</div> : null}

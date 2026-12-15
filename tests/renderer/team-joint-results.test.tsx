@@ -1,0 +1,547 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
+import { TeamJointResults, TeamShareSwitch } from '../../src/renderer/components/TeamJointResults';
+import type { JointOverview, JointResult, JointSharePreview } from '../../src/shared/team-joint-result';
+import type { TeamManagerGroupStatus } from '../../src/shared/team-manager-coordination';
+import type { StudioAPI } from '../../src/shared/types';
+
+const id = (n: number) => n.toString().padStart(8, '0') + '-0000-4000-8000-000000000001';
+const project = { workspaceId: id(1), projectId: id(2) };
+const developer = id(3), owner = id(4), stamp = '2026-03-10T09:00:00Z';
+const member: TeamProjectMember = { id: developer, displayName: 'Ada', role: 'developer', roleRevision: 7,
+  projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true, canShareResult: true };
+const members: TeamProjectMember[] = [member, { ...member, id: owner, displayName: 'Robin', role: 'owner' }];
+const group: TeamManagerGroupStatus = {
+  groupId: id(5), revision: 3, cardIds: [id(6), id(7)], expectedCards: { [id(6)]: 2, [id(7)]: 4 },
+  agreement: 'Namen der Ziele einheitlich zuordnen.', expectedMessages: 2, state: 'passed',
+  detail: 'Die Feldnamen stimmen überein.', locked: false, stale: false,
+  check: { kind: 'json-fields', mappingCardId: id(6), mappingFile: 'mapping.json', recordsCardId: id(7), recordsFile: 'routes.json' },
+  runs: [{ cardId: id(6), runId: id(8), state: 'finished', at: stamp },
+    { cardId: id(7), runId: id(9), state: 'finished', at: stamp }],
+};
+const other: TeamManagerGroupStatus = { ...group, groupId: id(10), cardIds: [id(11), id(12)],
+  expectedCards: { [id(11)]: 1, [id(12)]: 1 }, state: 'unchecked', check: undefined,
+  runs: [{ cardId: id(11), runId: id(13), state: 'finished', at: stamp },
+    { cardId: id(12), runId: id(14), state: 'finished', at: stamp }] };
+const board: CollaborativeTeamBoard = {
+  projectName: 'Reiseplan', observedAt: stamp, columns: [{ id: 'review', name: 'Prüfung' }], queueState: 'off',
+  projectPauseState: 'active', recentMemberRuns: [], truncated: false,
+  cards: [group, other].flatMap(g => g.cardIds.map((cardId, i) => ({
+    id: cardId, title: (g === group ? ['Feldzuordnung', 'Routen'] : ['Fahrzeiten', 'Preise'])[i]!,
+    columnId: 'review', priority: 'none' as const, planningArea: null, nextStep: null, runningSince: null,
+    revision: g.expectedCards[cardId]!, assigneeMemberId: i ? owner : developer, plannedDueDate: null,
+    completedAt: null, memberRun: null, coordination: { id: g.groupId, openQuestions: 0 },
+  }))),
+};
+const scope = { ...project, memberId: developer, groupId: group.groupId, revision: group.revision };
+const target = { ...scope, cardId: id(6), runId: id(8) };
+const selection = 'a'.repeat(64), digest = 'b'.repeat(64), fingerprint = 'c'.repeat(64), baseCommit = '1'.repeat(40);
+const mapping = '{"destination":"name"}';
+const preview: JointSharePreview = { ...target, selection, digest, generation: 4, approval: id(15), files: [
+  { path: 'mapping.json', deleted: false, bytes: mapping.length, text: mapping },
+  { path: 'legacy.json', deleted: true, bytes: 0, text: '' },
+] };
+const draft: JointOverview = { ...scope, selection, baseCommit, owner: false, fingerprint: null, check: group.check,
+  parts: [
+    { cardId: id(6), runId: id(8), actorId: developer, canShare: true, fileCount: 2, generation: 4, digest: null, sharedAt: null },
+    { cardId: id(7), runId: id(9), actorId: owner, canShare: true, fileCount: 1, generation: 0, digest: 'd'.repeat(64), sharedAt: stamp },
+  ] };
+const shared: JointOverview = { ...draft, fingerprint, parts: [{ ...draft.parts[0]!, digest, sharedAt: stamp }, draft.parts[1]!] };
+const complete: JointOverview = { ...shared, owner: true, memberId: owner };
+const result: JointResult = { fingerprint, baseCommit, commit: '3'.repeat(40), builtAt: stamp,
+  contributions: [{ cardId: id(6), runId: id(8), commit: '2'.repeat(40) }, { cardId: id(7), runId: id(9), commit: '3'.repeat(40) }],
+  fieldTest: { passed: true, rows: 2, fields: 1, detail: 'Beide Ziele gefunden.' },
+  files: [...preview.files.map(({ text, ...file }) => ({ ...file, cardId: id(6), excerpt: text, truncated: false })),
+    { path: 'routes.json', cardId: id(7), bytes: 36, deleted: false, excerpt: '[{"name":"Kiel"},{"name":"Linz"}]', truncated: false }] };
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const text = () => document.querySelector('dialog')?.textContent ?? '';
+const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+const click = (node: HTMLElement | null | undefined) => act(async () => { expect(node).toBeTruthy(); node!.click(); });
+const tick = (ms = 5_000) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const review = () => click(button('Dateien prüfen'));
+const agree = () => click(find('.joint-consent input'));
+const send = () => find<HTMLButtonElement>('.joint-share');
+
+async function setup(status = draft, groups = [group]) {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const api = {
+    teamManagerCoordination: vi.fn<StudioAPI['teamManagerCoordination']>().mockResolvedValue({
+      ...project, groups, proposals: [], canManage: status.owner, canAnalyze: false, truncated: false,
+    }),
+    teamJointOverview: vi.fn<StudioAPI['teamJointOverview']>().mockResolvedValue(status),
+    previewTeamJointShare: vi.fn<StudioAPI['previewTeamJointShare']>().mockResolvedValue(preview),
+    confirmTeamJointShare: vi.fn<StudioAPI['confirmTeamJointShare']>().mockResolvedValue(shared),
+    withdrawTeamJointShare: vi.fn<StudioAPI['withdrawTeamJointShare']>().mockResolvedValue({
+      ...draft, parts: [{ ...draft.parts[0]!, generation: 5 }, draft.parts[1]!],
+    }),
+    prepareTeamJointResult: vi.fn<StudioAPI['prepareTeamJointResult']>().mockResolvedValue(result),
+    openTeamJointResult: vi.fn<StudioAPI['openTeamJointResult']>().mockResolvedValue(true),
+    setTeamResultSharing: vi.fn<StudioAPI['setTeamResultSharing']>().mockResolvedValue(true),
+    teamJointWatch: vi.fn<StudioAPI['teamJointWatch']>().mockResolvedValue(null),
+    scheduleTeamJointCheck: vi.fn<StudioAPI['scheduleTeamJointCheck']>(),
+    cancelTeamJointCheck: vi.fn<StudioAPI['cancelTeamJointCheck']>().mockResolvedValue(undefined),
+    publishTeamJointReport: vi.fn<StudioAPI['publishTeamJointReport']>(),
+  };
+  vi.stubGlobal('studio', api);
+  const proto = HTMLDialogElement.prototype;
+  const polyfill = !proto.showModal;
+  if (polyfill) {
+    proto.showModal = function () { this.open = true; };
+    proto.close = function () { this.open = false; };
+  }
+  const host = document.createElement('main');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    if (polyfill) { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close'); }
+    vi.useRealTimers(); vi.unstubAllGlobals();
+  });
+  const onCard = vi.fn();
+  const render = (overrides: Partial<ComponentProps<typeof TeamJointResults>> = {}) => act(async () => {
+    root.render(<TeamJointResults {...project} memberId={status.memberId} board={board} members={members}
+      onCard={onCard} {...overrides} />);
+  });
+  await render();
+  return { api, root, render, onCard, open: () => click(find('.joint-trigger')) };
+}
+
+it('opens only on request, previews only the local contribution and binds explicit consent to one review', async () => {
+  const { api, open } = await setup();
+  expect(api.teamManagerCoordination).not.toHaveBeenCalled();
+  await open();
+  expect(api.teamManagerCoordination).toHaveBeenCalledExactlyOnceWith(project);
+  expect(api.teamJointOverview).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(text()).toContain('1 von 2 Ergebnissen geteilt');
+  expect(text()).toContain('Ada');
+  expect(text()).toContain('Robin');
+  expect(button('Zurückziehen')).toBeUndefined();
+  expect(api.previewTeamJointShare).not.toHaveBeenCalled();
+  await review();
+  expect(api.previewTeamJointShare).toHaveBeenCalledExactlyOnceWith(target);
+  expect(document.activeElement).toBe(find('.joint-focus'));
+  expect(text()).toContain(mapping);
+  expect(text()).toContain('legacy.json');
+  expect(text()).toContain('Diese Datei wird in der Vorschau entfernt');
+  expect(text()).toContain('24 Stunden');
+  expect(send()?.disabled).toBe(true);
+  await click(send());
+  await agree();
+  await click(button('Abbrechen'));
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+  api.previewTeamJointShare.mockResolvedValueOnce({ ...preview, approval: id(16) });
+  await review();
+  expect(send()?.disabled).toBe(true);
+  await agree();
+  const confirmation = pending<JointOverview>();
+  api.confirmTeamJointShare.mockReturnValueOnce(confirmation.promise);
+  await click(send());
+  expect(send()?.disabled).toBe(true);
+  await click(send());
+  await tick();
+  expect(api.confirmTeamJointShare).toHaveBeenCalledExactlyOnceWith({ ...target, selection, digest, approval: id(16), confirmed: true });
+  await act(async () => confirmation.resolve(shared));
+  expect(text()).not.toContain(mapping);
+  expect(button('Zurückziehen')).toBeTruthy();
+  expect(find('.joint-build')).toBeNull();
+});
+
+it('withdraws only the signed-in member’s exact contribution after confirmation, even during a project pause', async () => {
+  const { api, open, render } = await setup(shared);
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  await open();
+  expect(text()).toContain('Projekt pausiert');
+  expect(document.querySelectorAll('.joint-part-status button')).toHaveLength(1);
+  await click(button('Zurückziehen'));
+  expect(text()).toContain('Bereits erstellte Kopien bleiben bestehen');
+  await click(button('Abbrechen'));
+  expect(api.withdrawTeamJointShare).not.toHaveBeenCalled();
+  await click(button('Zurückziehen'));
+  await click(button('Freigabe zurückziehen'));
+  expect(api.withdrawTeamJointShare).toHaveBeenCalledExactlyOnceWith({ ...target, digest, selection, generation: 4, confirmed: true });
+  expect(button('Dateien prüfen')?.disabled).toBe(true);
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('lets only the owner prepare a separate checkout and opens exactly the displayed commit', async () => {
+  const { api, open, render, onCard } = await setup(complete);
+  await open();
+  expect(api.prepareTeamJointResult).not.toHaveBeenCalled();
+  await render({ board: { ...board, projectPauseState: 'requested' } });
+  expect(button('Zusammenführen und prüfen')?.disabled).toBe(true);
+  await render();
+  await click(find('.joint-build'));
+  const build = { ...scope, memberId: owner, fingerprint, confirmed: true };
+  expect(api.prepareTeamJointResult).toHaveBeenCalledExactlyOnceWith(build);
+  expect(text()).toContain('Keine Übernahme ins Projekt');
+  expect(text()).toContain('JSON-Test bestanden');
+  expect(text()).toContain('routes.json');
+  expect(find('.joint-proof code:last-child')?.title).toBe(result.commit);
+  expect(find('.joint-rows code')?.title).toBe(result.contributions[0]!.commit);
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  expect(button('Ordner öffnen')?.disabled).toBe(true);
+  await render();
+  await click(button('Ordner öffnen'));
+  expect(api.openTeamJointResult).toHaveBeenCalledExactlyOnceWith({ ...build, commit: result.commit });
+  await click(button('Routen'));
+  expect(onCard).toHaveBeenCalledExactlyOnceWith(id(7));
+  expect(find('dialog')).toBeNull();
+});
+
+it('shows a failed combined test separately from verified file contents and hides the result after rights change', async () => {
+  const { api, open } = await setup(complete);
+  const detail = 'Ein Datensatz enthält kein Reiseziel.';
+  api.prepareTeamJointResult.mockResolvedValueOnce({ ...result, fieldTest: { passed: false, rows: 2, fields: 1, detail } });
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain(detail);
+  expect(text()).not.toContain('JSON-Test bestanden');
+  api.teamJointOverview.mockResolvedValue({ ...complete, owner: false });
+  await tick();
+  expect(find('.joint-result')).toBeNull();
+  expect(find('.joint-build')).toBeNull();
+  expect(text()).not.toContain('routes.json');
+});
+
+it('clears consent immediately when the signed-in member changes while a refresh is outstanding', async () => {
+  const { api, open, render } = await setup();
+  await open();
+  await review();
+  await agree();
+  expect(send()?.disabled).toBe(false);
+  const former = pending<JointOverview>(), current = pending<JointOverview>();
+  api.teamJointOverview.mockReturnValueOnce(former.promise).mockReturnValueOnce(current.promise);
+  await tick();
+  await render({ memberId: owner });
+  expect(api.teamJointOverview).toHaveBeenLastCalledWith({ ...scope, memberId: owner });
+  expect(text()).not.toContain(mapping);
+  expect(send()).toBeNull();
+  await act(async () => current.resolve({ ...draft, memberId: owner, owner: true }));
+  await act(async () => former.resolve(draft));
+  expect(text()).toContain('Freigabe offen');
+  expect(button('Dateien prüfen')).toBeUndefined();
+  expect(button('Zurückziehen')).toBeTruthy();
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('ignores a late file preview when switching groups and follows an updated direct group target', async () => {
+  const { api, open, render } = await setup(draft, [group, other]);
+  const late = pending<JointSharePreview>();
+  api.previewTeamJointShare.mockReturnValueOnce(late.promise);
+  await open();
+  await review();
+  const next = { ...draft, groupId: other.groupId, selection: 'f'.repeat(64), check: undefined,
+    parts: draft.parts.map((part, i) => ({ ...part, runId: other.runs[i]!.runId!, cardId: other.cardIds[i]! })) };
+  api.teamJointOverview.mockResolvedValue(next);
+  await act(async () => {
+    const field = find<HTMLSelectElement>('.joint-choice select')!;
+    field.value = other.groupId;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => late.resolve(preview));
+  expect(api.teamJointOverview).toHaveBeenLastCalledWith({ ...scope, groupId: other.groupId });
+  expect(find('.joint-rows')?.textContent).toContain('Fahrzeiten');
+  expect(text()).not.toContain(mapping);
+  expect(send()).toBeNull();
+  api.teamJointOverview.mockResolvedValue(draft);
+  await render({ groupId: group.groupId });
+  expect(api.teamJointOverview).toHaveBeenLastCalledWith(scope);
+  expect(find('.joint-rows')?.textContent).toContain('Feldzuordnung');
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it.each([{ workspaceId: id(21) }, { projectId: id(22) }, { generation: 3 }, { selection: 'b'.repeat(64) }])(
+  'never displays a mismatched preview %o and requires fresh consent after retry', async mismatch => {
+    const { api, open } = await setup();
+    api.previewTeamJointShare.mockResolvedValueOnce({ ...preview, ...mismatch });
+    await open();
+    await review();
+    expect(find('[role=alert]')).toBeTruthy();
+    expect(text()).not.toContain(mapping);
+    expect(send()).toBeNull();
+    await click(button('Neu laden'));
+    await review();
+    expect(send()?.disabled).toBe(true);
+    expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+  });
+
+it.each([{ canShare: false }, { generation: 5 }])('drops consent after a change to the local grant %o', async update => {
+  const { api, open } = await setup();
+  await open();
+  await review();
+  await agree();
+  api.teamJointOverview.mockResolvedValue({ ...draft, parts: [{ ...draft.parts[0]!, ...update }, draft.parts[1]!] });
+  await tick();
+  expect(text()).not.toContain(mapping);
+  expect(send()).toBeNull();
+  if ('canShare' in update) {
+    expect(text()).toContain('Recht fehlt');
+    expect(button('Dateien prüfen')).toBeUndefined();
+  }
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('drops earlier consent on pause, requires a new decision after resuming and still allows cancellation', async () => {
+  const { api, open, render } = await setup();
+  await open();
+  await review();
+  await agree();
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  expect(send()?.disabled).toBe(true);
+  await click(send());
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+  await render();
+  expect(send()?.disabled).toBe(true);
+  expect(find<HTMLInputElement>('.joint-consent input')?.checked).toBe(false);
+  await agree();
+  expect(send()?.disabled).toBe(false);
+  await render({ board: { ...board, projectPauseState: 'requested' } });
+  expect(button('Abbrechen')?.disabled).toBe(false);
+  await click(button('Abbrechen'));
+  expect(text()).not.toContain(mapping);
+  expect(button('Dateien prüfen')?.disabled).toBe(true);
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('clears a failed upload without surfacing private error details or retrying', async () => {
+  const { api, open } = await setup();
+  await open();
+  await review();
+  await agree();
+  api.confirmTeamJointShare.mockRejectedValueOnce(new Error('HTTP 403 /private/fixture'));
+  await click(send());
+  expect(find('[role=alert]')?.textContent).toContain('Projektberechtigung');
+  expect(text()).not.toContain('/private/fixture');
+  expect(text()).not.toContain(mapping);
+  await tick();
+  expect(api.confirmTeamJointShare).toHaveBeenCalledOnce();
+  expect(send()).toBeNull();
+});
+
+it.each(['selection', 'generation'])('drops withdrawal confirmation after a change of %s', async changed => {
+  const { api, open } = await setup(shared);
+  await open();
+  await click(button('Zurückziehen'));
+  api.teamJointOverview.mockResolvedValue({ ...shared, fingerprint: 'f'.repeat(64), ...(changed === 'selection'
+    ? { selection: '7'.repeat(64) }
+    : { parts: [{ ...shared.parts[0]!, generation: 5 }, shared.parts[1]!] }) });
+  await tick();
+  expect(button('Freigabe zurückziehen')).toBeUndefined();
+  expect(button('Zurückziehen')).toBeTruthy();
+  expect(api.withdrawTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('discards the previous project while checking access and rejects a report for the wrong project', async () => {
+  const { api, open, render } = await setup(complete);
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain('routes.json');
+  const incoming = pending<Awaited<ReturnType<StudioAPI['teamManagerCoordination']>>>();
+  api.teamManagerCoordination.mockReturnValueOnce(incoming.promise);
+  await render({ projectId: id(23), board: { ...board, projectName: 'Anderes Projekt' } });
+  expect(text()).toContain('Anderes Projekt');
+  expect(text()).not.toContain('routes.json');
+  expect(find('.joint-open')).toBeNull();
+  await act(async () => incoming.resolve({ ...project, groups: [group], canManage: true,
+    canAnalyze: false, truncated: false, proposals: [] }));
+  expect(find('[role=alert]')).toBeTruthy();
+  expect(api.teamJointOverview).toHaveBeenCalledOnce();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('does not silently replace a missing direct group with the first available group', async () => {
+  const { api, open, render } = await setup();
+  await render({ groupId: other.groupId });
+  expect(button('Ergebnis öffnen')).toBeTruthy();
+  await open();
+  expect(text()).toContain('Absprache nicht mehr verfügbar');
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+  expect(find('.joint-review')).toBeNull();
+});
+
+it('takes an unconfirmed run back to its own card without fetching files or starting another run', async () => {
+  const { api, open, onCard } = await setup(draft, [{ ...group, locked: true, state: 'blocked',
+    detail: 'Rückmeldung fehlt.', runs: [group.runs[0]!, { ...group.runs[1]!, state: 'uncertain' }] }]);
+  await open();
+  expect(text()).toContain('Rückmeldung fehlt.');
+  expect(find('.manager-next-step')?.textContent).toContain('Routen');
+  await click(find('.manager-next-step button'));
+  expect(onCard).toHaveBeenCalledExactlyOnceWith(id(7));
+  expect(find('dialog')).toBeNull();
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+  expect(api.previewTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('does not open a stale checkout and clears a displayed result when a contribution is withdrawn', async () => {
+  const { api, open } = await setup(complete);
+  await open();
+  api.prepareTeamJointResult.mockResolvedValueOnce({ ...result, baseCommit: '9'.repeat(40) });
+  await click(find('.joint-build'));
+  expect(find('[role=alert]')).toBeTruthy();
+  expect(find('.joint-open')).toBeNull();
+  await click(button('Neu laden'));
+  await click(find('.joint-build'));
+  expect(find('.joint-open')).toBeTruthy();
+  api.teamJointOverview.mockResolvedValue({ ...draft, memberId: owner, owner: true });
+  await tick();
+  expect(find('.joint-open')).toBeNull();
+  expect(find('.joint-build')).toBeNull();
+  expect(text()).not.toContain(mapping);
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it.each([{ stale: true }, { locked: true }, { state: 'failed' as const }, { state: 'unchecked' as const }])(
+  'keeps unready groups read-only %o', async update => {
+    const { api, open } = await setup(draft, [{ ...group, ...update }]);
+    await open();
+    expect(find('.joint-wait')).toBeTruthy();
+    expect(api.teamJointOverview).not.toHaveBeenCalled();
+    expect(button('Dateien prüfen')).toBeUndefined();
+    expect(find('.joint-build')).toBeNull();
+  });
+
+it('keeps the permission switch separate from file consent and guards it with the member role revision', async () => {
+  const { api, root } = await setup();
+  const saved = vi.fn();
+  const render = (canShareResult: boolean, roleRevision = member.roleRevision) =>
+    act(async () => root.render(<TeamShareSwitch {...project} memberId={owner}
+      member={{ ...member, canShareResult, roleRevision }} onSaved={saved} />));
+  await render(false);
+  const control = find<HTMLButtonElement>('[role=switch]')!;
+  expect(control.getAttribute('aria-checked')).toBe('false');
+  const pendingGrant = pending<boolean>();
+  api.setTeamResultSharing.mockReturnValueOnce(pendingGrant.promise);
+  await click(control);
+  expect(control.disabled).toBe(true);
+  await click(control);
+  const request = { ...project, memberId: owner, targetId: developer, expectedRoleRevision: member.roleRevision };
+  expect(api.setTeamResultSharing).toHaveBeenCalledExactlyOnceWith({ ...request, grant: true });
+  await act(async () => pendingGrant.resolve(true));
+  expect(saved).toHaveBeenCalledOnce();
+  await render(true, 8);
+  expect(control.getAttribute('aria-checked')).toBe('true');
+  api.setTeamResultSharing.mockRejectedValueOnce(new Error('private-error'));
+  await click(control);
+  expect(api.setTeamResultSharing).toHaveBeenLastCalledWith({ ...request, expectedRoleRevision: 8, grant: false });
+  expect(find('[role=alert]')?.textContent).toContain('Freigabe nicht bestätigt');
+  expect(control.getAttribute('aria-checked')).toBe('true');
+  expect(saved).toHaveBeenCalledTimes(2);
+  expect(api.previewTeamJointShare).not.toHaveBeenCalled();
+  expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('keeps actionable, safe Electron errors through background refresh without rendering arbitrary exception text', async () => {
+  const { api, open } = await setup();
+  const safe = 'Die Läufe oder Freigaben haben sich geändert. Bitte neu laden.';
+  const ipc = "Error invoking remote method 'studio:previewTeamJointShare': Error: ";
+  api.previewTeamJointShare.mockRejectedValueOnce(Error(ipc + safe)).mockRejectedValueOnce(Error(ipc + safe + ' Vorschau privat'));
+  await open();
+  await review();
+  expect(find('[role=alert]')?.textContent).toContain(safe);
+  await tick(10_000);
+  expect(find('[role=alert]')?.textContent).toContain(safe);
+  expect(api.previewTeamJointShare).toHaveBeenCalledOnce();
+  await click(button('Neu laden'));
+  await review();
+  expect(text()).not.toContain('privat');
+  expect(text()).not.toContain('studio:');
+  expect(text()).toContain('konnte nicht bestätigt werden');
+});
+
+const notice = { id: id(22), groupId: group.groupId, revision: group.revision, selection, expiresAt: stamp };
+it('allows cancelling the device check even after the selected agreement disappears', async () => {
+  const { api, open } = await setup(complete, []);
+  api.teamJointWatch.mockResolvedValue({ ...notice, state: 'waiting' });
+  await tick();
+  await open();
+  expect(text()).toContain('keine bestätigte Absprache');
+  api.teamJointWatch.mockResolvedValue(null);
+  await click(button('Prüfung abbrechen'));
+  expect(api.cancelTeamJointCheck).toHaveBeenCalledExactlyOnceWith({ ...project, memberId: owner, id: notice.id });
+  expect(button('Prüfung abbrechen')).toBeUndefined();
+  expect(api.prepareTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('requires a new opt-in after a changed generation or a pause and never schedules a second time on refresh', async () => {
+  const earlier = { ...draft, owner: true, memberId: owner };
+  const { api, open, render } = await setup(earlier);
+  await open();
+  await click(button('Bei letzter Freigabe prüfen …'));
+  const ready = () => button('Einmalige Prüfung erlauben');
+  expect(ready()).toBeTruthy();
+  api.teamJointOverview.mockResolvedValue({ ...earlier, parts: [{ ...earlier.parts[0]!, generation: 7 }, earlier.parts[1]!] });
+  await tick();
+  expect(ready()).toBeUndefined();
+  await click(button('Bei letzter Freigabe prüfen …'));
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  await render();
+  expect(ready()).toBeUndefined();
+  expect(api.scheduleTeamJointCheck).not.toHaveBeenCalled();
+  await click(button('Bei letzter Freigabe prüfen …'));
+  api.teamJointWatch.mockResolvedValue({ ...notice, state: 'waiting' });
+  await click(ready());
+  await tick();
+  expect(api.scheduleTeamJointCheck).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner,
+    selection, generations: [7, 0], confirmed: true });
+  expect(text()).toContain('Prüfung vorgemerkt');
+});
+
+it('reads an automatic check locally and shares its receipt only after a separate confirmation', async () => {
+  const { api, open } = await setup(complete);
+  const report = { outcome: 'fields-passed' as const, commit: result.commit, sharedAt: stamp, checkedAt: stamp };
+  api.teamJointWatch.mockResolvedValue({ ...notice, state: 'completed', fingerprint });
+  api.publishTeamJointReport.mockResolvedValue({ ...complete, report });
+  await tick();
+  await open();
+  await click(button('Prüfbericht ansehen'));
+  const request = { ...scope, memberId: owner, fingerprint, confirmed: true };
+  expect(api.prepareTeamJointResult).toHaveBeenCalledExactlyOnceWith({ ...request, localOnly: true });
+  await click(button('Prüfbericht teilen …'));
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  await click(button('Mit Team teilen'));
+  expect(api.publishTeamJointReport).toHaveBeenCalledExactlyOnceWith({ ...request, commit: result.commit });
+  expect(text()).toContain('Vom Owner gemeldet');
+  expect(button('Prüfbericht teilen …')).toBeUndefined();
+});
+
+it('shows a reported outcome to the second person without fetching or opening any files', async () => {
+  const report = { outcome: 'fields-failed' as const, commit: result.commit, sharedAt: stamp, checkedAt: stamp };
+  const { api, open } = await setup({ ...shared, report });
+  await open();
+  expect(text()).toContain('Vom Owner gemeldet · JSON-Test fehlgeschlagen');
+  expect(text()).not.toContain(mapping);
+  expect(find('.joint-files')).toBeNull();
+  expect(find('.joint-build')).toBeNull();
+  expect(api.prepareTeamJointResult).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+  api.teamJointOverview.mockResolvedValue(draft);
+  await tick();
+  expect(text()).not.toContain('Vom Owner gemeldet');
+});
+
+it('counts each reported agreement once and opens the newest reported pair, rechecking it before display', async () => {
+  const { api, render, open } = await setup(draft, [other, group]);
+  const updated = { ...board, cards: board.cards.map(card => ({ ...card, coordination: { ...card.coordination!,
+    reportSharedAt: card.coordination?.id === group.groupId ? stamp : '2026-03-10T08:00:00Z' } })) };
+  await render({ board: updated });
+  expect(find('.joint-watch-label')?.textContent).toContain('2 Prüfberichte');
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+  await open();
+  expect(api.teamJointOverview).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(find('.joint-shared-report')).toBeNull();
+  expect(text()).not.toContain('Vom Owner gemeldet');
+  expect(text()).toContain('Feldzuordnung');
+  expect(find('.joint-rows span[title]')?.textContent).toBe('#' + group.cardIds[0]!.slice(0, 6));
+});

@@ -103,15 +103,19 @@ dialog.card-check-dialog {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
 }
 .card-check-dialog .card-disclosure-report { padding-block: 14px; border-block: 1px solid var(--border); gap: 6px; }
+.card-check-dialog .card-disclosure-report:first-child { border-top: 0; padding-top: 0; }
 .card-disclosure-report ul { margin: 4px 0; padding: 0; }
 .card-disclosure-report li { display: flex; justify-content: space-between; gap: 12px; }
 .card-disclosure-report code { font-size: 13px; font-variant-numeric: tabular-nums; }
+.card-disclosure-report time { white-space: nowrap; }
 .card-check-dialog .card-design-notices {
   display: flex; gap: 10px; align-items: start; font-size: 13px; cursor: pointer;
   padding-top: 12px; border-top: 1px solid var(--border);
 }
 .card-check-dialog .card-design-notices input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 1px 0 0; }
 .card-check-dialog .card-design-notices small { margin-top: 3px; }
+.card-check-dialog .card-design-notices input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.card-check-dialog .card-design-notices:has(input:disabled) { cursor: wait; }
 @media (min-width: 960px) {
   .card-check-dialog[data-comparison=true] .card-design-notices { grid-column: 1 / -1; }
 }

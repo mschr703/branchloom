@@ -1,8 +1,6 @@
-import type { TeamMemberRun } from '../../main/team-workspace';
+import type { TeamMemberRunSummary as VisibleRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import './team-member-run-summary.css';
-
-type VisibleRun = Omit<TeamMemberRun, 'cardBrief'>;
 
 const stateLabel: Record<VisibleRun['state'], string> = {
   reserved: 'Reserviert',
@@ -29,6 +27,11 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
     <p>{stopPending ? 'Die Anfrage ist beim Koordinator gespeichert. Der lokale Prozess ist noch nicht als beendet bestätigt; die Karte bleibt belegt.' : active ? 'Status zuletzt vom Koordinator bestätigt; bei Verbindungsabbruch kann der lokale Lauf weiterarbeiten.' :
       'Der Laufstatus ist gemeldet. Code und Tests wurden hier noch nicht übernommen oder geprüft.'}</p>
     {run.exitCode !== null ? <small>Exit-Code {run.exitCode}</small> : null}
+    {run.state === 'succeeded' && run.reviewMove && <p>
+      {run.reviewMove.afterGroupCheck ? 'Nach gemeinsamer Feldprüfung' : 'Nach der Laufmeldung'} automatisch nach „Review“ verschoben
+      {' · '}<time dateTime={run.reviewMove.movedAt}>{new Date(run.reviewMove.movedAt).toLocaleString('de-DE')}</time>
+      {' · '}Kartenrevision {run.reviewMove.committedRevision}. Der Wechsel erteilt keine Freigabe.
+    </p>}
     {run.changedPaths.length > 0 ? <details className="team-member-run-paths"><summary>{run.changedPaths.length} gemeldete {run.changedPaths.length === 1 ? 'Datei' : 'Dateien'} ansehen</summary>
       <p>Relative Pfade vom Mitgliedergerät; Inhalt und Git-Diff liegen weiterhin dort.</p>
       <ul>{run.changedPaths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>

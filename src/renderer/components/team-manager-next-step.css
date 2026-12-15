@@ -1,0 +1,41 @@
+.manager-next-step {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-width: 0;
+  margin-block: 12px;
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 12px;
+}
+.manager-next-step > p:first-child {
+  flex: 1 1 32ch;
+  min-width: 0;
+  max-width: 65ch;
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.manager-next-step > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  font-weight: 500;
+}
+.manager-next-step > button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.manager-next-step > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 540px), (pointer: coarse) {
+  .manager-next-step > button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .manager-next-step > button:active { transform: scale(.98); }
+}
