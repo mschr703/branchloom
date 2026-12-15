@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { TeamActiveMemberRunPage, TeamActiveMemberRunReport } from '../../main/team-workspace';
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { MEMBER_RUN_STALE_AFTER_MS, memberRunFreshness } from '../member-run-freshness';
@@ -19,10 +19,11 @@ function reportLabel(run: TeamActiveMemberRunReport, observedAt: string, current
 }
 
 /** Host-received member reports; never an independent view of a remote process. */
-export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard, onOpenRun, initiative = 'attentive' }: {
+export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onOpenCard, onOpenRun, initiative = 'attentive', children }: {
   workspaceId: string; projectId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
-  initiative?: TeamManagerInitiative;
+  initiative?: TeamManagerInitiative | null;
+  children?: ReactNode;
 }) {
   const [page, setPage] = useState<ReceivedPage | null>(null);
   const [tick, setTick] = useState(() => performance.now());
@@ -76,20 +77,26 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
     <time dateTime={run.updatedAt}>{new Date(run.updatedAt).toLocaleString('de-DE',
       { dateStyle: 'short', timeStyle: 'short' })}</time>
   </li>;
-  return <section className="team-active-member-runs" aria-label="Aktuelle Host-Meldungen der Mitgliederläufe">
-    <div className="team-active-runs-heading"><strong>Aktuelle Host-Meldungen</strong>
-      {page ? <time dateTime={page.value.observedAt}>Host-Abfrage {new Date(page.value.observedAt)
-        .toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time> : null}</div>
-    {page ? <>{page.value.runs.length ? <><ol>{page.value.runs.slice(0, 5).map(renderRun)}</ol>
+  return <section className="team-active-member-runs" aria-label="Laufmeldungen der Teammitglieder"
+    data-empty={currentRead && !page?.value.runs.length && !children && !checkpoints.length}>
+    {page ? <>{page.value.runs.length ? <>
+      <strong className="team-active-runs-title">Offene Läufe</strong>
+      <ol className="team-active-run-list">{page.value.runs.slice(0, 5).map(renderRun)}</ol>
       {page.value.runs.length > 5 ? <details><summary>Weitere {page.value.runs.length - 5} {
         page.value.runs.length === 6 ? 'Meldung' : 'Meldungen'}</summary>
-        <ol>{page.value.runs.slice(5).map(renderRun)}</ol></details> : null}</>
-      : <p>Keine aktiven Mitgliederläufe beim letzten Host-Abruf gemeldet.</p>}
-      {page.value.truncated ? <p>Mehr als 50 aktive Läufe; weitere Host-Meldungen sind in diesem Ausschnitt nicht enthalten.</p> : null}</> : null}
+        <ol className="team-active-run-list">{page.value.runs.slice(5).map(renderRun)}</ol></details> : null}</>
+      : <p role="status">{currentRead ? 'Keine aktiven Mitgliederläufe gemeldet.'
+        : 'Zustand ungewiss · Host-Abfrage veraltet'}</p>}
+      {page.value.truncated ? <p>Mehr als 50 aktive Läufe. Hier sind nur die ersten 50 zu sehen.</p> : null}</> : null}
+    {error ? <p className="inline-error" role="status">Aktuelle Host-Meldungen nicht erreichbar.</p> : null}
+    {!page && !error ? <p role="status">Prüfe Host-Meldungen …</p> : null}
+    {error ? <button type="button" className="text-button" onClick={() => setRefreshKey((key) => key + 1)}>
+      Erneut abrufen</button> : null}
+    {children}
     {checkpoints.length ? <details className="team-active-run-checkpoints"><summary>
       Gespeicherte 15-Minuten-Gerätemeldungen ({checkpoints.length})</summary>
-      <p>Nur tatsächlich empfangene Meldungen; fehlende Zeitfenster werden nicht ergänzt. Keine unabhängige Prozessprüfung.</p>
-      <ol>{checkpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
+      <p>Hier stehen nur empfangene Meldungen. Bei Lücken bleibt offen, ob der Lauf weiterging.</p>
+      <ol className="team-active-run-list">{checkpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
         <span className="team-active-run-identity"><strong>{checkpoint.actorName}</strong>
           {visible.has(checkpoint.cardId) ? <button type="button" className="text-button"
             onClick={() => onOpenCard(checkpoint.cardId)}>{checkpoint.cardTitle}</button> : <span>{checkpoint.cardTitle}</span>}
@@ -101,10 +108,17 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, onO
       </li>)}</ol>
       {page?.value.checkpointsTruncated ? <p>Weitere ältere Gerätemeldungen sind in diesem 24-Stunden-Ausschnitt nicht enthalten.</p> : null}
     </details> : null}
-    {error ? <p role="status">Aktuelle Host-Meldungen nicht erreichbar.</p> : null}
-    {!page && !error ? <p role="status">Prüfe Host-Meldungen …</p> : null}
-    {error ? <button type="button" className="text-button" onClick={() => setRefreshKey((key) => key + 1)}>
-      Erneut abrufen</button> : null}
-    <p>Quelle: authentifizierte Meldungen an den Koordinator. Ein gemeldeter Zustand ist keine unabhängige Prüfung des Prozesses.</p>
+    {page ? <details className="team-active-runs-source">
+      <summary>Quelle und Abrufzeit</summary>
+      <div className="team-active-runs-heading">
+        <time dateTime={page.value.observedAt}>Host-Abfrage {new Date(page.value.observedAt)
+          .toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' })}</time>
+      </div>
+      <p>Der Koordinator bestätigt den Empfang der Meldungen angemeldeter Teammitglieder.
+        Das ist keine unabhängige Prüfung des Prozesses oder des Ergebnisses.</p>
+      {initiative === 'quiet' ? <p>„Zurückhaltend“ blendet Routine- und Erfolgsmeldungen im Verlauf aus. Offene Läufe bleiben sichtbar.</p>
+        : initiative === 'balanced' ? <p>„Ausgewogen“ blendet die regelmäßigen 15-Minuten-Meldungen aus.</p>
+        : initiative === 'attentive' ? <p>Die Übersicht bündelt Start- und Laufmeldungen in 15-Minuten-Abschnitten. Die Uhrzeit gehört zur letzten Meldung im Abschnitt.</p> : null}
+    </details> : null}
   </section>;
 }

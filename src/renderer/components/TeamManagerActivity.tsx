@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { recentMemberRunCounts, visibleTeamManagerActivity } from '../team-manager-activity';
 import { teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
-import { teamManagerUpdates } from '../team-manager-updates';
+import { teamManagerUpdates, type TeamManagerUpdate } from '../team-manager-updates';
 import { TeamActiveMemberRuns } from './TeamActiveMemberRuns';
+import './team-manager-activity.css';
 
 const labels: Record<TeamMemberRunEvent['kind'], string> = {
   reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Lauf gemeldet',
@@ -14,6 +16,7 @@ const labels: Record<TeamMemberRunEvent['kind'], string> = {
   owner_resolved: 'Vom Owner geklärt',
 };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const reportTime = (update: TeamManagerUpdate) => update.sources.at(-1)?.occurredAt ?? update.occurredAt;
 const sameRunEvent = (left: TeamMemberRunEvent, right: TeamMemberRunEvent): boolean =>
   left.sequence === right.sequence && left.projectId === right.projectId &&
   left.cardId === right.cardId && left.cardTitle === right.cardTitle &&
@@ -131,7 +134,10 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
   }, [isOwner]);
 
   const shown = visibleTeamManagerActivity(events, settings?.initiative ?? 'attentive');
-  const updates = teamManagerUpdates(events, settings?.initiative ?? 'attentive');
+  // Routine updates are published at a window boundary. Order rows by the actual report time.
+  const updates = [...teamManagerUpdates(events, settings?.initiative ?? 'attentive')]
+    .sort((a, b) => Date.parse(reportTime(b)) - Date.parse(reportTime(a)) ||
+      (b.sources.at(-1)?.sequence ?? 0) - (a.sources.at(-1)?.sequence ?? 0));
   const recentRuns = recentMemberRunCounts(events);
   const cardIds = new Set(visibleCards);
   const currentEvents = new Map(events.map((event) => [event.sequence, event]));
@@ -180,31 +186,40 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     } catch (reason) { if (request === calendarRequest.current) setCalendarError(messageOf(reason)); }
     finally { if (request === calendarRequest.current) setCalendarBusy(false); }
   };
+  const renderUpdate = (update: TeamManagerUpdate) => {
+    const source = update.sources.at(-1);
+    const reportedAt = reportTime(update);
+    return <li key={update.id} data-event-kind={source?.kind}>
+      <span className="team-activity-person"><strong>{update.actorName}</strong>
+        {cardIds.has(update.cardId) ? <button type="button" className="text-button"
+          onClick={() => onOpenCard(update.cardId)}>{update.cardTitle}</button> : <span>{update.cardTitle}</span>}
+      </span>
+      <span className="team-manager-activity-kind">{update.text}</span>
+      <time dateTime={reportedAt}>{new Date(reportedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+      {onOpenRun && cardIds.has(update.cardId) && source ? <button type="button" className="text-button"
+        aria-label={`Lauf öffnen · ${update.actorName} · ${update.cardTitle}`}
+        onClick={() => onOpenRun(update.cardId, source.runId)}>Lauf öffnen</button> : null}
+      <small>Quelle {update.sources.map((item) => `#${item.sequence}`).join(', ')}</small>
+    </li>;
+  };
+  const canReadCalendar = isOwner && Boolean(settings);
   return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
-    <div className="team-section-heading"><h3>Agenten im Team</h3><span>Koordinator · letzte 24 Stunden</span></div>
-    <p>Bestätigte Zustandswechsel der Mitgliederläufe. Keine Agentengedanken.</p>
-    <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
-      initiative={settings?.initiative ?? 'quiet'}
-      onOpenCard={onOpenCard} onOpenRun={onOpenRun} />
-    {loaded && !error ? <div className="team-member-run-counts" aria-label="Gemeldete Läufe je Mitglied">
-      <div className="team-member-run-counts-heading"><strong>Läufe je Mitglied</strong><span>Letzte 24 Stunden · bis zu 100 neueste Ereignisse</span></div>
-      {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>
-        <strong>{member.actorName}</strong>
-        <span>{member.runningReported} laufend gemeldet</span>
-        <span>{member.succeeded} erfolgreich</span>
-        <span>{member.failed} fehlgeschlagen</span>
-        {member.other ? <span>{member.other} sonstige Zustände</span> : null}
-      </li>)}</ul> : <p>Keine zuordenbaren Mitgliederläufe im abgerufenen Ausschnitt.</p>}
-      <p>Quelle: authentifizierte Koordinator-Meldungen. Pro Lauf zählt nur der letzte gemeldete Zustand; „laufend“ ist kein Live-Heartbeat. Keine lokalen CLI-Tokens oder Kosten.</p>
-      {hasMoreEvents || recentRuns.unattributed ? <p className="team-member-run-counts-limit">Ausschnitt unvollständig{hasMoreEvents ? ': ältere Meldungen fehlen' : ''}{recentRuns.unattributed ? `${hasMoreEvents ? ';' : ':'} ${recentRuns.unattributed} Lauf${recentRuns.unattributed === 1 ? '' : 'e'} ohne belegbaren Ausführenden nicht gezählt` : ''}.</p> : null}
-    </div> : null}
-    {isOwner && settings ? <div className="team-manager-calendar">
-      <button type="button" className="secondary-button" disabled={calendarBusy || Boolean(error)}
-        onClick={() => { void requestCalendar(); }}>
-        {calendarBusy ? 'Kalender wird gelesen …' : 'Kalenderausblick abrufen'}
-      </button>
-      {calendarError ? <p className="inline-error" role="alert">Kalender nicht erreichbar: {calendarError}</p> : null}
-      {calendar ? <div className="team-manager-calendar-outlook" role="status">
+    <div className={canReadCalendar ? 'team-manager-calendar' : undefined}>
+      <div className="team-activity-heading">
+        <h3>Agenten im Team</h3>
+        {canReadCalendar ? <button type="button" className="text-button" disabled={calendarBusy || Boolean(error)}
+          onClick={() => { void requestCalendar(); }}>
+          <CalendarDays aria-hidden="true" size={15} />
+          {calendarBusy ? 'Kalender wird gelesen …' : 'Kalenderausblick abrufen'}
+        </button> : null}
+        {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
+          disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
+          {briefBusy ? 'Manager fasst zusammen …' : briefSourcesChanged || newerBriefActivity
+            ? 'Aktivität erneut zusammenfassen' : 'Aktivität zusammenfassen'}
+        </button> : null}
+      </div>
+      {canReadCalendar && calendarError ? <p className="inline-error" role="alert">Kalender nicht erreichbar: {calendarError}</p> : null}
+      {canReadCalendar && calendar ? <div className="team-manager-calendar-outlook" role="status">
         <div className="team-manager-brief-heading"><strong>Teamtermine · nächste {calendar.horizonDays} Tage</strong>
           <time dateTime={calendar.observedAt}>{new Date(calendar.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
         {calendar.events.length ? <ol>{calendar.events.map((event) => <li key={event.id}>
@@ -219,12 +234,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
         <p>Quelle: aktueller Teamkalender. Die Aufmerksamkeitsstufe begrenzt nur diesen Ausblick.</p>
         {onOpenCalendar ? <button type="button" className="text-button" onClick={onOpenCalendar}>Teamkalender öffnen</button> : null}
       </div> : null}
-    </div> : null}
-    {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
-      disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
-      {briefBusy ? 'Manager fasst zusammen …' : briefSourcesChanged || newerBriefActivity
-        ? 'Aktivität erneut zusammenfassen' : 'Aktivität zusammenfassen'}
-    </button> : null}
+    </div>
     {isOwner && settings && !error && briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
     {isOwner && settings && !error && briefSourcesChanged ? <p role="status">
       Quellen der letzten Manager-Zusammenfassung haben sich geändert oder sind im aktuellen
@@ -236,7 +246,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
       <p>{brief.summary}</p>
       {newerBriefActivity ? <p>Seit dieser Zusammenfassung wurden weitere bestätigte Laufereignisse
         gemeldet. Für den aktuellen Stand erneut zusammenfassen.</p> : null}
-      {brief.generated ? <p className="team-manager-brief-note">AI-Einordnung bestätigter Koordinator-Meldungen; kein Einblick in Gedanken, Dateien oder Testergebnisse.</p> : null}
+      {brief.generated ? <p className="team-manager-brief-note">Die KI fasst bestätigte Meldungen zusammen. Sie sieht weder Agentengedanken noch Dateien oder Testergebnisse.</p> : null}
       {brief.sources.length ? <details><summary>Belege ({brief.sources.length})</summary><ol>{brief.sources.map((source) =>
         <li key={source.sequence}><span>#{source.sequence} · {labels[source.kind]} · {source.actorName}</span>
           {cardIds.has(source.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(source.cardId)}>{source.cardTitle}</button>
@@ -247,20 +257,34 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     </div> : null}
     {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
     {!loaded && !error ? <p role="status">Lade Aktivität …</p> : null}
-    {loaded && !error && !updates.length ? <p>Keine fälligen Laufmeldungen für diese Aufmerksamkeitsstufe.</p> : null}
-    {updates.length ? <ol className="team-manager-update-list">{updates.map((update) => <li key={update.id}
-      data-event-kind={update.sources.at(-1)?.kind}>
-      <span className="team-manager-activity-kind">{update.text}</span>
-      <span>{update.actorName}</span>
-      {cardIds.has(update.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(update.cardId)}>{update.cardTitle}</button>
-        : <span>{update.cardTitle}</span>}
-      {onOpenRun && cardIds.has(update.cardId) && update.sources[0] ? <button type="button" className="text-button"
-        onClick={() => onOpenRun(update.cardId, update.sources[0]!.runId)}>Lauf öffnen</button> : null}
-      <time dateTime={update.occurredAt}>{new Date(update.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}</small>
-    </li>)}</ol> : null}
+    <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
+      initiative={settings?.initiative ?? null} onOpenCard={onOpenCard} onOpenRun={onOpenRun}>
+      {updates.length ? <div className="team-activity-recent">
+        <strong>Letzte Meldungen · 24 Stunden</strong>
+        <ol className="team-manager-update-list">{updates.slice(0, 3).map(renderUpdate)}</ol>
+        {updates.length > 3 ? <details>
+          <summary>Weitere Meldungen ({updates.length - 3})</summary>
+          <ol className="team-manager-update-list">{updates.slice(3).map(renderUpdate)}</ol>
+        </details> : null}
+      </div> : null}
+    </TeamActiveMemberRuns>
+    {loaded && !error && (recentRuns.members.length || hasMoreEvents || recentRuns.unattributed) ? <details className="team-member-run-counts">
+      <summary>Läufe je Mitglied · letzte 24 Stunden{hasMoreEvents || recentRuns.unattributed ? ' (unvollständig)' : ''}</summary>
+      {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>
+        <strong>{member.actorName}</strong>
+        <span>{member.runningReported} laufend gemeldet</span>
+        <span>{member.succeeded} erfolgreich gemeldet</span>
+        <span>{member.failed} fehlgeschlagen</span>
+        {member.other ? <span>{member.other} sonstige Zustände</span> : null}
+      </li>)}</ul> : null}
+      <p>Aus den letzten 100 Meldungen zählt pro Lauf nur der letzte gemeldete Zustand.
+        „Laufend“ sagt nichts darüber aus, ob der Lauf noch aktiv ist. Lokale Kosten und Tokens sind nicht enthalten.</p>
+      {hasMoreEvents || recentRuns.unattributed ? <p className="team-member-run-counts-limit">Ausschnitt unvollständig.
+        {hasMoreEvents ? ' Ältere Meldungen fehlen.' : ''}
+        {recentRuns.unattributed ? ` ${recentRuns.unattributed} ${recentRuns.unattributed === 1 ? 'Lauf' : 'Läufe'} ohne belegbaren Ausführenden nicht gezählt.` : ''}</p> : null}
+    </details> : null}
     {shown.length ? <details className="team-manager-event-details"><summary>Bestätigte Einzelereignisse ({shown.length})</summary><ol>{shown.map((event) => <li key={event.sequence}>
-      <span className="team-manager-activity-kind">{labels[event.kind]}</span>
+      <span className="team-manager-activity-kind">#{event.sequence} · {labels[event.kind]}</span>
       <span>{event.actorName}</span>
       {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>
         : <span>{event.cardTitle}</span>}
@@ -270,7 +294,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, isOw
     </li>)}</ol></details> : null}
     {loaded && !error && (hasMoreEvents || olderEvents.length > 0) ? <section className="team-manager-event-history" aria-label="Ältere Laufereignisse">
       <h4>Ältere Laufereignisse</h4>
-      <p>Historischer Koordinator-Ausschnitt; diese Einträge zählen nicht als aktuelle Live-Aktivität oder vollständige 24-Stunden-Bilanz.</p>
+      <p>Diese Einträge zählen nicht als aktuelle Live-Aktivität. Sie bleiben von der Tagesübersicht getrennt.</p>
       {olderEvents.length ? <ol>{olderEvents.map((event) => <li key={event.sequence}>
         <span>#{event.sequence} · {labels[event.kind]} · {event.actorName}</span>
         {cardIds.has(event.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(event.cardId)}>{event.cardTitle}</button>

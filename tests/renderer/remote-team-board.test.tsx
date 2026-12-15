@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import type { AgentPreset } from '../../src/shared/types';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { boardCardLocation } from '../../src/renderer/team-presence-location';
@@ -781,14 +782,238 @@ it('shows a real setup path instead of an empty agent picker and does not confus
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker .inline-error button')!.click(); });
     expect(view.host.querySelector('.remote-member-worker-agent select')).toBeNull();
     expect(view.host.textContent).toContain('Kein aktives Agentenprofil');
-    expect(view.host.textContent).toContain('Codeordner hinzufügen');
-    expect(view.host.textContent).toContain('Agent anlegen');
+    expect(view.host.textContent).not.toContain('Codeordner hinzufügen');
+    expect(view.host.querySelector('.member-profile-add')?.textContent).toBe('Agent anlegen');
     expect(start().disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
     expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(uuid('000000000098'));
     expect(start().disabled).toBe(false);
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
+});
+
+const profileId = uuid('000000000033');
+const profileKey = memberAgentPreferenceKey(workspaceId, projectId, uuid('000000000097'));
+const submitProfile = '.member-profile-dialog button[type=submit]';
+const startWorker = '.remote-member-worker-actions .primary-button';
+
+function localProfiles(canStart = true) {
+  const view = setup(false, canStart);
+  const { host } = view;
+  const saveAgent = vi.fn(async (input: Omit<AgentPreset, 'id'>) => ({ ...input, id: profileId }));
+  const detectAgents = vi.fn();
+  const createProject = vi.fn();
+  Object.assign(window.studio, { saveAgent, detectAgents, createProject });
+  const missing = !HTMLDialogElement.prototype.showModal;
+  if (missing) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
+  const show = (focusCardId = cardId) => act(async () => view.root.render(<RemoteTeamBoardView
+    workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" focusCardId={focusCardId}
+    onTeam={() => undefined} />));
+  const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
+  const click = (selector: string) => act(async () => { button(selector).click(); });
+  const field = (name: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    'dialog [name="' + name + '"]');
+  const fill = (name: string, value: string) => act(async () => {
+    const node = field(name)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  const selected = () => host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value;
+  const cleanup = async () => {
+    await view.cleanup();
+    window.localStorage.removeItem(profileKey);
+    if (missing) {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+    }
+  };
+  return { ...view, saveAgent, detectAgents, createProject, button, click, field, fill, selected, show, cleanup };
+}
+
+it.each([['codex', 'codex'], ['claude', 'claude'], ['gemini', 'gemini'], ['antigravity', 'agy']])(
+  'creates and selects a local %s profile without a project, detection, or automatic start', async (kind, command) => {
+    const v = localProfiles();
+    vi.mocked(window.studio.agents).mockResolvedValue([{ id: uuid('000000000089'), name: 'Disabled',
+      kind: 'custom', model: null, enabled: false, command: 'untouched-cli', args: ['--token', 'synthetic-only'] }]);
+    try {
+      await v.show();
+      const card = v.host.querySelector('.remote-team-card-detail');
+      const checkout = v.host.querySelector('.team-agent-setup');
+      const draft = [...v.host.querySelectorAll('p')].find(item => item.textContent === 'Read-only shared draft');
+      expect(draft).toBeDefined();
+      expect(v.button(startWorker).disabled).toBe(true);
+      await v.click('.member-profile-add');
+      expect(v.host.querySelector('dialog')?.textContent).toContain('auf diesem Gerät in allen Projekten');
+      await v.fill('kind', kind);
+      expect(v.host.querySelector('dialog code')?.textContent).toBe(command);
+      expect(v.field('command')).toBeNull();
+      expect(v.field('arguments')).toBeNull();
+      await v.fill('name', '  My CLI  ');
+      await v.fill('role', 'testing');
+      await v.fill('model', ' model-one ');
+      expect(v.saveAgent).not.toHaveBeenCalled();
+      await v.click(submitProfile);
+      expect(v.saveAgent).toHaveBeenCalledExactlyOnceWith({ name: 'My CLI', role: 'testing', kind,
+        command, args: [], model: 'model-one', enabled: true });
+      expect(v.detectAgents).not.toHaveBeenCalled();
+      expect(v.createProject).not.toHaveBeenCalled();
+      expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+      expect(v.host.querySelector('dialog')).toBeNull();
+      expect(v.host.querySelector('.remote-team-card-detail')).toBe(card);
+      expect(v.host.querySelector('.team-agent-setup')).toBe(checkout);
+      expect(draft!.isConnected).toBe(true);
+      expect(v.selected()).toBe(profileId);
+      expect(window.localStorage.getItem(profileKey)).toBe(profileId);
+      expect(v.button(startWorker).disabled).toBe(false);
+      await v.click(startWorker);
+      expect(v.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId,
+        expectedMemberId: uuid('000000000097'), expectedRevision: 0, agentId: profileId });
+    } finally { await v.cleanup(); }
+  });
+
+it('requires explicit local custom settings, keeps the prior selection on failure and drops arguments on type change', async () => {
+  const v = localProfiles();
+  try {
+    await v.show();
+    const previous = v.selected();
+    await v.click('.member-profile-add');
+    await v.fill('name', 'New tool');
+    await v.fill('kind', 'custom');
+    expect(v.field('arguments')?.value).toBe('');
+    expect(v.field('command')?.value).toBe('');
+    await v.fill('command', 'my-test-cli');
+    await v.fill('arguments', '--one');
+    await v.click(submitProfile);
+    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('{prompt}');
+    await v.fill('arguments', '--api-key\nsynthetic-only\n{prompt}');
+    await v.click(submitProfile);
+    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('Zugangsdaten');
+    expect(v.saveAgent).not.toHaveBeenCalled();
+    await v.fill('arguments', ' --one \n\n {prompt} ');
+    v.saveAgent.mockRejectedValueOnce(new Error('synthetic private detail'));
+    await v.click(submitProfile);
+    expect(v.saveAgent).toHaveBeenCalledExactlyOnceWith({ name: 'New tool', role: null, kind: 'custom',
+      command: 'my-test-cli', args: ['--one', '{prompt}'], model: null, enabled: true });
+    expect(v.field('command')?.value).toBe('my-test-cli');
+    expect(v.host.textContent).not.toContain('synthetic private detail');
+    expect(v.selected()).toBe(previous);
+    expect(window.localStorage.getItem(profileKey)).toBeNull();
+    await v.fill('kind', 'gemini');
+    await v.click(submitProfile);
+    expect(v.saveAgent).toHaveBeenLastCalledWith({ name: 'New tool', role: null, kind: 'gemini',
+      command: 'gemini', args: [], model: null, enabled: true });
+    expect(v.selected()).toBe(profileId);
+    expect(v.detectAgents).not.toHaveBeenCalled();
+    expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
+});
+
+it('does not open the profile editor or read local profiles without the start grant', async () => {
+  const v = localProfiles(false);
+  try {
+    await v.show();
+    expect(v.host.querySelector('.member-profile-add')).toBeNull();
+    expect(window.studio.agents).not.toHaveBeenCalled();
+    expect(v.saveAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
+});
+
+it('cancels the local editor with Escape without closing the shared card or replacing the chosen profile', async () => {
+  const v = localProfiles();
+  try {
+    await v.show();
+    const previous = v.selected();
+    await v.click('.member-profile-add');
+    await v.fill('name', 'Discard');
+    const dialog = v.host.querySelector('dialog')!;
+    await act(async () => {
+      v.field('name')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
+    expect(v.host.querySelector('dialog')).toBeNull();
+    expect(v.selected()).toBe(previous);
+    expect(v.saveAgent).not.toHaveBeenCalled();
+    expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
+});
+
+it('ignores a mismatched save result and requires another explicit submit to select a custom program', async () => {
+  const v = localProfiles();
+  try {
+    await v.show();
+    const previous = v.selected();
+    await v.click('.member-profile-add');
+    await v.fill('name', 'My adapter');
+    await v.fill('kind', 'custom');
+    await v.fill('command', 'my-cli');
+    await v.fill('arguments', '--task\n{prompt}');
+    v.saveAgent.mockImplementationOnce(async input => ({ ...input, command: 'other-cli', id: profileId }));
+    await v.click(submitProfile);
+    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('Speichern nicht bestätigt');
+    expect(v.selected()).toBe(previous);
+    expect(window.localStorage.getItem(profileKey)).toBeNull();
+    await v.click(submitProfile);
+    expect(v.saveAgent).toHaveBeenLastCalledWith({ name: 'My adapter', role: null, kind: 'custom',
+      command: 'my-cli', model: null, args: ['--task', '{prompt}'], enabled: true });
+    expect(v.selected()).toBe(profileId);
+    expect(v.detectAgents).not.toHaveBeenCalled();
+    expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
+});
+
+it.each(['card', 'member', 'grant'])('drops a delayed profile selection when the %s changes', async change => {
+  const v = localProfiles();
+  const nextId = uuid('000000000072');
+  v.teamBoard.mockResolvedValue({ ...board, cards: [...board.cards, { ...board.cards[0], id: nextId }] });
+  let release!: () => void;
+  v.saveAgent.mockImplementationOnce(input => new Promise(resolve => {
+    release = () => resolve({ ...input, id: profileId });
+  }));
+  try {
+    await v.show();
+    await v.click('.member-profile-add');
+    await v.fill('name', 'Pending');
+    await v.click(submitProfile);
+    expect(v.button(submitProfile).disabled).toBe(true);
+    await v.click(submitProfile);
+    expect(v.saveAgent).toHaveBeenCalledTimes(1);
+    if (change === 'card') await v.show(nextId);
+    else {
+      v.teamWorkspace.mockResolvedValue({ member: { id: change === 'member' ? nextId : uuid('000000000097'), role: 'developer' },
+        projects: [{ id: projectId, canStartAgent: change !== 'grant' }] });
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    }
+    expect(v.host.querySelector('dialog')).toBeNull();
+    await act(async () => release());
+    expect(v.selected()).not.toBe(profileId);
+    expect(window.localStorage.getItem(profileKey)).toBeNull();
+    if (change === 'grant') expect(v.host.querySelector('.remote-member-worker')).toBeNull();
+    expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
+});
+
+it('keeps start blocked while paused and blocks profile submission during an outage', async () => {
+  const v = localProfiles();
+  v.teamBoard.mockResolvedValue({ ...board, projectPauseState: 'paused' });
+  try {
+    await v.show();
+    await v.click('.member-profile-add');
+    await v.fill('name', 'Unsent');
+    v.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(v.button(submitProfile).disabled).toBe(true);
+    await v.click(submitProfile);
+    expect(v.saveAgent).not.toHaveBeenCalled();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(v.field('name')?.value).toBe('Unsent');
+    await v.click(submitProfile);
+    expect(v.selected()).toBe(profileId);
+    expect(v.button(startWorker).disabled).toBe(true);
+    expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await v.cleanup(); }
 });
 
 it('keeps worker controls and pending reports scoped to each card while two local agents run', async () => {
@@ -1361,6 +1586,31 @@ it('restores only this member’s local worker transcript after returning to the
   } finally { await view.cleanup(); }
 });
 
+it.each([
+  ['https://team.example.org/cloud', 'Prüfe deine Internetverbindung.'],
+  ['https://team.example.org', 'Prüfe deine Verbindung zum Teamserver.'],
+  ['http://100.64.0.1:1234', 'Prüfe Tailscale und den aktivierten Team-Zugang'],
+  [null, 'Branchloom versucht es automatisch erneut.'],
+] as const)('uses only the saved workspace connection for offline help (%s)', async (coordinatorUrl, message) => {
+  const view = setup(false);
+  view.teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  if (coordinatorUrl) view.teamConnections.mockResolvedValue([
+    { workspaceId: 'other', coordinatorUrl: 'http://100.64.0.2:1234' },
+    { workspaceId, coordinatorUrl },
+  ]);
+  else view.teamConnections.mockRejectedValue(new Error('Synthetic private error'));
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    const text = view.host.querySelector('.remote-team-board-error')?.textContent;
+    expect(text).toContain(message);
+    expect(text).not.toContain('letzten bestätigten Stand');
+    expect(text).not.toContain('Synthetic private error');
+    if (coordinatorUrl) expect(text).not.toContain(coordinatorUrl);
+    if (!coordinatorUrl?.startsWith('http:')) expect(text).not.toMatch(/Tailscale|Host/);
+  } finally { await view.cleanup(); }
+});
+
 it('retains the last authenticated draft during a transport outage but blocks new agent starts', async () => {
   const view = setup(false, true);
   try {
@@ -1371,7 +1621,9 @@ it('retains the last authenticated draft during a transport outage but blocks ne
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.textContent).toContain('Verbindung unterbrochen');
-    expect(view.host.textContent).toContain('Tailscale und den aktivierten Team-Zugang');
+    expect(view.host.textContent).toContain('ob der lokale Teamserver läuft');
+    expect(view.host.textContent).toContain('letzten bestätigten Stand');
+    expect(view.host.textContent).not.toContain('Tailscale');
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');

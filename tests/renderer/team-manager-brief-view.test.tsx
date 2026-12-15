@@ -16,6 +16,80 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
+async function activityView(events: Array<Omit<typeof event, 'kind'> & {
+  kind: 'running' | 'succeeded' | 'failed';
+}>, options: { quiet?: boolean; offline?: boolean } = {}) {
+  const teamActiveMemberRuns = options.offline ? vi.fn().mockRejectedValue(new Error('Unavailable'))
+    : vi.fn().mockResolvedValue({ observedAt: event.occurredAt, truncated: false, runs: [] });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue({ ...settings, agentId: null, agentName: null,
+      initiative: options.quiet ? 'quiet' : 'attentive', repliesSupported: false }),
+    teamMemberRunEvents: vi.fn().mockResolvedValue({ events, hasMore: false }),
+    teamActiveMemberRuns,
+  } });
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    projectId="project" visibleCards={['card']} isOwner onOpenCard={vi.fn()} onOpenRun={vi.fn()} />); });
+  return { host, unmount: async () => act(async () => { root.unmount(); }) };
+}
+
+it('gives an empty hosted project one status, a reachable calendar and optional source details', async () => {
+  const view = await activityView([]);
+  try {
+    const { host } = view;
+    const visibleParagraphs = [...host.querySelectorAll('p')].filter((p) => !p.closest('details:not([open])'));
+    expect(visibleParagraphs.map((p) => p.textContent)).toEqual(['Keine aktiven Mitgliederläufe gemeldet.']);
+    expect(host.querySelector('.team-manager-calendar button')?.textContent).toBe('Kalenderausblick abrufen');
+    expect(host.querySelector('.team-manager-brief-action, .team-member-run-counts, .team-manager-update-list')).toBeNull();
+    expect(host.querySelectorAll('summary')).toHaveLength(1);
+    expect(host.querySelector('details:not([open]) summary')?.textContent).toBe('Quelle und Abrufzeit');
+    expect(host.querySelector('details time')?.dateTime).toBe(event.occurredAt);
+  } finally { await view.unmount(); }
+});
+
+it('orders the latest person, card and event by source time even across a 15 minute group boundary', async () => {
+  const period = 15 * 60_000;
+  const start = Math.floor(Date.now() / period) * period - period;
+  const first = { ...event, kind: 'running' as const, occurredAt: new Date(start + 60_000).toISOString() };
+  const last = { ...event, sequence: 8, runId: 'other', occurredAt: new Date(start + 120_000).toISOString() };
+  const view = await activityView([first, last]);
+  try {
+    const { host } = view;
+    const rows = [...host.querySelectorAll('.team-manager-update-list li')];
+    expect(rows.map((row) => row.querySelector('time')?.dateTime)).toEqual([last.occurredAt, first.occurredAt]);
+    expect(rows[0]?.querySelector('strong')?.textContent).toBe(event.actorName);
+    expect(rows[0]?.querySelector('button')?.textContent).toBe(event.cardTitle);
+    expect(rows[0]?.textContent).toContain('Fehler gemeldet');
+    expect(rows[1]?.textContent).toContain('Lauf als aktiv gemeldet');
+    expect(rows[1]?.textContent).toContain('Quelle #7');
+    expect(host.querySelector('.team-manager-event-details:not([open])')?.textContent).toContain('#8');
+    expect(host.querySelector('.team-member-run-counts:not([open])')).toBeTruthy();
+  } finally { await view.unmount(); }
+});
+
+it('keeps current read errors visible alongside quiet history and exposes the remaining reports on request', async () => {
+  const events = Array.from({ length: 5 }, (_, i) => ({ ...event, sequence: i + 1, runId: 'run-' + i }));
+  const view = await activityView([...events, { ...event, kind: 'succeeded' }], { quiet: true, offline: true });
+  try {
+    const { host } = view;
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.closest('details')).toBeNull();
+    expect(status.textContent).toContain('Aktuelle Host-Meldungen nicht erreichbar');
+    expect(host.textContent).not.toContain('Keine aktiven Mitgliederläufe');
+    expect(host.querySelector('.team-active-member-runs > button')?.textContent).toContain('Erneut abrufen');
+    expect(host.querySelectorAll('.team-activity-recent > .team-manager-update-list li')).toHaveLength(3);
+    expect(host.querySelector('.team-activity-recent')?.textContent).not.toContain('Erfolg gemeldet');
+    const more = host.querySelector<HTMLDetailsElement>('.team-activity-recent details')!;
+    expect(more.open).toBe(false);
+    more.querySelector('summary')!.click();
+    expect(more.open).toBe(true);
+    expect(more.querySelectorAll('li')).toHaveLength(2);
+    expect(host.querySelector('.team-member-run-counts')?.textContent).toContain('1 erfolgreich gemeldet');
+  } finally { await view.unmount(); }
+});
+
 it('lets the owner explicitly request a brief, inspect source events, and open the cited card', async () => {
   const teamManagerBrief = vi.fn().mockResolvedValue({ projectId: 'project', generated: true,
     summary: 'A member reported a failed run.', sources: [event], observedAt: event.occurredAt });

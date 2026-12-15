@@ -1,0 +1,29 @@
+.remote-member-worker .member-profile-add {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 4px 0;
+}
+.member-profile-dialog {
+  box-sizing: border-box; margin: auto; width: min(460px, calc(100vw - 28px)); max-width: none;
+  font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
+  max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain;
+  padding: 24px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 45px #0002;
+}
+.member-profile-dialog::backdrop { background: rgb(18 18 21 / 30%); }
+.member-profile-dialog :is(form, fieldset, label) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.member-profile-dialog h2 { margin: 0 0 8px; font-size: 20px; font-weight: 580; }
+.member-profile-dialog p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.member-profile-dialog fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+.member-profile-dialog label { gap: 6px; font-size: 13px; font-weight: 510; }
+.member-profile-dialog :is(input, select, textarea) {
+  min-width: 0; width: 100%; min-height: 38px; padding: 8px 10px; font-size: 14px; font-weight: 420;
+}
+.member-profile-dialog footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.member-profile-dialog footer button { min-height: 38px; }
+.member-profile-add:focus-visible, .member-profile-dialog :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 520px) {
+  .member-profile-dialog { padding: 16px; }
+  .remote-member-worker .member-profile-add, .member-profile-dialog :is(input, select), .remote-member-worker .remote-member-worker-agent select,
+  .remote-member-worker .remote-member-worker-actions button, .remote-member-worker .remote-worker-model input { min-height: 44px; }
+  .remote-member-worker .remote-worker-model summary { min-height: 44px; padding-block: 12px; }
+  .member-profile-dialog footer button { flex: 1 1 auto; min-height: 44px; }
+}

@@ -1,5 +1,6 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
+import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Layers2, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -39,6 +40,29 @@ import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
+
+function OfflineHelp({ workspaceId, memberId, hasBoard }: {
+  workspaceId: string; memberId: string | null; hasBoard: boolean;
+}) {
+  const [hint, setHint] = useState('');
+  useEffect(() => {
+    let active = true;
+    setHint('');
+    void Promise.resolve().then(() => window.studio.teamConnections?.()).then(rows => {
+      if (!active || !rows) return;
+      const url = rows.find(row => row.workspaceId === workspaceId && (!memberId || row.memberId === memberId))?.coordinatorUrl;
+      if (!url) return;
+      // The connection store only accepts HTTP on loopback or a validated Tailscale address.
+      if (url.startsWith('http://100.')) setHint('Prüfe Tailscale und den aktivierten Team-Zugang auf dem Host.');
+      else if (url.startsWith('http://127.0.0.1:')) setHint('Prüfe, ob der lokale Teamserver läuft.');
+      else if (url.startsWith('https://') && url.endsWith('/cloud')) setHint('Die Cloud ist nicht erreichbar. Prüfe deine Internetverbindung.');
+      else setHint('Prüfe deine Verbindung zum Teamserver.');
+    }).catch(() => { /* Keep the retry message if the saved connection is unavailable. */ });
+    return () => { active = false; };
+  }, [workspaceId, memberId]);
+  return <>Verbindung unterbrochen. {hint} Branchloom versucht es automatisch erneut.
+    {hasBoard && ' Du siehst den letzten bestätigten Stand.'}</>;
+}
 
 interface RemoteTeamBoardProps {
   workspaceId: string; projectId: string; projectName: string;
@@ -467,6 +491,11 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
+  const chooseAgent = (agentId: string) => {
+    if (!ownMemberId || !rights?.canStartAgent || offline || workerBusy) return;
+    setPreferredAgentId(agentId);
+    saveMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId, agentId);
+  };
   const presence = boardCardPresence(offline ? undefined : teamPresence, ownMemberId);
   const isRunning = (card: CollaborativeTeamBoard['cards'][number]) => board && reportedCardState(card, board.observedAt, offline) === 'running';
   const running = board?.cards.filter(isRunning) ?? [];
@@ -524,7 +553,9 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label="Aufgaben gruppieren"><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>Planungsbereich</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>Bearbeitungsstufe</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">Sortieren<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label="Teamaufgaben sortieren" title="Nur Ansicht; ändert weder Board- noch Agentenreihenfolge"><option value="board">Board-Reihenfolge</option><option value="due">Nächster Termin</option></select></label> : null}
       {query || effectiveAssigneeFilter !== 'all' ? <span className="board-filter-count" role="status">{matching.length} Treffer</span> : null}<button className="text-button" type="button" onClick={() => setReloadToken((value) => value + 1)}>Aktualisieren</button></div>
-    {error ? <p className="inline-error remote-team-board-error" role="alert">{offline ? 'Verbindung unterbrochen. Prüfe, ob Branchloom beim Host geöffnet ist; auf einem zweiten Gerät auch Tailscale und den aktivierten Team-Zugang. Letzter bestätigter Board-Stand; gemeinsame Aktionen warten auf die Wiederverbindung. Der offene Textentwurf bleibt lokal gesichert.' : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
+    {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
+      ? <OfflineHelp key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} hasBoard={Boolean(board)} />
+      : 'Gemeinsames Board nicht erreichbar: ' + error}</p> : null}
     {focusNotice ? <p className="inline-note" role="status">{focusNotice}</p> : null}
     {!board && !error ? <p className="content-message" role="status">Gemeinsames Board wird geladen…</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView board={{ ...board, cards: matching }} members={members} groupBy={groupBy} sortBy={tableSort} language="de"
@@ -598,17 +629,20 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
         {agentList === null ? <p className="inline-note" role="status">Lokale Agenten werden geprüft…</p>
           : agentList === 'error' ? <p className="inline-error" role="alert">Agentenstart konnte nicht geprüft werden.{' '}
             <button type="button" className="text-button" onClick={() => setReloadToken((current) => current + 1)}>Erneut prüfen</button></p>
-          : !agents.length ? <p className="inline-note" role="status">Kein aktives Agentenprofil auf diesem Gerät. Öffne ein lokales Projekt oder wähle „Projektaktionen“ → „Codeordner hinzufügen“. Unter „Agenten“ kannst du ein Profil aktivieren oder „Agent anlegen“ wählen. Öffne anschließend diese Teamkarte erneut.</p>
+          : !agents.length ? <p className="inline-note" role="status">Kein aktives Agentenprofil auf diesem Gerät.</p>
           : <label className="remote-member-worker-agent">Lokaler Agent<select value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
           const agentId = event.currentTarget.value;
-          if (!ownMemberId || !agents.some((agent) => agent.id === agentId)) return;
-          setPreferredAgentId(agentId);
-          saveMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId, agentId);
+          if (agents.some((agent) => agent.id === agentId)) chooseAgent(agentId);
         }}>
           {!profile && <option value="" disabled>Agent wählen…</option>}
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select>
           {profile ? <AgentIdentity agent={profile} /> :
             <small role="status">Das bisherige Profil ist nicht verfügbar. Wähle einen Agenten für dieses Projekt.</small>}</label>}
+        {ownMemberId && Array.isArray(agentList) && <MemberAgentProfile key={ownMemberId + '/' + selected.id}
+          disabled={workerBusy || offline} onSaved={saved => {
+            setAgentList(current => Array.isArray(current) ? [...current, saved] : current);
+            chooseAgent(saved.id);
+          }} />}
         {profile?.kind === 'codex' && <details className="remote-worker-model" key={selected.id + profile.id}>
           <summary>Modell · {modelOverride.trim() || profile.model || 'CLI-Standard'}</summary>
           <label>Modell für diesen Lauf<input maxLength={96} disabled={workerBusy || offline}

@@ -1,17 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Bot, Check, CircleHelp, Plus, Radar, RefreshCw } from 'lucide-react';
-import { AGENT_ROLES, type AgentCapability, type AgentCapabilityEvidence, type AgentDetection, type AgentPreset, type ProjectSnapshot } from '../../shared/types';
+import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
-import { AGENT_KIND_NAMES, AgentIdentity, AgentProviderMark, AgentRoleMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { AGENT_KIND_NAMES, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { AgentProfileFields, agentProfileInput, emptyAgentDraft as emptyDraft, type AgentProfileDraft as Draft } from './AgentProfileFields';
 import { ApiContractPanel } from './ApiContractPanel';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
 interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void }
-type Draft = Omit<AgentPreset, 'id'> & { id?: string; argumentsText: string };
-
-const emptyDraft: Draft = { name: '', kind: 'codex', role: null, command: '', args: [], argumentsText: '', model: null, enabled: true };
 const CAPABILITIES: Array<{ id: AgentCapability; label: string; evidence: string; empty: string }> = [
   { id: 'start', label: 'Start', evidence: 'Lokaler PTY-Prozess gestartet', empty: 'Noch kein Kartenlauf belegt' },
   { id: 'input', label: 'Eingabe', evidence: 'Eingabe an laufendes PTY geschrieben', empty: 'Noch keine manuelle Eingabe belegt' },
@@ -122,8 +120,7 @@ export function AgentView({ snapshot, mutate, onOpenBrowserSettings }: Props) {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
-    const { argumentsText, ...values } = draft;
-    const saved = await mutate(() => window.studio.saveAgent({ ...values, name: values.name.trim(), command: values.command.trim(), args: argumentsText.split('\n').map((line) => line.trim()).filter(Boolean), model: values.model?.trim() || null }));
+    const saved = await mutate(() => window.studio.saveAgent(agentProfileInput(draft)));
     if (saved) { setDraft(null); void detect(); }
   }
 
@@ -178,27 +175,7 @@ export function AgentView({ snapshot, mutate, onOpenBrowserSettings }: Props) {
     {draft ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraft(null); }}>
       <form className="dialog" onSubmit={(event) => void save(event)}>
         <div className="dialog-heading"><div><small>Agentenprofil</small><h2>{draft.id ? 'Agent bearbeiten' : 'Agent anlegen'}</h2></div><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label="Schließen">×</button></div>
-        <label>Name<input autoFocus required maxLength={80} value={draft.name} onChange={(event) => setDraft((old) => old && ({ ...old, name: event.target.value }))} placeholder="Codex" /></label>
-        <div className="agent-profile-fields">
-          <label><span><AgentProviderMark kind={draft.kind} />Typ</span>
-            <select value={draft.kind} onChange={(event) => setDraft((old) => old && ({ ...old, kind: event.target.value as AgentPreset['kind'] }))}>
-              {Object.entries(AGENT_KIND_NAMES).map(([kind, label]) => <option value={kind} key={kind}>{label}</option>)}
-            </select>
-          </label>
-          <label><span><AgentRoleMark role={draft.role} />Rolle (optional)</span>
-            <select name="role" value={draft.role ?? ''} onChange={(event) => {
-              const role = AGENT_ROLES.find((item) => item === event.target.value) ?? null;
-              setDraft((old) => old && ({ ...old, role }));
-            }}>
-              <option value="">{agentRoleName(null)}</option>
-              {AGENT_ROLES.map((role) => <option value={role} key={role}>{agentRoleName(role)}</option>)}
-            </select>
-          </label>
-        </div>
-        <label>Programm<input required value={draft.command} onChange={(event) => setDraft((old) => old && ({ ...old, command: event.target.value }))} placeholder="codex, agy oder C:\\Pfad\\agent.exe" /></label>
-        <label>Argumente – eine Zeile pro Argument<textarea rows={4} value={draft.argumentsText} onChange={(event) => setDraft((old) => old && ({ ...old, argumentsText: event.target.value }))} placeholder="--agent&#10;mein-agent" /></label>
-        <label>Modell (optional)<input value={draft.model ?? ''} onChange={(event) => setDraft((old) => old && ({ ...old, model: event.target.value }))} placeholder="Modellkennung" /></label>
-        <label className="check-option"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft((old) => old && ({ ...old, enabled: event.target.checked }))} /> Profil aktivieren</label>
+        <AgentProfileFields draft={draft} onChange={setDraft} />
         <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDraft(null)}>Abbrechen</button><button className="primary-button" type="submit">Speichern</button></div>
       </form>
     </div> : null}

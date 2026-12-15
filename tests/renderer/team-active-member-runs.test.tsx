@@ -133,3 +133,26 @@ it('respects quieter Manager settings for checkpoint history', async () => {
     expect(view.host.textContent).toContain('Keine aktiven Mitgliederläufe');
   } finally { await view.unmount(); }
 });
+
+it('keeps the host timestamp inspectable but retires a stale empty report during a stalled refresh', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+  const observedAt = '2026-12-10T09:00:00.000Z';
+  const view = mount(vi.fn().mockResolvedValueOnce({ observedAt, runs: [], truncated: false })
+    .mockReturnValue(new Promise(() => {})));
+  try {
+    await view.render();
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain('Keine aktiven Mitgliederläufe');
+    const source = view.host.querySelector<HTMLDetailsElement>('.team-active-runs-source')!;
+    expect(source.open).toBe(false);
+    const summary = source.querySelector('summary')!;
+    summary.focus();
+    expect(document.activeElement).toBe(summary);
+    summary.click();
+    expect(source.open).toBe(true);
+    expect(source.querySelector('time')?.dateTime).toBe(observedAt);
+    await act(async () => { vi.advanceTimersByTime(50_000); });
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain('Host-Abfrage veraltet');
+    expect(view.host.textContent).not.toContain('Keine aktiven Mitgliederläufe');
+    expect(source.open).toBe(true);
+  } finally { await view.unmount(); vi.useRealTimers(); }
+});
