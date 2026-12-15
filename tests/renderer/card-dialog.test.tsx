@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
@@ -37,6 +37,22 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('aria-label="Integrationswarteschlange"');
     expect(html).toContain('Integrationsliste wird geladen');
     expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
+  });
+
+  it('orders review and replay before close when local card checks are available', () => {
+    const review = vi.fn();
+    vi.stubGlobal('studio', { cardProofReview: review });
+    try {
+      const area = document.createElement('div');
+      area.innerHTML = renderToStaticMarkup(createElement(CardPanel, {
+        card, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined,
+      }));
+      const controls = area.querySelectorAll('.drawer-header button:not(:disabled)');
+      expect(controls[0]?.matches('.card-check-trigger[aria-haspopup="dialog"]')).toBe(true);
+      expect(controls[1]?.matches('.card-replay-jump')).toBe(true);
+      expect(controls[2]?.getAttribute('aria-label')).toBe('Karte schließen');
+      expect(review).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('explains when a card run inherits its column agent and keeps changing it optional', () => {

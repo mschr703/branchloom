@@ -2782,7 +2782,11 @@ function createWindow(): void {
                 .filter((item) => item.getClientRects().length > 0);
               const keyboardFirst = keyboardControls[0];
               const keyboardLast = keyboardControls.at(-1);
-              if (!keyboardFirst || !keyboardLast || keyboardFirst === keyboardLast || !keyboardFirst.classList.contains('card-replay-jump')) throw new Error('Karten-Tastaturtest: Erster oder letzter Dialogfokus fehlt.');
+              const reviewTrigger = keyboardDialog.querySelector('.card-header-tools .card-check-trigger[aria-haspopup="dialog"]');
+              const replayJump = keyboardDialog.querySelector('.card-header-tools .card-replay-jump');
+              if (!keyboardFirst || !keyboardLast || keyboardFirst === keyboardLast || keyboardFirst !== reviewTrigger ||
+                !replayJump || keyboardControls[1] !== replayJump || !keyboardControls.includes(keyboardClose))
+                throw new Error('Karten-Tastaturtest: Die Kopfzeile muss Zweitmeinung, Fehlerabläufe und Schließen per Tastatur anbieten.');
               keyboardFirst.focus();
               keyboardFirst.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
               if (document.activeElement !== keyboardLast) throw new Error('Karten-Tastaturtest: Rückwärts-Tab verließ den Dialog.');
