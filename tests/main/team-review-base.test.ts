@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
@@ -346,7 +346,9 @@ it('recovers a lost stage acknowledgement after restart and rejects changes to t
   const parent = join(f.guest.home, 'review-bases');
   const folders = readdirSync(parent);
   expect(folders).toHaveLength(1);
-  const root = join(parent, folders[0]!);
+  // Windows can expose the same temporary profile through a short (8.3) path.
+  // The selected checkout must be the canonical path of the one staged folder.
+  const root = realpathSync.native(join(parent, folders[0]!));
   for (const file of [join(root, 'shop.json'), join(root, '.git', 'config')]) {
     const saved = readFileSync(file);
     writeFileSync(file, 'changed');
