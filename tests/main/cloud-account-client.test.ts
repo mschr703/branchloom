@@ -196,3 +196,83 @@ it('blocks session replacement during a run, and retains the local credential if
   await client.disconnect(saved.workspaceId);
   expect(store.remove).toHaveBeenCalledExactlyOnceWith(saved.workspaceId, issued.credential);
 });
+
+it('previews only a complete code at the pinned destination without credentials, redirects or session writes', async () => {
+  const { client, request, store, inviteCode } = fixture();
+  for (const bad of [inviteCode + 'x', 'BL1.' + secret(), 'https://other.example.org', '']) {
+    await expect(client.previewInvitation(bad)).rejects.toThrow('CLOUD_INVALID');
+  }
+  expect(request).not.toHaveBeenCalled();
+  const receipt = { workspaceName: 'Demo', projectName: 'Store', role: 'editor',
+    expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  request.mockResolvedValueOnce(Response.json({ ...receipt, hidden: 'ignored' }));
+  await expect(client.previewInvitation(inviteCode)).resolves.toEqual(receipt);
+  expect(request).toHaveBeenCalledExactlyOnceWith(origin + '/cloud/invitations/preview', expect.objectContaining({
+    method: 'POST', credentials: 'omit', redirect: 'error', body: JSON.stringify({ inviteCode }),
+    headers: { 'Content-Type': 'application/json' },
+  }));
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it('refuses incomplete, expired or misleading previews without exposing submitted values', async () => {
+  const { client, request, store, inviteCode } = fixture();
+  const receipt = { workspaceName: 'Team', projectName: 'Store', role: 'owner', expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  for (const changes of [{ workspaceName: '' }, { role: 'outsider' }, { projectName: inviteCode },
+    { projectName: '\u202eHello' }, { expiresAt: 'soon' }, { expiresAt: new Date(0).toISOString() }]) {
+    request.mockResolvedValueOnce(Response.json({ ...receipt, ...changes }));
+    await expect(client.previewInvitation(inviteCode)).rejects.toThrow(/^CLOUD_(UNAVAILABLE|INVALID)$/);
+  }
+  for (const [status, error] of [[401, 'INVALID'], [409, 'FULL'], [429, 'LIMIT'], [403, 'LOCKED']] as const) {
+    request.mockResolvedValueOnce(new Response(inviteCode, { status }));
+    await expect(client.previewInvitation(inviteCode)).rejects.toThrow(new Error('CLOUD_' + error));
+  }
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it('mints a recovery code with fresh proof at the pinned server and never exposes other response fields', async () => {
+  const {client, identity, request, issued} = fixture();
+  const {workspaceId} = await client.connect(identity);
+  const code = 'BLS1.' + secret();
+  request.mockResolvedValueOnce(Response.json({code, credential: secret()}));
+  expect(await client.issueRecovery({workspaceId, currentPassword: identity.password})).toEqual({code});
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/recovery/issue', expect.objectContaining({
+    method: 'POST', credentials: 'omit', redirect: 'error',
+    headers: expect.objectContaining({Authorization: 'Bearer ' + issued.credential}),
+    body: JSON.stringify({currentPassword: identity.password}),
+  }));
+  request.mockResolvedValueOnce(Response.json({code: 'BLC1.' + secret()}));
+  await expect(client.issueRecovery({workspaceId, currentPassword: identity.password})).rejects.toThrow('CLOUD_UNAVAILABLE');
+  request.mockResolvedValueOnce(new Response(null, {status:422}));
+  await expect(client.issueRecovery({workspaceId, currentPassword: identity.password})).rejects.toThrow('CLOUD_PASSWORD');
+});
+
+it('requires a separate reset code and confirmation and never signs the user in automatically', async () => {
+  const {client, identity, request, store} = fixture();
+  const payload = {username: identity.username, code: 'BLS1.' + secret(), newPassword: secret()};
+  for (const patch of [{code:'BLC1.' + secret()}, {newPassword:'short'}, {newPassword:payload.code}, {username:'1'}]) {
+    await expect(client.recover({...payload, ...patch})).rejects.toThrow('CLOUD_INVALID');
+  }
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json({ok:true}));
+  await client.recover(payload);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/recovery/reset',expect.objectContaining({
+    method: 'POST', redirect: 'error', credentials: 'omit', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload),
+  }));
+  request.mockResolvedValueOnce(Response.json({ok:false}));
+  await expect(client.recover(payload)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  request.mockResolvedValueOnce(new Response(null, {status:401}));
+  await expect(client.recover(payload)).rejects.toThrow('CLOUD_INVALID');
+  expect(store.save).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+});
+
+it('refuses reset during local work and keeps the response bound to the exact issuing session', async () => {
+  const {client, identity, request, store} = fixture();
+  const {workspaceId} = await client.connect(identity);
+  const guarded = new CloudAccountClient(store as unknown as TeamConnectionStore, origin, request as unknown as typeof fetch, () => true);
+  await expect(guarded.recover({username:identity.username,code:'BLS1.' + secret(),newPassword:secret()})).rejects.toThrow('CLOUD_ACTIVE');
+  expect(request).toHaveBeenCalledTimes(1);
+  request.mockImplementationOnce(async () => { await store.remove(); return Response.json({code: 'BLS1.' + secret()}); });
+  await expect(client.issueRecovery({workspaceId, currentPassword:identity.password})).rejects.toThrow('CLOUD_CONFLICT');
+});

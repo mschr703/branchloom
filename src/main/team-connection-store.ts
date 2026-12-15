@@ -70,22 +70,22 @@ function checked(value: unknown): TeamConnectionSecret {
 /** Team credentials remain in Electron userData, encrypted with the OS storage provider. */
 export class TeamConnectionStore {
   private readonly file: string;
-  private mutation: Promise<void> = Promise.resolve();
+  private pending: Promise<void> = Promise.resolve();
 
   constructor(userDataDirectory: string, private readonly secure: Encryptor) {
     this.file = join(userDataDirectory, 'team-connections.bin');
   }
 
   async list(): Promise<SavedTeamConnection[]> {
-    return (await this.read()).map(({ credential: _credential, ...visible }) => visible);
+    return (await this.serialize(() => this.read())).map(({ credential: _credential, ...visible }) => visible);
   }
 
   async get(workspaceId: string): Promise<TeamConnectionSecret | null> {
-    return (await this.read()).find((item) => item.workspaceId === workspaceId) ?? null;
+    return (await this.serialize(() => this.read())).find((item) => item.workspaceId === workspaceId) ?? null;
   }
 
   async save(input: TeamConnectionSecret): Promise<SavedTeamConnection> {
-    return this.mutate(async () => {
+    return this.serialize(async () => {
       const value = checked(input);
       const existing = await this.read();
       const entries = [...existing.filter((item) => item.workspaceId !== value.workspaceId), value];
@@ -97,7 +97,7 @@ export class TeamConnectionStore {
   }
 
   async remove(workspaceId: string, expectedCredential?: string): Promise<void> {
-    await this.mutate(async () => {
+    await this.serialize(async () => {
       const existing = await this.read();
       if (expectedCredential && existing.find((row) => row.workspaceId === workspaceId)?.credential !== expectedCredential)
         throw new Error('CLOUD_CONFLICT');
@@ -105,9 +105,11 @@ export class TeamConnectionStore {
     });
   }
 
-  private mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.mutation.then(operation, operation);
-    this.mutation = result.then(() => undefined, () => undefined);
+  // Reads can rewrite legacy ciphertext. Finish that migration before a later
+  // logout or login so it cannot restore a removed or superseded credential.
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.pending.then(operation);
+    this.pending = result.then(() => undefined, () => undefined);
     return result;
   }
 

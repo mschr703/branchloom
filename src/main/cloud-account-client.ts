@@ -1,8 +1,12 @@
-import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapacity } from '../shared/cloud-account';
+import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapacity, CloudInvitationPreview, CloudRecoveryIssue, CloudRecoveryReset } from '../shared/cloud-account';
 import type { SavedTeamConnection } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
+import { cloudAccountOrigin } from './cloud-account-origin';
+
+export { cloudAccountOrigin };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const recoveryCode = /^BLS1\.[a-zA-Z0-9_-]{43}$/;
 export const cloudCode = /^BLC1\.[a-zA-Z0-9_-]{43}$/;
 export interface CloudAccountInput { username: string; password: string; inviteCode?: string; rejoin?: boolean }
 
@@ -28,24 +32,15 @@ async function cloudJson(response: Response) {
   } catch { throw new Error('CLOUD_UNAVAILABLE'); }
 }
 
-// Distribution setting only. An invitation, renderer message or self-hosted server cannot select a password destination.
-export function cloudAccountOrigin(value = process.env.BRANCHLOOM_CLOUD_ORIGIN): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && url.origin === value ? url.origin : null;
-  } catch { return null; }
-}
-
 export class CloudAccountClient {
   private busy = false;
-  constructor(private readonly connections: TeamConnectionStore, private readonly origin = cloudAccountOrigin(),
+  constructor(private readonly connections: TeamConnectionStore, private readonly origin: string | null,
     private readonly request: typeof fetch = fetch,
     private readonly hasWorker: (workspaceId: string) => boolean = () => false) {}
 
   get changingSession(): boolean { return this.busy; }
 
-  private async call(route: 'register' | 'rejoin' | 'capacity' | 'login' | 'logout' | 'sessions' | 'password' | 'sessions/revoke', body: object | null, bearer?: string): Promise<Response> {
+  private async call(route: 'invitations/preview' | 'register' | 'rejoin' | 'capacity' | 'login' | 'logout' | 'sessions' | 'password' | 'sessions/revoke' | 'recovery/issue' | 'recovery/reset', body: object | null, bearer?: string): Promise<Response> {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) throw new Error('CLOUD_UNAVAILABLE');
     let response: Response;
     try {
@@ -58,13 +53,26 @@ export class CloudAccountClient {
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 401 && bearer) throw new Error('CLOUD_EXPIRED');
-      if (response.status === 422 && route === 'password') throw new Error('CLOUD_PASSWORD');
+      if (response.status === 422 && (route === 'password' || route === 'recovery/issue')) throw new Error('CLOUD_PASSWORD');
+      if (route === 'recovery/issue' && response.status === 409) throw new Error('CLOUD_RECOVERY_CHANGED');
       if (route === 'sessions/revoke' && [404, 409].includes(response.status)) throw new Error('CLOUD_DEVICE');
-      if (['capacity', 'sessions', 'rejoin'].includes(route) && response.status === 404) throw new Error('CLOUD_UPDATE');
+      if (['capacity', 'sessions', 'rejoin', 'invitations/preview', 'recovery/issue', 'recovery/reset'].includes(route) && response.status === 404) throw new Error('CLOUD_UPDATE');
       throw new Error(response.status === 429 ? 'CLOUD_LIMIT' : response.status === 409 ? 'CLOUD_FULL' :
         response.status === 403 ? 'CLOUD_LOCKED' : [400, 401].includes(response.status) ? 'CLOUD_INVALID' : 'CLOUD_UNAVAILABLE');
     }
     return response;
+  }
+
+  async previewInvitation(inviteCode: string): Promise<CloudInvitationPreview> {
+    if (typeof inviteCode !== 'string' || !cloudCode.test(inviteCode)) throw new Error('CLOUD_INVALID');
+    const data = await cloudJson(await this.call('invitations/preview', { inviteCode }));
+    const name = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 200 &&
+      !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && !value.includes(inviteCode.slice(5));
+    if (!data || !name(data.workspaceName) || !name(data.projectName) ||
+        !['owner', 'admin', 'developer', 'editor', 'viewer'].includes(data.role) ||
+        !isoTime(data.expiresAt)) throw new Error('CLOUD_UNAVAILABLE');
+    if (Date.parse(data.expiresAt) <= Date.now()) throw new Error('CLOUD_INVALID');
+    return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, expiresAt: data.expiresAt };
   }
 
   async connect(input: CloudAccountInput): Promise<SavedTeamConnection> {
@@ -146,6 +154,34 @@ export class CloudAccountClient {
   async revoke({ workspaceId, sessionId }: CloudSessionRevoke): Promise<void> {
     if (typeof sessionId !== 'string' || !uuid.test(sessionId)) throw new Error('CLOUD_INVALID');
     return this.update(workspaceId, 'sessions/revoke', { sessionId });
+  }
+
+  async issueRecovery({ workspaceId, currentPassword }: CloudRecoveryIssue): Promise<{ code: string }> {
+    if (!validPassword(currentPassword)) throw new Error('CLOUD_INVALID');
+    if (this.busy) throw new Error('CLOUD_CONFLICT');
+    this.busy = true;
+    try {
+      const current = await this.connection(workspaceId);
+      const value = await cloudJson(await this.call('recovery/issue', { currentPassword }, current.credential));
+      if (typeof value?.code !== 'string' || !recoveryCode.test(value.code)) throw new Error('CLOUD_UNAVAILABLE');
+      if ((await this.connection(workspaceId)).credential !== current.credential) throw new Error('CLOUD_CONFLICT');
+      return { code: value.code };
+    } finally { this.busy = false; }
+  }
+
+  async recover({ username, code, newPassword }: CloudRecoveryReset): Promise<void> {
+    if (typeof username !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{2,31}$/.test(username) ||
+      typeof code !== 'string' || !recoveryCode.test(code) || !validPassword(newPassword) || code === newPassword)
+      throw new Error('CLOUD_INVALID');
+    if (this.busy) throw new Error('CLOUD_CONFLICT');
+    this.busy = true;
+    try {
+      const saved = await this.connections.list();
+      if (saved.some(c => c.coordinatorUrl === this.origin + '/cloud' && this.hasWorker(c.workspaceId))) throw new Error('CLOUD_ACTIVE');
+      // Recovery never logs a user in, binds a workspace or silently discards a saved account.
+      const confirmation = await cloudJson(await this.call('recovery/reset', { username, code, newPassword }));
+      if (confirmation?.ok !== true) throw new Error('CLOUD_UNAVAILABLE');
+    } finally { this.busy = false; }
   }
 
   async password({ workspaceId, currentPassword, newPassword }: CloudPasswordChange): Promise<void> {

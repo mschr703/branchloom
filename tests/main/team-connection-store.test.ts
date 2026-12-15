@@ -91,3 +91,37 @@ it('does not drop the next session when a previous sign-out completes late', asy
   await expect(store.remove(row.workspaceId, row.credential)).rejects.toThrow('CLOUD_CONFLICT');
   expect(await store.get(row.workspaceId)).toEqual(replacement);
 });
+
+it.each(['list', 'get'])('serializes a legacy %s migration with sign-out and replacement', async (method) => {
+  const root = fixture();
+  const row = { workspaceId: randomUUID(), memberId: randomUUID(), role: 'editor' as const,
+    coordinatorUrl: 'https://service.example.org/cloud', displayName: 'Kim', credential: randomBytes(32).toString('base64url') };
+  await new TeamConnectionStore(root, secure).save(row);
+  let started!: () => void, resume!: () => void;
+  const migrating = new Promise<void>(resolve => { started = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  let legacy = true;
+  const store = new TeamConnectionStore(root, {
+    ...secure,
+    async decryptStringAsync(value) {
+      const current = await secure.decryptStringAsync(value);
+      if (!legacy) return current;
+      legacy = false;
+      started();
+      await release;
+      return { ...current, shouldReEncrypt: true };
+    },
+  });
+  const reading = method === 'list' ? store.list() : store.get(row.workspaceId);
+  await migrating;
+  const removed = store.remove(row.workspaceId, row.credential);
+  const afterRemoval = store.get(row.workspaceId);
+  const replacement = { ...row, credential: randomBytes(32).toString('base64url') };
+  const saved = store.save(replacement);
+  const afterSave = store.list();
+  resume();
+  await Promise.all([reading, removed, saved]);
+  expect(await afterRemoval).toBeNull();
+  expect(await afterSave).toEqual([expect.objectContaining({ workspaceId: row.workspaceId })]);
+  expect(await new TeamConnectionStore(root, secure).get(row.workspaceId)).toEqual(replacement);
+});

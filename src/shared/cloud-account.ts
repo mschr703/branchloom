@@ -6,6 +6,17 @@ export interface CloudSession {
   expiresAt: string;
 }
 
+export interface CloudRecoveryIssue {
+  workspaceId: string;
+  currentPassword: string;
+}
+
+export interface CloudRecoveryReset {
+  username: string;
+  code: string;
+  newPassword: string;
+}
+
 export interface CloudPasswordChange {
   workspaceId: string;
   currentPassword: string;
@@ -15,6 +26,14 @@ export interface CloudPasswordChange {
 export interface CloudSessionRevoke {
   workspaceId: string;
   sessionId: string;
+}
+
+/** Only disclosed after the user checks a single-use code at the configured origin. */
+export interface CloudInvitationPreview {
+  workspaceName: string;
+  projectName: string;
+  role: 'owner' | 'admin' | 'developer' | 'editor' | 'viewer';
+  expiresAt: string;
 }
 
 export interface CloudCapacity {
