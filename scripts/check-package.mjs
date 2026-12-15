@@ -2,6 +2,7 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const developmentCaches = new Set(['.vitest-cache', '.vite', '.vite-temp', '.cache']);
 const blockedDirectories = new Set(['.git', '.github', '.codex', '.venv', 'coverage', 'out', 'src', 'tests']);
 const blockedFile = (name) => /^(?:\.env(?:\..*)?|.*\.sqlite(?:-wal|-shm)?|studio\.db|auth\.json|credentials\.json|\.npmrc|\.pypirc|id_rsa|id_ed25519)$/i.test(name);
 const vendorExample = (name) => /^\.env\.(?:example|sample|template)$/i.test(name);
@@ -17,6 +18,7 @@ export function checkPackagedApp(appDirectory) {
   const walk = (directory, vendor = false) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const name = entry.name.toLowerCase();
+      if (developmentCaches.has(name)) { violations.add('development caches'); continue; }
       if (entry.isSymbolicLink()) { violations.add('symbolic links'); continue; }
       if (entry.isDirectory()) {
         if (!vendor && blockedDirectories.has(name)) { violations.add('local/source directories'); continue; }

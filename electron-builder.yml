@@ -13,6 +13,7 @@ files:
   - docs/COMMERCIAL_LICENSING.md
   - trello-public-app.json
   - '!**/*.map'
+  - '!**/{.vitest-cache,.vite,.vite-temp,.cache}/**/*'
 asar: false
 win:
   target: nsis

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { checkPackagedApp } from '../../scripts/check-package.mjs';
@@ -27,6 +28,21 @@ describe('packaged app public data gate', () => {
     mkdirSync(join(root, 'node_modules'));
     writeFileSync(join(root, 'node_modules', '.env.example'), 'vendor example');
     expect(checkPackagedApp(root)).toBe(1);
+  });
+
+  it.each(['.vitest-cache', '.vite', '.vite-temp', '.cache'])('excludes and rejects %s under nested dependencies', (name) => {
+    const root = fixture();
+    const relative = ['node_modules', 'example', 'node_modules', name];
+    const directory = join(root, ...relative);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'entry.js'), 'synthetic local information');
+    const ignore = createRequire(import.meta.url)('../../forge.config.cjs').packagerConfig.ignore as RegExp[];
+    for (const separator of ['/', String.fromCharCode(92)]) {
+      const file = separator + [...relative, 'entry.js'].join(separator);
+      expect(ignore.some(pattern => pattern.test(file))).toBe(true);
+    }
+    expect(ignore.some(pattern => pattern.test('/node_modules/vite/dist/index.js'))).toBe(false);
+    expect(() => checkPackagedApp(root)).toThrow('development caches');
   });
 
   it('rejects local data and source directories without printing their names', () => {
