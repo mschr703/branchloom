@@ -389,6 +389,10 @@ function ContributionReview(props: GroupProps) {
   const currentWatch = props.watch?.groupId === groupId && props.watch.revision === revision ? props.watch : null;
   const activeCheck = currentWatch?.state === 'waiting' || currentWatch?.state === 'checking';
   const prepared = currentWatch?.state === 'completed' && currentWatch.fingerprint === status?.fingerprint;
+  const reportHere = result && status?.report && status.report.commit === result.commit &&
+    status.report.checkedAt === result.builtAt && status.report.outcome ===
+      (result.fieldTest ? (result.fieldTest.passed ? 'fields-passed' : 'fields-failed') : 'assembled')
+    ? status.report : null;
   return <>
     {error && <div role="alert" className="joint-error">{error}
       <button type="button" className="text-button" disabled={!!busy} onClick={() => { actionError.current = false; setBusy('loading'); setError(''); setRetry(x => x + 1); }}>
@@ -396,7 +400,7 @@ function ContributionReview(props: GroupProps) {
     </div>}
     {status && <>
       {paused && <p role="status">Projekt pausiert. Freigaben können weiterhin zurückgezogen werden.</p>}
-      {status.report && !preview && !withdraw && <div className="joint-shared-report" role="status">
+      {status.report && !reportHere && !preview && !withdraw && <div className="joint-shared-report" role="status">
         <GitMerge size={17} aria-hidden="true" />
         <div><strong>Vom Owner gemeldet · {status.report.outcome === 'assembled' ? 'Dateien zusammengeführt'
           : status.report.outcome === 'fields-passed' ? 'JSON-Test bestanden' : 'JSON-Test fehlgeschlagen'}</strong>
@@ -423,7 +427,7 @@ function ContributionReview(props: GroupProps) {
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setWithdraw(null)}>Abbrechen</button>
           </div>
         </div>}
-        {result && <ResultView key={String(paused)} result={result} disabled={!!busy || paused} open={() => void act('opening')}
+        {result && <ResultView key={String(paused)} result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
             ? () => void act('publishing') : undefined} />}
       </div> : null}
@@ -475,8 +479,8 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ result, open, disabled, publish }: {
-  result: JointResult; open: () => void; disabled: boolean; publish?: () => void;
+function ResultView({ result, open, disabled, publish, sharedAt }: {
+  result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; publish?: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const test = result.fieldTest;
@@ -496,6 +500,8 @@ function ResultView({ result, open, disabled, publish }: {
     <p>Es wurden keine Projektskripte gestartet. Prüfe die Funktionen in deiner Anwendung.</p>
     <div className="joint-actions"><button type="button" className="primary-button joint-open" disabled={disabled}
       onClick={open}><FolderOpen size={16} aria-hidden="true" />Ordner öffnen</button>
+      {sharedAt && <span className="joint-receipt" role="status"><Check size={15} aria-hidden="true" />
+        Prüfbericht mit dem Team geteilt · {date(sharedAt)}</span>}
       {publish && !confirm && <button className="text-button joint-publish" type="button" disabled={disabled}
         onClick={() => setConfirm(true)}>Prüfbericht teilen …</button>}
     </div>

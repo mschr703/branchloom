@@ -512,8 +512,14 @@ it('reads an automatic check locally and shares its receipt only after a separat
   expect(api.publishTeamJointReport).not.toHaveBeenCalled();
   await click(button('Mit Team teilen'));
   expect(api.publishTeamJointReport).toHaveBeenCalledExactlyOnceWith({ ...request, commit: result.commit });
-  expect(text()).toContain('Vom Owner gemeldet');
+  expect(text()).toContain('Prüfbericht mit dem Team geteilt');
+  expect(text().match(/JSON-Test bestanden/g)).toHaveLength(1);
+  expect(find('.joint-shared-report')).toBeNull();
   expect(button('Prüfbericht teilen …')).toBeUndefined();
+  api.teamJointOverview.mockResolvedValue({ ...complete, report: { ...report, commit: 'e'.repeat(40) } });
+  await tick();
+  expect(find('.joint-receipt')).toBeNull();
+  expect(find('.joint-shared-report')?.textContent).toContain('eeeeeeee');
 });
 
 it('shows a reported outcome to the second person without fetching or opening any files', async () => {

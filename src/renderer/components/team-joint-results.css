@@ -135,3 +135,5 @@ dialog.joint-sheet::backdrop { background: rgb(21 20 18 / 39%); }
 .joint-publish-review .joint-actions { margin-top: 8px; }
 
 .joint-report-hint { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 450; color: var(--muted); }
+.joint-receipt { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
+.joint-receipt svg { flex: 0 0 auto; color: var(--positive); }
