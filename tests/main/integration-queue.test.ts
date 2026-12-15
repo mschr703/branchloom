@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,14 +54,20 @@ describe('persistent integration queue', () => {
     prepareIntegration(store, task.id);
     attestIntegrationReview(store, { cardId: task.id, confirm: true });
     expect(integrationEvidence(store, task.id).review?.current).toBe(true);
-    store.db.exec(`ALTER TABLE integration_items DROP COLUMN source_kind;
+    // Build the legacy file offline. The live connection has temporary views and triggers for the new schema.
+    store.close();
+    const legacy = new Database(dbPath, { fileMustExist: true });
+    try {
+      legacy.exec(`ALTER TABLE integration_items DROP COLUMN source_kind;
       ALTER TABLE integration_items DROP COLUMN transfer_id;
       ALTER TABLE integration_items DROP COLUMN manifest_sha256;
       ALTER TABLE integration_reviews DROP COLUMN transfer_id;
       ALTER TABLE integration_reviews DROP COLUMN manifest_sha256;
       ALTER TABLE integration_test_runs DROP COLUMN transfer_id;
       ALTER TABLE integration_test_runs DROP COLUMN manifest_sha256;`);
-    store.close();
+      expect(legacy.prepare('PRAGMA table_info(integration_items)').all()).not.toContainEqual(
+        expect.objectContaining({ name: 'source_kind' }));
+    } finally { legacy.close(); }
     const reopened = new StudioStore(dbPath);
     try {
       expect(integrationQueue(reopened, project.id)[0]).toMatchObject({ sourceKind: 'local-run',
