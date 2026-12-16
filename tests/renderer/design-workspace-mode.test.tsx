@@ -64,6 +64,86 @@ it('refreshes all three sources on demand and opens the precise saved browser re
   }
 });
 
+it('restores a local design question and rule draft after opening Agents, scoped to project, workspace and revision', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  let guard: (() => boolean) | undefined;
+  const register = (next: () => boolean) => { guard = next; return () => { if (next === guard) guard = undefined; }; };
+  const opened = vi.fn();
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  const design = (projectId = 'local-design', startCardId?: string) =>
+    <DesignInspectionView key={projectId} projectId={projectId} active cards={[]} columns={[]} queueState="off"
+      registerLeaveGuard={register} onOpenAgents={() => { if (guard?.()) opened(); }} startCardId={startCardId}
+      onOpenCard={() => undefined} onCreated={() => undefined} />;
+  let revision = 2, workspaceId: string | null = null, authorized = true;
+  const decide = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('confirm', confirm);
+  vi.stubGlobal('studio', {
+    designSelections: async () => [], onDesignSelection: () => () => undefined,
+    listProjectWireframes: async () => ({ items: [] }), listProjectQaCaptures: async () => ({ items: [] }),
+    designInspectionSetBounds: async () => undefined,
+    designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false }),
+    designGuide: async (projectId: string) => {
+      if (!authorized) throw new Error('Zugriff fehlt');
+      return { workspaceId, projectId, revision, approved: null, history: [],
+        draft: { text: 'Saved ' + revision, requestScreenshot: false } };
+    },
+    agents: async () => [], decideDesignGuide: decide, conversationAgent: async () => ({ settings: { agentId: null } }),
+  });
+  const button = (text: string) => [...mount.querySelectorAll('button')].find(item => item.textContent?.trim() === text)!;
+  const field = (selector: string) => mount.querySelector<HTMLTextAreaElement>(selector)!;
+  const rule = '#design-rule-text', question = '.design-dialogue form textarea';
+  const type = (selector: string, value: string) => act(async () => {
+    const node = field(selector);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(design()));
+    await act(async () => button('Designagent').click());
+    await type(question, 'A private draft question');
+    await type(rule, 'A private draft rule');
+    await act(async () => mount.querySelector<HTMLInputElement>('.design-proof-choice input')!.click());
+    await act(async () => button('Agenten öffnen').click());
+    expect(opened).not.toHaveBeenCalled();
+    await act(async () => button('Agenten öffnen').click());
+    expect(opened).toHaveBeenCalledOnce();
+    await act(async () => root.render(null));
+    expect(guard).toBeUndefined();
+    await act(async () => root.render(design('other')));
+    await act(async () => button('Designagent').click());
+    expect(field(question).value).toBe('');
+    expect(field(rule).value).toBe('Saved 2');
+    await act(async () => root.render(design()));
+    expect(button('Designagent').getAttribute('aria-pressed')).toBe('true');
+    expect(field(question).value).toBe('A private draft question');
+    expect(field(rule).value).toBe('A private draft rule');
+    expect(mount.querySelector<HTMLInputElement>('.design-proof-choice input')!.checked).toBe(true);
+    await act(async () => root.render(null));
+    workspaceId = 'other-workspace';
+    await act(async () => root.render(design()));
+    expect(field(question).value).toBe('');
+    expect(field(rule).value).toBe('Saved 2');
+    await act(async () => root.render(null));
+    workspaceId = null; authorized = false;
+    await act(async () => root.render(design()));
+    expect(field(question)).toBeNull();
+    expect(mount.textContent).toContain('Zugriff fehlt');
+    authorized = true; revision++;
+    await act(async () => button('Neu laden').click());
+    expect(button('Entwurf speichern').disabled).toBe(true);
+    expect(field(rule).value).toBe('A private draft rule');
+    await act(async () => button('Gespeicherten Entwurf übernehmen').click());
+    expect(field(rule).value).toBe('Saved 3');
+    expect(field(question).value).toBe('A private draft question');
+    expect(decide).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    await act(async () => root.render(design('local-design', 'specific-card')));
+    expect(button('Entwurf').getAttribute('aria-pressed')).toBe('true');
+  } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
+});
+
 it('keeps an unsaved draft mounted while inspecting the running app and hides native preview on return', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);

@@ -12,19 +12,49 @@ export interface GuideActions {
   decide(input: DesignDecision): Promise<DesignGuide>;
 }
 
-type LocalEdit = { question: string; draft?: DesignRules; revision: number };
-// Unsaved owner input only. Read it again only after that account has re-established owner access.
+type LocalEdit = { question: string; draft?: DesignRules; revision: number; localProjectId?: string };
+// Unsaved input only, bounded to this window. Restore contents only after the current guide has been authorized.
 const ownerEdits = new Map<string, LocalEdit>();
-export function DesignGuidePanel({ projectId, actions, initial, onOpenAgents, team, onRefresh, registerLeaveGuard }: {
+export function hasLocalDesignInput(projectId: string): boolean {
+  return [...ownerEdits.values()].some(edit => edit.localProjectId === projectId);
+}
+
+interface GuideProps {
   projectId: string; actions?: GuideActions; initial?: DesignGuide; onOpenAgents?: () => void; team?: ConversationScope['team'];
   onRefresh?: () => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
-}) {
-  const scope = team && initial ? JSON.stringify([team.workspaceId, projectId, team.expectedMemberId]) : '';
-  const [restored] = useState(() => scope ? ownerEdits.get(scope) : undefined);
-  const [conflict, setConflict] = useState(Boolean(restored?.draft && restored.revision !== initial?.revision));
-  const [guide, setGuide] = useState<DesignGuide | undefined>(initial);
-  const [draft, setDraft] = useState<DesignRules>(restored?.draft ?? initial?.draft ?? { text: '', requestScreenshot: false });
+}
+
+export function DesignGuidePanel(props: GuideProps) {
+  const { projectId, team } = props;
+  const [local, setLocal] = useState<DesignGuide>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (team || props.initial) return;
+    let active = true;
+    setError(''); setLocal(undefined);
+    void window.studio.designGuide(projectId).then(guide => {
+      if (guide.projectId !== projectId) throw new Error('Das Projekt hat gewechselt.');
+      if (active) setLocal(guide);
+    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => { active = false; };
+  }, [projectId, Boolean(team), Boolean(props.initial), attempt]);
+  const initial = props.initial ?? (!team && local?.projectId === projectId ? local : undefined);
+  if (!initial) return error ? <div role="alert" className="inline-error">{error}
+    <button className="text-button" type="button" onClick={() => setAttempt(value => value + 1)}>Neu laden</button>
+  </div> : <p role="status">Regeln laden…</p>;
+  const scope = team ? JSON.stringify(['team', team.workspaceId, projectId, team.expectedMemberId])
+    : JSON.stringify(['local', initial.workspaceId, projectId]);
+  return <GuideEditor key={scope} {...props} scope={scope} initial={initial} />;
+}
+
+function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefresh, registerLeaveGuard, scope }:
+  GuideProps & { initial: DesignGuide; scope: string }) {
+  const [restored] = useState(() => ownerEdits.get(scope));
+  const [conflict, setConflict] = useState(Boolean(restored?.draft && restored.revision !== initial.revision));
+  const [guide, setGuide] = useState(initial);
+  const [draft, setDraft] = useState<DesignRules>(restored?.draft ?? initial.draft);
   const [question, setQuestion] = useState(restored?.question ?? '');
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [agentReady, setAgentReady] = useState(false);
@@ -42,14 +72,14 @@ export function DesignGuidePanel({ projectId, actions, initial, onOpenAgents, te
     setPending(label); setError(''); setNotice('');
     try {
       const updated = await operation();
-      if (updated.projectId !== projectId) throw new Error('Das Projekt hat gewechselt.');
+      if (updated.projectId !== projectId || updated.workspaceId !== initial.workspaceId)
+        throw new Error('Das Projekt hat gewechselt. Öffne den Designbereich erneut.');
       setGuide(updated); setDraft(updated.draft); setNotice(success);
       return true;
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false; }
     finally { setPending(''); }
   }
 
-  useEffect(() => { if (!initial) void run('Regeln laden…', api.load); }, [projectId]);
   useEffect(() => {
     let active = true;
     void window.studio.agents?.().then(items => { if (active) setAgents(items); })
@@ -81,8 +111,9 @@ export function DesignGuidePanel({ projectId, actions, initial, onOpenAgents, te
     ownerEdits.delete(scope);
     if (!changed && !question) return;
     if (ownerEdits.size >= 24) ownerEdits.delete(ownerEdits.keys().next().value!);
-    ownerEdits.set(scope, { question, draft: changed ? draft : undefined, revision: conflict ? -1 : guide.revision });
-  }, [scope, guide, changed, draft, question, conflict]);
+    ownerEdits.set(scope, { question, draft: changed ? draft : undefined, revision: conflict ? -1 : guide.revision,
+      localProjectId: team ? undefined : projectId });
+  }, [scope, guide, changed, draft, question, conflict, projectId, Boolean(team)]);
   useLayoutEffect(() => registerLeaveGuard?.(() => !pending && (!(changed || question.trim()) ||
     window.confirm('Design verlassen? Deine ungespeicherten Eingaben bleiben vorerst in diesem Fenster.'))),
   [registerLeaveGuard, pending, changed, question]);
@@ -135,14 +166,14 @@ export function DesignGuidePanel({ projectId, actions, initial, onOpenAgents, te
       <div className="design-rules">
         <header><h2>Projektregeln</h2><span>{draft.text.length} / {DESIGN_RULE_LIMIT}</span></header>
         {conflict && <div className="design-rule-conflict" role="alert">
-          <strong>Der Entwurf auf dem Teamserver wurde geändert.</strong>
+          <strong>{team ? 'Der Entwurf auf dem Teamserver wurde geändert.' : 'Der gespeicherte Entwurf wurde geändert.'}</strong>
           <p>{guide.draft.text || 'Kein Regeltext'} · {guide.draft.requestScreenshot ? 'Mit Screenshot' : 'Ohne Screenshot'}
             {guide.draft.allowOwnerReview && ' · Bildfreigabe möglich'}</p>
           <div className="design-guide-actions">
             <button type="button" className="text-button" onClick={() => { setConflict(false); setError(''); }}>Meinen Entwurf behalten</button>
             <button type="button" className="text-button" onClick={() => {
               setDraft(guide.draft); setConflict(false); setError('');
-            }}>Serverentwurf übernehmen</button>
+            }}>{team ? 'Serverentwurf übernehmen' : 'Gespeicherten Entwurf übernehmen'}</button>
           </div>
         </div>}
         <label htmlFor="design-rule-text">Regelentwurf{changed ? ' · ungespeichert' : ''}</label>
