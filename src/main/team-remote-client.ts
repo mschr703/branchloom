@@ -1823,7 +1823,10 @@ export class TeamRemoteClient {
   }
 
   async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
+    expectedMemberId?: string;
     state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun> {
+    if (input.expectedMemberId !== undefined && (typeof input.expectedMemberId !== 'string' || !UUID.test(input.expectedMemberId)))
+      throw new TeamRemoteAccessDeniedError(403);
     if (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof)))
       throw new Error('Invalid member run report.');
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run report.');
@@ -1832,7 +1835,7 @@ export class TeamRemoteClient {
         deviceId: input.deviceId, state: input.state, exitCode: input.exitCode ?? null,
         managerProof: input.managerProof,
         changedPaths: input.changedPaths ?? [],
-      }));
+      }, MAX_RESPONSE, input.expectedMemberId));
     return checkedMemberRun(value?.run, input.projectId, true);
   }
 

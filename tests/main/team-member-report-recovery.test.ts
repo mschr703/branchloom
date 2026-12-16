@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { TeamMemberReportOutboxStore, type PendingTeamMemberReport } from '../../src/main/team-member-report-outbox';
 import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 
 const secure = {
@@ -45,9 +48,29 @@ it('replays only the current member and device terminal report and acknowledges 
     expect(await recoverTeamMemberReports(input)).toEqual({ attempted: 1, confirmed: 1, retained: 1 });
     expect(remote.reportMemberRun).toHaveBeenCalledExactlyOnceWith({ workspaceId: f.report.workspaceId,
       projectId: f.report.projectId, runId: f.report.runId, deviceId: f.report.deviceId,
-      state: 'succeeded', exitCode: 0, changedPaths: ['src/synthetic.ts'] });
+      expectedMemberId: f.report.actorId, state: 'succeeded', exitCode: 0, changedPaths: ['src/synthetic.ts'] });
     expect(await f.outbox.list()).toEqual([other]);
     expect(await recoverTeamMemberReports(input)).toEqual({ attempted: 0, confirmed: 0, retained: 1 });
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+it('blocks replay if membership changes between selecting the queued report and dispatching it', async () => {
+  const f = fixture();
+  try {
+    await f.outbox.enqueue(f.report);
+    const connections = { get: vi.fn().mockResolvedValueOnce(f.connection)
+      .mockResolvedValue({ ...f.connection, memberId: randomUUID() }) };
+    const send = vi.fn(async (_url: string | URL | Request, _options?: RequestInit) => Response.json({ run: f.run(f.report) }));
+    const remote = new TeamRemoteClient(connections as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, send);
+    const input = { ...f.report, connections, remote, outbox: f.outbox };
+    expect(await recoverTeamMemberReports(input)).toEqual({ attempted: 1, confirmed: 0, retained: 1 });
+    expect(send).not.toHaveBeenCalled();
+    expect(await f.outbox.list()).toEqual([f.report]);
+    connections.get.mockResolvedValue(f.connection);
+    expect(await recoverTeamMemberReports(input)).toEqual({ attempted: 1, confirmed: 1, retained: 0 });
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(send.mock.calls[0]![1]?.body)))
+      .toEqual({ state: f.report.state, deviceId: f.report.deviceId, exitCode: 0, changedPaths: f.report.changedPaths });
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
