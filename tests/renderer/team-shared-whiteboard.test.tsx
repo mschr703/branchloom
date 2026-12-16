@@ -7,12 +7,15 @@ import type { TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../sr
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
 
 const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+const initialFit = vi.hoisted(() => vi.fn());
 
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Controls: () => null, Handle: () => null,
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
-  ReactFlow: ({ nodes, edges, onInit, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick, children }: {
+  ReactFlow: ({ nodes, edges, onInit, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick,
+    fitView: fitOnMount, fitViewOptions, children }: {
+    fitView?: boolean; fitViewOptions?: unknown;
     nodes: Array<{ id: string; className?: string; selected?: boolean; data: { label: string; editor?: unknown }; position: { x: number; y: number } }>;
     onInit: (api: unknown) => void;
     edges: Array<{ id: string }>; onNodeClick: (event: unknown, node: unknown) => void;
@@ -21,7 +24,10 @@ vi.mock('@xyflow/react', () => ({
     children: ReactNode;
   }) => {
     const React = require('react');
-    React.useEffect(() => onInit({ fitView, screenToFlowPosition: (point: unknown) => point }), []);
+    React.useEffect(() => {
+      if (fitOnMount) initialFit(fitViewOptions);
+      onInit({ fitView, screenToFlowPosition: (point: unknown) => point });
+    }, []);
     return <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} className={node.className} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
     onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
@@ -40,6 +46,7 @@ afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previ
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   if (previousHidden) Object.defineProperty(document, 'hidden', previousHidden); else Reflect.deleteProperty(document, 'hidden');
   fitView.mockClear();
+  initialFit.mockClear();
   vi.useRealTimers(); });
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
@@ -78,8 +85,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards } as unknown as CollaborativeTeamBoard;
   const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member',
-    projectMembers?: TeamProjectMember[], projectId = 'p') => { await act(async () => {
-    root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={board}
+    projectMembers?: TeamProjectMember[], projectId = 'p', openNodeId?: string) => { await act(async () => {
+    root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={board} openNodeId={openNodeId}
       canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} />);
   }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
@@ -153,6 +160,36 @@ it('creates notes directly from the shared rail and continues typing on the ackn
     expect(view.mutate).toHaveBeenLastCalledWith(expect.objectContaining({
       operation: expect.objectContaining({ kind: 'update-node', id: 'saved', description: 'More details added' }),
     }));
+  } finally { await view.cleanup(); }
+});
+
+it('opens a linked draft in the inspector and frames only its selected box on the initial canvas', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [node('other'), { ...node('linked'), x: 7000 }], edges: [] });
+  try {
+    await view.render(true, false, false, 'owner-member', undefined, 'p', 'linked');
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-inspector form input')?.value).toBe('linked');
+    expect(view.host.querySelector('[data-node="linked"]')?.getAttribute('data-selected')).toBe('true');
+    expect(view.host.querySelector('[data-node="other"]')?.getAttribute('data-selected')).toBe('false');
+    expect(view.host.querySelector('.team-wb-ai-discussion')).not.toBeNull();
+    expect(initialFit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'linked' }] }));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="other"]')!.click());
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(view.host.querySelector('[data-node="other"]')?.getAttribute('data-selected')).toBe('true');
+    expect(view.host.querySelector('[data-node="linked"]')?.getAttribute('data-selected')).toBe('false');
+    expect(initialFit).toHaveBeenCalledOnce();
+    expect(fitView).not.toHaveBeenCalled();
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('reports a missing linked draft without selecting a different box', async () => {
+  const view = setup();
+  try {
+    await view.render(false, false, false, 'member', undefined, 'p', 'missing');
+    expect(view.host.textContent).toContain('nicht mehr verfügbar');
+    expect(view.host.querySelector('[data-selected="true"]')).toBeNull();
+    expect(view.host.querySelector('.team-wb-inspector form')).toBeNull();
+    expect(view.mutate).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
 

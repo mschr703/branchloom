@@ -179,15 +179,20 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (currentGeneration !== generation.current) return;
       setSnapshot(next); setStale(false); if (!pendingRef.current) setError(''); setLoading(false);
       const availableIds = new Set(next.nodes.map((node) => node.id));
-      const selectedNow = selectedIdsRef.current.filter((id) => availableIds.has(id));
-      if (selectedNow.length !== selectedIdsRef.current.length) {
+      let selectedNow = selectedIdsRef.current.filter((id) => availableIds.has(id));
+      if (openNodeId && openedNode.current !== openNodeId) {
+        openedNode.current = openNodeId;
+        const target = next.nodes.find((node) => node.id === openNodeId);
+        if (target) {
+          selectedNow = [target.id];
+          setSelectedId(target.id);
+          draftRef.current = nodeDraft(target);
+          setDraft(draftRef.current);
+        } else setNotice('Die verknüpfte Box ist auf diesem Whiteboard nicht mehr verfügbar.');
+      }
+      if (selectedNow.length !== selectedIdsRef.current.length || selectedNow.some((id, i) => id !== selectedIdsRef.current[i])) {
         selectedIdsRef.current = selectedNow;
         setSelectedIds(selectedNow);
-      }
-      if (openNodeId && openedNode.current !== openNodeId) {
-        const target = next.nodes.find((node) => node.id === openNodeId);
-        if (target) { openedNode.current = openNodeId; setSelectedId(target.id);
-          draftRef.current = nodeDraft(target); setDraft(draftRef.current); }
       }
       const localDraft = draftRef.current;
       if (localDraft) {
@@ -696,7 +701,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           } }}
           onPaneClick={() => { if (newShape && !newTitle.trim()) { setNewShape(null); setNewDescription(''); return; } if (!mayLeave()) return; setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setToolPaletteOpen(false); }} nodesDraggable={writable && !unsaved && !busy} nodesConnectable={writable && !unsaved && !busy}
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
-          fitView fitViewOptions={{ maxZoom: 1 }} minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
+          fitView fitViewOptions={openNodeId && selectedId === openNodeId
+            ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
+          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
         {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
           {peers.map(({ memberId, displayName, nodeIds }) => {
