@@ -10,7 +10,7 @@ import './team-calendar-view.css';
 
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
   { startLocal: string; endLocal: string; startInstant: string | null; endInstant: string | null };
-const emptyForm = (): Form => ({ kind: 'meeting', title: '', startLocal: '', endLocal: '',
+const emptyForm = (day?: string): Form => ({ kind: 'meeting', title: '', startLocal: day ? day + 'T' : '', endLocal: day ? day + 'T' : '',
   startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted/i.test(messageOf(reason));
@@ -110,12 +110,17 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
   const snapshotRequestEpoch = useRef(0);
   const focusedSourcePending = useRef(false);
   const editorEpoch = useRef(0);
+  const initialForm = useRef(form);
+  const beginForm = useCallback((event: TeamCalendarEvent | null, day?: string) => {
+    const next = event ? fromEvent(event) : emptyForm(day);
+    initialForm.current = next;
+    mutationId.current = null;
+    setEditing(event); setForm(next); setConfirmCancel(false);
+  }, []);
   const resetEditor = useCallback((confirmed: TeamCalendarEvent | null) => {
     editorEpoch.current++;
-    mutationId.current = null;
-    setBusy(false); setConfirmCancel(false);
-    setEditing(confirmed); setForm(confirmed ? fromEvent(confirmed) : emptyForm());
-  }, []);
+    setBusy(false); beginForm(confirmed);
+  }, [beginForm]);
   const clearAccess = useCallback(() => {
     snapshotRequestEpoch.current++;
     focusedSourcePending.current = false;
@@ -179,7 +184,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
       const start = new Date(target.startsAt);
       setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
       setSelectedDay(eventDay(target));
-      setEditing(target); setForm(fromEvent(target));
+      beginForm(target);
       setNotice('Verknüpften Termin geöffnet.'); setError('');
     }).catch((reason: unknown) => { if (active && requestEpoch === snapshotRequestEpoch.current) {
       if (accessLost(reason)) clearAccess();
@@ -188,7 +193,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     } }).finally(() => { if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; });
     return () => { active = false;
       if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; };
-  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor]);
+  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor, beginForm]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>
@@ -236,19 +241,38 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     if (detail.current && detail.current.getBoundingClientRect().top > window.innerHeight * .45)
       detail.current.scrollIntoView?.({ block: 'start' });
   }
+  function hasEdits() {
+    const initial = initialForm.current;
+    return form.kind !== initial.kind || form.title !== initial.title || form.agenda !== initial.agenda || form.cardId !== initial.cardId ||
+      form.startLocal !== initial.startLocal || form.endLocal !== initial.endLocal ||
+      (startInstants.length > 1 && form.startInstant !== initial.startInstant) ||
+      (endInstants.length > 1 && form.endInstant !== initial.endInstant) ||
+      form.participantIds.length !== initial.participantIds.length || form.participantIds.some(id => !initial.participantIds.includes(id));
+  }
+  function selectDay(day: string) {
+    setSelectedDay(day);
+    if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
+    if (canManage && !editing && !busy && !hasEdits()) beginForm(null, day);
+  }
   function selectEvent(event: TeamCalendarEvent) {
     if (busy) return;
+    if (hasEdits()) {
+      if (editing?.id === event.id && editing.revision === event.revision) { showDetails(); return; }
+      if (!window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?')) return;
+    }
     showDetails();
-    setEditing(event); setForm(fromEvent(event)); setConfirmCancel(false);
-    mutationId.current = null; setNotice(''); setError('');
+    beginForm(event); setNotice(''); setError('');
   }
   function startNew() {
     if (busy) return;
-    const date = selectedDay ?? localDateKey(new Date());
-    setEditing(null); setForm((current) => !editing && (current.title || current.agenda || current.startLocal || current.endLocal || current.participantIds.length || current.cardId) ? current : { ...emptyForm(), startLocal: date + 'T', endLocal: date + 'T' }); setConfirmCancel(false);
+    const dirty = hasEdits();
+    if (editing && dirty && !window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?')) return;
+    if (editing || !dirty) {
+      beginForm(null, selectedDay ?? localDateKey(new Date()));
+      setNotice(''); setError('');
+    }
     showDetails();
     detail.current?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.focus({ preventScroll: true });
-    mutationId.current = null; setNotice(''); setError('');
   }
   async function save(cancelled = false) {
     if (!snapshot || !canManage || busy || stale) return;
@@ -275,8 +299,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
         startsAt: start.toISOString(), endsAt: end.toISOString(), timeZone: zone,
         agenda: form.agenda, participantIds: form.participantIds, cardId: form.cardId, cancelled });
       if (epoch !== editorEpoch.current) return;
-      mutationId.current = null;
-      setEditing(result.event); setForm(fromEvent(result.event)); setConfirmCancel(false);
+      beginForm(result.event);
       const day = new Date(result.event.startsAt);
       setMonth(new Date(day.getFullYear(), day.getMonth(), 1));
       setSelectedDay((current) => current ? localDateKey(day) : null);
@@ -318,18 +341,14 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
         <div className="team-calendar-month"><button type="button" aria-label="Vorheriger Monat" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
           <strong>{month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</strong>
           <button type="button" aria-label="Nächster Monat" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
-          <button type="button" className="team-calendar-today" onClick={() => { const today = new Date(); setMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDay(localDateKey(today)); }}>Heute</button>
+          <button type="button" className="team-calendar-today" onClick={() => selectDay(localDateKey(new Date()))}>Heute</button>
           {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>Ganzer Monat</button> : null}</div>
         <div className="team-calendar-grid" role="group" aria-label="Kalendertage">
           {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((day) => <span key={day}>{day}</span>)}
           {calendarMonthDays(month.getFullYear(), month.getMonth()).map((day) =>
             <button type="button" key={day.date} className={`${day.inMonth ? '' : 'outside'}${selectedDay === day.date ? ' selected' : ''}`}
               aria-current={day.date === todayKey ? 'date' : undefined} aria-pressed={selectedDay === day.date} aria-label={`${day.date}, ${counts.get(day.date) ?? 0} Termine, ${completionCounts.get(day.date) ?? 0} Kartenabschlüsse`}
-              onClick={() => {
-                setSelectedDay(day.date);
-                if (canManage && !editing && !busy && !form.title && !form.agenda && !form.participantIds.length && !form.cardId
-                  && !form.startLocal.split('T')[1] && !form.endLocal.split('T')[1]) changeTime('start', 'date', day.date);
-                if (!day.inMonth) setMonth(new Date(`${day.date}T12:00:00`)); }}>
+              onClick={() => selectDay(day.date)}>
               <span>{day.day}</span><span className="team-calendar-day-signals">{counts.get(day.date) ? <i aria-hidden="true" /> : null}{completionCounts.get(day.date) ? <small aria-hidden="true"><Check size={10} />{completionCounts.get(day.date)}</small> : null}</span></button>)}
         </div>
         <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>Agenda</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString('de-DE', { dateStyle: 'medium' }) : month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })} · {visible.length} {visible.length === 1 ? 'Termin' : 'Termine'} · {visibleCompletions.length} {visibleCompletions.length === 1 ? 'Abschluss' : 'Abschlüsse'}</small></div>

@@ -365,6 +365,67 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
   }));
 });
 
+it('replaces an untouched day with today but keeps dates and times once the user edits them', async () => {
+  setup(true);
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const click = (selector: string) => act(async () => { mount!.querySelector<HTMLButtonElement>(selector)!.click(); });
+  const dates = () => [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input[type="date"]')].map(field => field.value);
+  const today = mount!.querySelector('[aria-current="date"]')!.getAttribute('aria-label')!.split(',')[0]!;
+  await click('[aria-label="Nächster Monat"]');
+  await click('.team-calendar-grid button:not(.outside)');
+  expect(dates()[0]).not.toBe(today);
+  await click('.team-calendar-today');
+  await click('[aria-label="Neuer Termin"]');
+  expect(dates()).toEqual([today, today]);
+  await click('.team-calendar-grid button:not(.outside):not([aria-current])');
+  const selected = dates()[0]!;
+  expect(selected).not.toBe(today);
+  const time = mount!.querySelector<HTMLInputElement>('[aria-label="Anfang – Uhrzeit"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(time, '12:15');
+    time.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.team-calendar-today');
+  await click('[aria-label="Neuer Termin"]');
+  expect(dates()).toEqual([selected, selected]);
+  expect(time.value).toBe('12:15');
+});
+
+it('protects unsaved new appointments and edits when switching agenda entries', async () => {
+  const other = { ...event, id: 'other', title: 'Review the next step' };
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [event, other] });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+      canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+    const select = (name: string) => act(async () => { [...mount!.querySelectorAll('button')].find(item => item.textContent === name)!.click(); });
+    const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
+    const edit = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), value);
+      title().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await edit('New draft');
+    await select(event.title);
+    expect(title().value).toBe('New draft');
+    confirm.mockReturnValueOnce(true);
+    await select(event.title);
+    expect(title().value).toBe(event.title);
+    await edit('Updated draft');
+    await select(event.title);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(title().value).toBe('Updated draft');
+    await select(other.title);
+    await select('Neu');
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(title().value).toBe('Updated draft');
+    confirm.mockReturnValueOnce(true);
+    await select(other.title);
+    expect(title().value).toBe(other.title);
+    expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+  } finally { confirm.mockRestore(); }
+});
+
 it('links a locally hosted project calendar to its matching team calendar', async () => {
   const onOpenTeamCalendar = vi.fn();
   const hostedTeamProject = vi.fn(async () => ({ workspaceId }));
