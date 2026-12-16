@@ -110,6 +110,20 @@ function coordinatedFixture() {
   return { ...f, remote, group, scope, snapshot, read };
 }
 
+it.each(['before', 'during'])('rejects an account switch %s the run-bound launch read', async phase => {
+  const f = coordinatedFixture();
+  const preview = vi.spyOn(f.remote, 'teamCoordination');
+  const checkoutSession = { memberId: f.run.actorId, assertCurrent: async () => {
+    if (f.calls.includes(phase === 'before' ? 'claim' : 'refresh')) throw new TeamRemoteAccessDeniedError(403);
+  } };
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, checkoutSession });
+  expect(preview).toHaveBeenCalledExactlyOnceWith({ workspaceId: f.run.workspaceId, projectId: f.run.projectId,
+    cardId: f.run.cardId, expectedMemberId: f.run.actorId });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: false, exitCode: null,
+    startError: expect.stringContaining('Teamzugriff') });
+  expect(f.calls).toEqual(['reserve', 'preview', 'claim', ...(phase === 'during' ? ['refresh'] : [])]);
+}, 30_000);
+
 it('refreshes the run-bound agreement after claim and passes late questions to the local CLI exactly once', async () => {
   const f = coordinatedFixture();
   const question = { id: randomUUID(), runId: randomUUID(), kind: 'question' as const, replyTo: null,

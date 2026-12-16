@@ -34,7 +34,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
-import { NO_TEAM_AGENT_ACCESS, teamAgentContext, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
+import { NO_TEAM_AGENT_ACCESS, teamAgentLaunch, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
 const DONE_MARKER = '[JARVIS_STEP_DONE]';
@@ -272,7 +272,7 @@ export class SessionRunner {
       (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
       throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
     }
-    const sharedContext = shared ? teamAgentContext(shared, card.id, input.readOnly, agent.kind === 'codex') : '';
+    const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
     const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
     const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
     const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
@@ -281,7 +281,7 @@ export class SessionRunner {
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
-      + (sharedContext ? `\n\n${sharedContext}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';
+      + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';
     if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
     assertSafeModelContext([
@@ -334,6 +334,7 @@ export class SessionRunner {
         const scope = { workspaceId: link.workspaceId, projectId: card.projectId, cardId: card.id,
           runId: row.id, groupId: shared.id, revision: shared.revision };
         teamEnv = this.teamBridge.authorize({ runId: row.id, cardId: card.id, group: shared,
+          initialRead: sharedLaunch?.initialRead,
           read: async () => readLocalCoordination(this.store, scope),
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
@@ -390,7 +391,7 @@ export class SessionRunner {
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
     if (memory) sources.push('card-memory');
-    if (sharedContext) sources.push('team-coordination');
+    if (sharedLaunch) sources.push('team-coordination');
     const promptDelivery: PromptDelivery = !prompt ? 'none' : agent.kind === 'codex' || agent.kind === 'antigravity' || (mode === 'one-shot' && ['claude', 'gemini'].includes(agent.kind))
       || (mode === 'one-shot' && agent.kind === 'custom' && agent.args.some((arg) => arg.includes('{prompt}')))
       ? 'argv' : mode === 'interactive' ? 'pty-delayed' : 'unknown';

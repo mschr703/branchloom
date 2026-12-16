@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { TeamAgentBridge, teamAgentLaunch } from '../../src/main/team-agent-bridge';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
@@ -95,6 +96,10 @@ it('binds worker reads, questions and replies to the live member, device, card, 
     }
     await expect(f.host.readTeamRunCoordination(worker)).rejects.toMatchObject({ status: 403 });
     await expect(f.host.postTeamCoordination(question)).rejects.toMatchObject({ status: 403 });
+    const request = vi.fn<typeof fetch>(fetch);
+    const switched = f.client(f.owner.owner.id, f.owner.credential, request);
+    await expect(switched.postTeamCoordination({ ...question, expectedMemberId: f.member.member.id })).rejects.toMatchObject({ status: 403 });
+    expect(request).not.toHaveBeenCalled();
     await expect(f.guest.readTeamRunCoordination({ ...worker, revision: revision + 1 })).rejects.toThrow('geändert');
     await expect(f.host.saveTeamCoordination({ ...f.create, groupId, expectedRevision: revision })).rejects.toThrow('Laufende');
     const asked = (await f.guest.postTeamCoordination(question)).group!;
@@ -124,6 +129,61 @@ it('binds worker reads, questions and replies to the live member, device, card, 
     await expect(f.guest.readTeamRunCoordination(worker)).rejects.toMatchObject({ status: 401 });
     await expect(f.guest.postTeamCoordination(question)).rejects.toMatchObject({ status: 401 });
   } finally { await f.close(); }
+});
+
+it('preserves exact fetch evidence across two authenticated agent grants and a later run on the same card', async () => {
+  const f = await fixture();
+  const bridge = new TeamAgentBridge();
+  try {
+    await bridge.start();
+    const { id: groupId, revision } = (await f.host.saveTeamCoordination(f.create)).group!;
+    const connect = async (remote: TeamRemoteClient, cardId: string, actor: string) => {
+      const scope = { ...f.start(cardId, actor, 'running'), groupId, revision };
+      const read = async () => (await remote.readTeamRunCoordination(scope)).group;
+      const group = (await read())!;
+      const launch = teamAgentLaunch(group, cardId, false, true);
+      const access = bridge.authorize({ runId: scope.runId, cardId, group, read, initialRead: launch.initialRead,
+        post: async message => (await remote.postTeamCoordination({ ...scope, ...message, expectedMemberId: actor })).group });
+      const call = async (name: 'team_read' | 'team_post', args: object) => {
+        const response = await fetch(access.BRANCHLOOM_TEAM_URL + '/mcp', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + access.BRANCHLOOM_TEAM_TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+        });
+        const { result } = await response.json();
+        expect(result.isError).toBe(false);
+        expect(result.content[0].text).not.toMatch(/PRIVATE_|credential|runId|fetchedAt/);
+        return JSON.parse(result.content[0].text);
+      };
+      return { call, launch, runId: scope.runId };
+    };
+    const peer = await connect(f.host, f.b.id, f.owner.owner.id);
+    await peer.call('team_post', { kind: 'note', text: 'JSON properties use snake case.' });
+    const worker = await connect(f.guest, f.a.id, f.member.member.id);
+    expect(worker.launch.initialRead?.after).toBe(1);
+    const question = await worker.call('team_post', { kind: 'question', text: 'Which stock field?' });
+    const peerRead = await peer.call('team_read', { after: 0 });
+    expect(peerRead.messages).toMatchObject([{ id: question.message.id }]);
+    await peer.call('team_post', { kind: 'answer', replyTo: question.message.id, text: 'stock_count' });
+    const history = async () => (await f.host.teamCoordination(f.target)).group!.messages;
+    expect((await history()).at(-1)?.fetchedAt).toBeNull();
+    const received = await worker.call('team_read', { after: worker.launch.initialRead!.after });
+    expect(received.messages).toEqual([{ cardId: f.b.id, kind: 'answer', replyTo: question.message.id, text: 'stock_count' }]);
+    expect((await history()).at(-1)?.fetchedAt).toEqual(expect.any(String));
+
+    const next = await worker.call('team_post', { kind: 'question', text: 'Which price field?' });
+    const open = await peer.call('team_read', { after: peerRead.next });
+    expect(open.messages[0].askingRunEnded).toBeUndefined();
+    f.store.db.prepare("UPDATE team_member_runs SET state = 'succeeded' WHERE id = ?").run(worker.runId);
+    const final = await peer.call('team_read', { after: open.next });
+    expect(final.messages).toEqual([{ id: next.message.id, kind: 'question', cardId: f.a.id,
+      text: 'Which price field?', askingRunEnded: true }]);
+    await peer.call('team_post', { kind: 'answer', replyTo: next.message.id, text: 'price_cents' });
+    const later = await connect(f.guest, f.a.id, f.member.member.id);
+    expect(later.launch.text).toContain('price_cents');
+    expect(later.launch.initialRead).toBeUndefined();
+    expect((await later.call('team_read', {})).messages.at(-1).text).toBe('price_cents');
+    expect((await history()).at(-1)?.fetchedAt).toBeNull();
+  } finally { bridge.close(); await f.close(); }
 });
 
 it('preserves the reviewed participant versions across HTTP and prevents removal after a new question', async () => {

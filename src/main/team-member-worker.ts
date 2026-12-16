@@ -7,7 +7,7 @@ import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
 import type { AgentPreset } from '../shared/types';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
   TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
-import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentContext, teamCodexArgs } from './team-agent-bridge';
+import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentLaunch, teamCodexArgs } from './team-agent-bridge';
 import { buildAgentArgs, codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { assertSafeModelContext } from './sensitive-content';
@@ -324,7 +324,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (binding) {
       if (!canCoordinate) throw new Error('Update Branchloom to use this team agreement.');
       const current = verify(await input.remote.teamCoordination!({ workspaceId: run.workspaceId,
-        projectId: run.projectId, cardId: run.cardId }));
+        projectId: run.projectId, cardId: run.cardId, expectedMemberId: run.actorId }));
       agreement = current.agreement;
       check = current.check;
       if (!input.correction) {
@@ -437,12 +437,16 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         const scope = { ...target, cardId: run.cardId, groupId: binding.id, revision: binding.revision };
         const read = async () => verify(await input.remote.readTeamRunCoordination!(scope));
         startError = 'Agent nicht gestartet. Die Team-Absprache konnte nicht bestätigt werden. Prüfe Verbindung und Freigabe.';
+        await input.checkoutSession?.assertCurrent();
+        localSignal.throwIfAborted();
         const current = await read();
+        await input.checkoutSession?.assertCurrent();
         launchGroup = current;
         if (current.agreement !== agreement || JSON.stringify(current.check) !== JSON.stringify(check))
           throw new Error('Team agreement changed.');
-        const prompt = task + '\n\n' + teamAgentContext(current, run.cardId, false, agent?.kind === 'codex',
+        const launch = teamAgentLaunch(current, run.cardId, false, agent?.kind === 'codex',
           counts => { context = counts; }, run.cardTitle, response.handoff);
+        const prompt = task + '\n\n' + launch.text;
         if (prompt.length > 30_000) {
           startError = 'Agent nicht gestartet. Auftrag und Team-Absprache überschreiten zusammen 30.000 Zeichen.';
           throw new Error(startError);
@@ -450,7 +454,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         localSignal.throwIfAborted();
         args = launchArgs(prompt);
         teamEnvironment = bridge.authorize({ runId: run.id, cardId: run.cardId, group: binding, handoff: response.handoff, read,
-          post: async (message) => verify(await input.remote.postTeamCoordination!({ ...scope, ...message })) });
+          initialRead: launch.initialRead, assertCurrent: input.checkoutSession?.assertCurrent,
+          post: async (message) => verify(await input.remote.postTeamCoordination!({ ...scope, ...message,
+            expectedMemberId: run.actorId })) });
         if (launcher && agent?.kind === 'codex') args.splice(launcher.prefixArgs.length, 0, ...teamCodexArgs(teamEnvironment));
         localSignal.addEventListener('abort', revoke, { once: true });
         startError = undefined;

@@ -32,6 +32,7 @@ it('advertises only the two narrow tools and passes no client metadata to team_r
   expect(tools.map((tool) => tool.name)).toEqual(['team_read', 'team_post']);
   expect(tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
   expect(tools[0]!.inputSchema.properties).toEqual({ after: expect.objectContaining({ type: 'integer', minimum: 0, maximum: 20 }) });
+  expect(tools[0]!.inputSchema.properties.after).toMatchObject({ description: expect.stringMatching(/task.*next.*full history/) });
   expect(Object.keys(tools[1]!.inputSchema.properties).sort()).toEqual(['kind', 'mutationId', 'replyTo', 'text']);
   expect(tools[1]!.inputSchema.properties.text).toMatchObject({ maxLength: 480 });
   expect(exchange).not.toHaveBeenCalled();

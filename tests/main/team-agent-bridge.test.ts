@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, teamAgentContext, teamCodexArgs } from '../../src/main/team-agent-bridge';
+import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, teamAgentContext, teamAgentLaunch, teamCodexArgs } from '../../src/main/team-agent-bridge';
 import type { TeamCoordinationGroup, TeamCoordinationPost } from '../../src/shared/team-coordination';
 
 const privatePathFixture = 'Path ' + ['', 'home', 'synthetic', 'private'].join('/');
@@ -147,13 +147,134 @@ it('starts with zero messages, deduplicates only a proven own title and follows 
   expect(grant.read).toHaveBeenCalledTimes(2);
 });
 
+it('waits for a late reply instead of returning the notes already in a complete launch', async () => {
+  const { group, grant, peer } = pairedGrants();
+  for (let i = 0; i < 3; i++)
+    await toolResult(toolPost(peer.access, { kind: 'note', text: ('Schema ' + i).padEnd(200, '.') }));
+  const launch = teamAgentLaunch(group, grant.cardId, false, true);
+  const { after, digest } = launch.initialRead!;
+  expect(after).toBe(3);
+  expect(launch.text).toContain('team_read({"after":3})');
+  expect(launch.text).not.toContain(digest);
+  const access = bridge.authorize({ ...grant, initialRead: launch.initialRead });
+  const question = await toolResult(toolPost(access, { kind: 'question', text: 'Which stock field?' }));
+  expect(grant.read).not.toHaveBeenCalled();
+  const waiting = toolResult(toolRead(access, after));
+  await vi.waitFor(() => expect(grant.read).toHaveBeenCalled(), { interval: 10 });
+  const replyTo = question.message.id;
+  await toolResult(toolPost(peer.access, { kind: 'answer', replyTo, text: 'stock_count' }));
+  const result = await waiting;
+  expect(result.next).toBe(5);
+  expect(result.pending).toBeUndefined();
+  expect(result.messages).toEqual([{ cardId: peer.cardId, kind: 'answer', replyTo, text: 'stock_count' }]);
+  expect((await toolResult(toolRead(access, result.next))).messages).toEqual([]);
+
+  // Compare identical information, charging the new prompt for the note IDs formerly returned by after:0.
+  const start = JSON.parse(launch.text.split('\n')[1]!).messages;
+  const replay = await toolResult(toolRead(access, 0));
+  expect(replay).toEqual({ ...result, messages: [...start, ...result.messages] });
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const extraPromptBytes = bytes(start) - bytes(start.map(({ id, ...note }: { id: string }) => note));
+  expect(bytes(replay) - bytes(result) - extraPromptBytes).toBeGreaterThanOrEqual(822);
+});
+
+it('keeps older peer questions answerable even when the asking run ended', async () => {
+  const { grant, group } = fixture();
+  const question = group.messages[0]!;
+  question.askingRunEnded = true;
+  const launch = teamAgentLaunch(group, grant.cardId, false, true);
+  const access = bridge.authorize({ ...grant, initialRead: launch.initialRead });
+  const next = launch.initialRead!.after;
+  const expected = { id: question.id, cardId: question.cardId, kind: 'question', text: question.text, askingRunEnded: true };
+  for (const prompt of [launch.text, teamAgentContext(group, grant.cardId, true, true), teamAgentContext(group, grant.cardId)]) {
+    expect(prompt).toContain('"askingRunEnded":true');
+    expect(prompt).not.toContain(question.runId);
+  }
+  const first = await toolResult(toolRead(access, next));
+  expect(first.messages).toEqual([expected]);
+  expect(first.pending).toBeUndefined();
+  for (const full of [await toolResult(toolRead(access)), await (await call(access)).json()]) {
+    expect(full.messages).toMatchObject([expected]);
+    expect(JSON.stringify(full)).not.toMatch(/runId|fetchedAt/);
+  }
+  await toolResult(toolPost(access, { kind: 'answer', replyTo: question.id, text: 'Use qty.' }));
+  expect((await toolResult(toolRead(access, first.next))).messages).toEqual([]);
+  expect((await toolResult(toolRead(access, 0))).messages).toEqual([{ ...expected, answered: true }]);
+});
+
+it('rejects forged run-end flags before exposing them to a model', async () => {
+  const { grant, group, access } = fixture();
+  const original = group.messages[0]!;
+  for (const change of [{ askingRunEnded: 'untrusted' }, { kind: 'note', askingRunEnded: true }]) {
+    group.messages[0] = Object.assign({ ...original }, change);
+    expect(() => teamAgentLaunch(group, grant.cardId, false, true)).toThrow('Invalid coordination history');
+    expect((await call(access)).status).toBe(409);
+    expect((await (await toolRead(access, 0)).json()).result.isError).toBe(true);
+  }
+});
+
+it('checks the whole prefix at launch and on subsequent reads, even when the final ID is unchanged', async () => {
+  const { group, grant } = fixture();
+  const first = group.messages[0]!;
+  group.messages.push({ ...first, kind: 'note', id: randomUUID(), text: 'Last note' });
+  const launch = teamAgentLaunch(group, grant.cardId, false, true);
+  const { after } = launch.initialRead!;
+  const other = bridge.authorize({ ...grant, cardId: first.cardId, runId: randomUUID(), initialRead: launch.initialRead });
+  expect(await toolResult(toolRead(other, after))).toMatchObject({ agreement: group.agreement, yourCard: first.cardId });
+  const unverified = bridge.authorize({ ...grant, initialRead: { after, digest: '0'.repeat(64) } });
+  expect(await toolResult(toolRead(unverified, after))).toMatchObject({ agreement: group.agreement, yourCard: grant.cardId });
+  first.text = 'Replaced before authorization';
+  const access = bridge.authorize({ ...grant, initialRead: launch.initialRead });
+  const fallback = await toolResult(toolRead(access, after));
+  expect(fallback.agreement).toBe(group.agreement);
+  expect(fallback.messages[0].text).toBe(first.text);
+  expect((await toolResult(toolRead(access, fallback.next))).messages).toHaveLength(1);
+  first.text = 'Replaced during the run';
+  const updated = await toolResult(toolRead(access, fallback.next));
+  expect(updated.agreement).toBe(group.agreement);
+  expect(updated.messages[0].text).toBe(first.text);
+  group.stale = true;
+  expect((await (await toolRead(access, updated.next)).json()).result.isError).toBe(true);
+});
+
+it.each(['read', 'post'])('checks the original account before and after each %s', async operation => {
+  const { group, grant } = fixture();
+  let valid = false;
+  const assertCurrent = async () => {
+    if (!valid) throw Object.assign(new Error('PRIVATE_SESSION'), { name: 'TeamRemoteAccessDeniedError' });
+  };
+  const access = bridge.authorize({ ...grant, assertCurrent });
+  const attempt = async () => {
+    const response = operation === 'read' ? await toolRead(access, 0)
+      : await toolPost(access, { kind: 'note', text: 'Shared detail' });
+    const { result } = await response.json();
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE_SESSION|Shared detail|Which property|confirmed/);
+  };
+  await attempt();
+  expect(grant.read).not.toHaveBeenCalled();
+  expect(grant.post).not.toHaveBeenCalled();
+  valid = true;
+  grant.read.mockImplementationOnce(async () => { valid = false; return group; });
+  grant.post.mockImplementationOnce(async message => {
+    group.messages.push({ ...group.messages[0]!, id: randomUUID(), runId: grant.runId, cardId: grant.cardId,
+      text: message.text, kind: message.kind });
+    valid = false;
+    return group;
+  });
+  await attempt();
+  expect(operation === 'read' ? grant.read : grant.post).toHaveBeenCalledOnce();
+});
+
 it('uses one full read for 19 earlier messages, then only updates and open questions, including the final check', async () => {
   const { group, access, grant } = fixture();
   const peer = group.messages[0]!;
   for (let i = 0; i < 18; i++) group.messages.push({ ...peer, id: randomUUID(), kind: 'note',
     text: ('Earlier ' + i + '. ').padEnd(480, 'x') });
   const audit = vi.fn();
-  const prompt = teamAgentContext(group, grant.cardId, false, true, audit, group.cards[0]!.title);
+  const launch = teamAgentLaunch(group, grant.cardId, false, true, audit, group.cards[0]!.title);
+  expect(launch.initialRead).toBeUndefined();
+  const prompt = launch.text;
   expect(prompt).toContain('Excerpt only');
   expect(prompt).toContain('team_read({}) once');
   expect(prompt).not.toContain('{"after":0}');
@@ -185,6 +306,9 @@ it('retains the full path for omitted or clipped context and can continue from a
   group.messages.push({ ...peer, id: randomUUID(), kind: 'note', text });
   expect(prompt()).toContain('Excerpt only');
   expect(prompt()).not.toContain('last detail');
+  const launch = teamAgentLaunch(group, grant.cardId, false, true);
+  expect(launch.initialRead).toBeUndefined();
+  expect((await toolResult(toolRead(access, group.messages.length))).messages.at(-1).text).toBe(text);
   const full = await toolResult(call({ ...access, BRANCHLOOM_TEAM_URL: access.BRANCHLOOM_TEAM_URL + '/mcp' }, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name: 'team_read' } }),
