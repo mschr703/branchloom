@@ -139,8 +139,8 @@ class DebugPage {
       }
     });
   }
-  async evaluate(expression) {
-    const result = await this.command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  async evaluate(expression, timeoutMs = CDP_TIMEOUT_MS) {
+    const result = await this.command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeoutMs);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.text + ': ' +
       (result.exceptionDetails.exception?.description ?? 'unknown renderer exception'));
     return result.result?.value;
@@ -185,6 +185,9 @@ async function launch(profileName) {
   const profile = join(root, profileName);
   const child = spawn(packagedExecutable ?? electron,
     [...(packagedExecutable ? [] : ['.']), '--studio-smoke-team-external',
+      // Two hidden packaged windows exercise synchronization and IPC. Avoid
+      // depending on a hardware compositor on unattended Windows desktops.
+      ...(packagedExecutable && process.platform === 'win32' ? ['--disable-gpu'] : []),
       `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'], {
     cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_DEV_USER_DATA: profile },
@@ -196,6 +199,11 @@ async function launch(profileName) {
   child.stdout.on('data', (chunk) => { recentStdout = (recentStdout + chunk).slice(-4000); });
   child.stderr.on('data', (chunk) => { recentStderr = (recentStderr + chunk).slice(-4000); });
   child.once('exit', () => children.delete(child));
+  // On Windows a debugging socket can open well before the renderer has
+  // loaded. Share the existing discovery, connection and preload allowance
+  // across startup only. All subsequent commands keep their own timeout.
+  const readyBy = Math.min(deadline, Date.now() + 20_000 + 15_000 + 12_000);
+  const remaining = () => Math.max(0, readyBy - Date.now());
   const pageUrl = await waitFor(async () => {
     if (child.exitCode !== null) throw new Error(`${profileName} exited before its renderer was ready: ${recentStderr || recentStdout}`);
     try {
@@ -214,8 +222,13 @@ async function launch(profileName) {
     socket.addEventListener('error', (error) => { clearTimeout(timeout); rejectOpen(error); }, { once: true });
   });
   const page = new DebugPage(socket);
-  await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector(".app-shell .sidebar"))'),
-    `${profileName} preload and app navigation`);
+  try {
+    await waitFor(() => page.evaluate('typeof window.studio === "object" && Boolean(document.querySelector(".app-shell .sidebar"))',
+      remaining()), `${profileName} preload and app navigation`, remaining());
+  } catch (error) {
+    page.close();
+    throw new Error(`${profileName} preload failed: ${error.message}`, { cause: error });
+  }
   return { child, page, profile };
 }
 
