@@ -4,8 +4,9 @@ import type { DesignProof } from '../../shared/design-guide';
 import type { ProofScope } from '../../shared/team-design-proofs';
 import './design-proofs.css';
 
-export function DesignProofs({ projectId, team, onOpenCard, onQa, refresh = 0, renderActions, onRemoved }: {
+export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, onQa, refresh = 0, renderActions, onRemoved }: {
   projectId: string; team?: ProofScope; refresh?: number;
+  teamRuleRevision?: number | null;
   renderActions?: (item: DesignProof) => ReactNode;
   onRemoved?: (runId: string) => void;
   onOpenCard?: (id: string) => void | Promise<void>; onQa?: (id: string) => void;
@@ -14,6 +15,8 @@ export function DesignProofs({ projectId, team, onOpenCard, onQa, refresh = 0, r
   const [expanded, setExpanded] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [removeError, setRemoveError] = useState('');
+  const [localRuleRevision, setLocalRuleRevision] = useState<number | null>();
+  const [deletions, setDeletions] = useState(0);
   async function remove(item: DesignProof) {
     if (!window.confirm('Lokale Aufnahme zu „' + item.cardTitle + '“ löschen?' +
       (team ? ' Eine Freigabe auf dem Teamserver bleibt bestehen.' : ''))) return;
@@ -21,6 +24,7 @@ export function DesignProofs({ projectId, team, onOpenCard, onQa, refresh = 0, r
       await window.studio.removeLocalProof({ projectId, runId: item.sessionId, team });
       onRemoved?.(item.sessionId);
       setProofs(current => current.filter(proof => proof.sessionId !== item.sessionId));
+      setDeletions(count => count + 1);
       setRemoveError('');
     } catch { setRemoveError('Lokale Aufnahme konnte nicht gelöscht werden. Bitte prüfe den Projektzugriff.'); }
   }
@@ -31,7 +35,14 @@ export function DesignProofs({ projectId, team, onOpenCard, onQa, refresh = 0, r
       const request = ++version;
       const result = team ? window.studio.teamDesignProofs?.(team) : window.studio.designProofs?.(projectId);
       void result?.then(items => {
-        if (current && request === version) { setProofs(items); setError(''); }
+        if (!current || request !== version) return;
+        setProofs(items); setError(''); setLocalRuleRevision(undefined);
+        if (!team && items.length) {
+          void window.studio.designGuide?.(projectId).then(guide => {
+            if (current && request === version && guide.projectId === projectId)
+              setLocalRuleRevision(guide.approved?.workspaceId === guide.workspaceId ? guide.approved.revision : null);
+          }).catch(() => { /* Keep dated evidence visible without claiming a rule comparison. */ });
+        }
       }).catch(() => {
         if (current && request === version) { setProofs([]); setError('Kartenaufnahmen konnten nicht geladen werden.'); }
       });
@@ -43,39 +54,55 @@ export function DesignProofs({ projectId, team, onOpenCard, onQa, refresh = 0, r
       if (event.type === 'state' && event.state === 'exited') load();
     });
     return () => { current = false; unsubscribe?.(); };
-  }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh]);
+  }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh, deletions]);
   if (error) return <p className="inline-error" role="alert">{error}</p>;
   if (!proofs.length) return null;
   const images = proofs.filter(item => item.image);
-  const missing = proofs.filter(item => item.source === 'missing');
-  const full = proofs.filter(item => item.source === 'storage');
+  // The store returns newest insertions first, including ties in the capture time. Compare only the same card.
+  const latest = new Map<string, DesignProof>();
+  for (const proof of proofs) if (!latest.has(proof.cardId)) latest.set(proof.cardId, proof);
+  const gaps = [...latest.values()].filter(item => !item.image);
+  const ruleRevision = team ? teamRuleRevision : localRuleRevision;
+  function details(item: DesignProof) {
+    const rule = ruleRevision === null ? ' · keine aktive Regelfreigabe'
+      : ruleRevision !== undefined && ruleRevision !== item.revision ? ' · inzwischen freigegeben v' + ruleRevision : '';
+    return new Date(item.capturedAt).toLocaleString('de-DE') + ' · Regeln v' + item.revision + rule;
+  }
   return <section className="design-proofs" aria-label="Aufnahmen aus Kartenläufen">
     <h3>Aufnahmen aus Kartenläufen</h3>
-    <p>Die letzten acht Aufnahmen bleiben hier auf diesem Gerät. Prüfe am Bild, ob die Änderung zu sehen ist.</p>
+    <p>Bis zu acht Aufnahmen bleiben auf diesem Gerät. Jedes Bild zeigt einen einzelnen Lauf. Der aktuelle Kartenstand kann abweichen.</p>
     {removeError && <p role="alert">{removeError}</p>}
-    {full.length > 0 && <p role="status">Lokaler Bildspeicher voll. Lösche alte Aufnahmen, um Platz für neue zu schaffen.
-      Nicht gespeichert wurden Aufnahmen für {full.map(item => item.cardTitle).join(', ')}.</p>}
-    {images.length > 0 && <div className="design-proof-list">{images.map(item =>
-      <figure key={item.sessionId} className={expanded === item.sessionId ? 'expanded' : undefined}>
+    {gaps.length > 0 && <div className="design-proof-gaps" role="status">
+      <strong>Zuletzt erfasste Läufe ohne Bild</strong>
+      {gaps.map(item => <div key={item.sessionId} className="design-proof-missing">
+        <div><strong>{item.cardTitle}</strong>
+          <p>{item.source === 'storage' ? 'Bildspeicher voll. Lösche alte Aufnahmen, um Platz zu schaffen.' :
+            'Kein Screenshot eingegangen.'} {details(item)}</p>
+        </div>
+        {onQa && <button className="text-button" type="button" onClick={() => onQa(item.cardId)}>Browser-QA öffnen</button>}
+      </div>)}
+      <p>Bei sichtbaren Änderungen in nativen Apps muss der Agent selbst eine Aufnahme liefern.</p>
+    </div>}
+    {images.length > 0 && <div className="design-proof-list">{images.map(item => {
+      const recent = latest.get(item.cardId)!;
+      const earlier = recent.sessionId !== item.sessionId;
+      const label = earlier ? (recent.image ? 'Früherer Lauf' : 'Früherer Lauf · späterer Lauf ohne Bild')
+        : ruleRevision != null && ruleRevision !== item.revision ? 'Frühere Regelversion' : '';
+      return <figure key={item.sessionId} className={expanded === item.sessionId ? 'expanded' : undefined}>
         <button type="button" className="design-proof-expand" aria-expanded={expanded === item.sessionId}
-          aria-label={`Aufnahme „${item.cardTitle}“ ${expanded === item.sessionId ? 'verkleinern' : 'vergrößern'}`}
+          aria-label={`Aufnahme „${item.cardTitle}“ ${expanded === item.sessionId ? 'verkleinern' : 'vergrößern'}` + (label ? ' · ' + label : '')}
           onClick={() => setExpanded(expanded === item.sessionId ? null : item.sessionId)}>
           <img src={item.image!} alt={'Aufnahme zur Karte ' + item.cardTitle} />
         </button>
         <figcaption>{onOpenCard
           ? <button type="button" className="text-button" onClick={() => void onOpenCard(item.cardId)}>{item.cardTitle}<ArrowUpRight size={14} aria-hidden /></button>
           : <strong>{item.cardTitle}</strong>}
-          <span>{item.source === 'browser' ? 'Agentenbrowser' : 'Vom Agenten geliefert'} · {new Date(item.capturedAt).toLocaleString('de-DE')} · Regeln v{item.revision}</span>
+          {label && <strong>{label}</strong>}
+          <span>{item.source === 'browser' ? 'Agentenbrowser' : 'Vom Agenten geliefert'} · {details(item)}</span>
           {renderActions?.(item)}
           <button type="button" className="text-button" onClick={() => void remove(item)}>Lokal löschen</button>
         </figcaption>
-      </figure>)}</div>}
-    {missing.length > 0 && <details open={!images.length}><summary>Kein Screenshot eingegangen ({missing.length})</summary>
-      <p>Nur bei sichtbaren Änderungen nötig. Bei nativen Apps muss der Agent selbst eine Aufnahme liefern.</p>
-      {missing.map(item => <div key={item.sessionId} className="design-proof-missing">
-        <span>{item.cardTitle} · {new Date(item.capturedAt).toLocaleString('de-DE')}</span>
-        {onQa && <button className="text-button" type="button" onClick={() => onQa(item.cardId)}>Browser-QA öffnen</button>}
-      </div>)}
-    </details>}
+      </figure>;
+    })}</div>}
   </section>;
 }

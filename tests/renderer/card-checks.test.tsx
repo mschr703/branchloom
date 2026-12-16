@@ -165,12 +165,47 @@ it('opens Browser QA only on request when no saved image exists', async () => {
   const { api, design, click, openQa, host } = await setup();
   api.cardQaReports.mockResolvedValue([]);
   await design();
+  expect(host.textContent).toContain('Browser-QA-Bericht mit Screenshot erforderlich');
+  expect(host.textContent).toContain('Bilder aus Kartenläufen');
+  expect(host.textContent).not.toContain('Eine Aufnahme fehlt');
   expect(openQa).not.toHaveBeenCalled();
   await click('.card-check-answer button');
   expect(openQa).toHaveBeenCalledTimes(1);
   expect(host.querySelector('dialog')).toBeNull();
   expect(api.runCardQa).not.toHaveBeenCalled();
   expect(api.previewVisualCheck).not.toHaveBeenCalled();
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+});
+
+it('identifies a browser test without an image and never loads a design proof to replace it', async () => {
+  const { api, design, host } = await setup();
+  const localImages = vi.fn();
+  Object.assign(api, { designProofs: localImages });
+  api.cardQaReports.mockResolvedValue([{ ...report, screenshotAvailable: false }]);
+  await design();
+  expect(host.textContent).toContain('Der letzte Browser-Test');
+  expect(host.textContent).toContain('enthält keinen Screenshot');
+  expect(localImages).not.toHaveBeenCalled();
+  expect(api.previewVisualCheck).not.toHaveBeenCalled();
+});
+
+it('distinguishes an earlier stale browser screenshot from a newer report without a usable image', async () => {
+  const { api, design, click, host, openQa } = await setup();
+  api.cardQaReports.mockResolvedValue([{ ...report, id: 'foreign', cardId: 'other-card' },
+    { ...report, id: 'later', screenshotAvailable: false }, report]);
+  api.previewVisualCheck.mockResolvedValue({ ...reviewed, stale: true });
+  await design();
+  expect(api.previewVisualCheck).toHaveBeenCalledExactlyOnceWith(source);
+  expect(host.textContent).toContain('früheren Browser-Test');
+  expect(host.textContent).toContain('enthält keinen Screenshot');
+  expect(host.textContent).toContain('Browser-QA-Aufnahme ist veraltet');
+  expect(host.textContent).toContain(result.observation);
+  expect(host.querySelector('.card-check-start')).toBeNull();
+  expect(host.querySelector('.card-check-draft')).toBeNull();
+  expect(openQa).not.toHaveBeenCalled();
+  await click('.card-check-answer button');
+  expect(openQa).toHaveBeenCalledOnce();
+  expect(api.runCardQa).not.toHaveBeenCalled();
   expect(api.startVisualCheck).not.toHaveBeenCalled();
 });
 

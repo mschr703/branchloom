@@ -11,9 +11,13 @@ export function SharedDesignView(props: ConversationAccessProps & { onOpenAgents
     if (value.projectId !== projectId || value.workspaceId !== workspaceId) throw new Error();
     return value;
   });
-  const [proofVersion, setProofVersion] = useState(0);
+  const [decision, setDecision] = useState<{ owner: string; revision: number; approved: number | null }>();
   const scope = snapshot?.workspaceId === workspaceId && snapshot.projectId === projectId
     ? { workspaceId, projectId, expectedMemberId: snapshot.memberId } : null;
+  const owner = [workspaceId, projectId, scope?.expectedMemberId].join('/');
+  // Use the acknowledged decision until the next access refresh has caught up.
+  const ruleRevision = snapshot?.ownerGuide && decision?.owner === owner && decision.revision > snapshot.ownerGuide.revision
+    ? decision.approved : snapshot?.approved?.revision ?? null;
   const refresh = <button type="button" className="secondary-button" onClick={recheck}>
     <RefreshCw size={15} aria-hidden /> Aktualisieren</button>;
   return <section className="shared-design" aria-label="Teamdesign">
@@ -30,7 +34,8 @@ export function SharedDesignView(props: ConversationAccessProps & { onOpenAgents
             discuss: input => window.studio.discussTeamDesign({ ...input, ...scope }),
             decide: async input => {
               const next = await window.studio.decideTeamDesign({ ...input, ...scope });
-              if (input.action === 'approve' || input.action === 'revoke') setProofVersion(value => value + 1);
+              if (input.action === 'approve' || input.action === 'revoke')
+                setDecision({ owner, revision: next.revision, approved: next.approved?.revision ?? null });
               return next;
             },
           }} /> : <div className="shared-design-rules">
@@ -43,6 +48,6 @@ export function SharedDesignView(props: ConversationAccessProps & { onOpenAgents
           {refresh}
         </div>}
     {scope && snapshot && <TeamDesignProofs scope={scope} projectName={snapshot.projectName}
-      key={[workspaceId, projectId, scope.expectedMemberId, snapshot.approved?.revision, Boolean(snapshot.ownerGuide), proofVersion].join('/')} />}
+      teamRuleRevision={ruleRevision} key={[owner, ruleRevision, Boolean(snapshot.ownerGuide)].join('/')} />}
   </section>;
 }

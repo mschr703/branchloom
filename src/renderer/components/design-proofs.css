@@ -11,11 +11,12 @@
 .design-proof-list img { display: block; width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--surface-2); }
 .design-proofs figcaption { display: grid; justify-items: start; font-size: 14px; }
 .design-proofs button.text-button { min-height: 32px; padding: 0; text-align: left; }
-.design-proofs summary { min-height: 32px; font-size: 14px; cursor: pointer; }
-.design-proofs :is(button,summary):hover { text-decoration: underline; text-underline-offset: 3px; }
-.design-proofs :is(button,summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-proofs button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.design-proofs button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-proof-gaps { display: grid; gap: 6px; font-size: 14px; padding-block: 8px; }
+.design-proof-gaps strong, .design-proof-list figcaption strong { font-weight: 580; }
 .design-proof-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-@media (max-width: 650px) { .design-proofs :is(button.text-button,summary) { min-height: 44px; } }
+@media (max-width: 650px) { .design-proofs button.text-button { min-height: 44px; } }
 .design-proofs .design-review-image { display: block; width: min(100%, 480px); height: auto; margin: 4px 0; }
 .design-proofs :is(.design-proof-entry,.design-proof-review) { display: grid; min-width: 0; gap: 4px; padding: 12px 0; border-top: 1px solid var(--border); }
 .design-proofs .design-proof-review { margin-top: 8px; align-self: start; }

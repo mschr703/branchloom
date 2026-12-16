@@ -36,9 +36,9 @@ function reason(error: unknown) {
 }
 
 type Pending = ProofPreview & { runId: string };
-type Props = { hosted?: false; scope: ProofScope; projectName: string }
-  | { hosted: true; scope: HostedProofScope; projectName?: never };
-export function TeamDesignProofs({ scope, projectName, hosted }: Props) {
+type Props = { hosted?: false; scope: ProofScope; projectName: string; teamRuleRevision?: number | null }
+  | { hosted: true; scope: HostedProofScope; projectName?: never; teamRuleRevision?: never };
+export function TeamDesignProofs({ scope, projectName, hosted, teamRuleRevision }: Props) {
   const [list, setList] = useState<ProofList>();
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -97,7 +97,7 @@ export function TeamDesignProofs({ scope, projectName, hosted }: Props) {
   }
 
   return <>
-    {!hosted && <DesignProofs projectId={scope.projectId} team={scope}
+    {!hosted && <DesignProofs projectId={scope.projectId} team={scope} teamRuleRevision={teamRuleRevision}
       onRemoved={runId => setPending(current => current?.runId === runId ? undefined : current)} renderActions={item => {
       if (!list?.approvedRevision || !list.canShare || item.source !== 'agent' ||
         list.items.some(proof => proof.runId === item.sessionId)) return null;

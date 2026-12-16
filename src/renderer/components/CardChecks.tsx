@@ -130,6 +130,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
   const followUpField = useRef<HTMLSelectElement>(null);
   const focusDesignReview = request?.mode === 'design' ? request : null;
   const [captures, setCaptures] = useState<CardQaReport[]>([]);
+  const [lastQaReport, setLastQaReport] = useState<CardQaReport>();
   const [reportId, setReportId] = useState(focusDesignReview?.id ?? '');
   const preferredReport = useRef(focusDesignReview?.id || focusReportId);
   const [preview, setPreview] = useState<VisualCheckPreview>();
@@ -185,14 +186,17 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     try {
       let selected = id;
       if (!id) {
-        const list = (await window.studio.cardQaReports(card.id)).filter(item =>
-          item.cardId === card.id && item.projectId === card.projectId && item.screenshotAvailable);
+        const reports = (await window.studio.cardQaReports(card.id)).filter(item =>
+          item.cardId === card.id && item.projectId === card.projectId);
         if (request !== serial.current) return;
+        // Keep the latest report even when its screenshot is missing. The chosen image may predate it.
+        setLastQaReport(reports[0]);
+        const list = reports.filter(item => item.screenshotAvailable);
         setCaptures(list);
         const preferred = preferredReport.current;
         if (preferred && list.length && !list.some(item => item.id === preferred)) {
           setReportId('');
-          setError('Die gewählte Aufnahme fehlt. Wähle eine andere Aufnahme aus.');
+          setError('Die gewählte Aufnahme fehlt in der Browser-QA. Wähle einen anderen Bericht mit Screenshot.');
           return;
         }
         selected = list.length ? preferred || list[0]!.id : undefined;
@@ -204,7 +208,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       if (request !== serial.current) return;
       setPreview(image);
       if (image.reviewers.length === 1) setReviewerId(image.reviewers[0]!.id);
-    } catch { if (request === serial.current) setError('Die Aufnahme ist nicht verfügbar. Lade die Liste neu.'); }
+    } catch { if (request === serial.current) setError('Die Browser-QA-Aufnahme ist nicht verfügbar. Lade die Liste neu.'); }
     finally { if (request === serial.current) setLoading(false); }
   }
 
@@ -334,24 +338,34 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
         </span>
       </label>
     </> : <>
-      {loading && <p role="status">Aufnahme wird geladen…</p>}
+      {loading && <p role="status">Browser-QA-Aufnahme wird geladen…</p>}
       {!loading && !captures.length && !error && <div className="card-check-answer">
-        <h3>Eine Aufnahme fehlt</h3>
-        <p>Erstelle in der lokalen Browser-QA einen Screenshot der Seite, die der Design-Agent beurteilen soll.</p>
+        <h3>Browser-QA-Bericht mit Screenshot erforderlich</h3>
+        {lastQaReport && <p>Der letzte Browser-Test vom {timestamp(lastQaReport.endedAt)} enthält keinen Screenshot.</p>}
+        <p>Erstelle für diese Karte einen Screenshot in der lokalen Browser-QA. Bilder aus Kartenläufen werden im Designbereich separat angezeigt.</p>
         <button type="button" className="secondary-button" onClick={() => { onDismiss(); onOpenQa(); }}>
           Zur Browser-QA <ArrowUpRight size={15} aria-hidden="true" /></button>
       </div>}
-      {captures.length > 0 && <label className="card-check-field">Aufnahme
+      {captures.length > 0 && <label className="card-check-field">Screenshot aus der Browser-QA
         <select value={reportId} disabled={busy || loading} onChange={event => void loadCapture(event.target.value)}>
-          {!reportId && <option value="">Aufnahme wählen</option>}
+          {!reportId && <option value="">QA-Bericht wählen</option>}
           {captures.map(item => <option key={item.id} value={item.id}>
             {timestamp(item.endedAt)} · {item.viewportWidth} × {item.viewportHeight} · #{item.id.slice(0, 8)}
           </option>)}
         </select>
       </label>}
       {preview && <>
+        {lastQaReport && lastQaReport.id !== reportId && <p role="status">
+          Du siehst einen früheren Browser-Test. Der neueste Bericht vom {timestamp(lastQaReport.endedAt)} enthält
+          {lastQaReport.screenshotAvailable ? ' einen eigenen Screenshot.' : ' keinen Screenshot.'}
+        </p>}
+        {preview.stale && <div className="card-check-answer">
+          <p role="status">Diese Browser-QA-Aufnahme ist veraltet oder keinem eindeutigen Kartenstand zugeordnet.
+            Für eine neue Prüfung brauchst du einen neuen Browser-QA-Bericht mit Screenshot.</p>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => { onDismiss(); onOpenQa(); }}>
+            Zur Browser-QA <ArrowUpRight size={15} aria-hidden="true" /></button>
+        </div>}
         <ImagePreview key={reportId} image={preview.image} />
-        {preview.stale && <p role="status">Diese Aufnahme ist veraltet oder ohne eindeutigen Kartenstand. Erstelle eine neue Aufnahme.</p>}
         {preview.result ? <div className="card-check-answer" role="status">
           <h3><AgentIdentity name={preview.result.reviewerName} kind="codex" role="design" />
             <small>{preview.result.model && preview.result.model + ' · '}{timestamp(preview.result.finishedAt)}</small></h3>

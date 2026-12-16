@@ -48,11 +48,13 @@ it('shows approved team rules to a reader and a separate explicit decision to th
   const draft = { text: 'Private proposal', requestScreenshot: false };
   const approved = { text: 'Tall signs', revision: 1, workspaceId: 'w', requestScreenshot: true };
   const ownerGuide = { ...scope, history: [], draft, approved, revision: 2 };
-  const decideTeamDesign = vi.fn(async () => ({ ...ownerGuide, approved: { ...draft, revision: 3, workspaceId: 'w' } }));
+  const decideTeamDesign = vi.fn(async () => ({ ...ownerGuide, revision: 3, approved: { ...draft, revision: 3, workspaceId: 'w' } }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
     teamDesignGuide: vi.fn().mockResolvedValueOnce({ ...scope, memberId: 'm', approved })
       .mockResolvedValueOnce({ ...scope, memberId: 'o', approved, ownerGuide }),
+    teamDesignProofs: async () => [{ sessionId: 'run', cardId: 'card', cardTitle: 'Market', revision: 1,
+      source: 'agent', capturedAt: '2026-03-01T10:00:00Z', image: 'data:image/png;base64,c3ludGhldGlj' }],
     decideTeamDesign,
   });
   try {
@@ -65,5 +67,6 @@ it('shows approved team rules to a reader and a separate explicit decision to th
     await act(async () => { [...node.querySelectorAll('button')].find(button => button.textContent === 'Für Team freigeben')!.click(); });
     expect(decideTeamDesign).toHaveBeenCalledWith({ ...scope, action: 'approve', expectedRevision: 2, expectedMemberId: 'o' });
     expect(node.textContent).toContain('Version 3');
+    expect(node.querySelector('figure')!.textContent).toContain('Regeln v1 · inzwischen freigegeben v3');
   } finally { await act(async () => { root.unmount(); }); vi.unstubAllGlobals(); }
 });
