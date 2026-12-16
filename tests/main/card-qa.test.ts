@@ -55,7 +55,20 @@ import { StudioStore } from '../../src/main/store';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, normalizeCardQaUrl, runCardQa, runCardQaBatch } from '../../src/main/card-qa';
 
 const roots: string[] = [];
-afterEach(() => { for (const release of fake.releases.splice(0)) release(); fake.mode = 'clean'; fake.windows.length = 0; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const stores: StudioStore[] = [];
+afterEach(() => {
+  for (const release of fake.releases.splice(0)) release();
+  fake.mode = 'clean';
+  fake.windows.length = 0;
+  for (const store of stores.splice(0)) if (store.db.open) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+});
+
+// The capture gate opens after the actual Git preflight. Poll only until the
+// requested windows are ready, including on Windows under high process load.
+function waitForWindows(count: number) {
+  return vi.waitFor(() => expect(fake.releases).toHaveLength(count), { timeout: 15_000 });
+}
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-qa-'));
@@ -63,6 +76,7 @@ function fixture() {
   const repo = join(root, 'repo'); mkdirSync(repo);
   const file = join(root, 'studio.sqlite');
   const store = new StudioStore(file);
+  stores.push(store);
   const project = store.createProject({ name: 'Synthetic QA', path: repo });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Check page' });
   return { file, store, project, card };
@@ -108,7 +122,7 @@ describe('explicit local card QA', () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'second');
     fake.mode = 'slow';
     const changing = runCardQa(store, { cardId: card.id, url: 'http://127.0.0.1:5173/', viewport: 'tablet' });
-    await vi.waitFor(() => expect(fake.releases).toHaveLength(1));
+    await waitForWindows(1);
     writeFileSync(join(project.path, 'tracked.txt'), 'third\n');
     git('add', 'tracked.txt');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'third');
@@ -178,10 +192,10 @@ describe('explicit local card QA', () => {
     expect(cardQaReports(store, card.id)).toEqual([]);
     fake.mode = 'slow';
     const batch = runCardQaBatch(store, { cardId: card.id, urls: [`${base}one`, `${base}two`], viewport: 'desktop' });
-    await vi.waitFor(() => expect(fake.releases).toHaveLength(1));
+    await waitForWindows(1);
     await expect(runCardQa(store, { cardId: card.id, url: base, viewport: 'desktop' })).rejects.toThrow('bereits eine QA-Prüfung');
     const otherRun = runCardQa(store, { cardId: other.id, url: base, viewport: 'desktop' });
-    await vi.waitFor(() => expect(fake.releases).toHaveLength(2));
+    await waitForWindows(2);
     await expect(runCardQaBatch(store, { cardId: third.id, urls: [base], viewport: 'desktop' })).rejects.toThrow('zwei lokale QA-Prüfungen');
     fake.mode = 'clean';
     for (const release of fake.releases.splice(0)) release();
@@ -195,7 +209,7 @@ describe('explicit local card QA', () => {
     const { store, card } = fixture();
     fake.mode = 'slow';
     const batch = runCardQaBatch(store, { cardId: card.id, urls: ['http://127.0.0.1:5173/first', 'http://127.0.0.1:5173/second'], viewport: 'desktop' });
-    await vi.waitFor(() => expect(fake.releases).toHaveLength(1));
+    await waitForWindows(1);
     store.setCardArchived({ id: card.id, archived: true });
     fake.mode = 'clean';
     fake.releases.shift()?.();
@@ -357,7 +371,7 @@ describe('explicit local card QA', () => {
     fake.mode = 'slow';
     const firstRun = runCardQa(store, { viewport: 'desktop', cardId: card.id, url: 'http://127.0.0.1:5173/' });
     const secondRun = runCardQa(store, { viewport: 'desktop', cardId: second.id, url: 'http://127.0.0.1:5173/' });
-    await vi.waitFor(() => expect(fake.releases).toHaveLength(2));
+    await waitForWindows(2);
     await expect(runCardQa(store, { viewport: 'desktop', cardId: third.id, url: 'http://127.0.0.1:5173/' })).rejects.toThrow('zwei lokale QA-Prüfungen');
     for (const release of fake.releases.splice(0)) release();
     expect((await Promise.all([firstRun, secondRun])).map((report) => report.status)).toEqual(['passed', 'passed']);
