@@ -595,6 +595,29 @@ it('opens only the indicated group with fresh membership checks and leaves the g
   expect(ui.analyze).not.toHaveBeenCalled();
 });
 
+it('keeps the active member result open as publishing changes the board key and temporarily clears manager evidence', async () => {
+  const ui = await attention();
+  const report = { ...overview, canManage: false, groups: [finished()] };
+  const readResult = vi.fn(async () => { throw Error('unavailable'); });
+  Object.assign(window.studio, { teamJointOverview: readResult });
+  ui.read.mockResolvedValue(report);
+  const data = linkedBoard();
+  await ui.render('member', undefined, data);
+  await ui.advance();
+  await ui.click('.manager-signal-summary');
+  await ui.click('.manager-signal-results');
+  const dialog = ui.find('.joint-sheet');
+  expect(dialog).not.toBeNull();
+  const next = linkedBoard();
+  for (const card of next.cards) card.coordination!.reportSharedAt = stamp;
+  await ui.render('member', undefined, next);
+  expect(ui.find('.joint-sheet')).toBe(dialog);
+  await ui.advance();
+  expect(ui.find('.joint-sheet')).toBe(dialog);
+  await ui.click('.joint-sheet [aria-label="Ergebnisse schließen"]');
+  expect(ui.find('.manager-signal-results')?.textContent).toBe('Prüfbericht ansehen');
+});
+
 it('does not silently switch to another result when the group disappears after the report was shared', async () => {
   const ui = await attention();
   const readResult = vi.fn();

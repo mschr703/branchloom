@@ -91,13 +91,13 @@ function SignalRow({ signal, open, onReview, onResults }: {
   </li>;
 }
 
-function SignalDialog({ scope, signals, limited, close, refresh }: {
+function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
+  onResults: (groupId: string) => void;
   scope: Props; signals: ManagerSignal[]; limited: boolean; close: () => void; refresh: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnTo = useRef<string | null>(null);
   const title = useId();
-  const [results, setResults] = useState<string | null>(null);
   const [draft, setDraft] = useState<TeamManagerProposal | null>(null);
   const [saved, setSaved] = useState('');
   const [saving, setSaving] = useState(false);
@@ -156,19 +156,20 @@ function SignalDialog({ scope, signals, limited, close, refresh }: {
       </div> : <>
         <p className="manager-signal-source">Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.</p>
         {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
-        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open} onResults={setResults}
+        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open} onResults={onResults}
           onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />)}</ul>
           : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}
       </>}
-    {results && <TeamJointReview workspaceId={scope.workspaceId} projectId={scope.projectId} memberId={scope.memberId}
-      members={scope.members ?? null} board={scope.board} groupId={results} onCard={open} close={() => setResults(null)} />}
   </dialog>;
 }
 
 function Attention(props: Props) {
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
-  const close = useCallback(() => setOpen(false), []);
+  // Publishing a report invalidates the manager summary. Keep its independently authenticated
+  // result open across that refresh. Account, role and project changes still unmount Attention.
+  const [results, setResults] = useState<string | null>(null);
+  const close = useCallback(() => { setOpen(false); setResults(null); }, []);
   const evidence = useManagerEvidence(props, revision, close);
   const report = useMemo(() => evidence?.canManage && props.canManage === false
     ? { ...evidence, canManage: false, canAnalyze: false } : evidence, [props.canManage, evidence]);
@@ -183,8 +184,11 @@ function Attention(props: Props) {
       {signals.length > 1 && <span className="manager-signal-more">+{signals.length - 1} weitere</span>}
       <ChevronRight size={15} aria-hidden="true" />
     </button>}
-    {open && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
-      limited={props.board.truncated || !!report?.truncated || !report} close={close}
+    {open && results && <TeamJointReview workspaceId={props.workspaceId} projectId={props.projectId}
+      memberId={props.memberId} members={props.members ?? null} board={props.board} groupId={results}
+      onCard={id => { close(); props.onOpenCard(id); }} close={() => setResults(null)} />}
+    {open && !results && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
+      limited={props.board.truncated || !!report?.truncated || !report} close={close} onResults={setResults}
       refresh={() => setRevision(r => r + 1)} />, document.body)}
   </>;
 }
