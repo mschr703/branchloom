@@ -108,6 +108,30 @@ it('shows shared drafts and accepted objects separately, and blocks edits to acc
   } finally { await view.cleanup(); }
 });
 
+it('confirms removal of the selected shared draft and forgets the prompt after changing cards', async () => {
+  const view = setup();
+  const click = async (target: string) => act(async () => view.host.querySelector<HTMLButtonElement>(target)!.click());
+  try {
+    await view.render();
+    await click('[data-node="draft"]');
+    await click('.team-wb-actions .team-wb-danger');
+    expect(view.host.querySelector('.team-wb-remove')?.textContent).toContain('Für alle löschen');
+    await click('.team-wb-remove button');
+    expect(view.host.querySelector('.team-wb-remove')).toBeNull();
+    await click('.team-wb-actions .team-wb-danger');
+    await click('[data-node="accepted"]');
+    await click('[data-node="draft"]');
+    expect(view.host.querySelector('.team-wb-remove')).toBeNull();
+    expect(view.mutate).not.toHaveBeenCalled();
+    view.mutate.mockResolvedValue({ projectId: 'p', revision: 2, repeated: false, deletedId: 'draft' });
+    await click('.team-wb-actions .team-wb-danger');
+    await click('.team-wb-remove .team-wb-danger');
+    expect(view.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      operation: expect.objectContaining({ kind: 'delete-node', id: 'draft' }),
+    }));
+  } finally { await view.cleanup(); }
+});
+
 it('shows the compact tool palette, drops an empty canvas draft and automatically creates a filled one', async () => {
   const view = setup({ projectId: 'p', revision: 1, nodes: [], edges: [] });
   try {

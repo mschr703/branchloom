@@ -37,6 +37,25 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
   }
 }
 
+function ConfirmRemoval({ label, disabled, onRemove }: { label: string; disabled: boolean; onRemove: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (disabled) setConfirm(false); }, [disabled]);
+  function cancel() {
+    setConfirm(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+  if (!confirm) return <button ref={trigger} type="button" className="team-wb-danger" disabled={disabled}
+    onClick={() => setConfirm(true)}><Trash2 size={15} aria-hidden />{label} löschen</button>;
+  return <div className="team-wb-remove" role="group" aria-label={label + ' löschen'} onKeyDown={event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
+  }}>
+    <button type="button" autoFocus onClick={cancel}>Abbrechen</button>
+    <button type="button" className="team-wb-danger" disabled={disabled}
+      onClick={() => { setConfirm(false); onRemove(); }}>Für alle löschen</button>
+  </div>;
+}
+
 function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode }>>) {
   return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content">{data.editor ?? <strong>{data.label}</strong>}
     {data.description ? <small>{data.description}</small> : null}</div><Handle type="source" position={Position.Right} /></>;
@@ -754,7 +773,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : dirtyDraft ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p> : null}
             <div className="team-wb-actions">
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
-              {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <button type="button" className="team-wb-danger" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })}><Trash2 size={15} />Löschen</button> : null}</div>
+              {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <ConfirmRemoval key={selected.id + '/' + selected.revision} disabled={busy || unsaved}
+                  label="Entwurf" onRemove={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })} /> : null}</div>
             {canPromote ? <section className="team-wb-promotion" aria-label="Skizze als Aufgabe freigeben"><h5>Als Aufgabe übernehmen</h5>
               <p>Prüfe, ob eine neue Aufgabe entsteht oder diese Skizze mit einer bestehenden Karte verbunden wird. Es startet kein Agent.</p>
               {promotionTargetFields(promotionBusy || Boolean(promotionMutationId))}
@@ -790,7 +810,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
               <label>Linie<select value={edgeAppearance.lineStyle} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, lineStyle: event.currentTarget.value as 'solid' | 'dashed' })}><option value="solid">Durchgezogen</option><option value="dashed">Gestrichelt</option></select></label>
               <label>Ende<select value={edgeAppearance.endMarker} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, endMarker: event.currentTarget.value as 'none' | 'arrow' })}><option value="arrow">Pfeil</option><option value="none">Linie</option></select></label>
               <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'update-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision, ...edgeAppearance })}>Verbindung speichern</button>
-                <button type="button" className="team-wb-danger" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })}><Trash2 size={15} />Löschen</button></div>
+                <ConfirmRemoval key={selectedEdge.id + '/' + selectedEdge.revision} disabled={busy || unsaved}
+                  label="Verbindung" onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })} /></div>
             </> : null}</div>
           : <div className="team-wb-empty"><h4>Gemeinsam skizzieren</h4><p>Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.</p>
             <p>{canEdit ? 'Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.' : 'Für dieses Projekt hast du Leserechte.'}</p></div>}
