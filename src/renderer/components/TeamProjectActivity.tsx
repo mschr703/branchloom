@@ -119,7 +119,7 @@ function useActivitySources(props: Current) {
     }
   })), onDenied);
   const receipts = reports?.value && currentRead(reports.startedAt, now)
-    ? reports.value.filter((row): row is ProjectEvent => !!row) : [];
+    ? reports.value.filter(row => row !== null) : [];
   const entries = history ? [
     ...projectHistory(history, board, memberId, Math.max(0, now - recent!.startedAt)),
     ...(overview ? combinedTests(overview) : []), ...receipts, ...(bases?.entries ?? []),

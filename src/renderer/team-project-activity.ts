@@ -29,6 +29,14 @@ export interface ProjectHistory {
   active: TeamActiveMemberRunPage;
 }
 
+/** Git evidence keeps the original run IDs. Later runs on the same cards have different actors. */
+export interface TeamGitEvent extends ProjectEvent {
+  commit: string;
+  sources: Array<{ cardId: string; runId: string; actorId?: string }>;
+  revision?: number;
+  reportBase?: string;
+}
+
 /** Match the six-character board references. In sorted order only neighbours can share a longer prefix. */
 export function activityCardNumbers(cards: Board['cards']) {
   const ids = cards.map(card => card.id).sort();
@@ -53,7 +61,7 @@ const labels: Record<Kind, [ActivityTone, string]> = {
 };
 const terminal = new Set<Kind>(['succeeded', 'failed', 'cancelled', 'expired', 'owner_resolved']);
 const workerReport = (kind: Kind) => kind !== 'owner_resolved' && kind !== 'stop_requested';
-const validOid = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) && !/^0+$/.test(head);
+export const validOid = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) && !/^0+$/.test(head);
 const validTime = (at: number, observed: number) => Number.isFinite(at) && at <= observed;
 
 export function currentRead(started: number, now: number): boolean {
@@ -158,12 +166,13 @@ const complete = (group: TeamManagerGroupStatus) => !group.stale && !group.locke
   group.runs.length === group.cardIds.length && group.cardIds.every(id =>
     group.runs.some(run => run.cardId === id && run.runId && run.state === 'finished'));
 
-export function combinedTests(overview: TeamManagerCoordinationOverview): ProjectEvent[] {
+export function combinedTests(overview: TeamManagerCoordinationOverview): TeamGitEvent[] {
   return overview.groups.flatMap(group => {
     const test = group.combinedTest;
     if (!test || !complete(group) || !validOid(test.head) || group.state !== test.state) return [];
     return [{
       id: 'test-' + group.groupId + '-' + test.head, at: Date.parse(test.at), commit: test.head,
+      sources: group.runs.map(run => ({ cardId: run.cardId, runId: run.runId! })),
       cardIds: group.cardIds, tone: test.state === 'passed' ? 'git' : 'failed',
       title: test.state === 'passed' ? 'Gemeinsamer npm-Test bestanden' : 'Gemeinsamer npm-Test fehlgeschlagen',
       source: 'Testbeleg am gemeinsamen Git-Stand',
@@ -184,7 +193,7 @@ export function reportTargets(overview: TeamManagerCoordinationOverview, board: 
 }
 
 export function sharedGitReport(value: JointOverview, overview: TeamManagerCoordinationOverview,
-  memberId: string, { group, sharedAt }: ReturnType<typeof reportTargets>[number]): ProjectEvent | null {
+  memberId: string, { group, sharedAt }: ReturnType<typeof reportTargets>[number]): TeamGitEvent | null {
   const { report } = value;
   if (!report || !value.fingerprint || report.sharedAt !== sharedAt || !validOid(report.commit) ||
     value.memberId !== memberId || value.workspaceId !== overview.workspaceId || value.projectId !== overview.projectId ||
@@ -194,16 +203,18 @@ export function sharedGitReport(value: JointOverview, overview: TeamManagerCoord
   const title = { 'fields-passed': 'JSON-Test bestanden', 'fields-failed': 'JSON-Test fehlgeschlagen',
     assembled: 'Git-Kopie erstellt' }[report.outcome];
   return { id: 'owner-' + group.groupId + '-' + report.commit, at: Date.parse(sharedAt), cardIds: group.cardIds,
+    sources: value.parts.map(({ cardId, runId, actorId }) => ({ cardId, runId, actorId })),
+    reportBase: validOid(value.baseCommit) ? value.baseCommit : undefined,
     commit: report.commit, tone: report.outcome === 'fields-failed' ? 'failed' : 'git',
     title, source: 'Vom Owner geteilter Prüfbericht' };
 }
 
 /** Only this project-scoped record confirms adoption. File shares and the current base may already have changed. */
-export function adoptedBases(history: ReviewBaseHistory, projectId: string, board: Board): ProjectEvent[] {
+export function adoptedBases(history: ReviewBaseHistory, projectId: string, board: Board): TeamGitEvent[] {
   if (history.projectId !== projectId || !Array.isArray(history.entries)) throw Error();
   const visible = new Set(board.cards.map(card => card.id));
   const revisions = new Set<number>();
-  const events: ProjectEvent[] = [];
+  const events: TeamGitEvent[] = [];
   for (const { revision, commit, sources, adoptedAt } of history.entries) {
     const at = Date.parse(adoptedAt);
     if (!Number.isSafeInteger(revision) || revision < 2 || revisions.has(revision) || !validOid(commit) ||
@@ -214,7 +225,7 @@ export function adoptedBases(history: ReviewBaseHistory, projectId: string, boar
     if (new Set(cardIds).size !== cardIds.length) throw Error();
     revisions.add(revision);
     if (!cardIds.every(id => visible.has(id))) continue;
-    events.push({ id: 'base-' + revision + '-' + commit, at, tone: 'base', cardIds, commit,
+    events.push({ id: 'base-' + revision + '-' + commit, at, tone: 'base', cardIds, commit, revision, sources,
       title: 'Prüfstand als Projektbasis übernommen', source: 'Basisrevision ' + revision });
   }
   return events;

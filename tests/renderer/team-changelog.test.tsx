@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { TeamChangelogView, type TeamHistoryProps } from '../../src/renderer/components/TeamChangelogView';
+
+const scope = { projectId: 'project', workspaceId: 'workspace', expectedMemberId: 'member' };
+const at = (hours: number) => new Date(Date.parse('2026-03-10T12:00:00Z') + hours * 3_600_000).toISOString();
+const workspace = {
+  member: { id: scope.expectedMemberId, workspaceId: scope.workspaceId, revokedAt: null },
+  projects: [{ id: scope.projectId, canStartAgent: false }],
+};
+const cards = ['a00111aa', 'a00111bb'].map((id, i) => ({
+  id, title: i ? 'Import' : 'Archiv', revision: 1, memberRun: null,
+  coordination: { id: 'group', reportSharedAt: at(-3), openQuestions: 0 },
+}));
+const runs = cards.map(({ id }, index) => ({
+  cardId: id, runId: 'origin-' + index, actorId: index ? 'other' : 'member',
+  actorName: index ? 'Team B' : 'Team A', state: 'succeeded', exitCode: 0, updatedAt: at(-5),
+}));
+const board = { cards, observedAt: at(0), recentMemberRuns: runs, truncated: false };
+const group = {
+  groupId: 'group', revision: 7, locked: false, stale: false, state: 'passed',
+  cardIds: cards.map(card => card.id), expectedCards: Object.fromEntries(cards.map(card => [card.id, 1])),
+  runs: runs.map(({ cardId, runId }) => ({ cardId, runId, state: 'finished' })),
+  combinedTest: { state: 'passed', head: 'a'.repeat(40), at: at(-4) },
+};
+const evidence = {
+  workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: scope.expectedMemberId,
+  groupId: group.groupId, revision: group.revision, baseCommit: 'c'.repeat(40), fingerprint: 'd'.repeat(64),
+  parts: runs.map(({ cardId, runId, actorId }) => ({ cardId, runId, actorId, sharedAt: at(-4) })),
+  report: { sharedAt: at(-3), outcome: 'assembled', commit: 'a'.repeat(40) },
+};
+const receipt = {
+  revision: 6, adoptedAt: at(-36), commit: 'b'.repeat(64), groupId: 'earlier', groupRevision: 4,
+  sources: cards.map(({ id }, index) => ({ cardId: id, runId: 'past-' + index })),
+};
+const bases = { projectId: scope.projectId, entries: [receipt], truncated: false };
+const setup = { kind: 'commit', revision: 9, commit: 'e'.repeat(40), checkoutPath: null, localCommit: null, ready: false };
+const preview = {
+  cardId: cards[0]!.id, runId: runs[0]!.runId, branch: 'branchloom/member-origin-0',
+  headCommit: 'f'.repeat(40), baseCommit: 'c'.repeat(40), commitCount: 1,
+  commits: [{ hash: 'f'.repeat(40), subject: 'Format anpassen' }],
+  changedPaths: ['src/format.ts'], eligibleForContentReview: true,
+};
+function studio(canStartAgent = false) {
+  return {
+    teamWorkspace: vi.fn().mockResolvedValue({ ...workspace, projects: [{ id: scope.projectId, canStartAgent }] }),
+    teamBoard: vi.fn().mockResolvedValue(board),
+    teamManagerCoordination: vi.fn().mockResolvedValue({ ...scope, groups: [group], proposals: [], truncated: false }),
+    teamJointOverview: vi.fn().mockResolvedValue(evidence),
+    reviewBaseHistory: vi.fn().mockResolvedValue(bases),
+    teamAgentSetup: vi.fn().mockResolvedValue(setup),
+    previewTeamMemberResult: vi.fn().mockResolvedValue(preview),
+    sendTeamMemberResultShare: vi.fn(), prepareTeamMemberResultShare: vi.fn(),
+    projectChangelog: vi.fn(), integrationQueue: vi.fn(), hostedTeamMemberReceipts: vi.fn(),
+  };
+}
+
+const node = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const click = (selector: string) => act(async () => { node(selector).click(); });
+const rows = () => [...document.querySelectorAll<HTMLElement>('[data-commit]')];
+const text = () => document.body.textContent ?? '';
+const refresh = () => click('[aria-label="Aktualisieren"]');
+const search = (value: string) => act(() => {
+  const input = node('input[type=search]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}) {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', api);
+  const dialog = HTMLDialogElement.prototype;
+  const methods = (['showModal', 'close'] as const).map(name => {
+    const descriptor = Object.getOwnPropertyDescriptor(dialog, name);
+    Object.defineProperty(dialog, name, { configurable: true, value: () => {} });
+    return () => descriptor ? Object.defineProperty(dialog, name, descriptor) : Reflect.deleteProperty(dialog, name);
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onOpenCard = vi.fn();
+  const render = (next: Partial<TeamHistoryProps> = {}) => act(async () => {
+    root.render(<TeamChangelogView {...scope} onOpenCard={onOpenCard} {...options} {...next} />);
+  });
+  onTestFinished(() => {
+    act(() => root.unmount());
+    methods.forEach(restore => restore());
+    host.remove();
+    vi.useRealTimers(); vi.unstubAllGlobals();
+  });
+  await render();
+  return { api, render, onOpenCard };
+}
+
+it('reads distinct Git evidence and links only the matching source runs without a local checkout', async () => {
+  const { api, onOpenCard } = await mount();
+  for (const call of [api.teamBoard, api.reviewBaseHistory, api.teamManagerCoordination]) expect(call).toHaveBeenCalledWith(scope);
+  expect(api.teamJointOverview).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
+    memberId: 'member', groupId: 'group', revision: 7 });
+  expect(rows().map(row => row.dataset.commit)).toEqual([evidence.report.commit, group.combinedTest.head, receipt.commit]);
+  expect(text()).toContain('Vom Owner geteilter Prüfbericht');
+  expect(text()).toContain('Gemeinsamer npm-Test bestanden');
+  expect(text()).toContain('Basisrevision 6');
+  expect(text()).not.toMatch(/Git-Autor|Gepusht|Aktuelle Teambasis|Eigene Läufe/);
+  for (const call of [api.teamAgentSetup, api.projectChangelog, api.integrationQueue, api.hostedTeamMemberReceipts,
+    api.previewTeamMemberResult]) expect(call).not.toHaveBeenCalled();
+  await click('[data-commit]');
+  expect(node('dialog').textContent).toContain(evidence.baseCommit);
+  expect(node('dialog').textContent).toContain(evidence.report.commit);
+  expect(node('dialog').textContent).toContain('Lauf origin-0 von Team A');
+  expect(node('dialog').textContent).toContain('keine Übernahme');
+  expect(document.activeElement).toBe(node('dialog h3'));
+  expect(node('dialog').textContent).toContain('#a00111a');
+  await click('dialog .cl-link');
+  expect(onOpenCard).toHaveBeenCalledWith(cards[0]!.id);
+  expect(node('dialog')).toBeNull();
+  await click('[data-commit="' + receipt.commit + '"]');
+  expect(node('dialog').textContent).toContain('Lauf past-0');
+  expect(node('dialog').textContent).not.toContain('Team A');
+});
+
+it('searches all sources by full hash, card and participant and filters on the team clock', async () => {
+  await mount();
+  for (const query of ['#a00111b', 'Import']) { search(query); expect(rows()).toHaveLength(3); }
+  search('TEAM A');
+  expect(rows()).toHaveLength(2);
+  search(receipt.commit.toUpperCase());
+  expect(rows()).toHaveLength(1);
+  const select = node('select') as HTMLSelectElement;
+  act(() => { select.value = '24'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(rows()).toHaveLength(0);
+  expect(text()).toContain('Keine passenden Git-Stände');
+  search('');
+  expect(rows()).toHaveLength(2);
+});
+
+it('drops missing, unrelated and future evidence even when a board hint or current base remains', async () => {
+  const { api } = await mount(studio(true));
+  expect(text()).toContain('Aktuelle Teambasis · Revision 9');
+  expect(text()).toContain(setup.commit);
+  api.teamJointOverview.mockResolvedValue({ ...evidence, memberId: 'someone-else' });
+  api.reviewBaseHistory.mockResolvedValue({ ...bases, entries: [{ ...receipt, adoptedAt: at(1) }] });
+  await refresh();
+  expect(rows().map(row => row.dataset.commit)).toEqual([group.combinedTest.head]);
+  expect(text()).toContain('Ausschnitt ist begrenzt');
+  api.teamBoard.mockResolvedValue({ ...board, cards: [cards[0]], recentMemberRuns: [] });
+  api.reviewBaseHistory.mockResolvedValue(bases);
+  await refresh();
+  expect(rows()).toHaveLength(0);
+  expect(text()).not.toMatch(/Import|übernommen$|Basisrevision 6|Eigene Läufe/);
+  expect(text()).toContain('Hier erscheinen');
+  expect(api.teamJointOverview).toHaveBeenCalledTimes(2);
+});
+
+it('retains independently confirmed sources on a missing endpoint and clears open details on denial', async () => {
+  const { api } = await mount();
+  api.reviewBaseHistory.mockRejectedValueOnce(Error('HTTP 404 · hidden information'));
+  await refresh();
+  expect(text()).toContain('Übernahmen konnten nicht geladen');
+  expect(text()).not.toMatch(/hidden information|Basisrevision 6/);
+  await click('[data-commit]');
+  api.teamJointOverview.mockRejectedValueOnce(Error('Team action is not permitted for this project.'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(node('dialog')).toBeNull();
+  expect(text()).toContain('Projektzugriff nicht bestätigt');
+  expect(text()).not.toMatch(/Archiv|Basisrevision|Team A|aaaaaaa/);
+});
+
+it('pins the authenticated account and ignores late replies from another workspace or project', async () => {
+  let resolve!: (value: typeof bases) => void;
+  const api = studio();
+  api.reviewBaseHistory.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const { render } = await mount(api, { expectedMemberId: undefined });
+  await render({ workspaceId: 'different' });
+  await act(async () => resolve(bases));
+  expect(text()).toContain('Projektzugriff nicht bestätigt');
+  expect(rows()).toHaveLength(0);
+  await render();
+  expect(rows()).toHaveLength(3);
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...workspace.member, id: 'other' } });
+  await refresh();
+  expect(rows()).toHaveLength(0);
+  await render({ projectId: 'absent' });
+  expect(api.teamBoard).toHaveBeenCalledTimes(2);
+});
+
+it('only inspects the signed-in member’s successful run after a click and never prepares or sends a transfer', async () => {
+  const { api } = await mount(studio(true));
+  expect(api.previewTeamMemberResult).not.toHaveBeenCalled();
+  expect(document.querySelectorAll('.cl-event-row')).toHaveLength(1);
+  await click('.cl-event-row');
+  expect(api.previewTeamMemberResult).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
+    cardId: preview.cardId, runId: preview.runId });
+  expect(node('dialog').textContent).toContain('Format anpassen');
+  expect(node('dialog').textContent).toContain(preview.headCommit);
+  expect(node('dialog').textContent).toContain('src/format.ts');
+  expect(node('dialog').textContent).not.toMatch(/Git-Autor|Gepusht/);
+  await click('[aria-label="Schließen"]');
+  api.previewTeamMemberResult.mockResolvedValueOnce({ ...preview, runId: 'unrelated' });
+  await click('.cl-event-row');
+  expect(text()).not.toContain('Format anpassen');
+  expect(node('dialog [role=alert]')).toBeTruthy();
+  expect(api.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(api.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('clears local results when permissions change while inspecting a run', async () => {
+  const { api } = await mount(studio(true));
+  let resolve!: (value: typeof preview) => void;
+  api.previewTeamMemberResult.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await click('.cl-event-row');
+  expect(node('dialog [role=status]')).toBeTruthy();
+  api.teamWorkspace.mockResolvedValue(workspace);
+  await act(async () => resolve(preview));
+  expect(text()).not.toMatch(/Format anpassen|Eigene Läufe|src\/format/);
+  expect(node('dialog')).toBeNull();
+});
+
+it('does not present a superseded own run as the current result or reopen a withdrawn report', async () => {
+  const { api } = await mount(studio(true));
+  await click('[data-commit]');
+  api.teamBoard.mockResolvedValueOnce({ ...board, recentMemberRuns: [
+    { ...runs[0], actorId: 'other', runId: 'newer', updatedAt: at(-1) }, ...runs,
+  ] });
+  api.teamJointOverview.mockResolvedValueOnce({ ...evidence, report: undefined });
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(node('dialog')).toBeNull();
+  expect(node('.cl-event-row')).toBeNull();
+  expect(text()).not.toContain('Vom Owner geteilter Prüfbericht');
+  await refresh();
+  expect(text()).toContain('Vom Owner geteilter Prüfbericht');
+  expect(node('dialog')).toBeNull();
+});

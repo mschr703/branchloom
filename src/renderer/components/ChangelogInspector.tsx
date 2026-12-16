@@ -1,5 +1,5 @@
 import { AgentIdentity } from './AgentIdentity';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Check, Copy, FileCode2, X } from 'lucide-react';
 import type { ChangelogRunLink, ProjectChangelog } from '../../shared/changelog';
 import { cardLabel, fullTime, type HistoryDetail } from '../changelog-layout';
@@ -12,7 +12,7 @@ type Props = {
   onOpenSession?: (id: string) => void;
 };
 
-function Revision({ hash }: { hash: string }) {
+export function ChangelogRevision({ hash }: { hash: string }) {
   const [notice, setNotice] = useState('');
   useEffect(() => {
     if (!notice) return;
@@ -32,19 +32,8 @@ function Revision({ hash }: { hash: string }) {
 }
 
 export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpenSession }: Props) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [trail, setTrail] = useState<HistoryDetail[]>([]);
-  useEffect(() => {
-    const node = ref.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
   const selected = trail.at(-1) ?? detail;
-  useEffect(() => {
-    const node = ref.current!;
-    node.scrollTop = 0;
-    node.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
-  }, [selected]);
   function next(value: HistoryDetail) { setTrail((items) => [...items, value]); }
   function card(id: string, title: string) {
     return <button type="button" className="cl-link" key={id} disabled={!onOpenCard} title={id}
@@ -106,7 +95,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
         <h3 tabIndex={-1}>Push auf {push.targetRef}</h3>
         <dl><dt>Zeitpunkt</dt><dd>{fullTime(push.pushedAt)}</dd>
           <dt>Gepusht von</dt><dd>{pusher ? agent(pusher) : 'Nicht belegt'}</dd>
-          <dt>Zielstand</dt><dd><Revision key={push.hash} hash={push.hash} /></dd></dl>
+          <dt>Zielstand</dt><dd><ChangelogRevision key={push.hash} hash={push.hash} /></dd></dl>
         {commits.length ? <>
           <h4>{change?.baseHash ? 'Änderungen seit ' + change.baseHash.slice(0, 7) : 'Zielcommit'}</h4>
           {commits.map(commit => <button key={commit.hash} className="cl-link cl-push-change" type="button"
@@ -135,7 +124,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
       <dl>
         {commit.authorName && <><dt>Git-Autor</dt><dd>{commit.authorName}</dd></>}
         <dt>Zeitpunkt</dt><dd>{fullTime(commit.committedAt)}</dd>
-        <dt>Commit</dt><dd><Revision key={commit.hash} hash={commit.hash} /></dd>
+        <dt>Commit</dt><dd><ChangelogRevision key={commit.hash} hash={commit.hash} /></dd>
         <dt>Quelle</dt><dd>{branchOnly ? 'Karten-Worktree' : 'Projekt-HEAD'}</dd>
       </dl>
       {result.pushReceipts?.filter((p) => p.hash === commit.hash).map((push, i) =>
@@ -153,14 +142,34 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
         <p>{commit.fileCount - commit.files.length} weitere Dateien wurden nicht geladen.</p>}
     </>;
   }
+  return <ChangelogDrawer title={selected.kind === 'run' ? 'Agentenlauf' : selected.kind === 'commit' ? 'Commit' : 'Git'}
+    onClose={onClose} onBack={trail.length ? () => setTrail(trail.slice(0, -1)) : undefined} focusKey={selected}>
+    {content(selected)}
+  </ChangelogDrawer>;
+}
+
+export function ChangelogDrawer({ title, onClose, onBack, focusKey, children }: {
+  title: string; onClose: () => void; onBack?: () => void; focusKey?: unknown; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useEffect(() => {
+    const node = ref.current!;
+    node.scrollTop = 0;
+    node.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  }, [focusKey]);
   return <dialog ref={ref} className="cl-inspector" aria-label="Details zum Verlauf"
     onCancel={onClose} onClick={(event) => {
       if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
     }}>
-    <header>{trail.length > 0 && <button type="button" aria-label="Zurück" onClick={() => setTrail(trail.slice(0, -1))}><ArrowLeft size={17} /></button>}
-      {selected.kind === 'run' ? 'Agentenlauf' : selected.kind === 'commit' ? 'Commit' : 'Git'}
+    <header>{onBack && <button type="button" aria-label="Zurück" onClick={onBack}><ArrowLeft size={17} /></button>}
+      {title}
       <button aria-label="Schließen" type="button" onClick={onClose}><X size={18} /></button>
     </header>
-    <div>{content(selected)}</div>
+    <div>{children}</div>
   </dialog>;
 }

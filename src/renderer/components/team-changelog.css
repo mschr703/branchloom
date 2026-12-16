@@ -1,0 +1,44 @@
+.team-history .changelog-source,
+.team-history-current {
+  align-items: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.team-history .changelog-source { justify-content: space-between; }
+.team-history-current { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-history-current .cl-revision { width: 144px; }
+.team-history-current .cl-revision button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.team-history-current .cl-revision button:hover { color: var(--text); background: var(--surface-2); }
+.team-history-current .cl-revision button:active { background: var(--surface-3); }
+.team-history-current .cl-revision button:focus-visible { outline: 2px solid var(--focus); }
+.team-history-only { max-width: 960px; margin-top: 20px; }
+.team-history .changelog-commits-message small { display: block; }
+.team-history-cards { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-history .changelog-commits-message small > .team-history-cards::before { content: none; }
+.team-history :is(.cl-feed, .changelog-commits, .cl-inspector) p {
+  max-width: 72ch;
+  line-height: 1.5;
+}
+.team-history .cl-feed p { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+.team-history .cl-inspector p { margin: 12px 0 0; }
+.team-history .cl-event-row:active { background: var(--surface-3); }
+.team-history .cl-event-row:disabled { opacity: .7; cursor: wait; }
+.team-history-commit { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.team-history-commit .cl-revision { margin-top: 0; }
+@container history (max-width: 525px) {
+  .team-history .changelog-controls-primary :is(select, button.secondary-button) { min-width: 44px; min-height: 44px; }
+  .team-history-current .cl-revision button, .team-history .cl-inspector button { min-width: 44px; min-height: 44px; }
+  .team-history .cl-inspector dl { gap: 12px; }
+  .team-history .changelog-commits-header { flex-wrap: wrap; gap: 8px; }
+  .team-history .changelog-commits-search { width: min(100%, 184px); }
+  .team-history .changelog-commits-row code { display: inline; }
+}
