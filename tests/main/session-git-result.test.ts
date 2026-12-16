@@ -80,6 +80,97 @@ it('records only bounded Git paths from the exact checkout after a real local CL
   }
 }, 20_000);
 
+it('rejects a checkout that advances while collecting result paths and keeps independent reads concurrent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-move-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic', path: root });
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Moving checkout' });
+    const agent = store.agents()[0]!;
+    const session = store.createSession({ cardId: card.id, agentId: agent.id });
+    let head = 'a'.repeat(40);
+    recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+      mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+      sources: ['card-text'], promptDelivery: 'argv',
+      git: { scope: 'project', head, dirty: false, checkedAt: new Date().toISOString() } });
+    let collecting = false;
+    let overlapped = false;
+    let advanced = false;
+    const collect = () => recordSessionGitResult(store, session.id, root, { command: async (_, [name]) => {
+      if (name === 'rev-parse') return head;
+      if (name === 'cat-file') return 'commit';
+      if (name === 'status') return '?? created.txt';
+      if (name === 'merge-base') return '';
+      if (name !== 'diff' && name !== 'ls-files') return null;
+      if (collecting) overlapped = true;
+      collecting = true;
+      await new Promise<void>(resolveRead => setImmediate(resolveRead));
+      collecting = false;
+      advanced = true;
+      head = 'b'.repeat(40);
+      return name === 'diff' ? '' : 'created.txt\0';
+    } });
+    expect(await collect()).toBe(false);
+    expect(advanced).toBe(true);
+    expect(overlapped).toBe(true);
+    const target = { projectId: project.id, sessionId: session.id };
+    expect(sessionRunEvidence(store, target).gitResult).toBeNull();
+    expect(await collect()).toBe(true);
+    expect(sessionRunEvidence(store, target).gitResult).toMatchObject({ files: ['created.txt'], git: { head } });
+  } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+});
+
+it.each(['unrelated', 'clean with untracked files', 'clean with same-head changes', 'parallel timeout'] as const)(
+  'does not save a result when Git reports %s', async reason => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-rejected-'));
+    const store = new StudioStore(join(root, 'studio.sqlite'));
+    try {
+      const project = store.createProject({ name: 'Synthetic', path: root });
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Recheck' });
+      const agent = store.agents()[0]!;
+      const session = store.createSession({ cardId: card.id, agentId: agent.id });
+      const head = 'a'.repeat(40);
+      recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+        mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+        sources: ['card-text'], promptDelivery: 'argv',
+        git: { scope: 'project', head, dirty: false, checkedAt: new Date().toISOString() } });
+      const signals = new Set<AbortSignal>();
+      const calls: string[] = [];
+      let release = (_result: string) => {};
+      const captured = await recordSessionGitResult(store, session.id, root, {
+        deadlineMs: reason === 'parallel timeout' ? 100 : undefined,
+        command: async (_, [name], signal) => {
+          calls.push(name!);
+          signals.add(signal);
+          switch (name) {
+            case 'rev-parse': return reason === 'clean with same-head changes' ? head : 'b'.repeat(40);
+            case 'cat-file': return 'commit';
+            case 'merge-base': return reason === 'unrelated' ? null : '';
+            case 'diff': return 'edited.txt\0';
+            case 'ls-files': return reason === 'clean with untracked files' ? 'new.txt\0' : '';
+            case 'status': return reason === 'parallel timeout' ? new Promise<string>(resolve => { release = resolve; }) : '';
+            default: return null;
+          }
+        },
+      });
+      expect(captured).toBe(false);
+      expect(signals.size).toBe(1);
+      if (reason === 'unrelated') {
+        expect(calls).toContain('merge-base');
+        expect(calls).not.toContain('diff');
+      } else {
+        expect(calls).toEqual(expect.arrayContaining(['diff', 'ls-files', 'status']));
+      }
+      if (reason === 'parallel timeout') {
+        expect([...signals][0]!.aborted).toBe(true);
+        release(' M edited.txt');
+        await new Promise<void>(resolveRead => setImmediate(resolveRead));
+      }
+      expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult).toBeNull();
+    } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+  },
+);
+
 it('bounds all Git result commands by one deadline without blocking the event loop', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-timeout-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));

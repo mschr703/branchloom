@@ -106,18 +106,29 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     });
   };
   const checkedAt = new Date().toISOString();
-  const first = (await run(['rev-parse', '--verify', 'HEAD']))?.trim() ?? null;
-  const status = (await run(['status', '--porcelain=v1', '--untracked-files=normal']))?.trim() ?? null;
-  const second = (await run(['rev-parse', '--verify', 'HEAD']))?.trim() ?? null;
-  const head = first && first === second && /^[0-9a-f]{40,64}$/i.test(first) ? first : null;
-  const point: RunGitPoint = { scope: launch.git_scope, head, dirty: head && status !== null ? Boolean(status) : null, checkedAt };
-  if (!point.head || point.dirty === null) return false;
-  if ((await run(['cat-file', '-t', launch.git_head]))?.trim() !== 'commit'
-    || (await run(['merge-base', '--is-ancestor', launch.git_head, point.head])) === null) return false;
-  const tracked = (await run(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']))?.split('\0').filter(Boolean) ?? null;
-  const untracked = (await run(['ls-files', '--others', '--exclude-standard', '-z', '--']))?.split('\0').filter(Boolean) ?? null;
-  if (!tracked || !untracked) return false;
-  if (signal.aborted) return false;
+  // Keep the entire file scan between HEAD reads. A commit during diff or ls-files
+  // would otherwise attach another revision's files to this run's receipt.
+  const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+  if (!oid.test(launch.git_head)) return false;
+  const [revision, launchType] = await Promise.all([
+    run(['rev-parse', '--verify', 'HEAD']),
+    run(['cat-file', '-t', launch.git_head]),
+  ]);
+  const head = revision?.trim();
+  if (!head || !oid.test(head) || launchType?.trim() !== 'commit') return false;
+  if (head !== launch.git_head && await run(['merge-base', '--is-ancestor', launch.git_head, head]) === null) return false;
+  const [status, trackedPaths, untrackedPaths] = await Promise.all([
+    run(['status', '--porcelain=v1', '--untracked-files=normal']),
+    run(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']),
+    run(['ls-files', '--others', '--exclude-standard', '-z', '--']),
+  ]);
+  if (status === null || trackedPaths === null || untrackedPaths === null) return false;
+  if ((await run(['rev-parse', '--verify', 'HEAD']))?.trim() !== head || signal.aborted) return false;
+  const dirty = Boolean(status.trim());
+  if (!dirty && (untrackedPaths || (head === launch.git_head && trackedPaths))) return false;
+  const point: RunGitPoint = { scope: launch.git_scope, head, dirty, checkedAt };
+  const tracked = trackedPaths.split('\0').filter(Boolean);
+  const untracked = untrackedPaths.split('\0').filter(Boolean);
   const paths = [...new Set([...tracked, ...untracked])].sort();
   const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
