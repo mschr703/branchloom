@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { fixture } from './team-joint-fixture';
 import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
 import { TeamFollowPilot } from '../../src/main/team-follow-pilot';
@@ -61,8 +61,15 @@ async function setup() {
     updateProfile: (next: AgentPreset) => { local = next; } };
 }
 
+// Give each isolated SQLite, HTTP and Git setup its own deadline. The shorter
+// test deadlines still cover authorization, handoff, dispatch and cancellation.
+let prepared: Awaited<ReturnType<typeof setup>>;
+beforeEach(async () => {
+  prepared = await setup();
+}, 60_000);
+
 it('starts exactly once after a successful handoff and never replays across restart', async () => {
-  const f = await setup();
+  const f = prepared;
   const auth = await f.pilot.authorize(f.consent);
   expect(auth.local?.phase).toBe('waiting');
   expect(f.starter).not.toHaveBeenCalled();
@@ -80,7 +87,7 @@ it('starts exactly once after a successful handoff and never replays across rest
 }, 30_000);
 
 it('pins the displayed model and profile and denies custom arguments and unbounded grants', async () => {
-  const f = await setup();
+  const f = prepared;
   for (const change of [{ minutes: -1 }, { confirmed: false }, { sourceId: randomUUID() },
     { profile: { ...f.profile, model: 'another' } }, { model: 'invalid profile override' }]) {
     await expect(f.pilot.authorize({ ...f.consent, ...change } as typeof f.consent)).rejects.toThrow();
@@ -92,7 +99,7 @@ it('pins the displayed model and profile and denies custom arguments and unbound
 }, 20_000);
 
 it.each(['profile', 'admin stop', 'no handoff', 'local stop', 'signout'] as const)('abandons the waiting card on %s', async which => {
-  const f = await setup();
+  const f = prepared;
   const { local } = await f.pilot.authorize(f.consent);
   const permitId = local!.permitId;
   if (which === 'local stop') {
@@ -113,7 +120,7 @@ it.each(['profile', 'admin stop', 'no handoff', 'local stop', 'signout'] as cons
 }, 25_000);
 
 it('cannot resume an orphaned permit after a restart, even if a handoff arrives in time', async () => {
-  const f = await setup();
+  const f = prepared;
   const { local } = await f.pilot.authorize(f.consent);
   f.pilot.dispose();
   const reopened = f.make();
@@ -127,12 +134,32 @@ it('cannot resume an orphaned permit after a restart, even if a handoff arrives 
 }, 25_000);
 
 it('cancels the local start even when the server does not acknowledge the stop', async () => {
-  const f = await setup();
+  const f = prepared;
   const { local } = await f.pilot.authorize(f.consent);
-  const remote = vi.spyOn(f.guest.remote, 'followStatus').mockRejectedValue(new Error('offline'));
-  expect(await f.pilot.stop({ ...f.scope, permitId: local!.permitId })).toBe(true);
-  remote.mockRestore();
-  await f.finish();
+  const permitId = local!.permitId;
+  const remote = vi.spyOn(f.guest.remote, 'followStatus');
+  let rejectStop!: (error: Error) => void;
+  const response = new Promise<never>((_, reject) => { rejectStop = reject; });
+  const sent = new Promise<void>(resolve => {
+    remote.mockImplementationOnce(() => { resolve(); return response; });
+  });
+  const stopping = f.pilot.stop({ ...f.scope, permitId });
+  await sent;
+  try {
+    expect(remote).toHaveBeenCalledWith(expect.objectContaining({ action: 'stop', permitId }), expect.anything());
+    expect(await f.pilot.activity(f.scope)).toMatchObject({ permitId, phase: 'stopped' });
+    // Let the real coordinator make the handoff ready while the stop is still unanswered.
+    await f.finish();
+    expect(await f.read()).toMatchObject({
+      status: { permitId, phase: 'ready', mine: true }, local: { permitId, phase: 'stopped' },
+    });
+    expect(f.starter).not.toHaveBeenCalled();
+  } finally {
+    rejectStop(new Error('offline'));
+    remote.mockRestore();
+  }
+  expect(await stopping).toBe(true);
   expect((await f.read()).local?.phase).toBe('stopped');
   expect(f.starter).not.toHaveBeenCalled();
+  expect((await f.owner.remote.memberRunForCard(f.scope))?.id).toBe(f.inventory.run.id);
 }, 25_000);
