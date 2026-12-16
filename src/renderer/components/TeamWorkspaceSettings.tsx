@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowRight, KeyRound, UsersRound } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, KeyRound, UsersRound } from 'lucide-react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { ActiveTeamInvitation } from '../../main/team-workspace';
@@ -14,6 +14,25 @@ import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
 type FreshInvitation = { id: string; code: string; coordinatorUrl: string; expiresAt: string };
+function IssuedCode({ value }: { value: string }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    const hide = () => setVisible(false);
+    const timer = window.setTimeout(hide, 15_000);
+    window.addEventListener('blur', hide);
+    return () => { window.clearTimeout(timer); window.removeEventListener('blur', hide); };
+  }, [visible]);
+  return <>
+    <label>Einladungscode<input type={visible ? 'text' : 'password'} readOnly value={value}
+      autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} /></label>
+    <button type="button" className="icon-button" aria-label={visible ? 'Code verbergen' : 'Code für 15 Sekunden zeigen'}
+      title={visible ? 'Code verbergen' : 'Code für 15 Sekunden zeigen'} onClick={() => setVisible(!visible)}>
+      {visible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+    </button>
+  </>;
+}
+
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 interface TeamAccessProps {
@@ -586,8 +605,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           <div><strong>Per Nachricht einladen</strong><small>Webadresse und Code für die Anmeldung im Browser oder in der Team-App.</small></div>
           <CopyInvite key={invitation.id + '-web'} copy={copyInvitation} code={invitation.code} joinUrl={publicJoin} />
         </div>}
-        <div className="team-workspace-code-row"><label>Einladungscode<input readOnly value={invitation.code}
-          onFocus={(event) => event.currentTarget.select()} /></label>
+        <div className="team-workspace-code-row"><IssuedCode key={invitation.id} value={invitation.code} />
           <CopyInvite key={invitation.id} copy={copyInvitation} code={invitation.code} /></div>
         {publicJoin ? <small>Der Code gehört nur der eingeladenen Person. Er steht getrennt von der Webadresse.</small> : <small>{cloudInvite.test(invitation.code)
           ? 'Mit diesem Code kann die eingeladene Person ein Cloud-Konto anlegen und dem Team beitreten.'

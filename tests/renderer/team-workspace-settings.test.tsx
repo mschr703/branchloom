@@ -163,7 +163,13 @@ it('shows a local invite code once, copies it and requires confirmation before w
   expect(host.querySelector('.team-workspace-members, .team-entry-switch, .team-workspace-attach')).toBeNull();
   await click('Einladung erstellen');
   expect(invite).toHaveBeenCalledWith({ projectId: 'project', role: 'editor', transport: 'local' });
-  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
+  const issued = host.querySelector<HTMLInputElement>('.team-workspace-invitation input')!;
+  expect(issued.value).toBe(code);
+  expect(issued.type).toBe('password');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Code für 15 Sekunden zeigen"]')!.click());
+  expect(issued.type).toBe('text');
+  await act(async () => { window.dispatchEvent(new Event('blur')); });
+  expect(issued.type).toBe('password');
   await click('Code kopieren');
   expect(writeText).toHaveBeenCalledWith(code);
   expect(host.textContent).toContain('Offene Einladungen');

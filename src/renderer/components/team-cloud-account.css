@@ -51,7 +51,7 @@
   display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0;
 }
 .team-workspace-form .team-code-field label:first-child { flex: 1 1 140px; min-width: 0; max-width: none; }
-.team-workspace-form .team-code-field input:not(:placeholder-shown):not(:focus) { -webkit-text-security: disc; }
+.team-workspace-form .team-code-field input:not(:placeholder-shown) { -webkit-text-security: disc; }
 .team-workspace-form .team-code-field button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
 .team-workspace-form .team-code-field .icon-button { min-width: 38px; min-height: 38px; }
 .team-code-summary {
