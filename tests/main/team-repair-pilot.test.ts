@@ -33,7 +33,7 @@ async function pilotFixture(source = raw) {
   const loadAgent = vi.fn(() => agent);
   const usage = vi.fn();
   const beforeReport = vi.fn(async () => {});
-  const outbox = { enqueue: vi.fn(async () => {}), acknowledge: vi.fn(async () => {}) };
+  const outbox = { enqueue: vi.fn(async (_report: unknown, _retryCheck?: () => Promise<void>) => {}), acknowledge: vi.fn(async () => {}) };
   const worker = vi.fn<ConstructorParameters<typeof TeamRepairPilot>[4]>(async (i, correction, controller) =>
     runTeamMemberWorker({ ...i, mutationId: randomUUID(), correction, signal: controller.signal, remote: guest.remote,
       agent: correction.localOnly ? null : agent, deviceId: guest.device.deviceId(), worktreeBase: guest.store.worktreeBase,
@@ -143,8 +143,12 @@ it('cancels during the final session check, with no pending success to replay', 
   const { status } = await f.waitFor('stopped');
   expect(stopped).toBe(true);
   expect(status?.phase).toBe('stopped');
-  expect(f.outbox.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed' }));
-  expect(f.outbox.enqueue).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'succeeded' }));
+  expect(f.outbox.enqueue).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ state: 'failed', exitCode: null, actorId: f.guest.memberId }), expect.any(Function));
+  const [report, retryCheck] = f.outbox.enqueue.mock.calls[0]!;
+  expect(report).not.toHaveProperty('managerProof');
+  f.beforeReport.mockRejectedValueOnce(new Error('Membership changed'));
+  await expect(retryCheck!()).rejects.toThrow('Membership changed');
 }, 35_000);
 
 it('does not claim to stop after dispatch, and reconciles a lost reply from authenticated state', async () => {

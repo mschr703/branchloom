@@ -97,7 +97,7 @@ async function fixture(withBridge = true) {
   return { store, runner, ui, api, other, group, input, run };
 }
 
-it('passes an older open question to the next real host process and records the reply against both live sessions', async () => {
+it('passes an older open question to the next host process and marks the earlier run as ended', async () => {
   const { ui, api, group, run } = await fixture();
   const first = await run(ui.id, 'ask');
   const second = await run(api.id, 'answer');
@@ -114,8 +114,12 @@ it('passes an older open question to the next real host process and records the 
   expect(messages).toHaveLength(6);
   const pending = messages[0]!;
   expect(pending).toMatchObject({ kind: 'question', cardId: ui.id, runId: first.id, text: question, replyTo: null });
-  expect(second.observed.before.messages).toEqual(first.observed.after.messages);
-  expect(second.observed.before.messages).toHaveLength(5);
+  const [whileAsking, ...notes] = first.observed.after.messages;
+  expect(whileAsking).toMatchObject({ kind: 'question', id: pending.id, text: question });
+  expect(whileAsking).not.toHaveProperty('askingRunEnded');
+  expect(notes).toHaveLength(4);
+  expect(second.observed.before.messages).toEqual([{ ...whileAsking, askingRunEnded: true }, ...notes]);
+  expect(second.observed.after.messages[0]).toEqual({ ...whileAsking, askingRunEnded: true });
   expect(second.observed.prompt).toContain(pending.id);
   expect(second.observed.prompt).toContain(question);
   expect(second.observed.prompt).not.toContain('Schema note 1');
