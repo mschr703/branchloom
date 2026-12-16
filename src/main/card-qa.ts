@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow } from 'electron';
+import type { BrowserWindow } from 'electron';
 import type Database from 'better-sqlite3';
 import type { BrowserDiagnostic, Card, CardQaBatchResult, CardQaPageCheck, CardQaPageObservation, CardQaReport, CardQaViewport, ProjectQaCaptureIndex } from '../shared/types';
 import { diagnosticSource, isLocalDevUrl, normalizeBrowserAddress } from './browser-policy';
@@ -142,6 +142,7 @@ async function runReservedCardQa(store: StudioStore, card: Card, url: string, re
   let pageObservations: CardQaPageObservation[] = [];
   let contentViewport = { width: 0, height: 0 };
   try {
+    const { BrowserWindow } = await import('electron');
     qaWindow = new BrowserWindow({ show: false, width: requestedViewport.width, height: requestedViewport.height, useContentSize: true, webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       webviewTag: false, backgroundThrottling: false, partition: `branchloom-qa-${randomUUID()}`,

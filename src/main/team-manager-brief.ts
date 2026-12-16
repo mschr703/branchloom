@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { readTeamManagerSettings } from './team-manager-settings';

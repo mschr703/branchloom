@@ -5,7 +5,7 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_CARD_LIMIT } from '../shared/team-coordination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerAnalysis, TeamManagerProposal } from '../shared/team-manager-coordination';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { MAX_PLANNING_CONTEXT_CARDS } from './project-card-context';
 import { assertProjectCanStart } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';

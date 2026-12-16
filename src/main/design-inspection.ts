@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { WebContentsView, type BrowserWindow, type Session } from 'electron';
-import type Database from 'better-sqlite3';
 import type { BrowserBounds } from '../shared/types';
 import type { DesignElementPreviewInput, DesignElementStyle, DesignInspectionState, DesignSelection, ThemePreviewInput } from '../shared/design-inspection';
 import { normalizeDesignElementStyle } from '../shared/design-element-style';
@@ -18,15 +17,6 @@ const STYLE_KEYS = ['color', 'backgroundColor', 'fontFamily', 'fontSize', 'fontW
 type SelectionDraft = Pick<DesignSelection, 'selector' | 'tag' | 'text' | 'styles' | 'tokens'>;
 type SelectionRow = { id: string; project_id: string; source_url: string; selector: string; tag: string; text_snippet: string; styles_json: string; tokens_json: string; captured_at: string };
 const fromRow = (row: SelectionRow): DesignSelection => ({ id: row.id, projectId: row.project_id, sourceUrl: row.source_url, selector: row.selector, tag: row.tag, text: row.text_snippet, styles: JSON.parse(row.styles_json) as Record<string, string>, tokens: JSON.parse(row.tokens_json) as DesignSelection['tokens'], capturedAt: row.captured_at });
-
-export function installDesignInspection(db: Database.Database): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS design_selections (
-    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    source_url TEXT NOT NULL, selector TEXT NOT NULL, tag TEXT NOT NULL,
-    text_snippet TEXT NOT NULL, styles_json TEXT NOT NULL, tokens_json TEXT NOT NULL,
-    captured_at TEXT NOT NULL
-  ); CREATE INDEX IF NOT EXISTS design_selections_project ON design_selections(project_id, captured_at DESC);`);
-}
 
 export function designSelections(store: StudioStore, projectId: string): DesignSelection[] {
   store.project(projectId);

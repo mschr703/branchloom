@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import type { Idea, IdeaCategory, IdeaPlacementBoardRow, IdeaPlacementDraft, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
-import { resolveAgentLauncher } from './cli';
+import { resolveAgentLauncher } from './agent-launcher';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';

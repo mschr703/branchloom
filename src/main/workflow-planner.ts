@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowProposal } from '../shared/types';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { readProjectReadmeContext } from './project-context';
 import { reviewRulePromptContext } from './review-rules';
 import { StudioStore } from './store';

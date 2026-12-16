@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveAgentLauncher } from './cli';
+import { resolveAgentLauncher } from './agent-launcher';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { readProjectReadmeContext } from './project-context';
 import { StudioStore } from './store';

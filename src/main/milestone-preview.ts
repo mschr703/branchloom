@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow } from 'electron';
 import { diagnosticSource, isLocalDevUrl, normalizeBrowserAddress } from './browser-policy';
 
 export interface MilestonePreviewImage { png: Buffer; source: string; capturedAt: string }
@@ -25,6 +24,7 @@ async function deadline<T>(task: Promise<T>, ms: number, message: string): Promi
 export async function captureLocalMilestonePreview(inputUrl: string): Promise<MilestonePreviewImage> {
   const url = normalizeMilestonePreviewUrl(inputUrl);
   const origin = new URL(url).origin;
+  const { BrowserWindow } = await import('electron');
   const preview = new BrowserWindow({ show: false, width: 1280, height: 800, useContentSize: true, webPreferences: {
     nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
     backgroundThrottling: false, partition: `branchloom-milestone-${randomUUID()}`,
