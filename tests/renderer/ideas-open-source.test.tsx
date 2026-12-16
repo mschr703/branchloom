@@ -6,6 +6,8 @@ import { IdeasView } from '../../src/renderer/components/IdeasView';
 import type { Idea } from '../../src/shared/ideas';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
+const conversationAgent = async () => ({ settings: { agentId: null }, workflowId: null, overrideId: null });
+
 const snapshot = {
   project: { id: 'project-one', name: 'Synthetic project', path: 'C:\\synthetic', createdAt: '' },
   columns: [{ id: 'todo', projectId: 'project-one', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
@@ -24,7 +26,7 @@ it('opens a saved source note from the whiteboard without changing it', async ()
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const ideas = vi.fn(async () => [saved]);
   const saveIdea = vi.fn();
-  Object.defineProperty(window, 'studio', { configurable: true, value: { ideas, saveIdea } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { conversationAgent, ideas, saveIdea } });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
@@ -51,7 +53,7 @@ it('opens a card source in Verarbeitet with its original text locked', async () 
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const processed = { ...saved, cardId: 'card-one' };
   const saveIdea = vi.fn();
-  Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn(async () => [processed]), saveIdea } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { conversationAgent, ideas: vi.fn(async () => [processed]), saveIdea } });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
@@ -74,7 +76,7 @@ it('opens a card source in Verarbeitet with its original text locked', async () 
 it('rejects a stale or foreign source id without saving anything', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const saveIdea = vi.fn();
-  Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn(async () => [{ ...saved, projectId: 'other-project' }]), saveIdea } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { conversationAgent, ideas: vi.fn(async () => [{ ...saved, projectId: 'other-project' }]), saveIdea } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -95,7 +97,7 @@ it('rejects a stale or foreign source id without saving anything', async () => {
 
 it('preserves the source loading error instead of misreporting a missing note', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-  Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn(async () => { throw new Error('Storage unavailable'); }) } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { conversationAgent, ideas: vi.fn(async () => { throw new Error('Storage unavailable'); }) } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
