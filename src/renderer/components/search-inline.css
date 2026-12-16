@@ -16,6 +16,7 @@
   .topbar:has(.topbar-search-slot.is-open) .topbar-title { max-width: calc(50% - 276px); }
 }
 .topbar-search-slot {
+  font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -58,9 +59,10 @@
   color: var(--muted);
 }
 .topbar-search-slot .search-input-wrap:focus-within { border-color: var(--accent); outline: 2px solid var(--focus); outline-offset: 1px; }
-.topbar-search-slot .search-input-wrap input {
+:root[data-theme] .topbar-search-slot .search-input-wrap input {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 34px;
   border: 0;
   outline: 0;
@@ -136,10 +138,16 @@
   .topbar-search-slot .search-results-panel { width: 100%; }
 }
 @media (max-width: 600px) {
+  .topbar:has(.topbar-search-slot.is-open) .topbar-actions { min-height: 44px; }
+  .topbar:has(.topbar-search-slot.is-open) .topbar-title,
+  .topbar:has(.topbar-search-slot.is-open) .topbar-actions > :not(.topbar-search-slot) { visibility: hidden; }
+  :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-actions .topbar-search-slot { height: 44px; }
+  .topbar-search-slot.is-open { top: 50%; transform: translateY(-50%); }
   .topbar-search-slot:not(.is-open) { flex-basis: 44px; }
   :root[data-theme] .topbar-search-slot .search-trigger,
   .topbar-search-slot .search-input-wrap .icon-button { min-width: 44px; min-height: 44px; }
   .topbar-search-slot .search-input-wrap { min-height: 44px; }
-  .topbar-search-slot .search-results-panel { top: 52px; max-height: min(60vh, calc(100vh - 180px)); }
+  .topbar-search-slot .search-results-panel { max-height: min(70vh, calc(100vh - 136px)); }
+  .topbar-search-slot .search-no-results button { min-height: 44px; }
   .topbar-search-slot .search-result-copy small { overflow-wrap: anywhere; }
 }
