@@ -5,37 +5,77 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  check-tag:
+    if: github.event.deleted == false
     runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      BRANCHLOOM_TRELLO_PUBLIC_KEY: ${{ vars.BRANCHLOOM_TRELLO_PUBLIC_KEY }}
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Check release tag and branch
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag must match package version." }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Release tag must point to a commit on main." }
+
+  full-tests:
+    needs: check-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-      - name: Check release tag and branch
+      - name: Install dependencies with bounded retry
         shell: pwsh
         run: |
-          $version = node -p "require('./package.json').version"
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag must match package version." }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw "Release tag must point to a commit on main." }
-      - run: npm ci
-      - name: Install iPhone client dependencies for the shared test suite
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            npm ci
+            $result = $LASTEXITCODE
+            if ($result -eq 0) { exit 0 }
+            if ($attempt -eq 3) { exit $result }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+      - name: Install iPhone client dependencies for mobile tests
         run: npm ci --prefix mobile
+      - name: Run complete test suite (shard ${{ matrix.shard }}/3)
+        run: npm test -- --shard=${{ matrix.shard }}/3
+
+  verify:
+    needs: check-tag
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      installer_id: ${{ steps.installer.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix mobile
       - run: npm audit --audit-level=critical
       - run: npm audit --prefix mobile --audit-level=critical
       - run: npm run typecheck
-      - run: npm test
       - run: npm run build
       - run: node scripts/smoke-board-actual.mjs
       - run: npm run smoke:team-secret-migration
@@ -54,6 +94,8 @@ jobs:
       - run: node scripts/smoke-electron.mjs --chat-canvas --timeout-ms 120000
       - run: node scripts/check-public.mjs
       - run: npm run make:installer
+        env:
+          BRANCHLOOM_TRELLO_PUBLIC_KEY: ${{ vars.BRANCHLOOM_TRELLO_PUBLIC_KEY }}
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --queue-auto-qa --timeout-ms 180000
       - run: node scripts/smoke-electron.mjs --executable out/installer/win-unpacked/Branchloom.exe --card-lifecycle --timeout-ms 120000
@@ -76,9 +118,45 @@ jobs:
           name: branchloom-release-setup-window
           path: out/installer/setup-window.png
           if-no-files-found: warn
-      - name: Publish verified installer and update metadata
+      - name: Stage verified release assets
+        id: installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: branchloom-verified-installer-${{ github.run_attempt }}
+          path: |
+            out/installer/Branchloom-Setup-*.exe
+            out/installer/Branchloom-Setup-*.exe.blockmap
+            out/installer/latest.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: [full-tests, verify]
+    if: needs.full-tests.result == 'success' && needs.verify.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Require the exact package from the verification job
+        env:
+          INSTALLER_ID: ${{ needs.verify.outputs.installer_id }}
         shell: pwsh
         run: |
+          if ($env:INSTALLER_ID -notmatch '^[1-9][0-9]*$') { throw 'Verified package ID missing.' }
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.installer_id }}
+          merge-multiple: true
+          path: out/installer
+      - name: Publish verified installer and update metadata
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tagCommit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_REF_NAME" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) { throw "Release tag changed after verification." }
           $setups = @(Get-ChildItem -Path out/installer -Filter 'Branchloom-Setup-*.exe' -File)
           if ($setups.Count -ne 1) { throw "Expected one installer." }
           $assets = @($setups[0].FullName, (Resolve-Path out/installer/latest.yml).Path)

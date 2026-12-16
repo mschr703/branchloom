@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished, vi } from 'vitest';
@@ -31,12 +32,14 @@ export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"u
   const stores: StudioStore[] = [];
   let now = Date.now();
   const server = new TeamCoordinatorHttp(serverStore, undefined, () => now, undefined, null, true);
+  // Shutting down the server and removing the worktrees exceeded ten seconds on Windows CI.
+  // Keep the longer deadline local to teardown and report any cleanup failures.
   onTestFinished(async () => {
     await server.close();
     stores.forEach(s => s.close());
     serverStore.close();
-    rmSync(root, { force: true, recursive: true, maxRetries: 6 });
-  });
+    await rm(root, { force: true, recursive: true, maxRetries: 6 });
+  }, 30_000);
   const coordinatorUrl = await server.start();
   function profile(memberId: string, password: string) {
     const remote = new TeamRemoteClient({

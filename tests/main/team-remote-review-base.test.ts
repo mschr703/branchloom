@@ -269,7 +269,7 @@ it('allows delivery and activation only on the recipient device recorded for the
 it('forwards the optional member guard and only the named review actions across preload', async () => {
   const invoke = vi.fn().mockResolvedValue(null);
   const exposeInMainWorld = vi.fn();
-  vi.doMock('electron', () => ({ contextBridge: { exposeInMainWorld }, ipcRenderer: { invoke } }));
+  vi.doMock('electron', () => ({ contextBridge: { exposeInMainWorld }, ipcRenderer: { invoke, on: vi.fn() } }));
   try {
     await import('../../src/main/preload');
     const [name, api] = exposeInMainWorld.mock.calls[0]!;
