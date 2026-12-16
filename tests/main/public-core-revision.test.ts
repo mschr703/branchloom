@@ -52,6 +52,14 @@ it('uses the exact clean commit for current and earlier release builds without a
   expect(publicCoreRevision(root)).toBeNull();
 });
 
+it('recognizes the worktree root independently of path spelling and rejects child directories', () => {
+  const { root, renderer, head } = fixture();
+  const spelling = process.platform === 'win32' ? root.toUpperCase() : root + '/src/..';
+  expect(publicCoreRevision(spelling)).toBe(head);
+  expect(publicCoreRevision(renderer)).toBeNull();
+  expect(publicCoreRevision('.')).toBeNull();
+});
+
 it('refuses other remotes, ambiguous origins and URL rewrites', () => {
   const { root, git } = fixture();
   for (const url of ['https://github.com/other/branchloom', official + '/other', 'https://github.com.example.invalid/mschr703/branchloom']) {

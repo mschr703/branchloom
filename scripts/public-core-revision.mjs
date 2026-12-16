@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 
 const official = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)mschr703\/branchloom(?:\.git)?$/i;
 
@@ -15,7 +15,9 @@ export function publicCoreRevision(root) {
   }).replace(/\r?\n$/, '');
 
   try {
-    if (realpathSync(git('rev-parse', '--show-toplevel')) !== realpathSync(root)) return null;
+    // A Windows runner can give Node an 8.3 path while Git expands the same
+    // directory. Ask Git directly whether the build is at the worktree root.
+    if (!isAbsolute(root) || git('rev-parse', '--show-prefix') !== '') return null;
     // Check both the stored URL and Git's effective URL after any insteadOf rewrites.
     const origin = git('remote', 'get-url', '--all', 'origin');
     if (!official.test(origin) || git('config', '--local', '--null', '--get-all', 'remote.origin.url') !== origin + '\0') return null;

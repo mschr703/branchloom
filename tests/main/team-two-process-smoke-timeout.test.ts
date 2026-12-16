@@ -5,6 +5,8 @@ import { expect, it } from 'vitest';
 it('rejects an unanswered Electron debugging command instead of hanging the team smoke', () => {
   const result = spawnSync(process.execPath,
     [join(process.cwd(), 'scripts', 'smoke-team-two-process.mjs'), '--self-test-cdp-timeout'], {
+      // The timeout path must run even without Git on PATH.
+      env: { ...process.env, PATH: '', Path: '' },
       cwd: process.cwd(), encoding: 'utf8', windowsHide: true, timeout: 5_000,
     });
   expect(result.error).toBeUndefined();

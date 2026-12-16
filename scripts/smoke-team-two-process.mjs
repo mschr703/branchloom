@@ -6,10 +6,6 @@ import { isAbsolute, join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { teamProjectNavigation } from './team-project-navigation.mjs';
 
-const require = createRequire(import.meta.url);
-const electron = require('electron');
-const Database = require('better-sqlite3');
-const Y = require('yjs');
 const executableFlag = process.argv.indexOf('--executable');
 const packagedExecutable = executableFlag < 0 ? null : process.argv[executableFlag + 1];
 if (executableFlag >= 0 && (!packagedExecutable || !isAbsolute(packagedExecutable) || !existsSync(packagedExecutable)))
@@ -21,30 +17,9 @@ const outageFlag = process.argv.indexOf('--outage-ms');
 const outageMs = outageFlag < 0 ? 0 : Number(process.argv[outageFlag + 1]);
 if (!Number.isSafeInteger(outageMs) || outageMs < 0 || outageMs > 120_000)
   throw new Error('--outage-ms must be an integer from 0 to 120000.');
-const root = mkdtempSync(join(tmpdir(), 'branchloom-two-process-team-'));
-if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
-const projectPath = join(root, 'project');
-mkdirSync(projectPath);
-const memberCheckoutPath = join(root, 'member-code');
-const agentScriptPath = join(root, 'synthetic-agent.cjs');
-function git(cwd, args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
-  if (result.error || result.status !== 0) throw new Error(`Disposable Git setup failed: ${result.stderr || result.error}`);
-  return result.stdout.trim();
-}
-git(projectPath, ['init', '-q']);
-writeFileSync(join(projectPath, 'README.md'), 'Synthetic two-process project.\n');
-git(projectPath, ['add', '-A']);
-git(projectPath, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
-  'commit', '-qm', 'synthetic base']);
-git(root, ['clone', '-q', projectPath, memberCheckoutPath]);
-writeFileSync(agentScriptPath, `const fs = require('node:fs');
-  process.stdout.write('read synthetic project\\n');
-  setTimeout(() => { fs.mkdirSync('src', { recursive: true });
-    fs.writeFileSync('src/member-result.txt', 'synthetic teammate result\\n');
-    process.stdout.write('edit src/member-result.txt\\n'); }, 1200);`);
 const children = new Set();
-const deadline = Date.now() + 240_000 + outageMs;
+// The command self-test runs before the production smoke's time budget starts.
+let deadline = Infinity;
 const crashOwner = process.argv.includes('--crash-owner');
 const restartMemberBeforeReconnect = process.argv.includes('--restart-member-before-reconnect');
 if (planningOnly && (crashOwner || restartMemberBeforeReconnect || outageMs > 0 || process.argv.includes('--dst-ui-smoke')))
@@ -57,21 +32,6 @@ const dstUiSmoke = process.argv.includes('--dst-ui-smoke');
 const dstScreenshotDir = process.env.BRANCHLOOM_DST_SCREENSHOT_DIR;
 if (dstScreenshotDir && !isAbsolute(dstScreenshotDir))
   throw new Error('BRANCHLOOM_DST_SCREENSHOT_DIR must be absolute.');
-
-// A CDP command can otherwise wait forever for a renderer reply. Keep this
-// outer watchdog independent of the per-step deadline and kill only children
-// created by this disposable smoke run.
-const watchdog = setTimeout(() => {
-  process.stderr.write('TEAM_TWO_PROCESS_SMOKE_FAILED: overall smoke deadline exceeded.\n');
-  for (const child of children) {
-    if (child.exitCode !== null) continue;
-    if (process.platform === 'win32' && child.pid) {
-      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5_000 });
-    } else child.kill('SIGKILL');
-  }
-  try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still be releasing files. */ }
-  process.exit(1);
-}, 300_000 + outageMs);
 
 function delay(ms) { return new Promise((resolveDelay) => setTimeout(resolveDelay, ms)); }
 function draftText(snapshot) {
@@ -170,15 +130,57 @@ if (process.argv.includes('--self-test-cdp-timeout')) {
     await page.command('SelfTest.unanswered', {}, 25);
     throw new Error('Unanswered CDP command was not rejected.');
   } catch (error) {
-    if (!String(error).includes('timed out')) throw error;
+    if (!String(error).includes('SelfTest.unanswered timed out after 25 ms.') || page.pending.size !== 0) throw error;
     process.stdout.write('TEAM_CDP_TIMEOUT_SELF_TEST_OK\n');
   } finally {
     page.close();
-    clearTimeout(watchdog);
-    rmSync(root, { recursive: true, force: true });
   }
   process.exit(0);
 }
+
+// A timeout self-test needs only DebugPage. The real smoke below also
+// prepares a Git checkout and loads the native desktop dependencies.
+const require = createRequire(import.meta.url);
+const electron = require('electron');
+const Database = require('better-sqlite3');
+const Y = require('yjs');
+const root = mkdtempSync(join(tmpdir(), 'branchloom-two-process-team-'));
+if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error('Smoke root escaped the temp folder.');
+const projectPath = join(root, 'project');
+mkdirSync(projectPath);
+const memberCheckoutPath = join(root, 'member-code');
+const agentScriptPath = join(root, 'synthetic-agent.cjs');
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (result.error || result.status !== 0) throw new Error(`Disposable Git setup failed: ${result.stderr || result.error}`);
+  return result.stdout.trim();
+}
+git(projectPath, ['init', '-q']);
+writeFileSync(join(projectPath, 'README.md'), 'Synthetic two-process project.\n');
+git(projectPath, ['add', '-A']);
+git(projectPath, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+  'commit', '-qm', 'synthetic base']);
+git(root, ['clone', '-q', projectPath, memberCheckoutPath]);
+writeFileSync(agentScriptPath, `const fs = require('node:fs');
+  process.stdout.write('read synthetic project\\n');
+  setTimeout(() => { fs.mkdirSync('src', { recursive: true });
+    fs.writeFileSync('src/member-result.txt', 'synthetic teammate result\\n');
+    process.stdout.write('edit src/member-result.txt\\n'); }, 1200);`);
+// A CDP command can otherwise wait forever for a renderer reply. Keep this
+// outer watchdog independent of the per-step deadline and kill only children
+// created by this disposable smoke run.
+deadline = Date.now() + 240_000 + outageMs;
+const watchdog = setTimeout(() => {
+  process.stderr.write('TEAM_TWO_PROCESS_SMOKE_FAILED: overall smoke deadline exceeded.\n');
+  for (const child of children) {
+    if (child.exitCode !== null) continue;
+    if (process.platform === 'win32' && child.pid) {
+      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5_000 });
+    } else child.kill('SIGKILL');
+  }
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows may still be releasing files. */ }
+  process.exit(1);
+}, 300_000 + outageMs);
 
 async function launch(profileName) {
   const port = await freePort();
