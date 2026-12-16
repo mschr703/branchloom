@@ -1,5 +1,6 @@
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../shared/team-manager-coordination';
+import { finishedGroup, jointTest, reportTime, reviewableGroup } from './team-manager-evidence';
 import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 
@@ -14,6 +15,7 @@ export type ManagerSignal = {
   cards: Card[];
   group?: TeamManagerGroupStatus;
   proposal?: TeamManagerProposal;
+  results?: 'review' | 'report';
 };
 const priority: Record<ManagerSignal['kind'], number> = {
   uncertain: 0, question: 1, failed: 2, changed: 3, blocked: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
@@ -43,9 +45,20 @@ function problem(group: TeamManagerGroupStatus, cards: Card[]): ManagerSignal | 
       check.recordsCardId);
     return item('failed', 'Ergebnisse passen noch nicht zusammen', 'Prüfe den letzten Bericht und die beteiligten Karten.');
   }
-  if (group.state === 'unchecked' && !cards.some(c => c.coordination?.reportSharedAt) && runs.every(r => r.state === 'finished'))
-    return item('check', 'Gemeinsamer Test nicht belegt',
-      'Prüfe, ob die Ergebnisse zusammen funktionieren. Ein übernommener Git-Stand allein belegt das noch nicht.');
+  if ((group.state === 'unchecked' || group.state === 'passed') && finishedGroup(group) && !jointTest(group)) {
+    if (!reviewableGroup(group)) return item('check', 'Prüfnachweis fehlt',
+      'Öffne die beteiligten Karten und prüfe, welche Nachweise zum aktuellen Stand vorliegen.');
+    const shared = reportTime(group, new Map(cards.map(c => [c.id, c.coordination])));
+    if (shared) return {
+      ...item('check', 'Prüfbericht geteilt', 'Prüfe im Bericht, welche Dateien und Felder gemeinsam geprüft wurden.'),
+      reason: 'Ein Funktionstest des gemeinsamen Stands ist noch nicht belegt.', results: 'report',
+    };
+    return {
+      ...item('check', group.check ? 'Felder passen · Funktionstest offen' : 'Gemeinsamer Test nicht belegt',
+        'Vergleiche die Beiträge der Agenten und prüfe, ob sie gemeinsam funktionieren.'),
+      results: 'review',
+    };
+  }
   return null;
 }
 

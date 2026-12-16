@@ -5,6 +5,8 @@ import type { JointOverview } from '../shared/team-joint-result';
 import type { ReviewBaseHistory } from '../shared/team-review-base';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 
+import { jointTest, mayHaveReport, reportTime, validOid } from './team-manager-evidence';
+
 type Board = Pick<CollaborativeTeamBoard, 'cards' | 'observedAt' | 'recentMemberRuns'>;
 type Kind = TeamMemberRunEvent['kind'];
 export type ActivityTone = 'start' | 'report' | 'success' | 'attention' | 'failed' | 'review' | 'git' | 'base';
@@ -61,7 +63,7 @@ const labels: Record<Kind, [ActivityTone, string]> = {
 };
 const terminal = new Set<Kind>(['succeeded', 'failed', 'cancelled', 'expired', 'owner_resolved']);
 const workerReport = (kind: Kind) => kind !== 'owner_resolved' && kind !== 'stop_requested';
-export const validOid = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) && !/^0+$/.test(head);
+export { validOid };
 const validTime = (at: number, observed: number) => Number.isFinite(at) && at <= observed;
 
 export function currentRead(started: number, now: number): boolean {
@@ -162,14 +164,10 @@ export function visibleCoordination(overview: TeamManagerCoordinationOverview, b
   return { ...overview, groups, proposals, truncated: overview.truncated || groups.length < overview.groups.length };
 }
 
-const complete = (group: TeamManagerGroupStatus) => !group.stale && !group.locked &&
-  group.runs.length === group.cardIds.length && group.cardIds.every(id =>
-    group.runs.some(run => run.cardId === id && run.runId && run.state === 'finished'));
-
 export function combinedTests(overview: TeamManagerCoordinationOverview): TeamGitEvent[] {
   return overview.groups.flatMap(group => {
-    const test = group.combinedTest;
-    if (!test || !complete(group) || !validOid(test.head) || group.state !== test.state) return [];
+    const test = jointTest(group);
+    if (!test) return [];
     return [{
       id: 'test-' + group.groupId + '-' + test.head, at: Date.parse(test.at), commit: test.head,
       sources: group.runs.map(run => ({ cardId: run.cardId, runId: run.runId! })),
@@ -184,10 +182,9 @@ export function combinedTests(overview: TeamManagerCoordinationOverview): TeamGi
 export function reportTargets(overview: TeamManagerCoordinationOverview, board: Board) {
   const cards = new Map(board.cards.map(card => [card.id, card.coordination]));
   return overview.groups.flatMap(group => {
-    if (!complete(group) || !(group.state === 'passed' || group.state === 'unchecked' && !group.check)) return [];
-    const sharedAt = cards.get(group.cardIds[0]!)?.reportSharedAt;
-    if (!sharedAt || !Number.isFinite(Date.parse(sharedAt)) || !group.cardIds.every(id =>
-      cards.get(id)?.id === group.groupId && cards.get(id)?.reportSharedAt === sharedAt)) return [];
+    if (!mayHaveReport(group)) return [];
+    const sharedAt = reportTime(group, cards);
+    if (!sharedAt) return [];
     return [{ group, sharedAt }];
   }).sort((a, b) => Date.parse(b.sharedAt) - Date.parse(a.sharedAt));
 }

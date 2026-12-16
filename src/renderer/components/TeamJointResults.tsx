@@ -4,6 +4,7 @@ import { jointMessage } from '../../shared/team-joint-messages';
 import { JointBranchActions } from './JointBranchActions';
 import { useReviewPromotion, type PromoteReview, type ReviewTransition } from './TeamReviewBaseActions';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
+import { jointTest, reviewableGroup as ready } from '../team-manager-evidence';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { createPortal } from 'react-dom';
@@ -34,12 +35,11 @@ const short = (id: string) => id.slice(0, 8);
 const cardNumber = (id: string) => '#' + id.slice(0, 6);
 const states = { waiting: 'Wartet', running: 'In Arbeit', blocked: 'Klärung nötig', failed: 'Nacharbeit nötig',
   unchecked: 'Läufe beendet', passed: 'Läufe beendet' };
-const resultLabel = (group: TeamManagerGroupStatus) => group.combinedTest
-  ? group.combinedTest.state === 'passed' ? 'Gemeinsamer npm-Test bestanden' : 'Gemeinsamer npm-Test fehlgeschlagen'
-  : states[group.state];
-const ready = (group: TeamManagerGroupStatus) => !group.stale && !group.locked && !group.combinedTest &&
-  (group.state === 'passed' || (group.state === 'unchecked' && !group.check)) &&
-  group.runs.length === group.cardIds.length && group.runs.every(r => !!r.runId && r.state === 'finished');
+function resultLabel(group: TeamManagerGroupStatus) {
+  const test = jointTest(group);
+  return test ? test.state === 'passed' ? 'Gemeinsamer npm-Test bestanden' : 'Gemeinsamer npm-Test fehlgeschlagen'
+    : states[group.state];
+}
 const safeMessages = new Set<string>(Object.values(jointMessage));
 const message = (reason: unknown) => {
   const value = (reason instanceof Error ? reason.message : String(reason))
@@ -189,6 +189,12 @@ export function TeamJointResults(props: Props) {
     {open && createPortal(<ResultsDialog key={[props.workspaceId, props.projectId, props.memberId, props.groupId].join('/')}
       {...props} {...monitoring} latest={latest} close={() => setOpen(false)} />, document.body)}
   </>;
+}
+
+/** Open a particular agreement from a manager hint without a second trigger or a project-wide default. */
+export function TeamJointReview(props: Props & { groupId: string; close: () => void }) {
+  const monitoring = useWatch(props, props.members?.some(m => m.id === props.memberId && m.role === 'owner') === true);
+  return createPortal(<ResultsDialog key={props.groupId} {...props} {...monitoring} />, document.body);
 }
 
 type DialogProps = Props & WatchProps & { latest?: string; close: () => void };

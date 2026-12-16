@@ -55,7 +55,7 @@
 .manager-signal-cards bdi { min-width: 0; overflow-wrap: anywhere; }
 .manager-signal-cards :is(span, small) { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; flex: none; }
 .manager-signal-cards svg { flex: none; }
-.manager-signal-review { margin-top: 10px; }
+.manager-signal-review, .manager-signal-results { margin-top: 10px; }
 .manager-signal-dialog :is(button,input,textarea,select) { scroll-margin-block: 84px 18px; }
 .manager-signal-dialog :is(button, input, textarea, select):focus-visible {
   outline: 2px solid var(--focus);

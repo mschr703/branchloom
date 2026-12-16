@@ -544,7 +544,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent}
       results={!managerOffline && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
         board={board} memberId={memberId} members={members} onCard={openCard} />}
-      attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} board={board}
+      attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}
         roleRevision={members?.find(member => member.id === memberId)?.roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
         offline={Boolean(error)} overview={overview} onOpenCard={openCard} />} />}
     {!status && !board && <p className="team-workspace-muted" role="status">Verlauf wird geladen …</p>}

@@ -571,7 +571,7 @@ function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, p
         const label = (card.memberRun?.actorName ?? 'Host') + ' · ' + card.title;
         return <button type="button" key={card.id} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
       })}</div> : null}
-    {board && ownMemberId && <TeamManagerAttention canManage={!!rights?.canCreateCard}
+    {board && ownMemberId && <TeamManagerAttention members={members} canManage={!!rights?.canCreateCard}
       roleRevision={members?.find(member => member.id === ownMemberId)?.roleRevision} key={ownMemberId + projectId} workspaceId={workspaceId}
       projectId={projectId} memberId={ownMemberId} board={board} offline={offline} onOpenCard={switchDetail} />}
     {board && ownMemberId && <TeamFollowNotice key={'follow:' + ownMemberId + projectId} workspaceId={workspaceId}

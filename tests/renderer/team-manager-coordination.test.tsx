@@ -519,6 +519,73 @@ it('requires the exact latest producer for a handoff and never suggests starting
   expect(managerReportKey({ ...data, observedAt: 'later' })).toBe(managerReportKey(data));
 });
 
+function finished(overrides: Partial<TeamManagerGroupStatus> = {}): TeamManagerGroupStatus {
+  return { ...group, state: 'passed', check, detail: 'Die Feldnamen stimmen überein.',
+    runs: group.runs.map(r => ({ ...r, state: 'finished', runId: r.cardId + '-result' })), ...overrides };
+}
+
+it('separates field matches, shared reports and current combined tests for the same set of runs', () => {
+  const data = linkedBoard();
+  const linked = (value: TeamManagerGroupStatus) => managerSignals(data, { ...overview, groups: [value] });
+  const result = finished();
+  expect(linked(result)).toMatchObject([{ kind: 'check', results: 'review', title: 'Felder passen · Funktionstest offen' }]);
+  data.cards[0]!.coordination!.reportSharedAt = stamp;
+  expect(linked(result)[0]?.results).toBe('review');
+  data.cards[1]!.coordination!.reportSharedAt = stamp;
+  expect(linked(result)).toMatchObject([{ kind: 'check', results: 'report', title: 'Prüfbericht geteilt' }]);
+  const combinedTest = { state: 'passed' as const, head: 'a'.repeat(40), at: stamp, detail: 'npm-Test' };
+  expect(linked(finished({ combinedTest }))).toEqual([]);
+  expect(linked(finished({ combinedTest: { ...combinedTest, head: '0'.repeat(40) } }))[0]?.title).toBe('Prüfnachweis fehlt');
+  expect(linked(finished({ locked: true }))).toEqual([]);
+  expect(linked(finished({ runs: result.runs.map(r => ({ ...r, runId: 'duplicate' })) }))).toEqual([]);
+  expect(linked(finished({ runs: result.runs.map(r => ({ ...r, runId: null })) }))).toEqual([]);
+  expect(linked(finished({ state: 'unchecked' }))[0]?.results).toBeUndefined();
+  expect(linked(finished({ state: 'unchecked', check: undefined }))[0]?.results).toBe('report');
+  data.cards[0]!.revision++;
+  expect(linked(result)).toEqual([]);
+});
+
+it('opens only the indicated group with fresh membership checks and leaves the grants untouched', async () => {
+  const ui = await attention();
+  const report = { ...overview, groups: [finished()] };
+  const readResult = vi.fn(async () => { throw Error('unavailable'); });
+  const share = vi.fn();
+  Object.assign(window.studio, { teamJointOverview: readResult, teamJointShare: share });
+  ui.read.mockResolvedValue({ ...report, groups: [finished({ groupId: 'another' }), finished()] });
+  await ui.render('member', report, linkedBoard());
+  expect(readResult).not.toHaveBeenCalled();
+  await ui.click('.manager-signal-summary');
+  expect(ui.find('.manager-signal-results')?.textContent).toBe('Ergebnisse ansehen');
+  await ui.click('.manager-signal-results');
+  expect(ui.read).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
+  expect(readResult).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: 'member', groupId: 'group', revision: 4 });
+  expect(ui.find('.joint-sheet [role=alert]')?.textContent).toContain('Projektberechtigung');
+  await ui.render('other', report, linkedBoard());
+  expect(ui.find('.joint-sheet')).toBeNull();
+  expect(ui.find('.manager-signal-dialog')).toBeNull();
+  expect(share).not.toHaveBeenCalled();
+  expect(ui.save).not.toHaveBeenCalled();
+  expect(ui.analyze).not.toHaveBeenCalled();
+});
+
+it('does not silently switch to another result when the group disappears after the report was shared', async () => {
+  const ui = await attention();
+  const readResult = vi.fn();
+  Object.assign(window.studio, { teamJointOverview: readResult });
+  const data = linkedBoard();
+  for (const card of data.cards) card.coordination!.reportSharedAt = stamp;
+  ui.read.mockResolvedValue({ ...overview, groups: [finished({ groupId: 'newer' })] });
+  await ui.render('member', { ...overview, groups: [finished()] }, data);
+  await ui.click('.manager-signal-summary');
+  expect(ui.find('.manager-signal-results')?.textContent).toBe('Prüfbericht ansehen');
+  await ui.click('.manager-signal-results');
+  expect(ui.find('.joint-sheet')?.textContent).toContain('Absprache nicht mehr verfügbar');
+  expect(readResult).not.toHaveBeenCalled();
+  await ui.click('.joint-sheet [aria-label="Ergebnisse schließen"]');
+  expect(ui.find('.joint-sheet')).toBeNull();
+  expect(ui.find('.manager-signal-dialog')).not.toBeNull();
+});
+
 async function attention() {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

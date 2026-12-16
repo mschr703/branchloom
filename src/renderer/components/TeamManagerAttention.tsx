@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, ChevronRight, GitPullRequestArrow, X } from 'lucide-react';
-import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
+import { TeamJointReview } from './TeamJointResults';
 import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
 import './team-manager-attention.css';
 
 type Props = {
   workspaceId: string; projectId: string; memberId: string; board: CollaborativeTeamBoard; offline: boolean;
   onOpenCard: (id: string) => void;
+  members?: TeamProjectMember[] | null;
   /** A fresh workspace denial overrides an older report. Only a report can grant a review. */
   canManage?: boolean;
   roleRevision?: number;
@@ -59,7 +61,8 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
   return localRead && last?.key === key ? last.data : null;
 }
 
-function SignalRow({ signal, open, onReview }: {
+function SignalRow({ signal, open, onReview, onResults }: {
+  onResults: (groupId: string) => void;
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
 }) {
   const { proposal, group } = signal;
@@ -75,6 +78,11 @@ function SignalRow({ signal, open, onReview }: {
         <ArrowUpRight size={14} aria-hidden="true" />
       </button>;
     })}</div>
+    {signal.results && group && typeof window.studio.teamJointOverview === 'function' &&
+      <button type="button" className="secondary-button small manager-signal-results" aria-haspopup="dialog"
+        onClick={() => onResults(group.groupId)}>
+        {signal.results === 'report' ? 'Prüfbericht ansehen' : 'Ergebnisse ansehen'}
+      </button>}
     {proposal && typeof window.studio.saveTeamCoordination === 'function' &&
       <button type="button" className="secondary-button small manager-signal-review" data-signal={signal.id}
         onClick={() => onReview(proposal)}>
@@ -89,6 +97,7 @@ function SignalDialog({ scope, signals, limited, close, refresh }: {
   const ref = useRef<HTMLDialogElement>(null);
   const returnTo = useRef<string | null>(null);
   const title = useId();
+  const [results, setResults] = useState<string | null>(null);
   const [draft, setDraft] = useState<TeamManagerProposal | null>(null);
   const [saved, setSaved] = useState('');
   const [saving, setSaving] = useState(false);
@@ -147,10 +156,12 @@ function SignalDialog({ scope, signals, limited, close, refresh }: {
       </div> : <>
         <p className="manager-signal-source">Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.</p>
         {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
-        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open}
+        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open} onResults={setResults}
           onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />)}</ul>
           : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}
       </>}
+    {results && <TeamJointReview workspaceId={scope.workspaceId} projectId={scope.projectId} memberId={scope.memberId}
+      members={scope.members ?? null} board={scope.board} groupId={results} onCard={open} close={() => setResults(null)} />}
   </dialog>;
 }
 
