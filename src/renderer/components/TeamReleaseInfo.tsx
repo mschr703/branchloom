@@ -21,7 +21,9 @@ function message(error: unknown, en: boolean): string {
 }
 
 function sizeLabel(bytes: number, en: boolean) {
-  return new Intl.NumberFormat(en ? 'en' : 'de', { maximumFractionDigits: 1, style: 'unit', unit: 'megabyte' }).format(bytes / 1_000_000);
+  const [unit, scale] = bytes < 1000 ? ['byte', 1] as const
+    : bytes < 1_000_000 ? ['kilobyte', 1000] as const : ['megabyte', 1_000_000] as const;
+  return new Intl.NumberFormat(en ? 'en' : 'de', { maximumFractionDigits: 1, style: 'unit', unit }).format(bytes / scale);
 }
 
 interface Props extends CloudUpdateScope { revision: string | null; en: boolean }
@@ -91,7 +93,7 @@ export function TeamReleaseInfo({ workspaceId, expectedMemberId, revision, en }:
         </button>}
       </dd>
     </div>
-    {!!error && <div><dt>{en ? 'Notice' : 'Hinweis'}</dt><dd role="alert">{message(error, en)}</dd></div>}
+    {!!error && !info?.windows && <div><dt>{en ? 'Notice' : 'Hinweis'}</dt><dd role="alert">{message(error, en)}</dd></div>}
     {info?.windows && <div><dt>{en ? 'Windows package' : 'Windows-Paket'}</dt>
       <dd className="team-release-download">
         {saving ? <>
@@ -110,6 +112,7 @@ export function TeamReleaseInfo({ workspaceId, expectedMemberId, revision, en }:
             <Download size={15} aria-hidden />{en ? 'Save ZIP' : 'ZIP speichern'}
           </button>
           <span>{sizeLabel(info.windows.size, en)}</span>
+          {!!error && <span role="alert">{message(error, en)}</span>}
           {status === 'saved' && <span role="status">{en ? 'ZIP verified and saved.' : 'ZIP geprüft und gespeichert.'}</span>}
           {status === 'cancelled' && <span role="status">{en ? 'Download cancelled.' : 'Download abgebrochen.'}</span>}
         </>}

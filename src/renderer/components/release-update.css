@@ -18,6 +18,13 @@
 .release-build-info .team-release-download { row-gap: 10px; }
 .team-release-download progress { width: min(100%, 12rem); height: 6px; accent-color: var(--text); }
 .team-release-download small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.team-release-download [role="alert"] { flex-basis: 100%; overflow-wrap: anywhere; }
+.team-release-download:has(progress) { display: grid; grid-template-columns: minmax(40px, 12rem) auto auto; }
+.team-release-download:has(progress) small { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .team-release-download:has(progress) { grid-template-columns: minmax(0, 1fr) auto; }
+  .team-release-download:has(progress) progress { grid-column: 1 / -1; width: 100%; }
+}
 .release-build-info :is(button, progress):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 @media (max-width: 650px) {
   .release-build-info button { min-height: 44px; }

@@ -66,6 +66,21 @@ it('does not advertise a service on self-hosted workspaces or when a different m
   } finally { await view.close(); }
 });
 
+it('keeps destination errors with the file chooser and preserves the option to retry', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    view.api.saveCloudDesktop.mockRejectedValueOnce(new Error('CLOUD_EXISTS'));
+    const button = view.button('ZIP speichern');
+    await act(async () => button.click());
+    expect(view.panel().querySelector('.team-release-download [role=alert]')?.textContent).toContain('vorhandene Datei');
+    expect(view.button('ZIP speichern')).toBeDefined();
+    await act(async () => view.button('ZIP speichern').click());
+    expect(view.panel().querySelector('[role=alert]')).toBeNull();
+    expect(view.panel().textContent).toContain('ZIP geprüft und gespeichert.');
+  } finally { await view.close(); }
+});
+
 it('shows only received bytes from the active save and cancels that request when leaving', async () => {
   const view = setup();
   try {
@@ -80,6 +95,7 @@ it('shows only received bytes from the active save and cancels that request when
     expect(view.panel().querySelector('progress')).toBeNull();
     await act(async () => view.emit({ requestId: input.requestId, received: 2000, size: 4000 }));
     expect(view.panel().querySelector('progress')?.value).toBe(2000);
+    expect(view.panel().querySelector('.team-release-download')?.textContent).toMatch(/2\s*kB\s*\/\s*4\s*kB/i);
     await act(async () => view.emit({ requestId: input.requestId, received: 4000, size: 4000 }));
     expect(view.panel().textContent).toContain('Datei wird geprüft');
     await view.render('other');
