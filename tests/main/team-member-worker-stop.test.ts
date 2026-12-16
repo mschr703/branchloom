@@ -4,8 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runLocalMemberProcess, runTeamMemberWorker } from '../../src/main/team-member-worker';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { TeamMemberReportOutboxStore, type PendingTeamMemberReport } from '../../src/main/team-member-report-outbox';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 
 const { launch, git } = vi.hoisted(() => ({ launch: vi.fn(), git: vi.fn() }));
 vi.mock('node:child_process', async original => ({
@@ -18,6 +20,99 @@ function syntheticChild(pid: number) {
     pid, exitCode: null as number | null, signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
   });
 }
+
+// Drive the real worker and report queue with synthetic process events, including Windows-only
+// exit values which would be truncated by a process actually launched on POSIX.
+function completedWorker(code: number, available = vi.fn(async () => true)) {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-worker-report-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const checkoutPath = join(root, 'checkout');
+  mkdirSync(checkoutPath);
+  const now = new Date().toISOString();
+  const scope = { workspaceId: randomUUID(), projectId: randomUUID(), cardId: randomUUID(),
+    mutationId: randomUUID(), deviceId: randomUUID() };
+  const run: TeamMemberRun = { ...scope, id: randomUUID(), actorId: randomUUID(), cardRevision: 0,
+    baseCommit: 'a'.repeat(40), cardTitle: 'Synthetic', cardBrief: '', state: 'reserved',
+    createdAt: now, updatedAt: now, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    exitCode: null, stopRequestedAt: null, changedPaths: [] };
+  git.mockReset().mockImplementation((_command: string, args: string[]) => ({ status: 0,
+    stdout: args.includes('--show-toplevel') ? checkoutPath : args.includes('diff') ? '' :
+      args.includes('ls-files') ? 'result.json\0' : run.baseCommit }));
+  launch.mockReset().mockImplementationOnce(() => {
+    const agent = syntheticChild(1234);
+    queueMicrotask(() => { agent.emit('spawn'); agent.emit('exit', code); agent.emit('close', code); });
+    return agent;
+  });
+  const secure = { isAsyncEncryptionAvailable: available,
+    encryptStringAsync: vi.fn(async (value: string) => Buffer.from(Buffer.from(value).toString('base64'))),
+    decryptStringAsync: async (bytes: Buffer) => ({ result: Buffer.from(bytes.toString(), 'base64').toString(), shouldReEncrypt: false }) };
+  const outbox = new TeamMemberReportOutboxStore(root, secure);
+  const beforeSend: PendingTeamMemberReport[] = [];
+  const send = vi.fn<TeamMemberRunRemote['reportMemberRun']>(async report => {
+    if (report.state !== 'running') beforeSend.push(...await outbox.list());
+    return { ...run, state: report.state, changedPaths: report.changedPaths ?? [], exitCode: report.exitCode ?? null };
+  });
+  const session = { memberId: run.actorId, assertCurrent: vi.fn(async () => {}) };
+  const reserve = vi.fn(async () => ({ run, repeated: false }));
+  const claim = vi.fn(async () => ({ run: { ...run, state: 'dispatching' as const }, claimed: true }));
+  const execute = () => runTeamMemberWorker({ ...scope, checkoutPath, worktreeBase: join(root, 'trees'),
+    agent: { id: randomUUID(), name: 'Synthetic', kind: 'custom', command: process.execPath,
+      args: ['{prompt}'], model: null, enabled: true },
+    expectedRevision: 0, checkoutSession: session, reportOutbox: outbox,
+    remote: { reserveMemberRun: reserve, claimMemberRun: claim, reportMemberRun: send, cancelMemberRun: vi.fn() } });
+  return { run, outbox, send, reserve, claim, execute, beforeSend, session, encrypt: secure.encryptStringAsync };
+}
+
+it.each([[-1, null], [256, null], [0xc000013a, null], [255, 255]])(
+  'reports platform exit %i as a confirmed failure with a portable code or null', async (actual, expected) => {
+    const f = completedWorker(actual!);
+    await expect(f.execute()).resolves.toMatchObject({ state: 'failed', exitCode: expected, reportConfirmed: true });
+    expect(f.beforeSend).toMatchObject([{ state: 'failed', exitCode: expected, runId: f.run.id, changedPaths: ['result.json'] }]);
+    expect(f.send.mock.calls.map(([r]) => [r.state, r.expectedMemberId])).toEqual([
+      ['running', f.run.actorId], ['failed', f.run.actorId],
+    ]);
+    expect(await f.outbox.list()).toEqual([]);
+  });
+
+it('retries first key acquisition once and sends only the persisted receipt for the original run', async () => {
+  const f = completedWorker(0, vi.fn(async () => true).mockResolvedValueOnce(false));
+  await expect(f.execute()).resolves.toMatchObject({ state: 'succeeded', exitCode: 0, reportConfirmed: true });
+  const { workspaceId, projectId, deviceId, actorId, id: runId, cardId } = f.run;
+  const receipt = { workspaceId, projectId, deviceId, runId, state: 'succeeded', exitCode: 0, changedPaths: ['result.json'] };
+  expect(f.beforeSend).toEqual([{ ...receipt, actorId, cardId }]);
+  expect(f.send.mock.calls.map(([report]) => report)).toEqual([
+    { workspaceId, projectId, deviceId, runId, expectedMemberId: actorId, state: 'running' },
+    { ...receipt, expectedMemberId: actorId },
+  ]);
+  expect(f.reserve).toHaveBeenCalledOnce();
+  expect(f.claim).toHaveBeenCalledOnce();
+  expect(launch).toHaveBeenCalledOnce();
+  expect(f.encrypt).toHaveBeenCalledOnce();
+  expect(await f.outbox.list()).toEqual([]);
+});
+
+it.each(['permanent', 'signed out', 'changed during retry'])('does not send after storage or identity loss (%s)', async mode => {
+  const available = vi.fn(async () => true);
+  const f = completedWorker(0, available);
+  const deny = () => f.session.assertCurrent.mockRejectedValue(new TeamRemoteAccessDeniedError(403));
+  available.mockImplementationOnce(async () => {
+    if (mode === 'signed out') deny();
+    return false;
+  }).mockImplementationOnce(async () => {
+    if (mode === 'changed during retry') deny();
+    return mode !== 'permanent';
+  });
+  await expect(f.execute()).resolves.toMatchObject({ state: 'succeeded', reportConfirmed: false });
+  expect(available).toHaveBeenCalledTimes(mode === 'signed out' ? 1 : 2);
+  expect(f.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'running', expectedMemberId: f.run.actorId }));
+  expect(launch).toHaveBeenCalledOnce();
+  if (mode === 'changed during retry') {
+    expect(await f.outbox.list()).toMatchObject([{ actorId: f.run.actorId, runId: f.run.id }]);
+  } else {
+    expect(f.encrypt).not.toHaveBeenCalled();
+    expect(await f.outbox.list()).toEqual([]);
+  }
+});
 
 function start() {
   const agent = syntheticChild(1234);

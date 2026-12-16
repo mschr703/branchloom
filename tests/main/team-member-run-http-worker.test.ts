@@ -71,7 +71,8 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     const remote: TeamMemberRunRemote = {
       reserveMemberRun: (input) => call(`/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`, input),
       claimMemberRun: (input) => call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, input),
-      reportMemberRun: async (input) => (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
+      reportMemberRun: async ({ expectedMemberId: _local, ...input }) =>
+        (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
       cancelMemberRun: async (input) => (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, input)).run,
     };
     const output: string[] = [];
@@ -172,7 +173,7 @@ it('runs two members on separate cards with personal CLIs and independent worktr
         `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`, input),
       claimMemberRun: (input) => call(credential,
         `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, input),
-      reportMemberRun: async (input) => (await call(credential,
+      reportMemberRun: async ({ expectedMemberId: _local, ...input }) => (await call(credential,
         `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
       cancelMemberRun: async (input) => (await call(credential,
         `/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, input)).run,
@@ -246,7 +247,8 @@ it('does not repeat a local CLI after a lost claim or final-report response', as
     const realRemote: TeamMemberRunRemote = {
       reserveMemberRun: (input) => call(`/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`, input),
       claimMemberRun: (input) => call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, input),
-      reportMemberRun: async (input) => (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
+      reportMemberRun: async ({ expectedMemberId: _local, ...input }) =>
+        (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, input)).run,
       cancelMemberRun: async (input) => (await call(`/v1/projects/${input.projectId}/member-runs/${input.runId}/cancel`, input)).run,
     };
     const workerInput = (cardId: string) => ({ remote: realRemote, workspaceId: owner.workspaceId,

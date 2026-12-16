@@ -162,13 +162,16 @@ it.each(['revision', 'scope', 'aborted', 'offline'])('does not spawn after a fai
 it('retains the failed terminal report without retrying the start when access is revoked after claim', async () => {
   const f = coordinatedFixture();
   f.read.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
-  const reportOutbox = { enqueue: vi.fn(async () => {}), acknowledge: vi.fn(async () => {}) };
+  const reportOutbox = { enqueue: vi.fn<TeamMemberReportOutboxStore['enqueue']>(async () => {}), acknowledge: vi.fn(async () => {}) };
   const reportMemberRun = vi.fn(async () => { throw new TeamRemoteAccessDeniedError(403); });
   const result = await runTeamMemberWorker({ ...f.input, remote: { ...f.remote, reportMemberRun }, reportOutbox });
   expect(result).toMatchObject({ state: 'failed', reportConfirmed: false, exitCode: null,
     startError: expect.stringContaining('Teamzugriff') });
-  expect(reportMemberRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', runId: f.run.id }));
-  expect(reportOutbox.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', runId: f.run.id }));
+  expect(reportMemberRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    state: 'failed', runId: f.run.id, expectedMemberId: f.run.actorId }));
+  expect(reportOutbox.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', runId: f.run.id }),
+    expect.any(Function));
+  await expect(reportOutbox.enqueue.mock.calls[0]![1]!()).rejects.toThrow('did not confirm');
   expect(reportOutbox.acknowledge).not.toHaveBeenCalled();
   expect(f.calls).toEqual(['reserve', 'preview', 'claim', 'refresh']);
   expect(existsSync(join(result.worktreePath, 'src', 'member.txt'))).toBe(false);

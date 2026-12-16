@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 
 interface Encryptor {
@@ -26,6 +27,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const MAX_REPORTS = 100;
 const MAX_FILE = 80_000;
 
+class StorageUnavailable extends Error {
+  constructor() { super('Protected member report storage is unavailable.'); }
+}
+
 function checked(value: unknown): PendingTeamMemberReport {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Saved member report is invalid.');
   const item = value as Partial<PendingTeamMemberReport>;
@@ -45,7 +50,7 @@ function checked(value: unknown): PendingTeamMemberReport {
   return { workspaceId: item.workspaceId!, projectId: item.projectId!, cardId: item.cardId!,
     runId: item.runId!, actorId: item.actorId!, deviceId: item.deviceId!, state: item.state!,
     exitCode: item.exitCode!, changedPaths: [...item.changedPaths],
-    ...(item.managerProof ? { managerProof: item.managerProof } : {}) };
+    ...(item.managerProof ? { managerProof: { ...item.managerProof, keys: [...item.managerProof.keys] } } : {}) };
 }
 
 /** Local, encrypted terminal-report intent. It has no reserve, claim, or CLI launch operation. */
@@ -65,19 +70,30 @@ export class TeamMemberReportOutboxStore {
       item.deviceId === filter.deviceId) : items;
   }
 
-  async enqueue(input: PendingTeamMemberReport): Promise<void> {
+  async enqueue(input: PendingTeamMemberReport, beforeRetry?: () => Promise<void>): Promise<void> {
+    const item = checked(input);
     await this.mutate(async () => {
-      const item = checked(input);
-      const items = await this.read();
-      const previous = items.find((saved) => saved.runId === item.runId);
-      if (previous) {
-        if (JSON.stringify(previous) !== JSON.stringify(item))
-          throw new Error('Member run already has a different terminal report.');
-        return;
+      try { await this.append(item); }
+      catch (error) {
+        if (!(error instanceof StorageUnavailable)) throw error;
+        // Keep the writer lock and recheck the run ID on disk in case the first rename took effect.
+        await delay(200);
+        await beforeRetry?.();
+        await this.append(item);
       }
-      if (items.length >= MAX_REPORTS) throw new Error('Member report outbox is full. Reconnect before starting more work.');
-      await this.write([...items, item]);
     });
+  }
+
+  private async append(item: PendingTeamMemberReport): Promise<void> {
+    const items = await this.read();
+    const previous = items.find((saved) => saved.runId === item.runId);
+    if (previous) {
+      if (JSON.stringify(previous) !== JSON.stringify(item))
+        throw new Error('Member run already has a different terminal report.');
+      return;
+    }
+    if (items.length >= MAX_REPORTS) throw new Error('Member report outbox is full. Reconnect before starting more work.');
+    await this.write([...items, item]);
   }
 
   async acknowledge(input: { workspaceId: string; projectId: string; runId: string;
@@ -98,6 +114,10 @@ export class TeamMemberReportOutboxStore {
     return result;
   }
 
+  private async requireEncryption(): Promise<void> {
+    if (!await this.secure.isAsyncEncryptionAvailable().catch(() => false)) throw new StorageUnavailable();
+  }
+
   private async read(): Promise<PendingTeamMemberReport[]> {
     let sealed: Buffer;
     try { sealed = await readFile(this.file); }
@@ -105,8 +125,8 @@ export class TeamMemberReportOutboxStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw new Error('Saved member reports could not be read.');
     }
-    if (sealed.length > MAX_FILE * 2 || !await this.secure.isAsyncEncryptionAvailable())
-      throw new Error('Protected member report storage is unavailable.');
+    if (!sealed.length || sealed.length > MAX_FILE * 2) throw new Error('Saved member report size is invalid.');
+    await this.requireEncryption();
     try {
       const decrypted = await this.secure.decryptStringAsync(sealed);
       if (decrypted.result.length > MAX_FILE) throw new Error('Saved member reports are too large.');
@@ -122,15 +142,26 @@ export class TeamMemberReportOutboxStore {
 
   private async write(items: PendingTeamMemberReport[]): Promise<void> {
     if (!items.length) { await rm(this.file, { force: true }); return; }
-    if (!await this.secure.isAsyncEncryptionAvailable())
-      throw new Error('Protected member report storage is unavailable.');
     const serialized = JSON.stringify(items);
     if (serialized.length > MAX_FILE) throw new Error('Member report outbox is full. Reconnect before starting more work.');
-    const sealed = await this.secure.encryptStringAsync(serialized);
+    await this.requireEncryption();
+    let sealed: Buffer;
+    try { sealed = await this.secure.encryptStringAsync(serialized); }
+    catch { throw new StorageUnavailable(); }
+    if (!Buffer.isBuffer(sealed) || !sealed.length || sealed.length > MAX_FILE * 2)
+      throw new Error('Protected member report size is invalid.');
     const temporary = `${this.file}.${randomUUID()}.tmp`;
+    let written = false;
     try {
       await writeFile(temporary, sealed, { mode: 0o600, flag: 'wx' });
+      written = true;
       await rename(temporary, this.file);
-    } finally { await rm(temporary, { force: true }); }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (written || code !== 'EEXIST') await rm(temporary, { force: true });
+      if (code && ['EBUSY', 'EAGAIN', 'EINTR', 'EPERM', 'EMFILE', 'ENFILE', 'ETIMEDOUT'].includes(code))
+        throw new StorageUnavailable();
+      throw error;
+    }
   }
 }

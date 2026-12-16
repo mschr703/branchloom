@@ -34,7 +34,7 @@ export interface TeamMemberRunRemote {
   teamCoordination?(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   postTeamCoordination?(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot>;
-  reportMemberRun(input: WorkerTarget & { state: 'running' | 'succeeded' | 'failed';
+  reportMemberRun(input: WorkerTarget & { expectedMemberId?: string; state: 'running' | 'succeeded' | 'failed';
     exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun>;
   cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
 }
@@ -300,6 +300,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const run = reserve.run;
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
+  const reportTarget = { ...target, expectedMemberId: run.actorId };
   const emit = (type: 'state' | 'output' | 'raw', data: string) => {
     try { input.onEvent?.({ type, data, actorId: run.actorId, runId: run.id }); }
     catch { /* A local view cannot change the durable run. */ }
@@ -389,7 +390,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       runningReport = Promise.resolve().then(() => input.checkoutSession?.assertCurrent())
         .then(() => {
           input.follow?.assertLocal();
-          return input.remote.reportMemberRun({ ...target, state: 'running' });
+          return input.remote.reportMemberRun({ ...reportTarget, state: 'running' });
         })
         .then((reported) => {
           if (reported.id !== run.id || reported.workspaceId !== run.workspaceId ||
@@ -507,8 +508,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       if (error instanceof ProcessStopUnconfirmedError) throw error;
       if (localSignal.aborted) startError = input.follow ? 'Vorgemerkter Lauf gestoppt.' : input.correction ? 'Korrektur gestoppt.'
         : 'Agent nicht gestartet. Der Lauf wurde vor dem Start gestoppt.';
-      else if (error instanceof TeamRemoteAccessDeniedError)
+      else if (error instanceof TeamRemoteAccessDeniedError) {
+        reportRejected = true;
         startError = 'Agent nicht gestartet. Prüfe, ob der Lauf gestoppt oder dein Teamzugriff entzogen wurde.';
+      }
       processResult = null;
     } finally {
       revoke();
@@ -521,6 +524,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       if (heartbeat) clearInterval(heartbeat);
     }
     if (runningReport) await runningReport;
+    // Platform-specific failure codes (for example Windows NTSTATUS) cannot be sent as portable
+    // exit codes. Never truncate to a byte: that could turn a failure into success.
+    if (processResult !== null && (!Number.isSafeInteger(processResult) || processResult < 0 || processResult > 255))
+      processResult = null;
     let paths: string[] = [];
     try { paths = collectTeamMemberChangedPaths(path, run.baseCommit); }
     catch { processResult = null; }
@@ -540,7 +547,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       ? collectManagerProof({ check, groupId: binding.id, revision: binding.revision, cardId: run.cardId,
         worktreePath: path, changedPaths: paths }) : null;
     if (binding && state === 'succeeded' && input.onCoordinatedResult) {
-      try { input.onCoordinatedResult(run, binding, paths); }
+      try { input.onCoordinatedResult(run, binding, [...paths]); }
       catch { emit('state', 'Für die gemeinsame Vorschau konnte kein lokaler Dateinachweis erstellt werden.'); }
     }
     const receipt = proof ? { managerProof: proof } : {};
@@ -559,8 +566,12 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     // failure, but may never resurrect an unconfirmed successful automatic run.
     const queue = automatic && state === 'succeeded' ? undefined : input.reportOutbox;
     if (queue) {
-      try { await queue.enqueue(terminalReport); }
-      catch {
+      try {
+        await queue.enqueue(terminalReport, async () => {
+          if (reportRejected) throw new Error('The coordinator did not confirm this member run.');
+          await input.checkoutSession?.assertCurrent();
+        });
+      } catch {
         emit('state', 'Final report could not be stored locally. The coordinator run remains uncertain.');
         return result(false);
       }
@@ -568,7 +579,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     let reportConfirmed = false;
     try {
       if (!automatic || state !== 'succeeded') await input.checkoutSession?.assertCurrent();
-      const reported = await input.remote.reportMemberRun({ ...target, state, exitCode: processResult, changedPaths: paths, ...receipt });
+      const reported = await input.remote.reportMemberRun({ ...reportTarget, state, exitCode: processResult, changedPaths: paths, ...receipt });
       reportConfirmed = reported.id === run.id && reported.workspaceId === run.workspaceId &&
         reported.projectId === run.projectId && reported.cardId === run.cardId &&
         reported.actorId === run.actorId && reported.deviceId === run.deviceId &&
