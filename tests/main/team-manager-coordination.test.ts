@@ -63,7 +63,7 @@ async function fixture() {
     return target;
   };
   const status = async () => (await host.teamManagerCoordination(scope)).groups[0]!;
-  return { scope, host, one, two, store, guest, coordinatorUrl, save, a, b, execute, start, status, git };
+  return { scope, host, one, two, store, guest, owner, coordinatorUrl, save, a, b, execute, start, status, git };
 }
 
 it('keeps recommendations read-only and binds paid analysis and approval to distinct live permissions', async () => {
@@ -85,6 +85,30 @@ it('keeps recommendations read-only and binds paid analysis and approval to dist
   await expect(host.saveTeamCoordination({ ...save, check: { ...save.check, mappingFile: '../unsafe.json' } })).rejects.toThrow();
   store.db.prepare('UPDATE cards SET completed_at = ? WHERE id = ?').run(new Date().toISOString(), b);
   await expect(host.saveTeamCoordination(save)).rejects.toThrow();
+});
+
+it('negotiates manager direction in one request and preserves the exact earlier shape for older apps', async () => {
+  const { host, store, scope, owner, coordinatorUrl, a, b, execute } = await fixture();
+  const agent = store.saveAgent({ kind: 'codex', command: process.execPath, name: 'Manager', args: [], enabled: true, model: null });
+  const settings = await host.saveTeamManagerSettings({ workspaceId: scope.workspaceId, agentId: agent.id, expectedRevision: 0,
+    model: null, effort: null, initiative: 'attentive' });
+  execute.mockImplementation(async ({ outputPath }) => {
+    writeFileSync(outputPath, JSON.stringify({ proposals: [{ cardIds: [b, a], relation: 'order' }] }));
+  });
+  const body = { workspaceId: scope.workspaceId, expectedManagerId: agent.id, expectedManagerRevision: settings.revision };
+  const hints = await host.analyzeTeamCoordination({ ...scope, ...body, expectedMemberId: owner.owner.id });
+  expect(execute).toHaveBeenCalledOnce();
+  expect(execute.mock.calls[0]![0].stdin).toContain('producer first');
+  expect(hints).toMatchObject([{ cardIds: [b, a], source: 'manager', suggestedPredecessorId: b }]);
+  const legacy = await fetch(coordinatorUrl + '/v1/projects/' + scope.projectId + '/manager/coordination', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + owner.credential },
+    body: JSON.stringify(body),
+  });
+  expect(legacy.status).toBe(200);
+  expect(await legacy.json()).toStrictEqual(hints.map(({ suggestedPredecessorId: _hint, ...rest }) => rest));
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect((await host.teamManagerCoordination(scope)).groups).toEqual([]);
+  expect(store.db.prepare('SELECT COUNT(*) AS n FROM card_run_dependencies').get()).toEqual({ n: 0 });
 });
 
 const proof = (role: 'mapping' | 'records', key = 'a'): TeamManagerProof =>

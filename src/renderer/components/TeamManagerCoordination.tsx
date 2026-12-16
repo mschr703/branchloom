@@ -53,7 +53,7 @@ function unavailable(item: Item, cards: Map<string, Card>) {
   return item.cardIds.some(id => {
     const card = cards.get(id);
     return !Number.isSafeInteger(item.expectedCards[id]) || (card && card.revision !== item.expectedCards[id])
-      || (!('groupId' in item) && !!card?.coordination);
+      || (!('groupId' in item) && (!card || card.coordination || card.completedAt));
   });
 }
 
@@ -67,7 +67,11 @@ function proposalsFor(report: TeamManagerCoordinationOverview, suggestions: Team
   const candidates = preferLocal ? [...suggestions, ...report.proposals] : [...report.proposals, ...suggestions];
   for (const item of candidates) {
     const key = identity(item);
-    if (!distinct.has(key) && !item.cardIds.some(id => claimed.has(id)) && !unavailable(item, cards)) distinct.set(key, item);
+    if (item.cardIds.some(id => claimed.has(id)) || unavailable(item, cards)) continue;
+    const previous = distinct.get(key);
+    // A confirmed request for advice may add direction to an already detected pair.
+    if (!previous || (previous.source === 'evidence' && item.source === 'manager' && item.suggestedPredecessorId))
+      distinct.set(key, item);
   }
   return [...distinct.values()];
 }
@@ -325,6 +329,8 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const orderLocked = board.queueState === 'running' || board.projectPauseState !== 'active';
   const conflict = Boolean(row && (orderChanged || !latest || identity(row) !== identity(latest) || unavailable(row, cards)
     || row.cardIds.some(id => row.expectedCards[id] !== latest.expectedCards[id])
+    || ('source' in row && ('groupId' in latest || row.source !== latest.source || row.agreement !== latest.agreement
+      || row.reason !== latest.reason || row.suggestedPredecessorId !== latest.suggestedPredecessorId))
     || (review && (!review.current || 'groupId' in latest || latest.source !== 'evidence' || latest.agreement !== row.agreement
       || latest.reason !== review.proposal.reason || row.cardIds.some(id => !cards.has(id) || cards.get(id)?.completedAt)))
     || (saved && 'groupId' in latest && (saved.revision !== latest.revision || saved.expectedMessages !== latest.expectedMessages))));
@@ -404,6 +410,11 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const stateLabel = !ready ? 'Letzter Stand' : stale ? 'Erneut prüfen' :
       group && (group.combinedTest ? group.combinedTest.state === 'passed' ? 'Gemeinsamer Test bestanden' : 'Gemeinsamer Test fehlgeschlagen'
         : group.state === 'passed' && !matching ? 'Prüfbeleg fehlt' : status[group.state]);
+    const suggestion = 'source' in item && item.source === 'manager' && item.suggestedPredecessorId;
+    const advised = suggestion && directions(item, cards).find(pair => pair.before.id === suggestion);
+    const fixed = advised && directions(item, cards).some(pair =>
+      pair.after.runGate?.dependencies.some(link => link.prerequisiteCardId === pair.before.id));
+    const related = advised && report?.proposals.find(p => identity(p) === identity(item) && !unavailable(p, cards));
     const inspect = group?.cardIds.find(id => cards.has(id));
     return <li key={group?.groupId ?? identity(item)}>
       <div className="manager-row">
@@ -425,7 +436,12 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
             </button>}
         </div>
       </div>
-      {'reason' in item ? <p>{item.reason}</p> : <GroupEvidence group={item} cards={cards} />}
+      {'reason' in item ? <>
+        <p>{related ? related.reason : item.reason}</p>
+        {advised && !fixed && !full(advised) && <p>Vorschlag für den Start&ensp;
+          <bdi>{cardName(advised.before, advised.after)}</bdi> vor <bdi>{cardName(advised.after, advised.before)}</bdi>
+        </p>}
+      </> : <GroupEvidence group={item} cards={cards} />}
       {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
         onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
@@ -453,7 +469,10 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         <fieldset disabled={saving}>
           <label>Absprache für die Agenten
             <textarea required rows={3} maxLength={TEAM_AGREEMENT_LIMIT} value={draft.agreement}
-              onChange={event => setDraft({ ...draft, agreement: event.currentTarget.value })} />
+              onChange={event => {
+                const agreement = event.currentTarget.value;
+                setDraft(current => current ? { ...current, agreement } : null);
+              }} />
           </label>
           {!!choices.length && !conflict && <OrderChoice draft={draft} choices={choices} existing={existing}
             update={setDraft} disabled={!ready || locked || orderLocked || cardEditing} />}

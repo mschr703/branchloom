@@ -17,6 +17,7 @@ import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { TeamConnectionStore } from './team-connection-store';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
+import { managerProposal } from './team-manager-proposal';
 import { isVisualReviewer } from './visual-review-cli';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>;
@@ -45,30 +46,12 @@ function scopeOf(input: DeviceManagerScope): DeviceManagerScope {
 const matches = (a: DeviceManagerScope, b: DeviceManagerScope) =>
   a.workspaceId === b.workspaceId && a.projectId === b.projectId && a.memberId === b.memberId;
 
-/** Free-form model output never becomes a shared instruction. Only a manual save can create an agreement. */
-const suggestions = {
-  order: ['Die zweite Aufgabe könnte ein Ergebnis der ersten benötigen.',
-    'Haltet die Übergabe mit den genauen Feldnamen, Formaten oder Schnittstellen fest. Prüft beide Ergebnisse zusammen.'],
-  interface: ['Die Karten könnten dieselbe Schnittstelle verwenden.',
-    'Stimmt die Eingaben, die Rückgabe und die Behandlung von Fehlern ab. Prüft beide Seiten mit demselben Beispiel.'],
-  storage: ['Die Karten könnten dieselben gespeicherten Daten benötigen.',
-    'Klärt, welche Daten jede Karte liest oder ändert. Prüft gemeinsam das Speichern und erneute Öffnen.'],
-  presentation: ['Die Karten könnten verschiedene Teile derselben Ansicht betreffen.',
-    'Legt das Zusammenspiel der sichtbaren Elemente fest. Prüft gemeinsam die Darstellung auf schmalen und breiten Ansichten.'],
-  tests: ['Ein gemeinsamer Test könnte das Zusammenspiel dieser Karten prüfen.',
-    'Legt einen gemeinsamen Testfall und das erwartete Ergebnis fest. Haltet fest, wer den Test ausführt und das Ergebnis dokumentiert.'],
-  shared: ['Die Karten könnten voneinander abhängen.',
-    'Klärt, welches Ergebnis jede Karte liefert und wie ihr die Übergabe gemeinsam prüft.'],
-} as const;
 
 function proposals(result: DeviceManagerResult, targets: Target[]): TeamManagerProposal[] {
   return result.proposals.flatMap(({ cards, relation }) => {
     const selected = cards.map(number => targets[number - 1]!);
     if (!selected.every(card => card.available)) return [];
-    const [reason, agreement] = suggestions[relation];
-    return [{ cardIds: selected.map(card => card.id),
-      ...(relation === 'order' && selected.length === 2 ? { suggestedPredecessorId: selected[0]!.id } : {}),
-      expectedCards: Object.fromEntries(selected.map(card => [card.id, card.revision])), reason, agreement, source: 'manager' as const }];
+    return [managerProposal(selected, relation)];
   });
 }
 

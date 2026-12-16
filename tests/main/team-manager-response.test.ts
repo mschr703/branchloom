@@ -55,6 +55,19 @@ it('projects only bounded distinct proposals from the expected origin and detach
   expect(() => checkedManagerProposals([...proposals.slice(1), proposals[1]], 'evidence')).toThrow(invalid);
 });
 
+it('accepts a proposed predecessor only on one exact model-selected pair', () => {
+  const value = { ...proposal(), source: 'manager' };
+  const directed = { ...value, suggestedPredecessorId: value.cardIds[0] };
+  expect(checkedManagerProposals([directed], 'manager')).toEqual([directed]);
+  expect(checkedManagerProposals([value], 'manager')).toEqual([value]);
+  for (const id of [null, 2, '', randomUUID(), { id: value.cardIds[0] }]) {
+    expect(() => checkedManagerProposals([{ ...value, suggestedPredecessorId: id }], 'manager')).toThrow(invalid);
+  }
+  const three = selection(3);
+  expect(() => checkedManagerProposals([{ ...value, ...three, suggestedPredecessorId: three.cardIds[0] }], 'manager')).toThrow(invalid);
+  expect(() => checkedManagerProposals([{ ...directed, source: 'evidence' }], 'evidence')).toThrow(invalid);
+});
+
 it('rejects unknown structure, omitted revisions, invalid IDs and unshareable text in proposed links', () => {
   const valid = proposal();
   const id = valid.cardIds[0]!;

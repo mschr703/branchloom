@@ -11,6 +11,7 @@ import { assertProjectCanStart } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import { checkedCoordinationText } from './team-coordination';
+import { hostRelations, managerProposal } from './team-manager-proposal';
 import { readTeamManagerSettings, validManagerExpectation } from './team-manager-settings';
 import { requireTeamProjectCapability } from './team-workspace';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -49,20 +50,10 @@ const evidence = {
   field: ['Die Aufträge nennen denselben technischen Bezeichner.',
     'Stimmt Schreibweise, Typ und Bedeutung des Bezeichners ab. Prüft die Verwendung auf beiden Seiten mit demselben Beispiel.'],
 } as const;
-const suggestions = {
-  data: ['Eine Karte könnte Daten liefern, die eine andere benötigt.',
-    'Haltet fest, wer welche Daten liefert und wer sie verwendet. Prüft ein gemeinsames Beispiel und den Fall fehlender Daten.'],
-  interface: ['Die Karten könnten dieselbe Schnittstelle benötigen.',
-    'Stimmt die Schnittstelle vor der Umsetzung ab. Prüft Eingaben, Ausgaben und Fehlerfälle auf beiden Seiten.'],
-  order: ['Eine Aufgabe könnte vom Ergebnis einer anderen abhängen.',
-    'Klärt, welche Aufgabe zuerst ein Ergebnis liefern muss und wie die nächste Aufgabe es überprüft.'],
-  behavior: ['Die Karten könnten verschiedene Teile desselben Ablaufs betreffen.',
-    'Beschreibt den gemeinsamen Ablauf vom ersten Schritt bis zum erwarteten Ergebnis und testet ihn über die Kartengrenzen hinweg.'],
-} as const;
 
-function proposal(cards: Candidate[], [reason, agreement]: readonly [string, string], source: TeamManagerProposal['source']): TeamManagerProposal {
+function proposal(cards: Candidate[], [reason, agreement]: readonly [string, string]): TeamManagerProposal {
   return { cardIds: cards.map((card) => card.id), expectedCards: Object.fromEntries(cards.map((card) => [card.id, card.revision])),
-    reason, agreement, source };
+    reason, agreement, source: 'evidence' };
 }
 
 function safeText(value: string | null): string {
@@ -158,7 +149,7 @@ export function detectManagerRelations(store: StudioStore, projectId: string): T
   for (const group of sorted) {
     const members = [...group.cards];
     if (members.some((card) => assigned.has(card))) continue;
-    result.push(proposal(members, evidence[group.kind], 'evidence'));
+    result.push(proposal(members, evidence[group.kind]));
     for (const member of members) assigned.add(member);
     if (result.length === MAX_PROPOSALS) break;
   }
@@ -186,7 +177,7 @@ const schema = {
   properties: { proposals: { type: 'array', items: {
     type: 'object', additionalProperties: false, required: ['cardIds', 'relation'],
     properties: { cardIds: { type: 'array', items: { type: 'string' } },
-      relation: { type: 'string', enum: Object.keys(suggestions) } },
+      relation: { type: 'string', enum: Object.keys(hostRelations) } },
   } } },
 };
 
@@ -203,16 +194,16 @@ function readProposals(outputPath: string, cards: Candidate[]) {
   const remaining = new Map(cards.map((card) => [card.id, card]));
   return parsed.proposals.map((group: unknown) => {
     if (!group || typeof group !== 'object' || Object.keys(group).length !== 2 ||
-      !('relation' in group) || typeof group.relation !== 'string' || !Object.hasOwn(suggestions, group.relation) ||
+      !('relation' in group) || typeof group.relation !== 'string' || !Object.hasOwn(hostRelations, group.relation) ||
       !('cardIds' in group) || !Array.isArray(group.cardIds) || group.cardIds.length < 2 ||
-      group.cardIds.length > TEAM_CARD_LIMIT) throw invalid;
+      group.cardIds.length > TEAM_CARD_LIMIT || (group.relation === 'order' && group.cardIds.length !== 2)) throw invalid;
     const members = group.cardIds.map((id: unknown) => {
       const card = typeof id === 'string' && remaining.get(id);
       if (!card) throw invalid;
       remaining.delete(card.id);
       return card;
     });
-    return proposal(members, suggestions[group.relation as keyof typeof suggestions], 'manager');
+    return managerProposal(members, group.relation as keyof typeof hostRelations);
   });
 }
 
@@ -235,6 +226,7 @@ export async function suggestManagerRelations(store: StudioStore, input: Request
     'Use only these cards. Do not inspect files, use tools, browse, make changes or grant approval.',
     'Propose concrete dependencies even when the titles use different terms. Shared topics or generic headings alone are insufficient.',
     'Use data for producer/consumer, interface for a shared contract, order for prerequisites and behavior for one end-to-end interaction.',
+    'Only use order for a clear prerequisite. List exactly two IDs, producer first and dependent card second. Never guess a direction.',
     'Return JSON with at most 8 proposals, 2 to 8 distinct supplied card IDs per group, each ID at most once overall. Return an empty list if unsure.',
     'Cards: ' + JSON.stringify(catalog),
   ].join('\n');

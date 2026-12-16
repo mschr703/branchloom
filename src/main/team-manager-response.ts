@@ -41,9 +41,15 @@ export function checkedManagerProposals(value: unknown, source: TeamManagerPropo
   if (!Array.isArray(value) || value.length > 8 || (source !== 'manager' && source !== 'evidence')) invalid();
   const assigned = new Set<string>();
   return Array.from(value, (entry) => {
-    const item = record(entry, ['cardIds', 'expectedCards', 'agreement', 'reason', 'source']);
+    const item = record(entry, ['cardIds', 'expectedCards', 'agreement', 'reason', 'source',
+      ...(source === 'manager' ? ['suggestedPredecessorId'] : [])]);
     if (item.source !== source) invalid();
-    return { ...selection(item, assigned), reason: text(item.reason, TEAM_MESSAGE_LIMIT), source };
+    const pair = selection(item, assigned);
+    const result = { ...pair, reason: text(item.reason, TEAM_MESSAGE_LIMIT), source };
+    if (!Object.hasOwn(item, 'suggestedPredecessorId')) return result;
+    if (pair.cardIds.length !== 2 || !validManagerId(item.suggestedPredecessorId)
+      || !pair.cardIds.includes(item.suggestedPredecessorId)) invalid();
+    return { ...result, suggestedPredecessorId: item.suggestedPredecessorId };
   });
 }
 

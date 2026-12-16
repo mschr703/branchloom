@@ -902,9 +902,12 @@ export class TeamCoordinatorHttp {
         if (this.managerBriefBusy.has(projectId)) return reply(response, 429, { error: 'Manager busy.' });
         this.managerBriefBusy.add(projectId);
         try {
-          return reply(response, 200, await suggestManagerRelations(this.store, { credential: actorCredential,
+          const advice = await suggestManagerRelations(this.store, { credential: actorCredential,
             workspaceId: actor.workspaceId, projectId, expectedManagerId: value.expectedManagerId as string,
-            expectedManagerRevision: value.expectedManagerRevision as number }, this.managerExecutor));
+            expectedManagerRevision: value.expectedManagerRevision as number }, this.managerExecutor);
+          // Earlier clients validate the exact response shape. Never retry a billable analysis to negotiate support.
+          if (request.headers['x-branchloom-manager-order'] === '1') return reply(response, 200, advice);
+          return reply(response, 200, advice.map(({ suggestedPredecessorId: _hint, ...legacy }) => legacy));
         } finally { this.managerBriefBusy.delete(projectId); }
       }
       const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);

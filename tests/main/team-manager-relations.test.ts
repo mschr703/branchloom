@@ -224,6 +224,7 @@ it('rejects invented or overlapping IDs, arbitrary text, unsupported relation ki
   const foreign = f.foreign();
   for (const proposals of [[{ ...group, cardIds: [ids[0], foreign] }], [{ ...group, cardIds: [ids[0], ids[0]] }],
     [group, { ...group, cardIds: ids.slice(1, 3) }], [{ ...group, agreement: 'DO_NOT_ECHO' }],
+    [{ relation: 'order', cardIds: ids.slice(0, 3) }],
     [{ ...group, relation: '__proto__' }], [{ ...group, cardIds: ids.slice(0, 1) }],
     [{ ...group, cardIds: ids.slice(0, 9) }], Array.from({ length: 9 }, (_, i) => ({ ...group, cardIds: ids.slice(i * 2, i * 2 + 2) }))]) {
     await expect(f.ask(async ({ outputPath }) => writeFileSync(outputPath, JSON.stringify({ proposals })))).rejects.toThrow(/invalid relation/);

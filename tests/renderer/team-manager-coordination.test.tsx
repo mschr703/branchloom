@@ -225,6 +225,33 @@ it('keeps automatic evidence visible while an explicit, profile-bound analysis r
   expect(ui.save).not.toHaveBeenCalled();
 });
 
+it('shows a host manager direction once alongside the matching local evidence and invalidates withdrawn advice', async () => {
+  const ui = await setup({ ...overview, canAnalyze: true });
+  ui.analyze.mockResolvedValue([{ ...proposal, source: 'manager', suggestedPredecessorId: stock,
+    cardIds: [stock, shop], reason: 'Abhängigkeit möglich', agreement: 'Lieferung prüfen' }]);
+  await ui.click(ui.toggle());
+  await ui.click(ui.button('KI-Vorschläge anfordern'));
+  expect(ui.panel().querySelectorAll('li')).toHaveLength(1);
+  expect(ui.panel().textContent).toContain(proposal.reason);
+  expect(ui.panel().textContent).toContain('Inventar vor Shop');
+  await ui.click(ui.button('Vorschlag prüfen'));
+  expect(ui.panel().querySelector('textarea')?.value).toBe('Lieferung prüfen');
+  await ui.enter('textarea', 'Die Übergabe festhalten.');
+  await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed',
+    { detail: { workspaceId: scope.workspaceId } })); });
+  expect(ui.button('Absprache bestätigen').disabled).toBe(true);
+  expect(ui.panel().querySelector('textarea')?.value).toBe('Die Übergabe festhalten.');
+  expect(ui.save).not.toHaveBeenCalled();
+  expect(ui.analyze).toHaveBeenCalledOnce();
+});
+
+it('does not expose a partial pair as a reviewable suggestion', async () => {
+  const ui = await setup(overview, { ...board, truncated: true, cards: board.cards.filter(c => c.id !== stock) });
+  await ui.click(ui.toggle());
+  expect(ui.button('Vorschlag prüfen')).toBeUndefined();
+  expect(ui.save).not.toHaveBeenCalled();
+});
+
 it('keeps drafts offline, prevents stale confirmation when a message arrives and clears denied data', async () => {
   const ui = await setup({ ...overview, groups: [group] });
   await ui.click(ui.toggle());
