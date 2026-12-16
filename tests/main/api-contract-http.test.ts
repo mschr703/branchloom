@@ -131,8 +131,8 @@ describe('local API contract mock and live check', () => {
       if (mode === 'large') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('x'.repeat(40_000)); }
       // A deliberately non-responsive local endpoint exercises the five-second limit.
     });
-    const port = await listen(server);
     try {
+      const port = await listen(server);
       const large = await controller.check({ projectId: f.project.id, revision: 1, baseUrl: `http://127.0.0.1:${port}` });
       expect(large).toMatchObject({ valid: false, status: 200 });
       expect(large.mismatches[0]?.actual).toContain('32 KB');
@@ -141,11 +141,18 @@ describe('local API contract mock and live check', () => {
       const timeout = await controller.check({ projectId: f.project.id, revision: 1, baseUrl: `http://127.0.0.1:${port}` });
       expect(timeout.status).toBeNull();
       expect(timeout.valid).toBe(false);
-      expect(timeout.mismatches[0]?.actual).toContain('timeout');
-      expect(Date.now() - started).toBeLessThan(8_000);
+      expect(timeout.mismatches[0]?.actual).toContain('timeout after 5 seconds');
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(4_500);
+      expect(elapsed).toBeLessThan(8_000);
       expect(JSON.stringify(controller.checks(f.project.id))).not.toContain('xxxxx');
-    } finally { controller.dispose(); await close(server); f.store.close(); }
-  }, 12_000);
+    } finally {
+      controller.dispose();
+      try { await close(server); } finally { f.store.close(); }
+    }
+    // Allow time for database setup, both requests and closing handles on Windows.
+    // The unresponsive request itself must still complete within eight seconds.
+  }, 30_000);
 
   it('reports connection failures without claiming an HTTP response and keeps a failed mock start stopped', async () => {
     const f = fixture(); const controller = new ApiContractHttp(f.store);
