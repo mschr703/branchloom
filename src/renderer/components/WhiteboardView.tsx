@@ -252,6 +252,19 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [automaticMapError, setAutomaticMapError] = useState('');
   const [automaticMapBusy, setAutomaticMapBusy] = useState(false);
   const [canvasMode, setCanvasMode] = useState<'board' | 'repository'>('board');
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const previousMode = useRef(canvasMode);
+  useLayoutEffect(() => {
+    const returning = previousMode.current === 'repository' && canvasMode === 'board';
+    previousMode.current = canvasMode;
+    if (!returning && !selectArea) return;
+    // A source in the stacked inspector may have scrolled the page. Restore
+    // the board on entry only, preserving the user's pan, zoom and focus.
+    const canvas = canvasRef.current;
+    const page = canvas?.closest<HTMLElement>('.view-area');
+    if (canvas && page && canvas.getBoundingClientRect().top < page.getBoundingClientRect().top)
+      page.scrollTop = 0;
+  }, [canvasMode, selectArea]);
   const [repoRevision, setRepoRevision] = useState(0);
   const [selectedProposal, setSelectedProposal] = useState<string | null>(null);
   const [impact, setImpact] = useState<WhiteboardImpact | null>(null);
@@ -1312,7 +1325,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label="Fehler schließen" onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
-      <div className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche" onDragOver={(event) => { if (!showRepository && (event.dataTransfer.types.includes(shapeDragType) || event.dataTransfer.types.includes('text/uri-list') || event.dataTransfer.types.includes('text/plain'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={dropOnCanvas}>
+      <div ref={canvasRef} className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche" onDragOver={(event) => { if (!showRepository && (event.dataTransfer.types.includes(shapeDragType) || event.dataTransfer.types.includes('text/uri-list') || event.dataTransfer.types.includes('text/plain'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={dropOnCanvas}>
         {loading ? <div className="wb-loading">Whiteboard wird geladen…</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={whiteboardNodeTypes} onNodesChange={onNodesChange} onConnect={connect}
           onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
           onNodeDragStop={(_event, node) => { if (!mayLeaveNode(node.id)) { const original = node.id.startsWith('whiteboard-section:') ? board.sections?.find((item) => `whiteboard-section:${item.id}` === node.id) : board.nodes.find((item) => item.id === node.id); if (original) setFlowNodes((nodes) => nodes.map((item) => item.id === node.id ? { ...item, position: { x: original.x, y: original.y }, selected: false } : { ...item, selected: item.id === selectedNode?.id })); return; } if (node.id.startsWith('whiteboard-section:')) { const section = board.sections?.find((item) => `whiteboard-section:${item.id}` === node.id); if (section) void run(() => window.studio.updateWhiteboardSection({ projectId, id: section.id, x: Math.round(node.position.x), y: Math.round(node.position.y), expectedUpdatedAt: section.updatedAt })); return; }

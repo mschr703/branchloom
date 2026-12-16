@@ -32,6 +32,41 @@ const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', t
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
 
 describe('Whiteboard selected-area discussion', () => {
+  it.each([{ top: -149, expected: 0 }, { top: 76, expected: 240 }])(
+    'reveals the canvas when entering area selection with its top at $top, then leaves scrolling alone',
+    async ({ top, expected }) => {
+      const host = document.createElement('div');
+      host.className = 'view-area';
+      document.body.append(host);
+      const root = createRoot(host);
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      vi.stubGlobal('studio', {
+        whiteboard: async () => ({ nodes: [node('a', 100)], edges: [] }),
+        whiteboardFreeLines: async () => [],
+      });
+      const choose = (label: string) => [...host.querySelectorAll('button')]
+        .find(button => button.textContent?.includes(label))!.click();
+      try {
+        await act(async () => root.render(<WhiteboardView
+          snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+          mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
+        const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+        host.getBoundingClientRect = () => new DOMRect(196, 46, 812, 609);
+        canvas.getBoundingClientRect = () => new DOMRect(221, top, 747, 390);
+        host.scrollTop = 240;
+        await act(async () => choose('Bereich wählen'));
+        expect(host.scrollTop).toBe(expected);
+        host.scrollTop = 130;
+        await act(async () => choose('Auswahl beenden'));
+        expect(host.scrollTop).toBe(130);
+      } finally {
+        act(() => root.unmount());
+        host.remove();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it('automatically saves an edited box before changing context', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

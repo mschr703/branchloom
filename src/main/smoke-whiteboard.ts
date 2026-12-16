@@ -49,6 +49,10 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       createWhiteboardFreeLine(store, { projectId: project.id, x1: 610, y1: 425, x2: 840, y2: 425, label: 'handoff', endMarker: 'arrow' });
     }
   }
+  // On compact screens the source inspector stacks below the board. Focusing
+  // a source must not leave the next selection above the visible viewport.
+  const initialContentSize = window.getContentBounds();
+  if (!capturePath) window.setContentSize(1008, 655);
   const before = whiteboardSnapshot(store, project.id);
   if (!before.nodes.some((node) => node.id === saved.id) || before.nodes.length !== (libraryCapturePath ? 6 : capturePath ? 3 : 1)) throw new Error('Saved board fixture is missing.');
 
@@ -85,6 +89,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (document.querySelector('.wb-node')?.textContent?.includes('My saved architecture')) throw new Error('Saved board leaked into the source preview.');
     const source = [...document.querySelectorAll('.wb-source-list button')].find((item) => item.textContent?.includes('src'));
     if (!source) throw new Error('Tracked path is absent from the source list.');
+    if (!${Boolean(capturePath)}) source.scrollIntoView({ block: 'center', behavior: 'instant' });
     source.focus();
     if (document.activeElement !== source) throw new Error('Source list is not keyboard focusable.');
     source.click();
@@ -210,7 +215,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       if (!centered && attempt > 0 && attempt % 25 === 0) document.querySelector('.react-flow__controls-fitview')?.click();
       const rect = { x1: Math.round(Math.max(canvas.left + 8, box.left - 24)), y1: Math.round(Math.max(canvas.top + 8, box.top - 24)),
         x2: Math.round(Math.min(canvas.right - 8, box.right + 24)), y2: Math.round(Math.min(canvas.bottom - 8, box.bottom + 24)) };
-      const valid = centered && rect.x1 < box.left - 2 && rect.y1 < box.top - 2 && rect.x2 > box.right + 2 && rect.y2 > box.bottom + 2
+      const hit = document.elementFromPoint(rect.x1, rect.y1);
+      const valid = centered && hit?.closest('.react-flow__pane') === pane
+        && rect.x2 < innerWidth && rect.y2 < innerHeight && rect.x1 < box.left - 2 && rect.y1 < box.top - 2 && rect.x2 > box.right + 2 && rect.y2 > box.bottom + 2
         && rect.x1 < rect.x2 && rect.y1 < rect.y2;
       const key = JSON.stringify({ rect, viewport: document.querySelector('.react-flow__viewport')?.getAttribute('style') });
       if (key !== previous || !valid) stableSince = Date.now();
@@ -263,6 +270,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!document.querySelector('.wb-discussion h4')?.textContent?.endsWith('1')) throw new Error('Keyboard list did not restore selection.');
     return true;
   })()`);
+  window.setContentSize(initialContentSize.width, initialContentSize.height);
   await runRenderer(`(async () => {
     const findButton = (label) => [...document.querySelectorAll('.wb-heading-actions button, .wb-shape-rail button, .wb-inspector button')].find((item) => item.textContent?.includes(label));
     findButton('Auswahl beenden')?.click();
