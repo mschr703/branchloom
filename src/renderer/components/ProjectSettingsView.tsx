@@ -2,33 +2,44 @@ import { useState, type KeyboardEvent } from 'react';
 import type { Project } from '../../shared/types';
 import { languageText, type LanguagePreference } from '../language';
 import type { ThemePreference } from '../theme';
+import type { SharedProjectTarget } from '../use-team-projects';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
+import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
 import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
 import './app-language-settings.css';
 
-export type SettingsSection = 'app' | 'project' | 'agents' | 'browser' | 'team' | 'updates';
+export type SettingsSection = 'app' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
 
 const sectionLabels: Record<SettingsSection, Record<LanguagePreference, string>> = {
   app: { de: 'App', en: 'App' }, project: { de: 'Projekt', en: 'Project' },
   agents: { de: 'Agenten', en: 'Agents' }, browser: { de: 'Browser', en: 'Browser' },
-  team: { de: 'Team', en: 'Team' }, updates: { de: 'Updates', en: 'Updates' },
+  team: { de: 'Team', en: 'Team' }, workflows: { de: 'Workflows', en: 'Workflows' },
+  updates: { de: 'Updates', en: 'Updates' },
 };
 
-export function ProjectSettingsView({ project, language = 'de', onLanguageChange, onOpenAgents, initialSection = 'app', theme = 'light', onThemeChange }: {
+export function ProjectSettingsView({ project, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onOpenTeam,
+  onOpenWorkflows, initialSection, theme = 'light', onThemeChange }: {
   project?: Project | null;
+  sharedProject?: SharedProjectTarget;
   language?: LanguagePreference;
   onLanguageChange?: (language: LanguagePreference) => void;
   onOpenAgents?: () => void;
+  onOpenTeam?: () => void;
+  onOpenWorkflows?: () => void;
   initialSection?: SettingsSection;
   theme?: ThemePreference;
   onThemeChange?: (theme: ThemePreference) => void;
 }) {
-  const [selected, setSelected] = useState<SettingsSection>(initialSection);
-  const sections: SettingsSection[] = project ? ['app', 'project', 'agents', 'browser', 'team', 'updates'] : ['app', 'updates'];
-  const active = sections.includes(selected) ? selected : 'app';
+  const first = sharedProject ? 'team' : 'app';
+  const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
+  const sections: SettingsSection[] = sharedProject ? ['app', ...sharedSettingsSections, 'updates']
+    : project ? ['app', 'project', 'agents', 'browser', 'team', 'updates'] : ['app', 'updates'];
+  const active = sections.includes(selected) ? selected : first;
+  const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
+  const name = sharedProject ? sharedProject.projectName : project?.name;
 
   function moveSection(event: KeyboardEvent<HTMLElement>) {
     const currentIndex = sections.indexOf(active);
@@ -41,8 +52,12 @@ export function ProjectSettingsView({ project, language = 'de', onLanguageChange
     event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
   }
 
-  return <div className="standard-page app-settings-page">
-    <div className="view-header"><div><h2>{project ? (language === 'en' ? 'App & project' : 'App & Projekt') : (language === 'en' ? 'App' : 'App')}</h2><p>{project ? (language === 'en' ? `Device preferences and permissions for ${project.name}.` : `Geräteeinstellungen und Freigaben für ${project.name}.`) : (language === 'en' ? 'Choose how this app works on your device.' : 'Lege fest, wie Branchloom auf diesem Gerät arbeitet.')}</p></div></div>
+  return <div className="standard-page app-settings-page" data-shared={sharedProject ? 'true' : undefined}>
+    <div className="view-header"><div>
+      <h2>{name ? (language === 'en' ? 'App & project' : 'App & Projekt') : 'App'}</h2>
+      <p>{name ? (language === 'en' ? `Device preferences and permissions for ${name}.` : `Geräteeinstellungen und Freigaben für ${name}.`)
+        : (language === 'en' ? 'Choose how this app works on your device.' : 'Lege fest, wie Branchloom auf diesem Gerät arbeitet.')}</p>
+    </div></div>
     <div className="app-settings-layout">
       <div className="app-settings-navigation" role="tablist" aria-label={language === 'en' ? 'Settings sections' : 'Einstellungsbereiche'} onKeyDown={moveSection}>
         {sections.map((section) => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section} aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{sectionLabels[section][language]}</button>)}
@@ -58,7 +73,13 @@ export function ProjectSettingsView({ project, language = 'de', onLanguageChange
             </fieldset>
           </div>
         </section>
-        {project ? <>
+        {sharedProject ? sharedSettingsSections.map(section =>
+          <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"
+            aria-labelledby={`settings-tab-${section}`} hidden={active !== section}>
+            {active === section && <SharedProjectSettings
+              key={JSON.stringify([sharedProject.workspaceId, sharedProject.projectId, sharedProject.expectedMemberId])}
+              project={sharedProject} section={section} language={language} onOpen={destinations[section]} />}
+          </section>) : project ? <>
           <section id="settings-panel-project" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-project" hidden={active !== 'project'}>
             <div className="app-settings-panel-heading"><h3>{languageText(language, 'projectPermissionsTitle')}</h3><p>{language === 'en' ? 'Controls for new agent runs in this project.' : 'Freigaben für neue Agentenläufe in diesem Projekt.'}</p></div>
             <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} />

@@ -8,20 +8,26 @@ export interface TeamReadScope {
 
 async function confirmMember({ workspaceId, projectId, expectedMemberId }: TeamReadScope) {
   const { member, projects } = await window.studio.teamWorkspace(workspaceId);
-  if (!member.id || member.workspaceId !== workspaceId || member.revokedAt ||
-      (expectedMemberId !== undefined && member.id !== expectedMemberId) ||
-      !projects.some(project => project.id === projectId)) throw new Error();
-  return member.id;
+  const project = projects.find(item => item.id === projectId);
+  if (!project || !member.id || member.workspaceId !== workspaceId || member.revokedAt ||
+      (expectedMemberId !== undefined && member.id !== expectedMemberId)) throw new Error();
+  return { member, project };
 }
+
+export type TeamProjectAccess = Awaited<ReturnType<typeof confirmMember>>;
+const rights = ['canEditDraft', 'canManageTask', 'canStartAgent', 'canShareResult', 'canProposePlan', 'canAcceptPlan'] as const;
 
 /** Some shared snapshots carry a project ID but no reader ID. Confirm the same reader on both sides of the read. */
 export function useTeamProjectRead<T>({ workspaceId, projectId, expectedMemberId }: TeamReadScope,
-  read: (scope: Required<TeamReadScope>) => Promise<T>) {
+  read: (scope: Required<TeamReadScope>, access: TeamProjectAccess) => Promise<T>) {
   const access = useTeamConversationAccess({ workspaceId, projectId, expectedMemberId }, async (expected) => {
-    const memberId = await confirmMember({ workspaceId, projectId, expectedMemberId: expected });
+    const before = await confirmMember({ workspaceId, projectId, expectedMemberId: expected });
+    const memberId = before.member.id;
     const scope = { workspaceId, projectId, expectedMemberId: memberId };
-    const data = await read(scope);
-    await confirmMember(scope);
+    const data = await read(scope, before);
+    const after = await confirmMember(scope);
+    if (before.member.role !== after.member.role ||
+      rights.some(key => before.project[key] !== after.project[key])) throw new Error();
     return { memberId, data };
   });
   return { data: access.value?.data, error: access.error, refresh: access.refresh };

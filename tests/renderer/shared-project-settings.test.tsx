@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
+
+const scope = { workspaceId: 'workspace-a', projectId: 'project-a', expectedMemberId: 'account-a' };
+const project = { id: scope.projectId, name: 'Shared project', canEditDraft: true, canManageTask: false,
+  canStartAgent: true, canShareResult: false, canProposePlan: true, canAcceptPlan: false };
+const member = { id: scope.expectedMemberId, role: 'editor', displayName: 'Sample account',
+  workspaceId: scope.workspaceId, revokedAt: null };
+const workspace = { member, projects: [project] };
+const roster = { ...member, projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true };
+const manager = { workspaceId: scope.workspaceId, agentId: 'profile', agentName: 'Planning profile',
+  agentEnabled: true, memberQuestionsEnabled: true };
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+const tab = (section: string) => host.querySelector<HTMLButtonElement>('#settings-tab-' + section)!;
+const panel = () => host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
+const open = () => panel().querySelector<HTMLButtonElement>('.secondary-button')!;
+const choose = (section: string) => act(async () => tab(section).click());
+const press = (key: string) => act(async () => {
+  host.querySelector('[aria-selected="true"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+});
+const row = (label: string) => [...panel().querySelectorAll('dt')].find(item => item.textContent === label)?.nextElementSibling?.textContent;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove(); vi.unstubAllGlobals();
+});
+
+function setup() {
+  const api = {
+    teamWorkspace: vi.fn().mockResolvedValue(workspace),
+    teamProjectMembers: vi.fn().mockResolvedValue([roster, { ...roster, id: 'other', displayName: 'Another account' }]),
+    teamManagerSettings: vi.fn().mockResolvedValue(manager),
+    teamBoard: vi.fn().mockResolvedValue({ projectPauseState: 'requested', truncated: true,
+      columns: [{ startsAgent: true }, { startsAgent: false }], cards: [
+        { runGate: { canStart: false, dependencies: [{}] } }, { completedAt: '2026-01-01', runGate: { canStart: false, dependencies: [{}] } },
+        { runGate: { canStart: true, dependencies: [{}] } }, {},
+      ] }),
+    snapshot: vi.fn(), agents: vi.fn(), deviceManagerSettings: vi.fn(), saveTeamManagerSettings: vi.fn(),
+  };
+  vi.stubGlobal('studio', api);
+  const props = { sharedProject: { ...scope, projectName: project.name }, onOpenTeam: vi.fn(),
+    onOpenAgents: vi.fn(), onOpenWorkflows: vi.fn(), onLanguageChange: vi.fn(), onThemeChange: vi.fn() };
+  const render = (overrides = {}) => act(async () => root.render(<ProjectSettingsView {...props} {...overrides} />));
+  return { api, props, render };
+}
+
+it('opens project permissions without mounting private panels, and keeps device settings and updates accessible', async () => {
+  const { api, props, render } = setup();
+  await render({ project: { id: 'local', name: 'Private project' } });
+  expect([...host.querySelectorAll('[role="tab"]')].map(button => button.textContent))
+    .toEqual(['App', 'Team', 'Agenten', 'Workflows', 'Updates']);
+  expect(host.textContent).not.toContain('Private project');
+  expect(host.querySelector('.project-agent-rights, .agent-browser-settings, .team-board-share')).toBeNull();
+  expect(panel().textContent).toContain('2 Personen');
+  expect(panel().textContent).toContain(member.displayName);
+  expect(panel().textContent).not.toContain('Another account');
+  expect(row('Entwürfe bearbeiten')).toBe('Ja');
+  expect(row('Aufgaben verwalten')).toBe('Nein');
+  expect(row('Pläne vorschlagen')).toBe('Ja');
+  expect(row('Pläne freigeben')).toBe('Nein');
+  expect(row('Agenten starten')).toBe('Ja');
+  expect(row('Ergebnisse teilen')).toBe('Nein');
+  expect(api.teamProjectMembers).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(api.teamManagerSettings).not.toHaveBeenCalled();
+  expect(api.teamBoard).not.toHaveBeenCalled();
+  await act(async () => open().click());
+  expect(props.onOpenTeam).toHaveBeenCalledOnce();
+  await press('Home');
+  expect(document.activeElement).toBe(tab('app'));
+  await act(async () => panel().querySelector<HTMLInputElement>('input[value="ink"]')!.click());
+  await act(async () => panel().querySelector<HTMLInputElement>('input[value="en"]')!.click());
+  expect(props.onThemeChange).toHaveBeenCalledWith('ink');
+  expect(props.onLanguageChange).toHaveBeenCalledWith('en');
+  await press('End');
+  expect(panel().id).toBe('settings-panel-updates');
+  expect(api.snapshot).not.toHaveBeenCalled();
+});
+
+it('points to existing agent and workflow views and only reports scoped shared settings', async () => {
+  const { api, props, render } = setup();
+  await render();
+  await press('ArrowRight');
+  expect(document.activeElement).toBe(tab('agents'));
+  expect(api.teamManagerSettings).toHaveBeenCalledExactlyOnceWith(scope.workspaceId, member.id);
+  expect(row('Fester Team-Manager')).toBe(manager.agentName);
+  expect(row('Fragen von Mitgliedern')).toBe('Mit Planungsrecht');
+  await act(async () => open().click());
+  expect(props.onOpenAgents).toHaveBeenCalledOnce();
+  await press('ArrowDown');
+  expect(api.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(row('Projektpause')).toBe('Angefordert');
+  expect(row('Spalten mit Autostart')).toBe('1');
+  expect(row('Karten mit offenen Voraussetzungen')).toBe('1');
+  expect(panel().textContent).toContain('200 Karten');
+  await act(async () => open().click());
+  expect(props.onOpenWorkflows).toHaveBeenCalledOnce();
+  expect(api.agents).not.toHaveBeenCalled();
+  expect(api.deviceManagerSettings).not.toHaveBeenCalled();
+  expect(api.saveTeamManagerSettings).not.toHaveBeenCalled();
+});
+
+it('uses actual read access, verifies the manager workspace and never presents unavailable replies as enabled', async () => {
+  const { api, render } = setup();
+  api.teamProjectMembers.mockResolvedValue([{ ...roster, projectAccess: 'read' }]);
+  await render({ language: 'en' });
+  expect(open().textContent).toContain('View members');
+  expect(row('Start agents')).toBe('No');
+  api.teamManagerSettings.mockResolvedValueOnce({ ...manager, repliesSupported: false });
+  await choose('agents');
+  expect(row('Questions from members')).toBe('Team replies unavailable');
+  api.teamManagerSettings.mockResolvedValue({ ...manager, workspaceId: 'foreign' });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(panel().querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain(manager.agentName);
+  expect(open()).toBeNull();
+});
+
+it('links owners to team administration and keeps missing or disabled agent settings distinct', async () => {
+  const { api, props, render } = setup();
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...member, role: 'owner' } });
+  api.teamProjectMembers.mockResolvedValue([{ ...roster, role: 'owner' }]);
+  api.teamManagerSettings.mockResolvedValue({ ...manager, agentEnabled: false });
+  api.teamBoard.mockResolvedValue({ columns: [{}], cards: [], projectPauseState: 'paused', truncated: false });
+  await render();
+  expect(open().textContent).toContain('Team verwalten');
+  await act(async () => open().click());
+  expect(props.onOpenTeam).toHaveBeenCalledOnce();
+  await choose('agents');
+  expect(row('Fester Team-Manager')).toContain('deaktiviert');
+  expect(row('Fragen von Mitgliedern')).toBe('Nein');
+  await choose('workflows');
+  expect(row('Projektpause')).toBe('Ja');
+  expect(row('Spalten mit Autostart')).toBeUndefined();
+  expect(api.deviceManagerSettings).not.toHaveBeenCalled();
+});
+
+it('clears views immediately on account changes and refuses late, revoked and downgraded access', async () => {
+  const { api, props, render } = setup();
+  let resolve!: (members: object[]) => void;
+  api.teamProjectMembers.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await render();
+  await render({ sharedProject: { ...props.sharedProject, expectedMemberId: 'new' } });
+  await act(async () => resolve([roster]));
+  expect(host.textContent).not.toContain(member.displayName);
+  expect(api.teamProjectMembers).toHaveBeenCalledTimes(1);
+  expect(panel().querySelector('[role="alert"]')).not.toBeNull();
+  await render();
+  expect(panel().textContent).toContain(member.displayName);
+  api.teamWorkspace.mockResolvedValueOnce(workspace).mockResolvedValueOnce({ member, projects: [{ ...project, canStartAgent: false }] });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(panel().textContent).not.toContain(member.displayName);
+  expect(open()).toBeNull();
+  await act(async () => panel().querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(panel().textContent).toContain(member.displayName);
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...member, revokedAt: '2026-05-01' } });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(panel().textContent).not.toContain(member.displayName);
+  expect(open()).toBeNull();
+  await choose('app');
+  expect(panel().querySelector('.theme-settings')).not.toBeNull();
+});

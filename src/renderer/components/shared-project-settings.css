@@ -1,0 +1,42 @@
+.main-area:has(.app-settings-page[data-shared]) { min-height: 0; }
+.app-settings-page[data-shared] { font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
+.app-settings-page[data-shared] .view-header > div { min-width: 0; }
+.app-settings-page[data-shared] .view-header p { overflow-wrap: anywhere; max-width: 68ch; }
+.app-settings-page[data-shared] .app-settings-content { position: relative; }
+.shared-project-settings {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.shared-project-settings .app-settings-panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shared-project-settings .secondary-button { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; transition: none; }
+.shared-project-settings button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.shared-project-settings p, .shared-project-settings [role="alert"] { margin: 16px 0; max-width: 68ch; color: var(--muted); }
+.shared-project-settings [role="alert"] button { display: block; margin-top: 8px; }
+.shared-project-settings h4 { margin: 24px 0 4px; font-size: 15px; font-weight: 600; }
+.shared-project-settings dl { margin: 0; }
+.shared-project-settings dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.shared-project-settings dd { margin: 0; text-align: right; font-weight: 600; }
+.shared-project-settings dd[data-granted="false"] { color: var(--muted); font-weight: 400; }
+@media (max-width: 700px) {
+  .app-settings-page[data-shared] .app-settings-navigation button,
+  .shared-project-settings button { min-height: 44px; min-width: 44px; }
+  .app-settings-page[data-shared] .app-settings-navigation { gap: 12px; }
+  .app-settings-page[data-shared] .app-language-settings label { min-height: 44px; display: grid; align-items: center; }
+  .shared-project-settings .app-settings-panel-heading { padding-bottom: 12px; }
+}
