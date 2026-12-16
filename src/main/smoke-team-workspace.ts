@@ -975,13 +975,17 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       const title = await wait(() => document.querySelector('.team-wb-inspector input'), 'new area title');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       if (!(title instanceof HTMLInputElement) || !setter) throw new Error('New area input is missing.');
+      title.focus();
       setter.call(title, 'Shared product direction'); title.dispatchEvent(new Event('input', { bubbles: true }));
-      await wait(() => document.querySelector('.team-wb-node:not(.team-wb-new-draft)')?.textContent?.includes('Shared product direction'), 'automatically saved draft node');
+      const rendered = await wait(() => Array.from(document.querySelectorAll('.team-wb-node:not(.team-wb-new-draft)'))
+        .find(node => node.textContent?.includes('Shared product direction') &&
+          node.getBoundingClientRect().width > 0), 'automatically saved draft node');
       const first = await wait(async () => {
         const nodes = await window.studio.teamWhiteboard({ workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
         return nodes.nodes.find((node) => node.title === 'Shared product direction');
       }, 'host saved draft node');
-      if (!first || first.planState !== 'draft') throw new Error('The visible sketch was not stored as a draft.');
+      if (!first || first.planState !== 'draft' || rendered.getAttribute('data-id') !== first.id)
+        throw new Error('The visible sketch was not stored as the same draft.');
       return first.id;
     })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
     if (ownerCreated && typeof ownerCreated === 'object' && 'smokeError' in ownerCreated) throw new Error(String(ownerCreated.smokeError));
