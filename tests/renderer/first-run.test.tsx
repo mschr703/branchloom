@@ -90,7 +90,7 @@ async function openCloudEntry() {
     projects: async () => [],
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     onBrowserSearchShortcut: () => () => undefined,
-    teamConnections: async () => [],
+    teamConnections: vi.fn().mockResolvedValue([]),
     ownedTeamWorkspaces: async () => [],
     pendingTeamJoin: async () => null,
     cloudAccountOrigin: async () => 'https://cloud.example.test',
@@ -100,7 +100,7 @@ async function openCloudEntry() {
     recoverCloudPassword: vi.fn(),
     connectCloudAccount: vi.fn(),
     teamWorkspace: vi.fn().mockResolvedValue({
-      workspaceName: 'Testteam', member: { id: 'member', role: 'viewer' }, projects: [],
+      workspaceName: 'Testteam', member: { workspaceId: 'team', id: 'member', role: 'viewer', revokedAt: null }, projects: [],
     }),
   };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -156,7 +156,13 @@ it.each(['login', 'invitation'])('opens the correct team immediately after a pen
   try {
     let finish!: () => void;
     api.connectCloudAccount.mockReturnValueOnce(new Promise(resolve => {
-      finish = () => resolve({ workspaceId: 'team' });
+      finish = () => {
+        // The account client completes only after saving this membership on the device.
+        const saved = { workspaceId: 'team', memberId: 'member', role: 'viewer', displayName: 'Ada',
+          coordinatorUrl: 'https://cloud.example.test/cloud' };
+        api.teamConnections.mockResolvedValue([saved]);
+        resolve(saved);
+      };
     }));
     if (flow === 'login') await click('button[aria-label="Mit Konto anmelden"]');
     else {
@@ -176,11 +182,27 @@ it.each(['login', 'invitation'])('opens the correct team immediately after a pen
     expect(api.connectCloudAccount).toHaveBeenCalledTimes(1);
     expect(button(back).disabled).toBe(true);
     await click(back);
+    expect(api.teamWorkspace).not.toHaveBeenCalled();
     await act(async () => finish());
     expect(api.teamWorkspace).toHaveBeenCalledWith('team');
     expect(mount.querySelector('.team-workspace-code-join')).toBeNull();
     expect(mount.querySelector('.topbar-title h1')?.textContent).toContain('Testteam');
     expect(button(settings).disabled).toBe(false);
+  } finally { await close(); }
+});
+
+it('does not open a team if the saved membership disappeared before the first workspace read', async () => {
+  const { mount, api, field, click, close } = await openCloudEntry();
+  try {
+    api.connectCloudAccount.mockResolvedValueOnce({ workspaceId: 'team', memberId: 'member' });
+    await click('button[aria-label="Mit Konto anmelden"]');
+    field('username').value = 'Ada';
+    field('password').value = crypto.randomUUID();
+    await click('.team-workspace-code-join button[type=submit]');
+    expect(api.connectCloudAccount).toHaveBeenCalledTimes(1);
+    expect(api.teamWorkspace).not.toHaveBeenCalled();
+    expect(mount.querySelector('.topbar-profile')).toBeNull();
+    expect(mount.textContent).toContain('Das Team ist nicht verfügbar');
   } finally { await close(); }
 });
 
