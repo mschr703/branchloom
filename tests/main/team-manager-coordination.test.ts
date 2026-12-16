@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import * as bases from '../../src/main/team-agent-base';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { teamCoordinationBlocker } from '../../src/main/team-coordination';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
@@ -62,7 +63,7 @@ async function fixture() {
     return target;
   };
   const status = async () => (await host.teamManagerCoordination(scope)).groups[0]!;
-  return { scope, host, one, two, store, guest, coordinatorUrl, save, a, b, execute, start, status };
+  return { scope, host, one, two, store, guest, coordinatorUrl, save, a, b, execute, start, status, git };
 }
 
 it('keeps recommendations read-only and binds paid analysis and approval to distinct live permissions', async () => {
@@ -88,6 +89,29 @@ it('keeps recommendations read-only and binds paid analysis and approval to dist
 
 const proof = (role: 'mapping' | 'records', key = 'a'): TeamManagerProof =>
   ({ role, issue: null, digest: 'c'.repeat(64), keys: [key.repeat(64)] });
+
+it('rechecks a changed host HEAD without launching Git for each card or recurring unchanged overview', async () => {
+  const { host, one, two, save, a, b, start, status, git } = await fixture();
+  await host.saveTeamCoordination(save);
+  for (const [client, id, role] of [[one, a, 'mapping'], [two, b, 'records']] as const) {
+    const target = await start(client, id);
+    await client.reportMemberRun({ ...target, state: 'running' });
+    await client.reportMemberRun({ ...target, state: 'succeeded', exitCode: 0,
+      changedPaths: [role === 'mapping' ? save.check.mappingFile : save.check.recordsFile], managerProof: proof(role) });
+  }
+  const resolve = vi.spyOn(bases, 'resolveTeamAgentBase');
+  try {
+    expect((await status()).state).toBe('passed');
+    expect((await status()).state).toBe('passed');
+    expect(resolve).toHaveBeenCalledTimes(1);
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'next');
+    const changed = await status();
+    expect(changed.state).toBe('waiting');
+    expect(changed.runs.every(run => run.state === 'waiting' && !run.runId && !run.digest)).toBe(true);
+    expect(changed.detail).toContain('Git');
+    expect(resolve).toHaveBeenCalledTimes(2);
+  } finally { resolve.mockRestore(); }
+}, 25_000);
 
 it('rejects unconfirmed starts, missing heartbeats, other actors, wrong files, incompatible results and stale successes', async () => {
   const { host, store, one, two, save, a, b, start, status } = await fixture();

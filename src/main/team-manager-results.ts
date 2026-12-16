@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { savedCardPlanningContext } from '../shared/card-planning-context';
+import type { TeamAgentBase } from '../shared/team-agent-setup';
 import type { TeamCoordinationGroup } from '../shared/team-coordination';
 import type { TeamManagerCheck, TeamManagerGroupStatus, TeamManagerProof, TeamManagerRunStatus } from '../shared/team-manager-coordination';
 import { collectManagerProof, compareManagerProofs, validManagerCheck, validManagerProof } from './team-manager-check';
 import { hasSupersededInput } from './team-run-handoff';
 import { combinedManagerTest } from './team-manager-combined';
+import { currentRunBase } from './team-review-base';
 
 export function bindManagerRun(db: Database.Database, group: TeamCoordinationGroup, origin: 'local' | 'member',
   runId: string, cardId: string): void {
@@ -70,13 +73,19 @@ export function recordMemberManagerResult(db: Database.Database, runId: string, 
 }
 
 type Row = { runId: string; state: string; at: string | null; code: number | null; base: string | null; member: number;
+  projectId: string; baseRevision: number; replaced: number; plan: string;
+  planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
   proof: string | null; paths: string | null; revision: number | null };
 
-export function managerGroupResult(db: Database.Database, group: TeamCoordinationGroup):
+export function managerGroupResult(db: Database.Database, group: TeamCoordinationGroup, currentBase?: () => TeamAgentBase):
   Pick<TeamManagerGroupStatus, 'runs' | 'state' | 'detail' | 'combinedTest'> {
   // Select the latest *start*, including failures. A later exit of a previous run can never replace it.
   const lookup = db.prepare(`SELECT b.run_id AS runId, b.origin = 'member' AS member, COALESCE(s.state, r.state) AS state,
     COALESCE(s.ended_at, s.started_at, r.updated_at) AS at, COALESCE(s.exit_code, r.exit_code) AS code,
+    current.project_id AS projectId, current.planning_area AS planningArea, current.next_step AS nextStep,
+    current.planned_due_date AS plannedDueDate, r.card_plan_context AS plan, r.base_revision AS baseRevision,
+    EXISTS (SELECT 1 FROM team_member_runs newer WHERE newer.project_id = r.project_id
+      AND newer.card_id = r.card_id AND newer.rowid > r.rowid) AS replaced,
     COALESCE(e.git_head, r.base_commit) AS base, COALESCE(m.committed_revision, r.card_revision, v.content_revision) AS revision, b.proof_json AS proof, b.path_hashes AS paths
     FROM team_manager_runs b LEFT JOIN sessions s ON b.origin = 'local' AND s.id = b.run_id AND s.card_id = b.card_id
     LEFT JOIN session_run_evidence e ON e.session_id = s.id
@@ -88,11 +97,20 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
     WHERE b.group_id = ? AND b.revision = ? AND b.card_id = ? ORDER BY b.rowid DESC LIMIT 1`);
   const receipts = new Map<string, TeamManagerProof>();
   const bases = new Set<string | null>(), files = new Set<string>();
-  let overlap = false, missingChanges = false, limited = false, changed = false;
+  let overlap = false, missingChanges = false, limited = false, changed = false, baseChanged = false;
+  let memberResults = 0;
   const runs = group.cards.map(({ id: cardId, revision }): TeamManagerRunStatus => {
     const row = lookup.get(group.id, group.revision, cardId) as Row | undefined;
     if (!row) return { cardId, runId: null, at: null, state: 'waiting' };
-    if ((row.revision !== null && revision !== undefined && row.revision !== revision)
+    // The due date is part of the frozen prompt but does not increment the content revision.
+    // A replacement reservation can exist before a new manager binding is made at claim time.
+    const memberResult = row.member && row.state === 'succeeded';
+    const outdatedBase = memberResult && currentBase && (!row.base ||
+      !currentRunBase(db, row.projectId, currentBase(), { id: row.runId, base_commit: row.base,
+        base_revision: row.baseRevision, group_id: group.id, group_revision: group.revision }));
+    if (outdatedBase) baseChanged = true;
+    if (outdatedBase || (row.revision !== null && revision !== undefined && row.revision !== revision)
+      || (memberResult && (row.replaced || row.plan !== savedCardPlanningContext(row)))
       || (row.member && hasSupersededInput(db, row.runId))) {
       changed = true;
       return { cardId, runId: null, at: null, state: 'waiting' };
@@ -102,6 +120,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
       return { cardId, runId, at, state: 'uncertain' };
     if (state === 'running') return { cardId, runId, at, state: 'running' };
     if ((state !== 'exited' && state !== 'succeeded') || code !== 0) return { cardId, runId, at, state: 'failed' };
+    if (row.member) memberResults++;
     bases.add(row.base);
     const paths: string[] = row.paths ? JSON.parse(row.paths) : [];
     if (!paths.length) missingChanges = true;
@@ -117,9 +136,11 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   });
   const result = (state: TeamManagerGroupStatus['state'], detail: string) => ({ runs, state, detail });
   if (group.stale) return result('blocked', 'Die Karten haben sich geändert. Prüft die Absprache vor dem nächsten Lauf.');
-  if (changed) return result('waiting', 'Auftrag, Reihenfolge oder Vorgänger geändert. Startet die betroffene Karte erneut.');
   if (runs.some((r) => r.state === 'uncertain'))
     return result('blocked', 'Der Start oder die letzte Rückmeldung ist unbestätigt. Prüft den Lauf auf dem Gerät des Mitglieds.');
+  if (changed) return result(runs.some(r => r.state === 'running' || r.state === 'failed') ? 'blocked' : 'waiting',
+    baseChanged ? 'Der Git-Ausgangsstand ist nicht mehr aktuell. Prüft die gemeinsame Basis vor einem neuen Lauf.'
+      : 'Auftrag, Reihenfolge oder Vorgänger geändert oder neuer Lauf reserviert. Prüft die betroffene Karte.');
   const answers = new Map(group.messages.filter((m) => m.replyTo).map((m) => [m.replyTo, m]));
   for (const q of group.messages.filter((m) => m.kind === 'question')) {
     const answer = answers.get(q.id);
@@ -135,13 +156,19 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   if (bases.size !== 1 || bases.has(null)) return result('blocked', 'Die Läufe brauchen denselben belegten Git-Ausgangsstand.');
   if (overlap) return result('blocked', 'Mehrere Karten ändern dieselbe Datei. Prüft die Überschneidung vor dem Zusammenführen.');
   if (limited) return result('unchecked', 'Die Liste der Änderungen könnte gekürzt sein. Prüft die Dateien gemeinsam.');
-  const combinedTest = combinedManagerTest(db, group, runs);
+  // Only local sessions can supply a combined npm test. Only member runs can supply
+  // a joint checkout. A matching pair of field receipts cannot bridge the two.
+  const mixed = memberResults > 0 && memberResults < runs.length;
+  const combinedTest = memberResults ? null : combinedManagerTest(db, group, runs);
   if (group.check) {
     const mapping = receipts.get(group.check.mappingCardId), records = receipts.get(group.check.recordsCardId);
     if (!mapping || !records) return result('unchecked', 'Feldnachweis fehlt. Nutzt aktuelle Clients und saubere, isolierte Arbeitskopien.');
     const comparison = compareManagerProofs(mapping, records);
-    if (!comparison.passed || !combinedTest) return result(comparison.passed ? 'passed' : 'failed', comparison.detail);
+    if (!comparison.passed) return result('failed', comparison.detail);
+    if (!combinedTest && !mixed) return result('passed', comparison.detail);
   }
+  if (mixed) return result('blocked', (group.check ? 'Die Feldnamen und Datentypen stimmen überein. ' : '') +
+    'Lokale Projektläufe und Mitgliedsläufe lassen sich hier nicht in einer gemeinsamen Git-Kopie prüfen. Ein gemeinsamer Funktionstest fehlt.');
   if (combinedTest) return { ...result(combinedTest.state, combinedTest.detail), combinedTest };
   if (missingChanges) return result('unchecked', 'Für mindestens eine Karte fehlen belegte Dateiänderungen in einer isolierten Arbeitskopie.');
   return result('unchecked', 'Gleiche Git-Basis und keine Überschneidung der gemeldeten Dateien. Ein gemeinsamer Funktionstest fehlt.');

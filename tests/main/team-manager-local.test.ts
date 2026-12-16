@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10,12 +10,16 @@ import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../.
 import { StudioStore } from '../../src/main/store';
 import { coordinationForCard, recordTeamCoordinationLaunch, saveTeamCoordination } from '../../src/main/team-coordination';
 import { managerGroupResult } from '../../src/main/team-manager-results';
-import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { collectManagerProof } from '../../src/main/team-manager-check';
+import { teamManagerCoordination } from '../../src/main/team-manager-coordination';
+import { acceptTeamMemberInvite, claimTeamMemberRun, createTeamMemberInvite, createTeamWorkspace,
+  reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 
 it.each([
-  { sameBase: true, outcome: 'passes only the approved revision and discards stale runs' },
-  { sameBase: false, outcome: 'blocks matching fields from different Git bases' },
-])('checks two isolated host sessions and $outcome', async ({ sameBase }) => {
+  { sameBase: true, mixed: false, outcome: 'passes only the approved revision and discards stale runs' },
+  { sameBase: false, mixed: false, outcome: 'blocks matching fields from different Git bases' },
+  { sameBase: true, mixed: true, outcome: 'distinguishes matching fields from an unverified mixed result' },
+])('checks two isolated results and $outcome', async ({ sameBase, mixed }) => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   try {
@@ -64,6 +68,30 @@ it.each([
 
     const first = await run(mapping.id, check.mappingFile, { quantity: 'units' });
     expect(result().state).toBe('waiting');
+    if (mixed) {
+      const { workspaceId } = owner;
+      const guest = acceptTeamMemberInvite(store.db,
+        createTeamMemberInvite(store.db, owner.credential, workspaceId, 'developer').secret, 'Member');
+      setTeamCapabilityGrant(store.db, owner.credential, projectId, guest.member.id, 'start_agent', true);
+      const deviceId = randomUUID();
+      const { run: member, coordination } = reserveTeamMemberRun(store, { credential: guest.credential, projectId,
+        cardId: records.id, deviceId, mutationId: randomUUID(), expectedRevision: 0, coordinationVersion: 1 });
+      const target = { credential: guest.credential, projectId, deviceId, runId: member.id };
+      claimTeamMemberRun(store, { ...target, coordination });
+      reportTeamMemberRun(store, { ...target, state: 'running' });
+      const changedPaths = [check.recordsFile];
+      writeFileSync(join(root, check.recordsFile), JSON.stringify([{ units: 0 }]));
+      const managerProof = collectManagerProof({ check, groupId: group.id, revision: group.revision, cardId: records.id,
+        worktreePath: root, changedPaths })!;
+      reportTeamMemberRun(store, { ...target, state: 'succeeded', exitCode: 0, changedPaths, managerProof });
+      const status = teamManagerCoordination(store, guest.credential, projectId, false).groups[0]!;
+      expect(status.state).toBe('blocked');
+      expect(status.detail).toContain('Feldnamen');
+      expect(status.detail).toContain('Mitgliedsläufe');
+      expect(status.runs.every(r => r.state === 'finished' && r.digest)).toBe(true);
+      expect(status.combinedTest).toBeUndefined();
+      return;
+    }
     if (!sameBase) commit('Advance the project before creating the second worktree');
     const second = await run(records.id, check.recordsFile, [{ sku: 'Sample', units: 0 }, { sku: 'Demo', units: 5 }]);
     expect(second).not.toBe(first);

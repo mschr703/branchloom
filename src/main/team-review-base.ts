@@ -70,12 +70,13 @@ export function installTeamReviewBase(db: Database.Database): void {
     END;`);
 }
 
-/** Evidence for exactly one transition, never a capability. A later manual change to the same
- * commit has a new revision. History stays available for checking the inputs of a successor. */
-export function reviewedSource(db: Database.Database, projectId: string,
+/** Match the original base or a proven adoption of this run. A later manual change to the
+ * same commit has a new revision and cannot revive either receipt. */
+export function currentRunBase(db: Database.Database, projectId: string,
   current: { commit: string | null; revision: number },
   source: { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null }
 ): boolean {
+  if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return true;
   if (!current.commit || !source.group_id || !source.group_revision ||
     current.revision !== source.base_revision + 1 || current.commit === source.base_commit) return false;
   return !!db.prepare(`SELECT 1 FROM team_review_base_sources

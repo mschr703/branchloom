@@ -892,7 +892,7 @@ export class TeamCoordinatorHttp {
         const projectId = coordinationManager[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid team coordination request.');
         if (request.method === 'GET') return reply(response, 200,
-          teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null));
+          teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null, this.hostedAccountsRequired));
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
         const value = await body(request);

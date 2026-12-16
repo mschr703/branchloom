@@ -33,8 +33,11 @@ const size = (n: number) => n < 1024 ? n + ' B' : (n / 1024).toLocaleString('de-
 const short = (id: string) => id.slice(0, 8);
 const cardNumber = (id: string) => '#' + id.slice(0, 6);
 const states = { waiting: 'Wartet', running: 'In Arbeit', blocked: 'Klärung nötig', failed: 'Nacharbeit nötig',
-  unchecked: 'Läufe beendet', passed: 'Feldprüfung bestanden' };
-const ready = (group: TeamManagerGroupStatus) => !group.stale && !group.locked &&
+  unchecked: 'Läufe beendet', passed: 'Läufe beendet' };
+const resultLabel = (group: TeamManagerGroupStatus) => group.combinedTest
+  ? group.combinedTest.state === 'passed' ? 'Gemeinsamer npm-Test bestanden' : 'Gemeinsamer npm-Test fehlgeschlagen'
+  : states[group.state];
+const ready = (group: TeamManagerGroupStatus) => !group.stale && !group.locked && !group.combinedTest &&
   (group.state === 'passed' || (group.state === 'unchecked' && !group.check)) &&
   group.runs.length === group.cardIds.length && group.runs.every(r => !!r.runId && r.state === 'finished');
 const safeMessages = new Set<string>(Object.values(jointMessage));
@@ -288,7 +291,7 @@ function ResultsDialog(props: DialogProps) {
             <select value={selected ?? ''} onChange={event => { clearWait(); setSelected(event.target.value); }}>
               {!group && <option value={selected ?? ''}>Absprache nicht mehr verfügbar</option>}
               {groups.map(g => <option key={g.groupId} value={g.groupId}>
-                {g.cardIds.map(label).join(' · ')} — {reported.has(g.groupId) ? 'Prüfbericht geteilt' : states[g.state]}
+                {g.cardIds.map(label).join(' · ')} — {ready(g) && reported.has(g.groupId) ? 'Prüfbericht geteilt' : resultLabel(g)}
               </option>)}
             </select>
           </label>}
@@ -297,8 +300,9 @@ function ResultsDialog(props: DialogProps) {
             ? <ContributionReview key={version} {...props} group={group} onTransition={setTransition}
                 onRecorded={clearWait} onPromote={promotion.promote} />
             : <div className="joint-wait">
-              <h3>{board.projectPauseState === 'active' ? states[group.state] : 'Projekt pausiert'}</h3>
-              <p>{group.detail}</p>
+              <h3>{board.projectPauseState === 'active' ? resultLabel(group) : 'Projekt pausiert'}</h3>
+              {group.combinedTest ? <p>Gemeinsamer Commit <code title={group.combinedTest.head}>{short(group.combinedTest.head)}</code>
+                {' · '}<time dateTime={group.combinedTest.at}>{date(group.combinedTest.at)}</time></p> : <p>{group.detail}</p>}
               <TeamManagerNextStep group={group} cards={board.cards}
                 onOpenCard={props.onCard ? id => { close(); props.onCard?.(id); } : undefined} />
               <CardRows {...props} group={group} />
@@ -485,6 +489,8 @@ function ContributionReview(props: GroupProps & {
     ? status.report : null;
   return <>
     {error && <div role="alert" className="joint-error">{error}
+      {error === jointMessage.conflict && !actionError.current &&
+        <span> Die gemeinsame Git-Kopie setzt Mitgliedsläufe voraus. Lokale Projektläufe können hier nicht einbezogen werden.</span>}
       <button type="button" className="text-button" disabled={!!busy} onClick={() => { actionError.current = false; setBusy('loading'); setError(''); setRetry(x => x + 1); }}>
         <RefreshCw size={14} aria-hidden="true" />Neu laden</button>
     </div>}

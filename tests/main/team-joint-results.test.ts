@@ -323,6 +323,8 @@ it.each(['card', 'date', 'base', 'reservation', 'local run'])('purges the entire
   f.serverStore.updateCard({ id: other.id, title: 'Still unrelated' });
   db.prepare('UPDATE cards SET content_revision = content_revision WHERE id = ?').run(id);
   expect(await f.owner.local.overview(f.request)).toEqual(previous);
+  const status = async () => (await f.owner.remote.teamManagerCoordination(f.project)).groups[0]!;
+  expect((await status()).state).toBe('passed');
   if (change === 'card') f.serverStore.updateCard({ id, title: 'A new requirement' });
   if (change === 'date') f.serverStore.updateCard({ id, plannedDueDate: '2031-02-01' });
   if (change === 'base') await f.owner.remote.saveTeamAgentBase({ ...f.project, kind: 'empty',
@@ -331,9 +333,37 @@ it.each(['card', 'date', 'base', 'reservation', 'local run'])('purges the entire
     deviceId: f.owner.device.deviceId(), mutationId: randomUUID(), expectedRevision: 1, coordinationVersion: 1 });
   if (change === 'local run') db.prepare(`INSERT INTO team_manager_runs (run_id, origin, group_id, revision, card_id)
     VALUES (?, 'local', ?, ?, ?)`).run(randomUUID(), f.request.groupId, f.request.revision, id);
+  const current = await status();
+  expect(current.state).not.toBe('passed');
+  if (change === 'date' || change === 'base' || change === 'reservation') {
+    expect(current.state).toBe('waiting');
+    expect(current.runs.find(run => run.cardId === id)).toEqual({ cardId: id, runId: null, at: null, state: 'waiting' });
+    expect(current.runs.find(run => run.cardId === f.inventory.run.cardId)?.runId)
+      .toBe(change === 'base' ? null : f.inventory.run.id);
+  }
   expect(db.prepare('SELECT 1 FROM team_joint_contributions').all()).toEqual([]);
   expect(db.prepare('SELECT 1 FROM team_joint_reports').all()).toEqual([]);
   expect(db.prepare('SELECT generation FROM team_joint_versions').all()).toEqual([{ generation: 1 }, { generation: 1 }]);
+});
+
+it('retains the original manager evidence only for the exact adoption of both member runs', async () => {
+  const f = await fixture();
+  const { project, owner, guest, request, serverStore } = f;
+  const status = async () => (await guest.remote.teamManagerCoordination(project)).groups[0]!;
+  const commit = 'd'.repeat(40);
+  const base = { ...project, commit, kind: 'commit' as const };
+  await owner.remote.saveTeamAgentBase({ ...base, expectedRevision: 1 });
+  expect((await status()).state).toBe('waiting');
+  // Use the adoption ledger directly to exercise a partial receipt as well as a complete one.
+  const record = serverStore.db.prepare('INSERT INTO team_review_base_sources VALUES (?,?,?,?,?,?,?,?)');
+  for (const { run } of [f.shop, f.inventory]) {
+    record.run(project.projectId, 2, commit, 1, run.baseCommit, run.id, request.groupId, request.revision);
+    const report = await status();
+    expect(report.runs.find(r => r.cardId === run.cardId)?.runId).toBe(run.id);
+    expect(report.state).toBe(run.id === f.shop.run.id ? 'waiting' : 'passed');
+  }
+  await owner.remote.saveTeamAgentBase({ ...base, expectedRevision: 2 });
+  expect((await status()).state).toBe('waiting');
 });
 
 it('preserves approvals after automatic Review moves on upgrade, including a nonzero consent generation', async () => {

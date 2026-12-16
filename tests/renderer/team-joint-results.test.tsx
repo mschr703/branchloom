@@ -415,6 +415,37 @@ it.each([{ stale: true }, { locked: true }, { state: 'failed' as const }, { stat
     expect(find('.joint-build')).toBeNull();
   });
 
+it('explains unavailable mixed results without requesting any member files', async () => {
+  const detail = 'Lokale Projektläufe und Mitgliedsläufe lassen sich hier nicht gemeinsam prüfen.';
+  const { api, open } = await setup(draft, [{ ...group, state: 'blocked', detail }]);
+  await open();
+  expect(text()).toContain(detail);
+  expect(text()).not.toContain('bestanden');
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+  expect(api.previewTeamJointShare).not.toHaveBeenCalled();
+});
+
+it('shows the recorded local npm test with its commit instead of requesting member contributions', async () => {
+  const detail = 'Der npm-Test am gemeinsamen Commit aller Karten war erfolgreich.';
+  const combinedTest = { state: 'passed' as const, detail, head: 'a'.repeat(40), at: stamp };
+  const { api, open } = await setup(draft, [{ ...group, check: undefined, detail, combinedTest }]);
+  await open();
+  expect(text()).toContain('npm-Test');
+  expect(text()).not.toContain('Feldprüfung bestanden');
+  expect(find('.joint-wait code')?.title).toBe(combinedTest.head);
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+});
+
+it('keeps a legacy conflict neutral when there is no adoption or authority to retrieve files', async () => {
+  const { api, open } = await setup(draft, [group, other]);
+  api.teamJointOverview.mockRejectedValue(Error(jointMessage.conflict));
+  api.reviewBaseHistory.mockResolvedValue({ projectId: project.projectId, entries: [], truncated: false });
+  await open();
+  expect(text()).toContain('Mitgliedsläufe');
+  expect(text()).not.toContain('bestanden');
+  expect(find('.joint-build, .joint-review')).toBeNull();
+});
+
 it('keeps the permission switch separate from file consent and guards it with the member role revision', async () => {
   const { api, root } = await setup();
   const saved = vi.fn();

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { supersededInputs } from './team-run-handoff';
-import { reviewedSource } from './team-review-base';
+import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
@@ -112,10 +112,7 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
-  const current = base();
-  if (!current.commit) return block('base');
-  if ((run.base_commit !== current.commit || run.base_revision !== current.revision)
-    && !reviewedSource(store.db, projectId, current, run)) return block('base');
+  if (!currentRunBase(store.db, projectId, base(), run)) return block('base');
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
