@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import { requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import { COORDINATOR_API_VERSION, DatabaseSync, StudioStore, TeamCoordinatorHttp,
+  bootstrapHostedWorkspace, claimHostedTeamInvite, claimTeamMemberInvite, assertHostedOwnerSecret } from '../../src/main/coordinator-runtime';
 import { startHostedLoopbackTeamCoordinator } from '../../src/main/team-coordinator-service';
-import { StudioStore } from '../../src/main/store';
-import { claimTeamMemberInvite, createTeamMemberInvite, listTeamProjectMembers,
+import { createTeamMemberInvite, listTeamProjectMembers,
   teamMemberHasProjectCapability } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
@@ -30,6 +31,21 @@ function fixture() {
   const store = new StudioStore(join(data, 'team.sqlite'));
   return { root, data, store };
 }
+
+it('exposes a versioned coordinator with the store’s SQLite driver and an opt-in listener', async () => {
+  const f = fixture();
+  try {
+    expect(COORDINATOR_API_VERSION).toBe(1);
+    expect(f.store.db).toBeInstanceOf(DatabaseSync);
+    const server = new TeamCoordinatorHttp(f.store);
+    try {
+      expect(() => assertHostedOwnerSecret(f.store.db, join(f.data, 'missing'))).toThrow(/missing/);
+      const endpoint = await server.start();
+      expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect((await fetch(endpoint + '/v1/health')).status).toBe(200);
+    } finally { await server.close(); }
+  } finally { f.store.close(); }
+});
 
 it('bootstraps one empty canonical project and one account without printing or returning its credential', () => {
   const f = fixture();

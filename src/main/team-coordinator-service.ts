@@ -1,8 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { StudioStore } from './store';
-import { TeamCoordinatorHttp } from './team-coordinator-http';
-import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
+import { StudioStore, TeamCoordinatorHttp, assertHostedOwnerSecret } from './coordinator-runtime';
 
 let openServices = 0;
 let previousUmask: number | null = null;
