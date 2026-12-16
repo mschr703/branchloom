@@ -4,7 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
+const loadReplay = vi.hoisted(() => vi.fn());
+
 vi.mock('../../src/renderer/components/SessionTerminal', async () => {
+  loadReplay();
   const { createElement, useEffect } = await import('react');
   return { SessionTerminal: ({ onRenderedText }: { onRenderedText?: (text: string) => void }) => {
     useEffect(() => { onRenderedText?.('Geprüfter Terminalstand\nNächster Schritt'); }, []);
@@ -35,8 +38,12 @@ describe('interactive agent transcript', () => {
     const root = createRoot(host);
     const save = vi.fn().mockResolvedValue(undefined);
     try {
-      await act(async () => { root.render(createElement(ActivityView, { snapshot, openSession: { id: 's', token: 1 }, onOpenCard: () => undefined, onOpenWorkflow: () => undefined, onSaveSessionAsNote: save })); });
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      const props = { snapshot, onOpenCard: () => undefined, onOpenWorkflow: () => undefined, onSaveSessionAsNote: save };
+      await act(async () => { root.render(createElement(ActivityView, props)); });
+      expect(loadReplay).not.toHaveBeenCalled();
+      await act(async () => { root.render(createElement(ActivityView, { ...props, openSession: { id: 's', token: 1 } })); });
+      await act(async () => { await vi.dynamicImportSettled(); });
+      expect(loadReplay).toHaveBeenCalledOnce();
       expect(host.querySelector('[data-testid="terminal-replay"]')).not.toBeNull();
       expect(host.textContent).toContain('Interaktiver Terminalstand');
       expect(host.textContent).not.toContain('Codex-Rohereignisse');

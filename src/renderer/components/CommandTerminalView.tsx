@@ -1,10 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { SessionTerminal } from './LazySessionTerminal';
 import { CircleStop, FolderOpen, Play, TerminalSquare } from 'lucide-react';
 import type { Card, Column, CommandShell, CommandTerminal, CommandTerminalTarget } from '../../shared/types';
 import { OutputErrorPanel } from './OutputErrorPanel';
 import '../command-terminal.css';
-
-const TerminalDisplay = lazy(async () => ({ default: (await import('./SessionTerminal')).SessionTerminal }));
 
 const shellName = (shell: CommandShell) => shell === 'powershell' ? 'PowerShell' : 'Eingabeaufforderung';
 
@@ -101,7 +100,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
     {rows.length ? <div className="command-terminal-layout">
       <section className="panel command-terminal-history" aria-label="Terminalverlauf"><h3>Letzte Terminals</h3>{rows.map((item) => <button className={item.id === selectedId ? 'command-terminal-history-item selected' : 'command-terminal-history-item'} key={item.id} type="button" onClick={() => setSelectedId(item.id)} aria-current={item.id === selectedId ? 'true' : undefined}><TerminalSquare size={16} /><span><strong>{shellName(item.shell)}</strong><small>{item.cardId ? `Karte · ${targets.find((target) => target.cardId === item.cardId)?.cardTitle ?? item.cardId}` : 'Projektordner'} · {new Date(item.startedAt).toLocaleString('de-DE')} · {stateNames[item.state]}</small></span></button>)}</section>
       <section className="panel command-terminal-screen" aria-label="Befehlsterminal">
-        {selected ? <><div className="command-terminal-screen-header"><div><strong>{shellName(selected.shell)}</strong><span>{selected.cardId ? `Karten-Worktree · ${selected.worktreePath ?? 'Pfad unbekannt'}` : `Projektordner · ${projectPath ?? 'Pfad nicht angezeigt'}`} · {stateNames[selected.state]}{selected.exitCode !== null ? ' · Exit-Code ' + selected.exitCode : ''}</span></div>{selected.state === 'running' ? <button className="secondary-button small" type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={15} /> Stoppen</button> : null}</div><Suspense fallback={<p>Terminal wird geladen…</p>}><TerminalDisplay session={selected} ariaLabel="Interaktives Befehlsterminal" onInput={(id, data) => window.studio.writeCommandTerminal({ terminalId: id, data })} onResize={(id, cols, rows) => window.studio.resizeCommandTerminal({ terminalId: id, cols, rows })} /></Suspense>{selected.state !== 'running' ? <OutputErrorPanel key={selected.id} projectId={projectId} sourceKind="command" sourceId={selected.id} columns={columns} onCreated={onOpenCard} /> : null}</> : null}
+        {selected ? <><div className="command-terminal-screen-header"><div><strong>{shellName(selected.shell)}</strong><span>{selected.cardId ? `Karten-Worktree · ${selected.worktreePath ?? 'Pfad unbekannt'}` : `Projektordner · ${projectPath ?? 'Pfad nicht angezeigt'}`} · {stateNames[selected.state]}{selected.exitCode !== null ? ' · Exit-Code ' + selected.exitCode : ''}</span></div>{selected.state === 'running' ? <button className="secondary-button small" type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={15} /> Stoppen</button> : null}</div><Suspense fallback={<p>Terminal wird geladen…</p>}><SessionTerminal session={selected} ariaLabel="Interaktives Befehlsterminal" onInput={(id, data) => window.studio.writeCommandTerminal({ terminalId: id, data })} onResize={(id, cols, rows) => window.studio.resizeCommandTerminal({ terminalId: id, cols, rows })} /></Suspense>{selected.state !== 'running' ? <OutputErrorPanel key={selected.id} projectId={projectId} sourceKind="command" sourceId={selected.id} columns={columns} onCreated={onOpenCard} /> : null}</> : null}
       </section>
     </div> : !error && <section className="command-terminal-intro">
       <TerminalSquare size={22} aria-hidden="true" />

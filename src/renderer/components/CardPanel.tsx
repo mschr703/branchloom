@@ -1,4 +1,5 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
@@ -52,7 +53,6 @@ import { useSessionInputMode, type SessionInputMode } from '../session-input-mod
 import '../card-label-editor.css';
 import './card-panel.css';
 
-const SessionTerminal = lazy(() => import('./SessionTerminal').then((module) => ({ default: module.SessionTerminal })));
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
 
 interface Props {

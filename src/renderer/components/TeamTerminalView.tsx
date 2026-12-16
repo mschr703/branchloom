@@ -1,4 +1,5 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { SessionTerminal } from './LazySessionTerminal';
 import { CircleStop, FolderOpen, Play, RefreshCw, TerminalSquare } from 'lucide-react';
 import type { CommandShell } from '../../shared/types';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
@@ -7,7 +8,6 @@ import { teamTerminalMessages as messages, teamTerminalOutputLimit, type TeamTer
 import '../command-terminal.css';
 import './team-terminal.css';
 
-const TerminalDisplay = lazy(async () => ({ default: (await import('./SessionTerminal')).SessionTerminal }));
 const names = { powershell: 'Windows PowerShell', cmd: 'Eingabeaufforderung (cmd)' };
 const ended = {
   revoked: 'Die Berechtigung oder die Arbeitskopie konnte nicht mehr bestätigt werden.',
@@ -198,7 +198,7 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
             <CircleStop size={15} aria-hidden="true" />{phase === 'starting' ? 'Abbrechen' : 'Stoppen'}</button>
         </div>
         {phase === 'running' ? <Suspense fallback={<p role="status">Terminal wird geladen…</p>}>
-          <TerminalDisplay session={{ id: ticket.terminalId, state: 'running', output }} ariaLabel="Lokales Teamterminal" fontSize={13}
+          <SessionTerminal session={{ id: ticket.terminalId, state: 'running', output }} ariaLabel="Lokales Teamterminal" fontSize={13}
             onInput={async (id, data) => {
               if (ticket !== target.current || ticket.terminalId !== id) return;
               try { await window.studio.writeTeamTerminal({ ...ticket, data }); }
