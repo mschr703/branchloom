@@ -77,18 +77,32 @@ describe('card dialog accessibility', () => {
       .filter(label => label?.includes('besprechen'))).toEqual(expected);
   });
 
-  it('orders review and replay before close when local card checks are available', () => {
+  it.each([
+    { chats: [] },
+    { chats: ['Privat besprechen'] },
+    { chats: ['Im Team besprechen'] },
+    { chats: ['Privat besprechen', 'Im Team besprechen'] },
+  ])('keeps chat, review, replay and close in keyboard order with $chats', ({ chats }) => {
     const review = vi.fn();
     vi.stubGlobal('studio', { cardProofReview: review });
     try {
       const area = document.createElement('div');
       area.innerHTML = renderToStaticMarkup(createElement(CardPanel, {
         card, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined,
+        onOpenPrivateChat: chats.includes('Privat besprechen') ? vi.fn() : undefined,
+        onOpenTeamChat: chats.includes('Im Team besprechen') ? vi.fn() : undefined,
       }));
-      const controls = area.querySelectorAll('.drawer-header button:not(:disabled)');
-      expect(controls[0]?.matches('.card-check-trigger[aria-haspopup="dialog"]')).toBe(true);
-      expect(controls[1]?.matches('.card-replay-jump')).toBe(true);
-      expect(controls[2]?.getAttribute('aria-label')).toBe('Karte schließen');
+      const controls = [...area.querySelectorAll<HTMLButtonElement>('.drawer-header button')];
+      expect(controls).toHaveLength(chats.length + 3);
+      for (const button of controls) {
+        expect(button.disabled).toBe(false);
+        expect(button.type).toBe('button');
+        expect(button.tabIndex).toBe(0);
+      }
+      expect(controls.slice(0, chats.length).map(button => button.textContent?.trim())).toEqual(chats);
+      expect(controls[chats.length]?.matches('.card-check-trigger[aria-haspopup="dialog"]')).toBe(true);
+      expect(controls[chats.length + 1]?.matches('.card-replay-jump')).toBe(true);
+      expect(controls[chats.length + 2]?.getAttribute('aria-label')).toBe('Karte schließen');
       expect(review).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
