@@ -7,6 +7,7 @@ import { activityCardNumbers, adoptedBases, combinedTests, reportTargets, shared
 
 type Scope = Required<TeamAgentScope>;
 type Board = CollaborativeTeamBoard;
+export type TeamHistoryView = 'changelog' | 'milestones';
 const reportLimit = 4;
 const denied = (reason: unknown) => activityAccessDenied(reason) ||
   /HTTP 40[13]|access denied|access revoked|Teamkonto hat sich geändert|Startberechtigung/i.test(String(reason)) ||
@@ -14,7 +15,7 @@ const denied = (reason: unknown) => activityAccessDenied(reason) ||
 
 /** A missing capability on an older coordinator must not hide independent sources.
  * A denied request, however, invalidates the entire view. */
-async function optionalRead<T>(read: () => Promise<T>) {
+async function optionalRead<T>(read: () => Promise<T> | T) {
   try { return await read(); }
   catch (reason) {
     if (denied(reason)) throw reason;
@@ -54,7 +55,7 @@ function sources(board: Board, events: TeamGitEvent[], memberId: string) {
     !cards.get(run.cardId)?.memberRun && recent.findIndex(item => item.cardId === run.cardId) === index)
     .map(run => ({ runId: run.runId, cardId: run.cardId, at: run.updatedAt,
       label: labels.get(run.cardId)!, title: cards.get(run.cardId)!.title }));
-  const entries = events.filter(event => event.at <= observed).sort((a, b) => b.at - a.at).map(event => ({
+  const entries = events.filter(event => event.at <= observed).map(event => ({
     ...event,
     links: event.sources.map(({ cardId, runId, actorId }) => {
       // Only a matching source run can identify a participant. It never establishes Git authorship.
@@ -66,21 +67,24 @@ function sources(board: Board, events: TeamGitEvent[], memberId: string) {
   return { runs, entries };
 }
 
-export async function readTeamChangelog(target: TeamAgentScope) {
-  const { scope, canStartAgent } = await historyAccess(target);
+export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView) {
+  const changelog = view === 'changelog';
   const [board, history, setup] = await Promise.all([
     window.studio.teamBoard(scope),
     optionalRead(() => window.studio.reviewBaseHistory(scope)),
-    canStartAgent ? optionalRead(() => window.studio.teamAgentSetup(scope)) : null,
+    // The milestones setup panel owns its own authenticated refresh and any open confirmation.
+    changelog && canStartAgent ? optionalRead(() => window.studio.teamAgentSetup(scope)) : null,
   ]);
   if (!Number.isFinite(Date.parse(board.observedAt))) throw Error();
-  const bases = history && await optionalRead(async () => adoptedBases(history, scope.projectId, board));
-  const reports = board.cards.some(card => card.coordination)
+  const bases = history && await optionalRead(() => adoptedBases(history, scope.projectId, board));
+  const reports = changelog && board.cards.some(card => card.coordination)
     ? await optionalRead(() => currentReports(scope, board)) : { entries: [], partial: false };
   const events = [...(bases ?? []), ...(reports?.entries ?? [])];
+  // The adoption history already comes in authoritative descending revision order.
+  if (changelog) events.sort((a, b) => b.at - a.at);
   const { runs, entries } = sources(board, events, scope.expectedMemberId);
   return {
-    scope, canStartAgent, observedAt: board.observedAt, entries, runs: canStartAgent ? runs : [],
+    view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],
     current: setup && setup.kind !== 'unset' && setup.commit && validOid(setup.commit)
       ? { commit: setup.commit, revision: setup.revision } : null,
     basesMissing: !bases, reportsMissing: !reports,
@@ -89,6 +93,6 @@ export async function readTeamChangelog(target: TeamAgentScope) {
   };
 }
 
-export type TeamHistory = Awaited<ReturnType<typeof readTeamChangelog>>;
+export type TeamHistory = Awaited<ReturnType<typeof readTeamHistory>>;
 export type TeamHistoryEntry = TeamHistory['entries'][number];
 export type TeamHistoryRun = TeamHistory['runs'][number];

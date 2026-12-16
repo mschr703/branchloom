@@ -20,7 +20,9 @@
 .team-history-current .cl-revision button:hover { color: var(--text); background: var(--surface-2); }
 .team-history-current .cl-revision button:active { background: var(--surface-3); }
 .team-history-current .cl-revision button:focus-visible { outline: 2px solid var(--focus); }
-.team-history-only { max-width: 960px; margin-top: 20px; }
+.team-history-only { margin-top: 20px; }
+.team-history-bases { margin-top: 20px; }
+.team-history-bases > p { font-size: 14px; line-height: 1.5; color: var(--muted); max-width: 72ch; }
 .team-history .changelog-commits-message small { display: block; }
 .team-history-cards { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-history .changelog-commits-message small > .team-history-cards::before { content: none; }
@@ -35,6 +37,7 @@
 .team-history-commit { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .team-history-commit .cl-revision { margin-top: 0; }
 @container history (max-width: 525px) {
+  .team-history[data-view="milestones"] .changelog-controls { width: auto; }
   .team-history .changelog-controls-primary :is(select, button.secondary-button) { min-width: 44px; min-height: 44px; }
   .team-history-current .cl-revision button, .team-history .cl-inspector button { min-width: 44px; min-height: 44px; }
   .team-history .cl-inspector dl { gap: 12px; }

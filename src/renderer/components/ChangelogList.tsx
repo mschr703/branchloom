@@ -20,6 +20,7 @@ type Props = {
   singular: string;
   scope?: ReactNode;
   searchHint: string;
+  searchLabel?: string;
   searchable?: boolean;
   checkedAt: string;
   filter: string;
@@ -33,7 +34,8 @@ const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digi
 const day = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
 const timestamp = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 
-export function ChangelogList({ items, title, singular, scope, searchHint, searchable = true, checkedAt, filter, empty, searchNote, children }: Props) {
+export function ChangelogList({ items, title, singular, scope, searchHint, searchable = true, searchLabel = title + ' suchen',
+  checkedAt, filter, empty, searchNote, children }: Props) {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const focusRow = useRef<string | undefined>(undefined);
@@ -50,7 +52,7 @@ export function ChangelogList({ items, title, singular, scope, searchHint, searc
       {scope && <span className="changelog-commits-scope">{scope}</span>}
       {(searchable || query) && <label className="changelog-commits-search">
         <Search size={15} aria-hidden="true" />
-        <input type="search" aria-label={title + ' suchen'} placeholder={title + ' suchen'} value={query}
+        <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
           autoComplete="off" title={searchHint}
           onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} />
       </label>}

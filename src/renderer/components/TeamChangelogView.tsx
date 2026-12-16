@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
 import { fullTime } from '../changelog-layout';
-import { readTeamChangelog, type TeamHistory, type TeamHistoryEntry } from '../team-changelog';
+import { historyAccess, readTeamHistory, type TeamHistory, type TeamHistoryEntry, type TeamHistoryView } from '../team-changelog';
 import { ChangelogDrawer, ChangelogRevision } from './ChangelogInspector';
 import { ChangelogList, type ChangelogRow } from './ChangelogList';
 import { TeamChangelogRuns } from './TeamChangelogRuns';
@@ -42,28 +42,34 @@ function SharedHistory({ history, hours, onOpenCard }: {
   history: TeamHistory; hours: number; onOpenCard: TeamHistoryProps['onOpenCard'];
 }) {
   const [selected, setSelected] = useState('');
+  const milestones = history.view === 'milestones';
   const since = startTime(history.observedAt, hours);
   const entries = history.entries.filter(entry => entry.at >= since);
   const detail = entries.find(entry => entry.id === selected);
   useEffect(() => { if (selected && !detail) setSelected(''); }, [selected, detail]);
   const rows = entries.map((entry): ChangelogRow => ({
-    id: entry.id, hash: entry.commit, at: new Date(entry.at).toISOString(), title: entry.title,
-    terms: [entry.source, entry.reportBase, ...entry.links.flatMap(link => [link.cardId, link.label, link.title, link.actor, link.runId])],
-    summary: <><span>{entry.source}</span><span className="team-history-cards">
+    id: entry.id, hash: entry.commit, at: new Date(entry.at).toISOString(), title: milestones ? entry.source : entry.title,
+    terms: [entry.title, entry.source, entry.reportBase, ...entry.links.flatMap(link => [link.cardId, link.label, link.title, link.actor, link.runId])],
+    summary: <>{!milestones && <span>{entry.source}</span>}<span className="team-history-cards">
       {entry.links.map(link => link.title).join(' · ')}</span></>,
     open: () => setSelected(entry.id),
   }));
   return <>
-    <ChangelogList items={rows} title="Git-Stände" singular="Git-Stand" filter={String(hours)} checkedAt={history.observedAt}
+    <ChangelogList items={rows} title={milestones ? 'Übernommene Stände' : 'Git-Stände'}
+      singular={milestones ? 'übernommener Stand' : 'Git-Stand'} filter={String(hours)} checkedAt={history.observedAt}
       searchable={history.entries.length > 0}
+      searchLabel={milestones ? 'Stände suchen' : undefined}
       searchHint="Nach Hash, Karte, Prüfung, Lauf oder Teammitglied suchen"
       empty={searching => searching ? 'Keine passenden Git-Stände in den geladenen Daten.' :
         hours ? 'Keine Git-Stände im gewählten Zeitraum.' :
+        milestones ? 'Hier erscheint der erste Prüfstand, den das Team als Projektbasis übernimmt.' :
         'Hier erscheinen geteilte Prüfberichte, gemeinsame Tests und übernommene Projektstände.'}>
       {history.basesMissing && <p role="status">Die bisherigen Übernahmen konnten nicht geladen werden.</p>}
       {history.reportsMissing && <p role="status">Die gemeinsamen Prüfungen konnten nicht geladen werden.</p>}
-      {history.partial && <p>Der Ausschnitt ist begrenzt. Es werden nur Nachweise zu sichtbaren Karten und bis zu vier aktuelle Prüfberichte geladen.</p>}
-      {rows.length > 0 && <p>Die Uhrzeit bezieht sich auf den jeweiligen Nachweis. Git-Pushes werden hier nicht erfasst.</p>}
+      {history.partial && <p>Der Ausschnitt ist begrenzt. {milestones
+        ? 'Bis zu 20 Übernahmen zu sichtbaren Karten werden angezeigt.'
+        : 'Es werden nur Nachweise zu sichtbaren Karten und bis zu vier aktuelle Prüfberichte geladen.'}</p>}
+      {!milestones && rows.length > 0 && <p>Die Uhrzeit bezieht sich auf den jeweiligen Nachweis. Git-Pushes werden hier nicht erfasst.</p>}
     </ChangelogList>
     {detail && <Receipt entry={detail} onOpenCard={onOpenCard} close={() => setSelected('')} />}
   </>;
@@ -74,10 +80,20 @@ function startTime(observedAt: string, hours: number) {
 }
 
 export function TeamChangelogView(props: TeamHistoryProps) {
-  return <History key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId])} {...props} />;
+  return <TeamHistoryPage {...props} view="changelog" />;
 }
 
-function History({ workspaceId, projectId, expectedMemberId, onOpenCard }: TeamHistoryProps) {
+type PageProps = TeamHistoryProps & {
+  view: TeamHistoryView;
+  children?: (history: TeamHistory) => ReactNode;
+};
+
+export function TeamHistoryPage(props: PageProps) {
+  return <History key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId, props.view])} {...props} />;
+}
+
+function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, children }: PageProps) {
+  const milestones = view === 'milestones';
   const account = useRef(expectedMemberId);
   const [history, setHistory] = useState<TeamHistory | null>();
   const [busy, setBusy] = useState(true);
@@ -94,10 +110,13 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard }: TeamH
       pending = true;
       setBusy(true);
       try {
-        const page = await readTeamChangelog({ workspaceId, projectId, expectedMemberId: account.current });
+        const access = await historyAccess({ workspaceId, projectId, expectedMemberId: account.current });
         if (!active) return;
-        account.current = page.scope.expectedMemberId;
-        setHistory(page);
+        account.current = access.scope.expectedMemberId;
+        // Remove a private preview or confirmation before awaiting potentially slow board reads.
+        if (!access.canStartAgent) setHistory(current => current?.canStartAgent ? undefined : current);
+        const page = await readTeamHistory(access, view);
+        if (active) setHistory(page);
       } catch {
         if (active) setHistory(null);
       } finally {
@@ -115,17 +134,17 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard }: TeamH
       document.removeEventListener('visibilitychange', read);
       window.removeEventListener('branchloom:team-base-changed', reload);
     };
-  }, [workspaceId, projectId, refresh]);
+  }, [workspaceId, projectId, view, refresh]);
 
-  return <section className="standard-page changelog-page team-history" aria-label="Changelog">
+  return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? 'Zeitmaschine' : 'Changelog'}>
     <div className="cl-heading">
-      <div className="cl-title"><h2>Projektverlauf</h2></div>
+      <div className="cl-title"><h2>{milestones ? 'Zeitmaschine' : 'Projektverlauf'}</h2></div>
       <div className="changelog-controls"><div className="changelog-controls-primary">
-        <label><select aria-label="Zeitraum" value={hours} onChange={event => setHours(Number(event.target.value))}>
+        {!milestones && <label><select aria-label="Zeitraum" value={hours} onChange={event => setHours(Number(event.target.value))}>
           <option value="0">Alle Nachweise</option>
           <option value="24">Letzte 24 Stunden</option>
           <option value="168">Letzte 7 Tage</option>
-        </select></label>
+        </select></label>}
         <button type="button" title="Aktualisieren" aria-label="Aktualisieren" className="secondary-button"
           disabled={busy} onClick={reload}><RefreshCw size={15} aria-hidden="true" /></button>
       </div></div>
@@ -138,6 +157,7 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard }: TeamH
         </div>}
         <span>Teamprojekt · Stand {fullTime(history.observedAt)}</span>
       </div>
+      {children?.(history)}
       <div className={runs.length ? 'cl-columns' : 'team-history-only'}>
         <SharedHistory history={history} hours={hours} onOpenCard={onOpenCard} />
         {runs.length > 0 && <TeamChangelogRuns runs={runs} scope={history.scope} onOpenCard={onOpenCard}

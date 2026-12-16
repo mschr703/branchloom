@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamChangelogView, type TeamHistoryProps } from '../../src/renderer/components/TeamChangelogView';
+import { TeamMilestonesView } from '../../src/renderer/components/TeamMilestonesView';
 
 const scope = { projectId: 'project', workspaceId: 'workspace', expectedMemberId: 'member' };
 const at = (hours: number) => new Date(Date.parse('2026-03-10T12:00:00Z') + hours * 3_600_000).toISOString();
@@ -54,6 +55,8 @@ function studio(canStartAgent = false) {
     previewTeamMemberResult: vi.fn().mockResolvedValue(preview),
     sendTeamMemberResultShare: vi.fn(), prepareTeamMemberResultShare: vi.fn(),
     projectChangelog: vi.fn(), integrationQueue: vi.fn(), hostedTeamMemberReceipts: vi.fn(),
+    useLocalReviewBase: vi.fn(), publishTeamAgentBase: vi.fn(),
+    listMilestones: vi.fn(), checkoutMilestone: vi.fn(), compareMilestone: vi.fn(),
   };
 }
 
@@ -68,7 +71,7 @@ const search = (value: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}) {
+async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}, View = TeamChangelogView) {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', api);
@@ -83,7 +86,7 @@ async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}) {
   const root = createRoot(host);
   const onOpenCard = vi.fn();
   const render = (next: Partial<TeamHistoryProps> = {}) => act(async () => {
-    root.render(<TeamChangelogView {...scope} onOpenCard={onOpenCard} {...options} {...next} />);
+    root.render(<View {...scope} onOpenCard={onOpenCard} {...options} {...next} />);
   });
   onTestFinished(() => {
     act(() => root.unmount());
@@ -233,4 +236,58 @@ it('does not present a superseded own run as the current result or reopen a with
   await refresh();
   expect(text()).toContain('Vom Owner geteilter Prüfbericht');
   expect(node('dialog')).toBeNull();
+});
+
+it('keeps the team time machine useful for viewers and never opens a local project by remote ID', async () => {
+  const { api, onOpenCard } = await mount(studio(), {}, TeamMilestonesView);
+  expect(text()).toContain('Zeitmaschine');
+  expect(rows().map(row => row.dataset.commit)).toEqual([receipt.commit]);
+  expect(node('.team-agent-setup')).toBeNull();
+  expect(api.reviewBaseHistory).toHaveBeenCalledWith(scope);
+  search('Basisrevision 6');
+  await click('[data-commit]');
+  expect(node('dialog').textContent).toContain('Lauf past-0');
+  await click('dialog .cl-link');
+  expect(onOpenCard).toHaveBeenCalledWith(cards[0]!.id);
+  for (const call of [api.teamAgentSetup, api.teamManagerCoordination, api.teamJointOverview,
+    api.useLocalReviewBase, api.listMilestones, api.checkoutMilestone, api.compareMilestone,
+    api.previewTeamMemberResult]) expect(call).not.toHaveBeenCalled();
+});
+
+it('requires explicit local confirmation for the current team base, independently of historical revisions', async () => {
+  const api = studio(true);
+  api.teamAgentSetup.mockResolvedValue({ ...setup, checkoutPath: 'copy', localCommit: 'c'.repeat(40), canManage: true });
+  api.useLocalReviewBase.mockResolvedValue({ ...setup, checkoutPath: 'current', localCommit: setup.commit, ready: true });
+  await mount(api, {}, TeamMilestonesView);
+  expect(api.teamAgentSetup).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(text()).toContain('Auf diesem Gerät steht die Umstellung noch aus');
+  expect(text()).not.toContain('Projektstand für alle ändern');
+  await click('[data-commit]');
+  expect(node('dialog').textContent).toContain(receipt.commit);
+  expect(node('dialog .team-setup-local')).toBeNull();
+  await click('[aria-label="Schließen"]');
+  await click('.team-setup-local');
+  expect(text()).toContain('Dein bisheriger Ordner bleibt unverändert.');
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  await click('.team-setup-confirm-local');
+  expect(api.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ workspaceId: scope.workspaceId, projectId: scope.projectId,
+    memberId: scope.expectedMemberId, commit: setup.commit, expectedRevision: setup.revision, confirmed: true });
+  expect(text()).toContain('Arbeitskopie bereit');
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('drops an open device confirmation on loss of start permission and keeps only visible past receipts', async () => {
+  const api = studio(true);
+  api.teamAgentSetup.mockResolvedValue({ ...setup, checkoutPath: 'copy', localCommit: 'c'.repeat(40) });
+  await mount(api, {}, TeamMilestonesView);
+  await click('.team-setup-local');
+  expect(node('.team-setup-confirm-local')).toBeTruthy();
+  api.teamWorkspace.mockResolvedValue(workspace);
+  let resolve!: (value: typeof board) => void;
+  api.teamBoard.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await refresh();
+  expect(node('.team-agent-setup')).toBeNull();
+  await act(async () => resolve(board));
+  expect(rows().map(row => row.dataset.commit)).toEqual([receipt.commit]);
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
 });
