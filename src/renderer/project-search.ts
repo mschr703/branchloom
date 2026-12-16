@@ -1,20 +1,29 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ProjectSnapshot, SessionSearchHit } from '../shared/types';
+import type { CollaborativeTeamBoard } from '../main/team-remote-client';
+import type { TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
+import type { TeamCalendarSnapshot } from '../shared/team-calendar';
 
 export type SearchKind = 'card' | 'note' | 'workflow' | 'session';
 export function viewForSearchKind(kind: SearchKind): 'board' | 'memory' | 'workflows' | 'activity' {
   return kind === 'card' ? 'board' : kind === 'note' ? 'memory' : kind === 'session' ? 'activity' : 'workflows';
 }
-export interface ProjectSearchResult {
-  kind: SearchKind;
+interface SearchEntry {
   id: string;
   title: string;
   context: string;
   agentCaption?: AgentCaption;
   snippet: string;
+}
+export interface ProjectSearchResult extends SearchEntry {
+  kind: SearchKind;
   updatedAt: string;
 }
-interface IndexedResult extends ProjectSearchResult { searchable: string }
+export type TeamSearchResult = SearchEntry & (
+  | { kind: 'card' }
+  | { kind: 'whiteboard' }
+  | { kind: 'event'; startsAt: string }
+);
 
 export function sessionSearchResult(hit: SessionSearchHit): ProjectSearchResult {
   const caption = agentCaption({ name: hit.agentName, sessionId: hit.sessionId }, 'Agentenverlauf · ', ' · ' + new Date(hit.startedAt).toLocaleDateString('de-DE'));
@@ -36,36 +45,81 @@ function snippet(value: string, firstTerm?: string): string {
   return `${start ? '…' : ''}${clean.slice(start, start + 130)}${start + 130 < clean.length ? '…' : ''}`;
 }
 
-export function projectSearchResults(snapshot: ProjectSnapshot, query: string, limit = 30): ProjectSearchResult[] {
-  const terms = normalize(query.trim()).split(/\s+/).filter(Boolean);
-  const all: IndexedResult[] = [
+/** Build once per snapshot. Only the visible matches need a text excerpt. */
+function searchIndex<T extends SearchEntry>(items: Array<T & { searchable?: string }>) {
+  const index = items.map((item) => {
+    const body = normalize(item.searchable ?? item.snippet);
+    const result = { ...item };
+    delete result.searchable;
+    return { result, title: normalize(result.title), context: normalize(result.context), body };
+  });
+  return (query: string, limit = 30) => {
+    const terms = normalize(query.trim()).split(/\s+/).filter(Boolean);
+    const matches = terms.length === 0 ? index : index.flatMap((entry) => {
+      const { title, context, body } = entry;
+      let score = 0;
+      for (const term of terms) {
+        if (title.startsWith(term)) score += 100;
+        else if (title.includes(term)) score += 70;
+        else if (context.includes(term)) score += 25;
+        else if (body.includes(term)) score += 10;
+        else return [];
+      }
+      return [{ ...entry, score }];
+    }).sort((a, b) => b.score - a.score);
+    return matches.slice(0, limit).map(({ result }) => ({ ...result, snippet: snippet(result.snippet, terms[0]) }));
+  };
+}
+
+export function projectSearchIndex(snapshot: ProjectSnapshot) {
+  const columns = new Map(snapshot.columns.map(column => [column.id, column.name]));
+  const titles = new Map(snapshot.cards.map(card => [card.id, card.title]));
+  return searchIndex<ProjectSearchResult>([
     ...snapshot.cards.map((card) => ({
       kind: 'card' as const, id: card.id, title: card.title,
-      context: `Karte #${card.id.slice(0, 6)} · ${snapshot.columns.find((column) => column.id === card.columnId)?.name ?? 'Unbekannte Spalte'}${card.archivedAt ? ' · Archiviert' : ''}`,
-      snippet: snippet(card.description, terms[0]), searchable: card.description, updatedAt: card.updatedAt,
+      context: `Karte #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? 'Unbekannte Spalte'}${card.archivedAt ? ' · Archiviert' : ''}`,
+      snippet: card.description, updatedAt: card.updatedAt,
     })),
     ...snapshot.notes.map((note) => ({
       kind: 'note' as const, id: note.id, title: note.title,
       context: `Memory${note.tags.length ? ` · ${note.tags.slice(0, 3).join(', ')}` : ''}`,
-      snippet: snippet(note.body, terms[0]), searchable: `${note.body} ${note.tags.join(' ')}`, updatedAt: note.updatedAt,
+      snippet: note.body, searchable: `${note.body} ${note.tags.join(' ')}`, updatedAt: note.updatedAt,
     })),
     ...snapshot.workflows.map((workflow) => ({
       kind: 'workflow' as const, id: workflow.id, title: workflow.name,
       context: `Workflow · ${workflow.state === 'running' ? 'Läuft' : workflow.state === 'paused' ? 'Pausiert' : workflow.state === 'done' ? 'Fertig' : 'Entwurf'}`,
       snippet: `${workflow.cardIds.length} Karten · ${workflow.steps.length} Schritte`,
-      searchable: `${workflow.cardIds.map((id) => snapshot.cards.find((card) => card.id === id)?.title ?? '').join(' ')} ${workflow.steps.map((step) => snapshot.columns.find((column) => column.id === step.columnId)?.name ?? '').join(' ')}`,
+      searchable: `${workflow.cardIds.map(id => titles.get(id)).join(' ')} ${workflow.steps.map(step => columns.get(step.columnId)).join(' ')}`,
       updatedAt: workflow.updatedAt,
     })),
-  ];
-  if (terms.length === 0) return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit).map(({ searchable: _unused, ...item }) => item);
-  return all.map((item) => {
-    const title = normalize(item.title);
-    const context = normalize(item.context);
-    const body = normalize(item.searchable);
-    if (!terms.every((term) => title.includes(term) || context.includes(term) || body.includes(term))) return null;
-    const score = terms.reduce((sum, term) => sum + (title.startsWith(term) ? 100 : title.includes(term) ? 70 : context.includes(term) ? 25 : 10), 0);
-    return { item, score };
-  }).filter((value): value is { item: IndexedResult; score: number } => value !== null)
-    .sort((a, b) => b.score - a.score || b.item.updatedAt.localeCompare(a.item.updatedAt))
-    .slice(0, limit).map(({ item: { searchable: _unused, ...item } }) => item);
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+}
+
+export function projectSearchResults(snapshot: ProjectSnapshot, query: string, limit = 30): ProjectSearchResult[] {
+  return projectSearchIndex(snapshot)(query, limit);
+}
+
+export function teamSearchIndex(projectId: string, board: CollaborativeTeamBoard, whiteboard: TeamWhiteboardSnapshot,
+  calendar?: TeamCalendarSnapshot) {
+  if (whiteboard.projectId !== projectId || whiteboard.nodes.some(node => node.projectId !== projectId) ||
+    calendar && (calendar.projectId !== projectId || calendar.events.some(event => event.projectId !== projectId))) throw new Error();
+  const columns = new Map(board.columns.map(column => [column.id, column.name]));
+  const date = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  return searchIndex<TeamSearchResult>([
+    ...board.cards.map(card => {
+      const detail = [card.planningArea, card.nextStep, card.plannedDueDate].filter(Boolean).join(' · ');
+      return { kind: 'card' as const, id: card.id, title: card.title,
+        context: `Karte #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? 'Board'}`,
+        snippet: detail, searchable: `#${card.id} ${detail}` };
+    }),
+    ...whiteboard.nodes.map(node => ({
+      kind: 'whiteboard' as const, id: node.id, title: node.title,
+      context: `Whiteboard · ${node.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}`, snippet: node.description,
+    })),
+    ...(calendar?.events ?? []).filter(event => !event.cancelledAt).map(event => ({
+      kind: 'event' as const, id: event.id, title: event.title, startsAt: event.startsAt,
+      context: `Termin · ${event.kind === 'review' ? 'Review' : 'Besprechung'} · ${date.format(new Date(event.startsAt))}`,
+      snippet: event.agenda,
+    })),
+  ]);
 }
