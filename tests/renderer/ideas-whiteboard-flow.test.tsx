@@ -33,6 +33,7 @@ async function renderFlow(hosted: boolean, projectSnapshot: ProjectSnapshot = sn
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     ideas: vi.fn(async () => [savedIdea]), createWhiteboardNode, whiteboard, teamProjectLink,
+    conversationAgent: vi.fn(async () => ({ settings: { agentId: null }, workflowId: null, overrideId: null })),
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
