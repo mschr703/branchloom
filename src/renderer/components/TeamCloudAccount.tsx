@@ -1,23 +1,22 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import './team-cloud-account.css';
 
-export const cloudInvite = /^BLC1\.[A-Za-z0-9_-]{43}$/;
 const usernamePattern = /^[A-Za-z][A-Za-z0-9_-]{2,31}$/;
 const usernameHint = '3 bis 32 Zeichen. Beginne mit einem Buchstaben und nutze A–Z, a–z, Ziffern, Bindestrich oder Unterstrich.';
 const passwordHint = '15 bis 128 Zeichen. Leerzeichen zählen mit.';
 
-export function useCloudOrigin(active: boolean) {
+export function useCloudOrigin(active: boolean, scope?: 'distribution') {
   const [origin, setOrigin] = useState<string | null>();
   useEffect(() => {
     if (!active) return;
     let live = true;
-    void Promise.resolve().then(() => window.studio.cloudAccountOrigin?.()).then((value) => {
+    void Promise.resolve().then(() => window.studio.cloudAccountOrigin?.(scope)).then((value) => {
       if (!live) return;
       const url = value ? new URL(value) : null;
       setOrigin(url?.protocol === 'https:' && url.origin === value ? url.origin : null);
     }).catch(() => { if (live) setOrigin(null); });
     return () => { live = false; };
-  }, [active]);
+  }, [active, scope]);
   return origin;
 }
 

@@ -8,6 +8,7 @@ import { makeTeamInviteCode } from '../../src/shared/team-invite-code';
 
 const origin = 'https://cloud.example.org';
 const ownServer = 'https://team.example.org';
+const shortCode = '0123-4567-89AB-CDEF';
 const cloudCode = () => 'BLC1.' + randomBytes(32).toString('base64url');
 const localCode = () => makeTeamInviteCode(ownServer, randomBytes(32).toString('base64url'));
 const password = '  ' + randomUUID() + ' ';
@@ -25,7 +26,7 @@ async function setup(configured: string | null = origin, saved?: { coordinatorUr
     pendingTeamJoin: vi.fn().mockResolvedValue(null),
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue(configured),
-    inspectTeamInviteCode: vi.fn(async (value: string) => ({ coordinatorUrl: value.startsWith('BLC1.') ? origin : ownServer })),
+    inspectTeamInviteCode: vi.fn(async (value: string) => ({ coordinatorUrl: value.startsWith('BL1.') ? ownServer : origin })),
     previewCloudInvitation: vi.fn().mockResolvedValue({ workspaceName: 'Atelier', projectName: 'Papierladen',
       role: 'editor', expiresAt: new Date(Date.now() + 60_000).toISOString() }),
     recoverCloudPassword: vi.fn().mockResolvedValue(undefined),
@@ -97,9 +98,8 @@ it('registers only on the configured cloud, preserves password spaces and clears
   expect(input('[autocomplete="name"]')).toBeNull();
 });
 
-it('requires explicit rejoin on a new code and never preserves the old password across that choice', async () => {
+it.each([shortCode, cloudCode()])('requires explicit rejoin on a new code and clears the old password (%#)', async inviteCode => {
   const { api, code, input, enter, submit, click } = await setup();
-  const inviteCode = cloudCode();
   await code(inviteCode);
   await enter();
   const prior = input('[name=password]');
@@ -110,6 +110,99 @@ it('requires explicit rejoin on a new code and never preserves the old password 
   await enter();
   await click(submit());
   expect(api.connectCloudAccount).toHaveBeenCalledExactlyOnceWith({ username, password, inviteCode, rejoin: true });
+});
+
+it('guides manual entry locally, previews on request and redeems the same canonical short code', async () => {
+  const { api, host, form, input, fill, click, submit, enter } = await setup();
+  const field = 'input[autocomplete=off]';
+  expect(input(field).type).toBe('password');
+  await fill(field, '0123');
+  expect(form().textContent).toContain('4 von 16');
+  expect(submit().disabled).toBe(true);
+  await fill(field, 'O123 4567 89ab cdef');
+  expect(form().textContent).toContain('I, L, O und U');
+  expect(input('[autocomplete=name]')).toBeNull();
+  expect(input('[name=username]')).toBeNull();
+  expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Code für 15 Sekunden zeigen"]')!);
+  expect(input(field).type).toBe('text');
+  expect(input(field).value).toBe('O123 4567 89ab cdef');
+  await act(async () => { window.dispatchEvent(new Event('blur')); });
+  expect(input(field).type).toBe('password');
+  await fill(field, '0123-4567 89abcdef');
+  expect(host.innerHTML).not.toContain('0123-4567 89abcdef');
+  expect(api.inspectTeamInviteCode).toHaveBeenCalledExactlyOnceWith(shortCode);
+  expect(form().textContent).toContain(origin);
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  await click(submit());
+  expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(shortCode);
+  expect(host.innerHTML).not.toContain(shortCode);
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Papierladen');
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  await enter();
+  await click(submit());
+  expect(api.connectCloudAccount).toHaveBeenCalledExactlyOnceWith({ username, password, inviteCode: shortCode });
+  expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it('reveals the code only on demand and masks it after 15 seconds without sending it', async () => {
+  vi.useFakeTimers();
+  try {
+    const { api, form, input, fill, click } = await setup();
+    const field = input('.team-code-field input');
+    await fill('.team-code-field input', shortCode);
+    expect(field.type).toBe('password');
+    expect(field.autocomplete).toBe('off');
+    expect(field.hasAttribute('value')).toBe(false);
+    await click(form().querySelector<HTMLButtonElement>('[aria-label="Code für 15 Sekunden zeigen"]')!);
+    expect(field.type).toBe('text');
+    await act(async () => { vi.advanceTimersByTime(15_000); });
+    expect(field.type).toBe('password');
+    expect(field.value).toBe(shortCode);
+    expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+    expect(api.connectCloudAccount).not.toHaveBeenCalled();
+    expect(api.joinTeam).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('pastes only a matching two-line message and rejects mismatched inspection results', async () => {
+  const { api, host, form, input, submit } = await setup();
+  const field = input('[autocomplete=off]');
+  const paste = (site: string) => act(async () => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { getData: () => site + '/cloud/join\r\n0123456789abcdef' } });
+    field.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+  await paste(ownServer);
+  expect(field.value).toBe('');
+  expect(host.innerHTML).not.toContain(ownServer + '/cloud/join');
+  expect(form().querySelector('[role=alert]')?.textContent).toContain('Cloud-Adresse');
+  expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
+  api.inspectTeamInviteCode.mockResolvedValueOnce({ coordinatorUrl: ownServer });
+  await paste(origin);
+  expect(field.value).toBe(shortCode);
+  expect(submit().disabled).toBe(true);
+  expect(form().textContent).toContain('passt nicht');
+  await act(async () => { form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it('extracts just the code with the paste button and keeps the preview explicit', async () => {
+  const { api, host, click, input, submit } = await setup();
+  const readText = vi.fn().mockResolvedValue(origin + '/cloud/join\n' + shortCode.toLowerCase());
+  vi.stubGlobal('navigator', { clipboard: { readText } });
+  await click(host.querySelector<HTMLButtonElement>('.team-code-field button')!);
+  const field = input('[autocomplete=off]');
+  expect(field.type).toBe('password');
+  expect(field.value).toBe(shortCode);
+  expect(host.innerHTML).not.toContain(shortCode);
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  await click(submit());
+  expect(field.value).toBe('');
+  expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(shortCode);
 });
 
 it('logs in without an invitation and prevents duplicate submission while connecting', async () => {
@@ -170,7 +263,12 @@ it.each([null, 'http://cloud.example.org', origin + '/other', 'https://other@clo
     expect(host.querySelector('.team-cloud-switch')).toBeNull();
     await code(cloudCode());
     expect(form().textContent).toContain('nicht eingerichtet');
-    expect(form().querySelector('input[type=password]')).toBeNull();
+    await code(shortCode);
+    expect(form().textContent).toContain('nicht eingerichtet');
+    expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
+    expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+    expect(form().querySelector('.team-code-field input[type=password]')).not.toBeNull();
+    expect(form().querySelector('input[name=password], input[name=confirmPassword], input[name=username]')).toBeNull();
     await act(async () => { form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(api.joinTeam).not.toHaveBeenCalled();
     expect(api.connectCloudAccount).not.toHaveBeenCalled();

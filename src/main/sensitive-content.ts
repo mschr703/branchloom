@@ -5,7 +5,7 @@ export interface ModelContextField { field: string; text: string }
 export interface SensitiveFinding { field: string; line: number; category: string }
 
 const patterns = [
-  { category: 'Branchloom-Zugangscode', pattern: new RegExp(branchloomAccessCode.source, 'g') },
+  { category: 'Branchloom-Zugangscode', pattern: new RegExp(branchloomAccessCode.source, branchloomAccessCode.flags + 'g') },
   { category: 'Privatschlüssel', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
   { category: 'API-Schlüssel', pattern: /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/g },
   { category: 'API-Schlüssel-Zuweisung', pattern: /\b(?:OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY)\s*[:=]\s*["']?[^\s"'#]{16,}/gi },

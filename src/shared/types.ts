@@ -225,7 +225,7 @@ export interface StudioAPI {
   setTeamCapabilityGrant(input: { projectId: string; memberId: string; capability: import('../main/team-workspace').TeamCapability; grant: boolean }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
-  cloudAccountOrigin(): Promise<string | null>;
+  cloudAccountOrigin(scope?: 'distribution'): Promise<string | null>;
   previewCloudInvitation(code: string): Promise<import('./cloud-account').CloudInvitationPreview>;
   cloudCoreInfo(scope: import('./cloud-account').CloudUpdateScope): Promise<import('./cloud-account').CloudCoreInfo | null>;
   saveCloudDesktop(input: import('./cloud-account').CloudDesktopDownload): Promise<'saved' | 'cancelled'>;
@@ -242,7 +242,7 @@ export interface StudioAPI {
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
-  inviteHostedMember(input: { workspaceId: string; projectId?: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
+  inviteHostedMember(input: { workspaceId: string; projectId?: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }>;
   teamInvitations(workspaceId: string): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
   revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void>;
   revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;
@@ -869,4 +869,5 @@ export interface StudioAPI {
   createOutputErrorCard(input: CreateOutputErrorCard): Promise<Card>;
   onBrowserState(callback: (state: BrowserState) => void): () => void;
   onBrowserSearchShortcut(callback: () => void): () => void;
+  onOpenTeamInvitation(callback: () => void): () => void;
 }

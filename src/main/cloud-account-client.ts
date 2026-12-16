@@ -4,18 +4,25 @@ import { TeamConnectionStore } from './team-connection-store';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudDesktopClient } from './cloud-desktop-client';
 import { cloudJson } from './cloud-json';
+import { cloudInvitePattern, cloudShortCodePattern } from '../shared/team-invite-code';
 
 export { cloudAccountOrigin };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const recoveryCode = /^BLS1\.[a-zA-Z0-9_-]{43}$/;
-export const cloudCode = /^BLC1\.[a-zA-Z0-9_-]{43}$/;
+export const cloudCode = cloudInvitePattern;
 export interface CloudAccountInput { username: string; password: string; inviteCode?: string; rejoin?: boolean }
 
 const validPassword = (value: unknown) => typeof value === 'string' && value.trim().length > 0 &&
   [...value].length >= 15 && [...value].length <= 128 && !/[\uD800-\uDFFF]/u.test(value);
 const isoTime = (value: unknown): value is string => typeof value === 'string' &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+
+function echoesInvitation(name: string, code: string): boolean {
+  if (cloudShortCodePattern.test(code))
+    return name.replace(/[\s-]/gu, '').toUpperCase().includes(code.replaceAll('-', ''));
+  return name.includes(code.slice('BLC1.'.length));
+}
 
 export class CloudAccountClient {
   private busy = false;
@@ -55,9 +62,10 @@ export class CloudAccountClient {
     if (typeof inviteCode !== 'string' || !cloudCode.test(inviteCode)) throw new Error('CLOUD_INVALID');
     const data = await cloudJson(await this.call('invitations/preview', { inviteCode }));
     const name = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 200 &&
-      !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && !value.includes(inviteCode.slice(5));
+      !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && !echoesInvitation(value, inviteCode);
     if (!data || !name(data.workspaceName) || !name(data.projectName) ||
         !['owner', 'admin', 'developer', 'editor', 'viewer'].includes(data.role) ||
+        (data.role === 'owner' && cloudShortCodePattern.test(inviteCode)) ||
         !isoTime(data.expiresAt)) throw new Error('CLOUD_UNAVAILABLE');
     if (Date.parse(data.expiresAt) <= Date.now()) throw new Error('CLOUD_INVALID');
     return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, expiresAt: data.expiresAt };
@@ -68,7 +76,8 @@ export class CloudAccountClient {
     const { username, password, inviteCode, rejoin } = input;
     if (typeof username !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{2,31}$/.test(username) ||
       !validPassword(password) || (rejoin !== undefined && typeof rejoin !== 'boolean') || (rejoin && !inviteCode) ||
-      (inviteCode !== undefined && (typeof inviteCode !== 'string' || !cloudCode.test(inviteCode)))) throw new Error('CLOUD_INVALID');
+      (inviteCode !== undefined && (typeof inviteCode !== 'string' || !cloudCode.test(inviteCode) ||
+        echoesInvitation(username, inviteCode)))) throw new Error('CLOUD_INVALID');
     this.busy = true;
     try {
       const coordinatorUrl = this.origin + '/cloud';
@@ -89,6 +98,9 @@ export class CloudAccountClient {
       let result: SavedTeamConnection;
       try {
         if (conflict) throw new Error('CLOUD_CONFLICT');
+        // A compact invitation is member-only. Discard any unexpected owner session via the logout path below.
+        if (member.role === 'owner' && inviteCode && cloudShortCodePattern.test(inviteCode))
+          throw new Error('CLOUD_UNAVAILABLE');
         result = await this.connections.save({ workspaceId: member.workspaceId, memberId: member.id,
           displayName: member.displayName, role: member.role, coordinatorUrl, credential: value.credential });
       } catch {

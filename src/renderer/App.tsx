@@ -52,6 +52,7 @@ const TeamMilestonesView = lazy(() => import('./components/TeamMilestonesView').
 const TeamWorkflowView = lazy(() => import('./components/TeamWorkflowView').then((module) => ({ default: module.TeamWorkflowView })));
 const TeamTerminalView = lazy(() => import('./components/TeamTerminalView').then((module) => ({ default: module.TeamTerminalView })));
 const TeamWorkspaceView = lazy(() => import('./components/TeamWorkspaceView').then((module) => ({ default: module.TeamWorkspaceView })));
+const JoinTeamDialog = lazy(() => import('./components/TeamWorkspaceView').then(module => ({ default: module.TeamAccessDialog })));
 const TeamProjectChatPane = lazy(() => import('./components/TeamProjectChatPane').then((module) => ({ default: module.TeamProjectChatPane })));
 const WorkflowView = lazy(() => import('./components/WorkflowView').then((module) => ({ default: module.WorkflowView })));
 const MemoryView = lazy(() => import('./components/MemoryView').then((module) => ({ default: module.MemoryView })));
@@ -80,6 +81,7 @@ export function App() {
   const currentView = useRef(view);
   currentView.current = view;
   const [teamEntryBusy, setTeamEntryBusy] = useState(false);
+  const [joinRequested, setJoinRequested] = useState(false);
   const pendingTeamEntry = useRef(false);
   const onTeamEntryBusyChange = useCallback((busy: boolean) => {
     pendingTeamEntry.current = busy;
@@ -148,10 +150,11 @@ export function App() {
   const localLink = teamLink?.projectId === projectId ? teamLink : null;
   const selectedWorkspace = remoteBoard?.workspaceId ?? localLink?.workspaceId;
   const selectedProject = remoteBoard?.projectId ?? projectId ?? undefined;
-  const cloudOrigin = useCloudOrigin(true);
+  const cloudOrigin = useCloudOrigin(Boolean(remoteBoard));
+  const distributionOrigin = useCloudOrigin(!selectedProject, 'distribution');
   const connection = teamProjects.connections.find(row => row.workspaceId === selectedWorkspace &&
     (!remoteBoard || row.memberId === activeTeamProject?.expectedMemberId));
-  const showCloud = cloudOrigin && (!selectedProject || (remoteBoard && connection?.coordinatorUrl === cloudOrigin + '/cloud'));
+  const showCloud = !selectedProject ? distributionOrigin : remoteBoard && cloudOrigin && connection?.coordinatorUrl === cloudOrigin + '/cloud';
   const teamRequest = useRef(0);
   const navigationProjectId = selectedProject ?? null;
   const navigationWorkspaceId = selectedWorkspace ?? null;
@@ -425,6 +428,13 @@ export function App() {
     focusBeforeSearch.current = searchButtonRef.current;
     setSearchOpen(true);
   }), [searchable]);
+
+  // The link opens an empty form. Do not navigate away from edits or read the clipboard.
+  useEffect(() => window.studio.onOpenTeamInvitation?.(() => {
+    if (pendingTeamEntry.current || document.querySelector('dialog[open], [aria-modal="true"], .modal-backdrop')) return;
+    if (document.querySelector('.team-workspace-code-join')) return;
+    setJoinRequested(true);
+  }), []);
 
   function openSearch() {
     if (!searchOpen) focusBeforeSearch.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -892,6 +902,13 @@ export function App() {
         </div>
       </ProjectChatHost> : null}
     </main>
+    {joinRequested && <Suspense fallback={null}><JoinTeamDialog mode="start" teamName=""
+      onDismiss={() => setJoinRequested(false)}
+      onConnectionChange={(workspaceId) => {
+        setJoinRequested(false);
+        if (setView('team')) void connectedToTeam(workspaceId);
+        else setTeamEpoch(value => value + 1);
+      }} /></Suspense>}
 
     {creatingProject ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreatingProject(false); }}><form className="dialog" onSubmit={(event) => void createProject(event)}><div className="dialog-heading"><div><small>{ui('project')}</small><h2>{ui('addFolder')}</h2></div><button type="button" className="icon-button" onClick={() => setCreatingProject(false)} aria-label={ui('close')}>×</button></div><p className="field-help">{ui('folderHelp')}</p><label>{ui('projectName')}<input autoFocus required maxLength={80} value={newProject.name} onChange={(event) => setNewProject((old) => ({ ...old, name: event.target.value }))} placeholder={ui('projectNamePlaceholder')} /></label><ProjectFolderField id="new-project-folder" value={newProject.path} onChange={(path) => setNewProject((old) => ({ ...old, path }))} onSelected={(path) => setNewProject((old) => ({ path, name: old.name || path.split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 80) || '' }))} onError={setError} /><p className="field-help">{ui('agentFolderHelp')}</p><div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => setCreatingProject(false)}>{ui('cancel')}</button><button type="submit" className="primary-button">{ui('connectProject')}</button></div></form></div> : null}
     {importPreview ? <ProjectPackageDialog preview={importPreview} target={importTarget} onTarget={setImportTarget} onClose={() => setImportPreview(null)} onImport={(event) => void importProjectPackage(event)} onError={setError} /> : null}

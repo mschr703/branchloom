@@ -7,7 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   listActiveTeamMemberInvites, revokeTeamMemberInvite } from '../../src/main/team-workspace';
 
@@ -137,6 +137,25 @@ it('prevents a duplicate member before claiming, accepts another team on this ho
     expect(await connections.list()).toHaveLength(2);
     expect(await resumed.pendingJoin()).toBeNull();
   } finally { await close(); }
+});
+
+it.each(['sign out', 'rotate credentials'] as const)('withholds late invitation replies after %s', async change => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-target-session-'));
+  try {
+    const workspaceId = randomUUID();
+    const projectId = randomUUID();
+    const connections = new TeamConnectionStore(root, secure);
+    const member = { workspaceId, memberId: randomUUID(), role: 'owner' as const, displayName: 'Owner',
+      coordinatorUrl: 'https://team.example.org/cloud', credential: randomBytes(32).toString('base64url') };
+    await connections.save(member);
+    const client = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure), async () => {
+      if (change === 'sign out') await connections.remove(workspaceId);
+      else await connections.save({ ...member, credential: randomBytes(32).toString('base64url') });
+      return Response.json({ inviteId: randomUUID(), projectId, secret: randomBytes(32).toString('base64url'),
+        shortCode: 'WXYZ-0123-4567-89AB', expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    });
+    await expect(client.inviteHostedMember({ workspaceId, projectId, role: 'editor' })).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 it('requires a server update for unsupported routes, never falls back, and skips probes on unrelated origins', async () => {

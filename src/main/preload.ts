@@ -4,7 +4,20 @@ import type { ReleaseUpdateState } from '../shared/release-update';
 
 const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(`studio:${String(name)}`, ...args) as Promise<T>;
 
+// A cold launch can finish loading HTML before React has mounted its listener.
+let openJoin: (() => void) | undefined;
+let joinPending = false;
+ipcRenderer.on('studio:open-team-invitation', () => {
+  if (openJoin) openJoin();
+  else joinPending = true;
+});
+
 const studio: StudioAPI = {
+  onOpenTeamInvitation: (callback) => {
+    openJoin = callback;
+    if (joinPending) { joinPending = false; callback(); }
+    return () => { if (openJoin === callback) openJoin = undefined; };
+  },
   hostedTeamProject: (projectId) => invoke('hostedTeamProject', projectId),
   hostedTeamMemberActivity: (projectId) => invoke('hostedTeamMemberActivity', projectId),
   hostedProjectMembers: (projectId) => invoke('hostedProjectMembers', projectId),
@@ -35,7 +48,7 @@ const studio: StudioAPI = {
   setTeamCapabilityGrant: (input) => invoke('setTeamCapabilityGrant', input),
   teamConnections: () => invoke('teamConnections'),
   pendingTeamJoin: () => invoke('pendingTeamJoin'),
-  cloudAccountOrigin: () => invoke('cloudAccountOrigin'),
+  cloudAccountOrigin: scope => invoke('cloudAccountOrigin', scope),
   previewCloudInvitation: (code) => invoke('previewCloudInvitation', code),
   cloudCoreInfo: (scope) => invoke('cloudCoreInfo', scope),
   saveCloudDesktop: (input) => invoke('saveCloudDesktop', input),

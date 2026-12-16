@@ -1,8 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { checkedCoordinatorUrl } from '../../src/main/team-connection-store';
-import { makeTeamInviteCode, readTeamInviteCode } from '../../src/shared/team-invite-code';
+import { cloudInvitePattern, makeTeamInviteCode, normalizeCloudInviteCode, readTeamInviteCode } from '../../src/shared/team-invite-code';
 
 const secret = 'a'.repeat(43);
+
+describe('cloud invitation input', () => {
+  const grouped = '0123-4567-89AB-CDEF';
+  const legacy = 'BLC1.' + 'xY_-'.repeat(10) + 'aBC';
+
+  it('accepts user formatting only on input and preserves case-sensitive long codes', () => {
+    for (const value of ['0123456789abcdef', '0123 4567 89aB cdef', ' 0123-4567 89ab-cdEF ', '0123\t4567 89ab cdef']) {
+      expect(normalizeCloudInviteCode(value)).toBe(grouped);
+      expect(cloudInvitePattern.test(value)).toBe(false);
+    }
+    for (const value of [grouped, 'GHJK-MNPQ-RSTV-WXYZ', legacy]) {
+      expect(normalizeCloudInviteCode(' ' + value + '\n')).toBe(value);
+      expect(cloudInvitePattern.test(value)).toBe(true);
+      expect(() => readTeamInviteCode(value)).toThrow('invalid');
+    }
+  });
+
+  it('rejects invalid letters, truncated codes, full URLs and ambiguous input', () => {
+    for (const value of ['', grouped.slice(1), grouped + 'A', grouped + '-' + grouped, '0123-4567-89AB-CDß',
+      '0123-4567-89AB-CDſF', 'https://team.example.org/' + grouped, '01234567\n89abcdef',
+      legacy.toLowerCase(), legacy.slice(0, -1), legacy.replace('BLC1.', 'BLS1.'), legacy + '.extra',
+      ...[...'IiLlOoUu'].map(letter => letter + grouped.slice(1))]) {
+      expect(normalizeCloudInviteCode(value)).toBeNull();
+      expect(cloudInvitePattern.test(value)).toBe(false);
+    }
+  });
+});
 
 describe('one-value team invitation', () => {
   it.each(['https://team.example.org', 'https://203.0.113.8', 'http://127.0.0.1:4567',

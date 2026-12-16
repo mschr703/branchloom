@@ -1,5 +1,9 @@
 appId: de.mschr.branchloom
 productName: Branchloom
+protocols:
+  - name: Branchloom team invitation
+    schemes:
+      - branchloom
 directories:
   output: out/installer
 files:

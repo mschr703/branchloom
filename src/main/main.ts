@@ -10,6 +10,7 @@ import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, Studi
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
+import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
@@ -240,7 +241,9 @@ const boardActualSmoke = process.argv.includes('--studio-smoke-board-actual');
 const boardDesignPreview = boardDesignPreviewSmoke || process.argv.includes('--studio-board-design-preview');
 const smoke = process.argv.includes('--studio-smoke') || smokeF01 || smokeF03 || smokeF06 || g02Smoke || g02StagedSmoke || smokeG02Auto || smokeQueueAutoQa || smokeUsage || smokeChangelog || smokeWhiteboard || smokeIdeaSelection || smokeCardLifecycle || smokeChatCanvas || smokeChatIdea || smokeMemoryLink || smokeTeamWorkspace || smokeTeamExternal || smokeDesignPreview || boardDesignPreviewSmoke || boardActualSmoke;
 const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ? mkdtempSync(join(tmpdir(), 'branchloom-smoke-')) : null;
-const cloudOrigin = resolveCloudAccountOrigin(app);
+// The ordinary desktop keeps its local projects, sessions and updater when it gains hosted team access.
+const distributionOrigin = resolveCloudAccountOrigin(app);
+const cloudOrigin = teamServiceOrigin(distributionOrigin, smoke);
 const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
   !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
@@ -268,10 +271,10 @@ if (smokeDataDirectory) {
 } else {
   // Keep the existing Jarvis Studio profile when upgrading to Branchloom.
   // Changing the Electron/package name must not make projects appear to vanish.
-  const dataDirectory = profileForDistribution(app.getPath('appData'), app.isPackaged, cloudOrigin);
+  const dataDirectory = profileForDistribution(app.getPath('appData'), app.isPackaged, distributionOrigin);
   mkdirSync(dataDirectory, { recursive: true });
   app.setPath('userData', dataDirectory);
-  if (app.isPackaged && cloudOrigin) app.setPath('sessionData', dataDirectory);
+  if (app.isPackaged && distributionOrigin) app.setPath('sessionData', dataDirectory);
 }
 
 // A second normal app process must not reopen the live SQLite profile and
@@ -279,8 +282,13 @@ if (smokeDataDirectory) {
 // developer/smoke profiles are kept independent for tests.
 const sharedProfileInstance = !smokeDataDirectory && !devDataDirectory;
 const ownsSharedProfile = !sharedProfileInstance || app.requestSingleInstanceLock();
+let pendingJoinLink = !smoke && isTeamJoinLaunch(process.argv);
 if (sharedProfileInstance && ownsSharedProfile) {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (isTeamJoinLaunch(argv)) {
+      if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) pendingJoinLink = true;
+      else window.webContents.send('studio:open-team-invitation');
+    }
     if (!window || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
@@ -469,7 +477,7 @@ function installIpc(): void {
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
-  bind('cloudAccountOrigin', () => cloudOrigin);
+  bind('cloudAccountOrigin', (scope?: 'distribution') => scope === 'distribution' ? distributionOrigin : cloudOrigin);
   bind('previewCloudInvitation', (code: string) => cloudAccounts.previewInvitation(code));
   bind('cloudCoreInfo', (scope: Parameters<StudioAPI['cloudCoreInfo']>[0]) => cloudAccounts.updates.info(scope));
   bind('cancelCloudDesktop', (requestId: string) => cloudAccounts.updates.cancel(requestId));
@@ -2447,6 +2455,11 @@ function createWindow(): void {
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('did-finish-load', () => {
+    if (!pendingJoinLink || !window || window.isDestroyed()) return;
+    pendingJoinLink = false;
+    window.webContents.send('studio:open-team-invitation');
+  });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('did-start-navigation', () => stopAllTeamDraftWatches());
   browser = new StudioBrowser(window, (state) => {
@@ -6256,7 +6269,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
 function configureReleaseUpdater(): void {
   // Forge ZIPs and source runs have no NSIS update feed. Only an installed
   // package containing electron-builder's update configuration can update.
-  const supported = process.platform === 'win32' && app.isPackaged && !cloudOrigin && !smoke && !devDataDirectory
+  const supported = process.platform === 'win32' && app.isPackaged && !distributionOrigin && !smoke && !devDataDirectory
     && existsSync(join(process.resourcesPath, 'app-update.yml'));
   if (supported) {
     autoUpdater.autoDownload = false;

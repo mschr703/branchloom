@@ -1,7 +1,15 @@
 import { spawnSync } from 'node:child_process';
 
 // Kept with the dependency-free scanner so its source worker can run directly in Node.
-export const branchloomAccessCode = /(?:BL[CS]1\.[a-zA-Z0-9_-]{12,}|BL1\.[a-zA-Z0-9_-]{1,400}\.[a-zA-Z0-9_-]{12,})/;
+const prefixedCode = /BL[CS]1\.[a-zA-Z0-9_-]{12,}|BL1\.[a-zA-Z0-9_-]{1,400}\.[a-zA-Z0-9_-]{12,}/;
+// Token boundaries exclude UUID fragments. An ungrouped value can also be a short Git hash,
+// so require an invitation label or the join page immediately before that form.
+const groupedCode = /(?<![A-Z0-9])(?:[0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}(?![A-Z0-9])/;
+const invitationLabel = /(?:\b(?:einladung(?:scode)?|kurzcode|invite(?:[ _-]?code)?|invitation(?:[ _-]?code)?)|\/cloud\/join)["' \t\r\n:=]{1,16}/;
+const labeledCode = /(?:[0-9A-HJKMNP-TV-Z]{4}[ \t-]?){3}[0-9A-HJKMNP-TV-Z]{4}(?![A-Z0-9])/;
+export const branchloomAccessCode = new RegExp([
+  prefixedCode.source, groupedCode.source, '(?<=' + invitationLabel.source + ')' + labeledCode.source,
+].join('|'), 'i');
 
 const HASH = /^[0-9a-f]{40,64}$/i;
 const MAX_COMMITS = 30;

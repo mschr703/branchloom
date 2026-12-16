@@ -319,16 +319,23 @@ it('checks the invitation address before joining without a local project and sti
   const form = host.querySelector<HTMLFormElement>('.team-workspace-code-join')!;
   expect(host.textContent).toContain('Der Code gilt einmal');
   const inputs = form.querySelectorAll('input');
+  expect(inputs[0]?.type).toBe('password');
+  expect(inputs[0]?.autocomplete).toBe('off');
   await fill(inputs[1]!, 'Guest');
   await fill(inputs[0]!, 'broken-code');
-  expect(form.querySelector('button')?.disabled).toBe(true);
+  expect(form.querySelector('button[type=submit]')?.disabled).toBe(true);
   expect(form.textContent).toContain('Code nicht erkannt');
   expect(join).not.toHaveBeenCalled();
   await fill(inputs[0]!, code);
   expect(window.studio.inspectTeamInviteCode).toHaveBeenCalledWith(code);
+  expect(form.innerHTML).not.toContain(code);
+  await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Code für 15 Sekunden zeigen"]')!.click());
+  expect(inputs[0]?.type).toBe('text');
+  await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Code verbergen"]')!.click());
+  expect(inputs[0]?.type).toBe('password');
   expect(host.textContent).toContain(`Verbindung zu ${connection.coordinatorUrl}`);
   await fill(inputs[0]!, makeTeamInviteCode('https://other.example.org', freshSecret()));
-  expect(form.querySelector('button')?.disabled).toBe(true);
+  expect(form.querySelector('button[type=submit]')?.disabled).toBe(true);
   expect(form.querySelector('.team-workspace-code-destination')).toBeNull();
   expect(join).not.toHaveBeenCalled();
   await fill(inputs[0]!, code);
@@ -566,11 +573,13 @@ it('does not re-enable invitations when an update fails after the last seat was 
   expect(invite).not.toHaveBeenCalled();
 });
 
-it('copies a verified browser destination separately from the one-use invitation', async () => {
+it.each([{}, { shortCode: 'GHJK-MNPQ-RSTV-WXYZ' }])('copies a verified destination separately from the one-use code (%#)', async extra => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   const url = 'https://team.example.org/cloud';
-  const { invite, teamInvitations } = invitations(url);
+  const created = { ...freshInvite(url), ...extra };
+  const invite = vi.fn().mockResolvedValue(created);
+  const teamInvitations = vi.fn().mockResolvedValue([]);
   const capacity = vi.fn().mockResolvedValue({ used: 1, seats: 2, joinUrl: url + '/join',
     endsAt: new Date(Date.now() + 100_000).toISOString() });
   studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
@@ -578,9 +587,23 @@ it('copies a verified browser destination separately from the one-use invitation
   await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
   await click('Einladung erstellen');
   const code = host.querySelector<HTMLInputElement>('.team-workspace-invitation input')!.value;
+  expect(code).toBe('shortCode' in extra ? extra.shortCode : makeTeamInviteCode(url, created.inviteSecret));
+  if ('shortCode' in extra) expect(host.innerHTML).not.toContain(created.inviteSecret);
   expect(writeText).not.toHaveBeenCalled();
   await click('Einladung kopieren');
   expect(writeText).toHaveBeenLastCalledWith(url + '/join\n' + code);
   await click('Code kopieren');
   expect(writeText).toHaveBeenLastCalledWith(code);
 });
+
+it.each(['', null, 'ghjk-mnpq-rstv-wxyz', 'GHJKMNPQRSTVWXYZ', 'BLC1.' + freshSecret(), 'GHJK-MNPQ-RSTV-WXYU'])(
+  'never falls back to a long code when the server returns a malformed short code (%#)', async shortCode => {
+    const created = { ...freshInvite('https://team.example.org/cloud'), shortCode };
+    studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+      inviteHostedMember: vi.fn().mockResolvedValue(created) });
+    await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
+    await click('Einladung erstellen');
+    expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('gültigen Kurzcode');
+    expect(host.innerHTML).not.toContain(created.inviteSecret);
+  });

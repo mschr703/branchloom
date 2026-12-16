@@ -51,7 +51,11 @@
   display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0;
 }
 .team-workspace-form .team-code-field label:first-child { flex: 1 1 140px; min-width: 0; max-width: none; }
-.team-workspace-form .team-code-field input:not(:placeholder-shown) { -webkit-text-security: disc; }
+.team-workspace-settings .team-code-field label:first-child input {
+  min-width: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.team-code-field input::placeholder { font-family: 'IBM Plex Sans Variable', sans-serif; }
+.team-code-field .icon-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .team-workspace-form .team-code-field button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
 .team-workspace-form .team-code-field .icon-button { min-width: 38px; min-height: 38px; }
 .team-code-summary {

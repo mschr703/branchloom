@@ -20,7 +20,8 @@ import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
 import { emptyTeamCommit } from './team-agent-seed';
 import { createHash } from 'node:crypto';
-import type { SavedTeamConnection } from './team-connection-store';
+import { cloudShortCodePattern } from '../shared/team-invite-code';
+import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
@@ -126,6 +127,11 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
 }
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
+function sessionFingerprint(connection: TeamConnectionSecret) {
+  return createHash('sha256').update(JSON.stringify([
+    connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
+  ])).digest('hex');
+}
 const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
 const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
 const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
@@ -956,20 +962,26 @@ export class TeamRemoteClient {
   }
 
   async inviteHostedMember(input: { workspaceId: string; projectId?: string; role: Exclude<TeamRole, 'owner'> }):
-    Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }> {
+    Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }> {
     if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (input.projectId !== undefined && (typeof input.projectId !== 'string' || !UUID.test(input.projectId)))
       throw new Error('Invalid invitation project.');
     const endpoint = input.projectId ? `/v1/projects/${input.projectId}/invitations` : '/v1/workspace/invitations';
+    const session = { memberId: connection.memberId, fingerprint: sessionFingerprint(connection) };
     const value = record(await this.authenticated(input.workspaceId, endpoint,
-      { role: input.role }, MAX_RESPONSE, connection.memberId));
+      { role: input.role }, MAX_RESPONSE, connection.memberId, 15_000, session));
+    await this.checkoutSession(input.workspaceId, session);
     if (!value || value.projectId !== input.projectId || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
       typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
       throw new Error('Coordinator returned an invalid invitation.');
-    return { inviteId: value.inviteId, inviteSecret: value.secret,
+    const shortCode = value.shortCode;
+    if (shortCode !== undefined && (!input.projectId || !connection.coordinatorUrl.endsWith('/cloud') ||
+      typeof shortCode !== 'string' || !cloudShortCodePattern.test(shortCode)))
+      throw new Error('Coordinator returned an invalid invitation.');
+    return { inviteId: value.inviteId, inviteSecret: value.secret, ...(shortCode ? { shortCode } : {}),
       coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
   }
 
@@ -1929,9 +1941,7 @@ export class TeamRemoteClient {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new TeamRemoteAccessDeniedError(401);
     if (localOnly && teamCoordinatorTransport(connection.coordinatorUrl) !== 'loopback') throw new TeamRemoteAccessDeniedError(403);
-    const fingerprint = createHash('sha256').update(JSON.stringify([
-      connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
-    ])).digest('hex');
+    const fingerprint = sessionFingerprint(connection);
     if (expected && (expected.memberId !== connection.memberId || expected.fingerprint !== fingerprint))
       throw new TeamRemoteAccessDeniedError(403);
     return { memberId: connection.memberId, fingerprint };
@@ -2714,9 +2724,8 @@ export class TeamRemoteClient {
     expectedSession?: { memberId: string; fingerprint: string }): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
-    if (expectedSession && expectedSession.fingerprint !== createHash('sha256').update(JSON.stringify([
-      connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
-    ])).digest('hex')) throw new TeamRemoteAccessDeniedError(403);
+    if (expectedSession && expectedSession.fingerprint !== sessionFingerprint(connection))
+      throw new TeamRemoteAccessDeniedError(403);
     if (expectedMemberId && connection.memberId !== expectedMemberId)
       throw new Error('Team account changed before the request was sent.');
     let response: Response;
@@ -2724,6 +2733,8 @@ export class TeamRemoteClient {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
+          ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
+            ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });

@@ -30,6 +30,98 @@ function fixture() {
   return { client, request, store, identity, issued, inviteCode };
 }
 
+it('only requests compact codes on hosted project invitations and rejects malformed replies', async () => {
+  const { store, client, identity, request, issued } = fixture();
+  await client.connect(identity);
+  const remote = new TeamRemoteClient(store as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request as unknown as typeof fetch);
+  const input = { workspaceId: issued.member.workspaceId, projectId: randomUUID(), role: 'editor' as const };
+  const invitation = { inviteId: randomUUID(), projectId: input.projectId, secret: secret(), expiresAt: issued.expiresAt };
+  const shortCode = 'WXYZ-0123-4567-89AB';
+  request.mockResolvedValueOnce(Response.json({ ...invitation, shortCode }));
+  expect((await remote.inviteHostedMember(input)).shortCode).toBe(shortCode);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/v1/projects/' + input.projectId + '/invitations',
+    expect.objectContaining({ headers: expect.objectContaining({ 'X-Branchloom-Invite': 'compact-v1' }), redirect: 'error' }));
+  request.mockResolvedValueOnce(Response.json(invitation));
+  expect((await remote.inviteHostedMember(input)).shortCode).toBeUndefined();
+  request.mockResolvedValueOnce(Response.json({ ...invitation, shortCode: 'not-a-code' }));
+  await expect(remote.inviteHostedMember(input)).rejects.toThrow('invalid invitation');
+  const saved = await store.get();
+  await store.save({ ...saved!, coordinatorUrl: 'https://local.example.org' });
+  request.mockResolvedValueOnce(Response.json({ ...invitation, shortCode }));
+  await expect(remote.inviteHostedMember(input)).rejects.toThrow('invalid invitation');
+  expect(new Headers(request.mock.lastCall?.[1].headers).has('X-Branchloom-Invite')).toBe(false);
+});
+
+it('checks and redeems compact codes only at the configured service', async () => {
+  const { client, request, identity, issued } = fixture();
+  const inviteCode = 'WXYZ-0123-4567-89AB';
+  const preview = { workspaceName: 'Team', projectName: 'One', role: 'developer', expiresAt: issued.expiresAt };
+  await expect(client.previewInvitation('https://elsewhere.test/' + inviteCode)).rejects.toThrow('CLOUD_INVALID');
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json(preview));
+  expect(await client.previewInvitation(inviteCode)).toEqual(preview);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/invitations/preview', expect.objectContaining({
+    redirect: 'error', body: JSON.stringify({ inviteCode }),
+  }));
+  await client.connect({ ...identity, inviteCode });
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/register', expect.objectContaining({
+    credentials: 'omit', redirect: 'error', body: JSON.stringify({ ...identity, inviteCode }),
+  }));
+});
+
+const compactCode = ['WXYZ', '0123', '4567', '89AB'].join('-');
+
+it.each(['workspaceName', 'projectName'])('refuses compact code echoes in %s without exposing them', async field => {
+  const { client, request, store, issued } = fixture();
+  const preview = { workspaceName: 'Team', projectName: 'Bookshop', role: 'editor', expiresAt: issued.expiresAt };
+  for (const echo of [compactCode, compactCode.toLowerCase(), compactCode.replaceAll('-', ''),
+    compactCode.toLowerCase().replaceAll('-', ''), compactCode.replaceAll('-', ' ')]) {
+    request.mockResolvedValueOnce(Response.json({ ...preview, [field]: 'Project ' + echo + ' archive' }));
+    await expect(client.previewInvitation(compactCode)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it('does not send an invitation as a public username', async () => {
+  const { client, identity, request, store } = fixture();
+  for (const username of [compactCode, 'Dev_' + compactCode.toLowerCase().replaceAll('-', '')]) {
+    await expect(client.connect({ ...identity, username, inviteCode: compactCode })).rejects.toThrow(/^CLOUD_INVALID$/);
+  }
+  expect(request).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it('refuses a compact owner preview while preserving owner activation and normal sign-in', async () => {
+  const { client, request, identity, issued, inviteCode, store } = fixture();
+  const preview = { workspaceName: 'Team', projectName: 'One', role: 'owner', expiresAt: issued.expiresAt };
+  request.mockResolvedValueOnce(Response.json(preview));
+  await expect(client.previewInvitation(compactCode)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  expect(store.save).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json(preview));
+  await expect(client.previewInvitation(inviteCode)).resolves.toEqual(preview);
+  const owner = { ...issued, member: { ...issued.member, role: 'owner' } };
+  request.mockResolvedValueOnce(Response.json(owner));
+  await expect(client.connect({ ...identity, inviteCode })).resolves.toMatchObject({ role: 'owner' });
+  request.mockResolvedValueOnce(Response.json(owner));
+  await expect(client.connect(identity)).resolves.toMatchObject({ role: 'owner' });
+  expect(request.mock.lastCall?.[0]).toBe(origin + '/cloud/login');
+});
+
+it.each(['register', 'rejoin'])('rejects and logs out an owner session from a compact %s response', async route => {
+  const { client, request, identity, store, issued } = fixture();
+  request.mockResolvedValueOnce(Response.json({ ...issued, member: { ...issued.member, role: 'owner' } }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  await expect(client.connect({ ...identity, inviteCode: compactCode, rejoin: route === 'rejoin' }))
+    .rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  expect(store.save).not.toHaveBeenCalled();
+  expect(client.changingSession).toBe(false);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([origin + '/cloud/' + route, origin + '/cloud/logout']);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/logout', expect.objectContaining({
+    headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential }),
+    body: '{}', redirect: 'error',
+  }));
+});
+
 it('keeps self-hosted and cloud codes separate and confines password submission to the configured HTTPS service', async () => {
   const { identity, inviteCode, issued, client, request, store } = fixture();
   expect(inviteCode).toMatch(/^BLC1\.[a-zA-Z0-9_-]{43}$/);

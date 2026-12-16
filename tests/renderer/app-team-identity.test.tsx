@@ -15,16 +15,20 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function setup(connections = [own], local = false) {
+async function setup(connections = [own], local = false, distribution: string | null = origin) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
   const api = {
+    onOpenTeamInvitation: vi.fn((_open: () => void) => () => undefined),
+    pendingTeamJoin: async () => null,
+    previewCloudInvitation: vi.fn(),
+    connectCloudAccount: vi.fn(),
     projects: async () => local ? [{ id: 'local', name: 'Local', path: '/local' }] : [],
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: () => new Promise(() => {}),
-    cloudAccountOrigin: async () => origin,
+    cloudAccountOrigin: async (scope?: 'distribution') => scope === 'distribution' ? distribution : origin,
     teamConnections: async () => connections,
     teamWorkspace: vi.fn(async (workspaceId: string) => ({
       member: { workspaceId, id: 'me', revokedAt: null },
@@ -48,6 +52,49 @@ it('identifies the configured Cloud welcome screen without inventing a profile',
   const { host } = await setup([]);
   expect(host.querySelector('.brand-cloud')?.textContent).toBe('Cloud');
   expect(host.querySelector('.topbar-profile')).toBeNull();
+});
+
+it('keeps the standard welcome screen local when the app can accept cloud invitations', async () => {
+  const { host } = await setup([], false, null);
+  expect(host.querySelector('.brand-cloud, .topbar-profile')).toBeNull();
+});
+
+it('opens an empty form from an application link and preserves a draft on repeated activation', async () => {
+  const readText = vi.fn();
+  vi.stubGlobal('navigator', { clipboard: { readText } });
+  const { host, api } = await setup([], false, null);
+  const previous = HTMLDialogElement.prototype.showModal;
+  const close = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  try {
+    const [open] = api.onOpenTeamInvitation.mock.calls[0]!;
+    await act(async () => { open(); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const field = host.querySelector<HTMLInputElement>('dialog[open] .team-code-field input')!;
+    expect(field.value).toBe('');
+    expect(field.type).toBe('password');
+    expect(field.autocomplete).toBe('off');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'ABCDE');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { open(); });
+    expect(host.querySelectorAll('dialog[open]')).toHaveLength(1);
+    expect(field.value).toBe('ABCDE');
+    expect(field.hasAttribute('value')).toBe(false);
+    expect(readText).not.toHaveBeenCalled();
+    expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+    expect(api.connectCloudAccount).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('dialog header button')!.click());
+    expect(field.value).toBe('');
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(host.querySelector('.first-run')).not.toBeNull();
+    expect(host.querySelector('.brand-cloud')).toBeNull();
+  } finally {
+    HTMLDialogElement.prototype.showModal = previous;
+    HTMLDialogElement.prototype.close = close;
+  }
 });
 
 it('never shows the profile of a background team over a local folder', async () => {
