@@ -1509,9 +1509,14 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (privateView.textContent?.includes(${JSON.stringify(ownerMessage)}))
       throw new Error('A team message leaked into private project chat.');
     document.querySelector('.project-chat-close')?.click();
-    await wait(() => document.querySelector('.team-work-area-switch button[aria-current="page"]')
-      ?.textContent === 'Teamgespräch' && !document.querySelector('.team-workspace-content .team-project-discussion')
-        ?.parentElement?.hidden, 'background team discussion restored');
+    // Closing the dock starts a fresh authenticated read in the underlying
+    // channel. Dropping the host before that read tests access denial, not an
+    // interrupted send. A missing element must not satisfy this wait either.
+    await wait(() => {
+      const field = document.querySelector('.team-workspace-content .team-project-discussion #team-discussion-body');
+      return document.querySelector('.team-work-area-switch button[aria-current="page"]')?.textContent === 'Teamgespräch'
+        && field instanceof HTMLTextAreaElement && !field.disabled && field.getClientRects().length > 0;
+    }, 'authenticated background team discussion restored');
     return true;
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
   if (globalChat && typeof globalChat === 'object' && 'smokeError' in globalChat)
@@ -1535,6 +1540,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     for (let attempt = 0; attempt < 120; attempt += 1) {
       const send = area.querySelector('.team-discussion-compose button[type="submit"]');
       if (send instanceof HTMLButtonElement && !send.disabled) { send.click(); break; }
+      if (attempt === 119) throw new Error('Offline send was never enabled after the authenticated read.');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     for (let attempt = 0; attempt < 120; attempt += 1) {
