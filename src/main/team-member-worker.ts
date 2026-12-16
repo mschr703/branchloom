@@ -1,4 +1,4 @@
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
@@ -134,20 +134,52 @@ function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
 }
 
 class ProcessStopUnconfirmedError extends Error {
-  constructor() {
-    super('The local agent process tree could not be confirmed stopped. Inspect it before resolving the member run.');
+  constructor(reason?: string) {
+    super(reason ? `Stopp des lokalen Prozessbaums nicht bestätigt. ${reason}`
+      : 'The local agent process tree could not be confirmed stopped. Inspect it before resolving the member run.');
   }
 }
 
-function stopLocalProcessTree(pid: number): Promise<void> {
+const WINDOWS_TREE_STOP_MS = 30_000;
+const WINDOWS_AGENT_CLOSE_MS = 10_000;
+
+function stopLocalProcessTree(child: ChildProcess, exited: boolean): Promise<void> {
+  const pid = child.pid;
   if (process.platform !== 'win32') {
+    if (!pid) return Promise.reject(new ProcessStopUnconfirmedError());
     try { process.kill(-pid, 'SIGKILL'); return Promise.resolve(); }
     catch { return Promise.reject(new ProcessStopUnconfirmedError()); }
   }
+  // Descendants may keep the pipes open after the root has exited. Never retry by saved PID.
+  if (!pid || exited || child.exitCode !== null || child.signalCode !== null)
+    return Promise.reject(new ProcessStopUnconfirmedError('Der Startprozess ist nicht mehr eindeutig zugeordnet.'));
+
   return new Promise((resolveStop, rejectStop) => {
-    execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-      timeout: 8_000, windowsHide: true, maxBuffer: 64_000,
-    }, (error) => error ? rejectStop(new ProcessStopUnconfirmedError()) : resolveStop());
+    let helper: ChildProcess;
+    try {
+      helper = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+        shell: false, windowsHide: true, stdio: 'ignore',
+      });
+    } catch {
+      rejectStop(new ProcessStopUnconfirmedError('taskkill konnte nicht gestartet werden.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      rejectStop(new ProcessStopUnconfirmedError('Zeitlimit für taskkill erreicht.'));
+      // Stop only this helper through its own handle. Its timeout proves nothing about the agent.
+      if (helper.exitCode === null && helper.signalCode === null) {
+        try { helper.kill(); } catch { /* The unconfirmed stop is already reported. */ }
+      }
+    }, WINDOWS_TREE_STOP_MS);
+    helper.once('error', () => {
+      clearTimeout(timer);
+      rejectStop(new ProcessStopUnconfirmedError('Fehler beim Ausführen von taskkill.'));
+    });
+    helper.once('close', code => {
+      clearTimeout(timer);
+      if (code === 0) resolveStop();
+      else rejectStop(new ProcessStopUnconfirmedError(code == null ? 'taskkill wurde abgebrochen.' : `taskkill meldete Exitcode ${code}.`));
+    });
   });
 }
 
@@ -198,18 +230,34 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     let spawned = false;
     child.once('spawn', () => { spawned = true; input.onSpawn?.(); });
     let stopResult: Promise<void> | null = null;
+    let exited = false;
+    let closed = false;
+    let closeTimer: NodeJS.Timeout | undefined;
+    child.once('exit', () => { exited = true; });
     const stop = () => {
       if (stopResult) return;
-      stopResult = child.pid ? stopLocalProcessTree(child.pid) : Promise.reject(new ProcessStopUnconfirmedError());
-      // A child can close before the tree-stop command finishes. A failed stop must also
-      // settle this run when the child stays alive and never emits close.
-      void stopResult.catch(reject);
+      stopResult = stopLocalProcessTree(child, exited);
+      // The helper and the agent can close in either order. Never infer one from the other.
+      void stopResult.then(() => {
+        if (process.platform === 'win32' && !closed) {
+          closeTimer = setTimeout(() => reject(new ProcessStopUnconfirmedError(
+            'Der Agent hat das Schließen seiner Ausgabekanäle nicht bestätigt.')), WINDOWS_AGENT_CLOSE_MS);
+        }
+      }, reject);
     };
     input.signal?.addEventListener('abort', stop, { once: true });
     if (input.signal?.aborted) stop();
-    child.once('error', (error) => { input.signal?.removeEventListener('abort', stop); reject(error); });
+    child.once('error', (error) => {
+      input.signal?.removeEventListener('abort', stop);
+      closed = true;
+      clearTimeout(closeTimer);
+      reject(process.platform === 'win32' && stopResult
+        ? new ProcessStopUnconfirmedError('Prozessfehler beim Beenden des Agenten.') : error);
+    });
     child.once('close', (code) => {
       input.signal?.removeEventListener('abort', stop);
+      closed = true;
+      clearTimeout(closeTimer);
       output(stdoutUtf8.end(), 'stdout');
       output(stderrUtf8.end(), 'stderr');
       const tail = decoder?.flush().display;
@@ -362,7 +410,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           if (automatic) {
             reportRejected = true;
             accessStop.abort();
-            emit('state', 'Lauf gestoppt. Die Freigabe wurde nicht mehr bestätigt.');
+            emit('state', 'Stopp angefordert. Die Freigabe wurde nicht mehr bestätigt.');
           } else if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
             if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
             coordinatorOffline = true;

@@ -245,78 +245,75 @@ it('retries a running heartbeat during a long local CLI after connection recover
   }
 }, 30_000);
 
+// A failed assertion must not run a second taskkill on a PID the OS may already have reused.
+function syntheticTree(root: string, childPidFile: string) {
+  const marker = join(root, 'keep-tree-alive');
+  writeFileSync(marker, '');
+  const idle = `const timer = setInterval(() => {
+    if (!require('node:fs').existsSync(${JSON.stringify(marker)})) clearInterval(timer);
+  }, 50);
+  setTimeout(() => clearInterval(timer), 60_000).unref();`;
+  writeFileSync(join(root, 'synthetic-agent.cjs'), `const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(idle)}], { stdio: 'ignore', windowsHide: true });
+    require('node:fs').writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
+    ${idle}`);
+  return () => rmSync(marker, { force: true });
+}
+
 it.skipIf(process.platform !== 'win32')('stops a local member process tree after an explicit coordinator access denial', async () => {
   const f = fixture();
   const childPidFile = join(f.root, 'revoked-child.pid');
-  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const { spawn } = require('node:child_process');
-    const fs = require('node:fs');
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
-    setInterval(() => {}, 1000);`);
+  const release = syntheticTree(f.root, childPidFile);
   const remote = { ...f.remote, async reportMemberRun(report: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
     f.calls.push(`${report.state}-denied`);
     if (report.state === 'running') {
-      const deadline = Date.now() + 3_000;
+      const deadline = Date.now() + 15_000;
       while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
     }
     throw new TeamRemoteAccessDeniedError(403);
   } };
   const events: string[] = [];
-  let parentPid = 0;
-  let childPid = 0;
   try {
     const result = await runTeamMemberWorker({ ...f.input, remote,
       onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
-    ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    const { child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { child: number };
+    expect(childPid).toBeGreaterThan(0);
     expect(result).toMatchObject({ state: 'failed', reportConfirmed: false });
     expect(f.calls).toEqual(['reserve', 'claim', 'running-denied', 'failed-denied']);
     expect(events).toContain('Coordinator denied this run; stopping the local agent. Its final status needs review.');
     expect(() => process.kill(childPid, 0)).toThrow();
   } finally {
-    if (!parentPid && existsSync(childPidFile)) {
-      ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
-    }
-    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
-    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
+    release();
   }
-}, 20_000);
+}, 80_000);
 
 it.skipIf(process.platform !== 'win32')('stops the exact local process tree once after an authenticated stop heartbeat', async () => {
   const f = fixture();
   const childPidFile = join(f.root, 'stop-child.pid');
-  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const { spawn } = require('node:child_process');
-    const fs = require('node:fs');
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
-    setInterval(() => {}, 1000);`);
+  const release = syntheticTree(f.root, childPidFile);
   const remote = { ...f.remote, async reportMemberRun(report: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
     const result = await f.remote.reportMemberRun(report);
     if (report.state === 'running') {
-      const deadline = Date.now() + 3_000;
+      const deadline = Date.now() + 15_000;
       while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
       return { ...result, stopRequestedAt: new Date().toISOString() };
     }
     return result;
   } };
   const events: string[] = [];
-  let parentPid = 0;
-  let childPid = 0;
   try {
     const result = await runTeamMemberWorker({ ...f.input, remote,
       onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
-    ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
+    const { child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { child: number };
+    expect(childPid).toBeGreaterThan(0);
     expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
     expect(f.calls).toEqual(['reserve', 'claim', 'running', 'failed']);
     expect(events).toContain('Coordinator requested a stop; stopping this local agent.');
     expect(() => process.kill(childPid, 0)).toThrow();
   } finally {
-    if (!parentPid && existsSync(childPidFile)) {
-      ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
-    }
-    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
-    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
+    release();
   }
-}, 20_000);
+}, 80_000);
 
 it('does not launch a local process if the claim already carries a stop request', async () => {
   const f = fixture();
@@ -462,18 +459,13 @@ it('keeps a pending report when the coordinator returns the same state with diff
 it.skipIf(process.platform !== 'win32')('stops the member CLI and its child process before reporting a terminal state', async () => {
   const f = fixture();
   const childPidFile = join(f.root, 'child.pid');
-  const script = join(f.root, 'synthetic-agent.cjs');
-  writeFileSync(script, `const { spawn } = require('node:child_process');
-    const fs = require('node:fs');
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-    fs.writeFileSync(${JSON.stringify(childPidFile)}, JSON.stringify({ parent: process.pid, child: child.pid }));
-    setInterval(() => {}, 1000);`);
+  const release = syntheticTree(f.root, childPidFile);
   const controller = new AbortController();
   let childPid = 0;
   let parentPid = 0;
   try {
     const pending = runTeamMemberWorker({ ...f.input, remote: f.remote, signal: controller.signal });
-    const deadline = Date.now() + 8_000;
+    const deadline = Date.now() + 15_000;
     while (!existsSync(childPidFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
     expect(existsSync(childPidFile)).toBe(true);
     ({ parent: parentPid, child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { parent: number; child: number });
@@ -487,10 +479,9 @@ it.skipIf(process.platform !== 'win32')('stops the member CLI and its child proc
     expect(() => process.kill(childPid, 0)).toThrow();
   } finally {
     controller.abort();
-    if (parentPid) spawnSync('taskkill.exe', ['/PID', String(parentPid), '/T', '/F'], { windowsHide: true });
-    else if (childPid) spawnSync('taskkill.exe', ['/PID', String(childPid), '/T', '/F'], { windowsHide: true });
+    release();
   }
-}, 15_000);
+}, 80_000);
 
 it.each(['profile changed', 'offline', 'stop requested'] as const)(
   'stops the actual child on a lost follow-up grant (%s) before any successful report', async reason => {
