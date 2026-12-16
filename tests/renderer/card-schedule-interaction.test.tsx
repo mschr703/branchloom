@@ -59,7 +59,7 @@ describe('calendar and schedule interactions', () => {
       await act(async () => { root.render(<ProjectCalendarView snapshot={snapshot} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.project-calendar-agenda')?.textContent).toContain('Atlas gestartet');
       expect(host.querySelector('.project-calendar-agenda-scope [aria-pressed="true"]')?.textContent).toBe('Monat');
-      const day = host.querySelector<HTMLButtonElement>('.project-calendar-day[aria-label*="1 Agentenläufe"]');
+      const day = host.querySelector<HTMLButtonElement>('.project-calendar-day[aria-label*="gestartete Läufe 1, beendete Läufe 0"]');
       expect(day).not.toBeNull();
       await act(async () => { day!.click(); });
       expect(host.querySelector('.project-calendar-agenda-scope [aria-pressed="true"]')?.textContent).toBe('Tag');
