@@ -115,7 +115,7 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     await act(async () => { updateRun!.click(); });
     expect(onOpenRun).toHaveBeenCalledWith('card', 'run');
     await act(async () => { request!.click(); });
-    expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
+    expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader' });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('A member reported a failed run.');
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Belege (1)');
     const source = host.querySelector('.team-manager-brief .text-button') as HTMLButtonElement;
@@ -298,13 +298,13 @@ it('loads bounded older coordinator history separately from current activity and
     expect(older()).toBeTruthy();
     await act(async () => { older()!.click(); });
     expect(teamMemberRunEvents).toHaveBeenNthCalledWith(2,
-      { workspaceId: 'workspace', projectId: 'project', beforeSequence: 200 });
+      { workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader', beforeSequence: 200 });
     expect(host.querySelector('.team-manager-event-history')?.textContent).toContain('#99');
     expect(host.querySelector('.team-member-run-counts')?.textContent).toContain('Ausschnitt unvollständig');
     expect(host.querySelector('.team-manager-event-history')?.textContent).toContain('nicht als aktuelle Live-Aktivität');
     await act(async () => { older()!.click(); await Promise.resolve(); });
     expect(teamMemberRunEvents).toHaveBeenNthCalledWith(3,
-      { workspaceId: 'workspace', projectId: 'project', beforeSequence: 99 });
+      { workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader', beforeSequence: 99 });
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(host.querySelector('.team-manager-event-history')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Team access was revoked');

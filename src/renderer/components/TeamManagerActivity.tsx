@@ -38,16 +38,23 @@ const calendarTime = (instant: string, timeZone: string): string => {
   }); } catch { return instant; }
 };
 
-/** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
-export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, visibleCards, coordinationCards = [], isOwner, onOpenCard,
-  onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
+type Props = {
   workspaceId: string; projectId: string; expectedMemberId: string; visibleCards: string[]; isOwner: boolean;
   coordinationCards?: ActivityCard[];
   onOpenCard: (cardId: string) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
   onOpenCalendar?: () => void;
   onOpenCalendarEvent?: (event: { id: string; startsAt: string }) => void;
-}) {
+};
+
+/** Reset all sources synchronously, including in-flight owner-only reads, on account changes. */
+export function TeamManagerActivity(props: Props) {
+  if (!props.expectedMemberId) return null;
+  return <ActivitySession key={[props.workspaceId, props.projectId, props.expectedMemberId].join('/')} {...props} />;
+}
+
+function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCards, coordinationCards = [], isOwner, onOpenCard,
+  onOpenRun, onOpenCalendar, onOpenCalendarEvent }: Props) {
   const [settings, setSettings] = useState<TeamManagerSettings | null>(null);
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [hasMoreEvents, setHasMoreEvents] = useState(false);
@@ -108,8 +115,8 @@ export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, 
       activityRead.current = current;
       try {
         const [nextSettings, page] = await Promise.all([
-          window.studio.teamManagerSettings(workspaceId),
-          window.studio.teamMemberRunEvents({ workspaceId, projectId }),
+          window.studio.teamManagerSettings(workspaceId, expectedMemberId),
+          window.studio.teamMemberRunEvents({ workspaceId, projectId, expectedMemberId }),
         ]);
         if (active && current === readGeneration) {
           if (nextSettings.workspaceId !== workspaceId || page.events.some(event => event.projectId !== projectId))
@@ -155,7 +162,7 @@ export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, 
 
   const cardIds = new Set(visibleCards);
   const linked = coordinationCards.filter(card => cardIds.has(card.id) && card.coordination);
-  const peers = useTeamActivityGroups(workspaceId, projectId, settings ? settings.revision + ':' + readEpoch : null,
+  const peers = useTeamActivityGroups({ workspaceId, projectId, expectedMemberId }, settings ? settings.revision + ':' + readEpoch : null,
     linked, events, onDenied);
   const initiative = settings?.initiative ?? 'attentive';
   const shown = visibleTeamManagerActivity(events, initiative);
@@ -177,7 +184,7 @@ export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, 
     const request = ++olderRequest.current;
     setOlderBusy(true); setOlderError('');
     try {
-      const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, beforeSequence });
+      const page = await window.studio.teamMemberRunEvents({ workspaceId, projectId, expectedMemberId, beforeSequence });
       if (request !== olderRequest.current) return;
       // Show one bounded history page at a time; it is not part of the live summary.
       setOlderEvents(page.events);
@@ -193,7 +200,7 @@ export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, 
     if (!isOwner || !settings || error || briefBusy) return;
     const request = ++briefRequest.current;
     setBriefBusy(true); setBriefError(''); setBrief(null);
-    try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId });
+    try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId, expectedMemberId });
       if (request === briefRequest.current && result.projectId === projectId) {
         setBriefActivityRead(activityRead.current); setBrief(result);
       } }
@@ -321,7 +328,7 @@ export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, 
     </div> : null}
     {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
     {!loaded && !error ? <p role="status">Lade Aktivität …</p> : null}
-    <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} visibleCards={visibleCards}
+    <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId} visibleCards={visibleCards}
       events={events} onDenied={onDenied} initiative={settings?.initiative ?? null} onOpenCard={onOpenCard} onOpenRun={onOpenRun}>
       {updates.length || peers.incomplete || peers.limited || staleGroup ? <div className="team-activity-recent">
         <h4>Verlauf · letzte 24 Stunden</h4>

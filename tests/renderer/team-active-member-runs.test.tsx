@@ -22,7 +22,7 @@ function mount(teamActiveMemberRuns: ReturnType<typeof vi.fn>, initiative: 'atte
   const onOpenCard = vi.fn();
   const onOpenRun = vi.fn();
   return { host, root, onOpenCard, render: async () => act(async () => {
-    root.render(<TeamActiveMemberRuns workspaceId="workspace" projectId="project"
+    root.render(<TeamActiveMemberRuns workspaceId="workspace" projectId="project" expectedMemberId="reader"
       visibleCards={['card-1']} onOpenCard={onOpenCard} onOpenRun={onOpenRun} initiative={initiative} />);
   }), onOpenRun, unmount: async () => act(async () => { root.unmount(); }) };
 }
@@ -50,7 +50,7 @@ it('distinguishes fresh member reports, uncertain starts and an unconfirmed stop
     expect(text).toContain('Mehr als 50 aktive Läufe');
     expect(text).toContain('keine unabhängige Prüfung des Prozesses');
     expect(view.host.querySelector<HTMLTimeElement>('.team-active-runs-heading time')?.dateTime).toBe(observedAt);
-    expect(teamActiveMemberRuns).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
+    expect(teamActiveMemberRuns).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader' });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-active-run-identity button')!.click(); });
     expect(view.onOpenCard).toHaveBeenCalledWith('card-1');
     await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-active-run-identity button')]

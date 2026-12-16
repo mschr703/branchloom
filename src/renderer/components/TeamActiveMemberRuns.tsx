@@ -20,9 +20,9 @@ function reportStatus(run: TeamActiveMemberRunReport, observedAt: string, elapse
 }
 
 /** Host-received member reports; never an independent view of a remote process. */
-export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, events = [], onDenied, onOpenCard,
+export function TeamActiveMemberRuns({ workspaceId, projectId, expectedMemberId, visibleCards, events = [], onDenied, onOpenCard,
   onOpenRun, initiative = 'attentive', children }: {
-  workspaceId: string; projectId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
+  workspaceId: string; projectId: string; expectedMemberId: string; visibleCards: string[]; onOpenCard: (cardId: string) => void;
   events?: TeamMemberRunEvent[];
   onDenied?: (reason: unknown) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
@@ -45,7 +45,7 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, eve
       const current = ++request;
       const startedAt = performance.now();
       try {
-        const value = await window.studio.teamActiveMemberRuns({ workspaceId, projectId });
+        const value = await window.studio.teamActiveMemberRuns({ workspaceId, projectId, expectedMemberId });
         if (active && current === request) {
           const receivedAt = performance.now();
           setPage({ value, startedAt, receivedAt }); setTick(receivedAt); setError(false);
@@ -66,7 +66,7 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, visibleCards, eve
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => { active = false; clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange); };
-  }, [workspaceId, projectId, refreshKey, onDenied]);
+  }, [workspaceId, projectId, expectedMemberId, refreshKey, onDenied]);
 
   const currentRead = page !== null && tick >= page.receivedAt &&
     tick - page.startedAt <= MEMBER_RUN_STALE_AFTER_MS;

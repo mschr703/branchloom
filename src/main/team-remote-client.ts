@@ -1619,10 +1619,10 @@ export class TeamRemoteClient {
       100_000), 'manager');
   }
 
-  async teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<TeamManagerBrief> {
+  async teamManagerBrief(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<TeamManagerBrief> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
-    const item = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/manager/brief`, {}, MAX_RESPONSE, undefined, 100_000));
+    if (!UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+    const item = record(await this.projectRead(input, `/v1/projects/${input.projectId}/manager/brief`, {}, 100_000));
     if (!item || item.projectId !== input.projectId || typeof item.generated !== 'boolean' ||
       typeof item.summary !== 'string' || !item.summary.trim() || item.summary.length > 1_000 ||
       typeof item.observedAt !== 'string' || !Number.isFinite(Date.parse(item.observedAt)) ||

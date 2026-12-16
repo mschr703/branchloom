@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -202,6 +202,28 @@ it('returns a fresh-request conflict when the selected manager agent is deleted 
   } finally { await coordinator.close(); f.dispose(); }
 });
 
+it('does not request a brief for another account or display one after the saved session changes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-brief-session-'));
+  try {
+    const connections = new TeamConnectionStore(root, secure);
+    const owner = { workspaceId: randomUUID(), memberId: randomUUID(), role: 'owner' as const,
+      displayName: 'Owner', credential: randomBytes(32).toString('base64url'), coordinatorUrl: 'http://127.0.0.1:31337' };
+    await connections.save(owner);
+    const scope = { workspaceId: owner.workspaceId, projectId: randomUUID() };
+    let requests = 0;
+    const remote = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure), async () => {
+      requests++;
+      await connections.save({ ...owner, credential: randomBytes(32).toString('base64url') });
+      return Response.json({ projectId: scope.projectId, generated: false, summary: 'No events.',
+        sources: [], observedAt: new Date().toISOString() });
+    });
+    await expect(remote.teamManagerBrief({ ...scope, expectedMemberId: randomUUID() })).rejects.toMatchObject({ status: 403 });
+    expect(requests).toBe(0);
+    await expect(remote.teamManagerBrief({ ...scope, expectedMemberId: owner.memberId })).rejects.toMatchObject({ status: 403 });
+    expect(requests).toBe(1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it('rechecks owner rights after the model returns and rejects a member over HTTP', async () => {
   const f = fixture();
   let sequence = 0;
@@ -232,7 +254,7 @@ it('rechecks owner rights after the model returns and rejects a member over HTTP
     reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
       cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
     sequence = listTeamMemberRunEvents(f.store.db, f.owner.credential, f.project.id).events[0]!.sequence;
-    expect(await remote.teamManagerBrief({ workspaceId: f.owner.workspaceId, projectId: f.project.id }))
+    expect(await remote.teamManagerBrief({ workspaceId: f.owner.workspaceId, projectId: f.project.id, expectedMemberId: f.owner.owner.id }))
       .toMatchObject({ generated: true, summary: 'Ein Mitglied hat eine Aufgabe reserviert.',
         sources: [expect.objectContaining({ sequence, cardId: f.card.id })] });
     await expect(createTeamManagerBrief(f.store,

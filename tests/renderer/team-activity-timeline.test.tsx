@@ -56,8 +56,8 @@ function setup() {
   const studio = { teamMemberRunEvents, teamActiveMemberRuns, teamCoordination, teamManagerSettings };
   Object.defineProperty(window, 'studio', { configurable: true, value: studio });
   const onOpenRun = vi.fn(), onOpenCard = vi.fn();
-  const render = async (board = cards) => act(async () =>
-    root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader" projectId="project" isOwner={false}
+  const render = async (board = cards, member = 'reader') => act(async () =>
+    root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId={member} projectId="project" isOwner={false}
       visibleCards={board.map(card => card.id)} coordinationCards={board} onOpenRun={onOpenRun} onOpenCard={onOpenCard} />));
   return { ...studio, render, onOpenRun, onOpenCard };
 }
@@ -72,10 +72,26 @@ it('reads each agreement once, prioritizing open questions, live work and recent
   expect(targets.map(target => target.groupId)).toEqual(['group', 'd', 'e', 'a']);
 });
 
+it('keeps all activity reads in the selected membership and ignores a late answer from the previous account', async () => {
+  const view = setup();
+  let release!: (response: TeamCoordinationSnapshot) => void;
+  view.teamCoordination.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  await view.render();
+  await view.render(cards, 'next');
+  const scope = { workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'next' };
+  expect(view.teamManagerSettings).toHaveBeenLastCalledWith('workspace', 'next');
+  expect(view.teamMemberRunEvents).toHaveBeenLastCalledWith(scope);
+  expect(view.teamActiveMemberRuns).toHaveBeenLastCalledWith(scope);
+  expect(view.teamCoordination).toHaveBeenLastCalledWith({ ...scope, cardId: 'cart' });
+  await act(async () => release(snapshot([question, answer])));
+  expect(host.textContent).toContain(question.text);
+  expect(host.textContent).not.toContain(answer.text);
+});
+
 it('keeps one dated exchange on reconnect and opens the exact source cards and runs for a cloud reader', async () => {
   const view = setup();
   await view.render();
-  expect(view.teamCoordination).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', cardId: 'cart' });
+  expect(view.teamCoordination).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader', cardId: 'cart' });
   await view.render([...cards].reverse());
   expect(view.teamCoordination).toHaveBeenCalledTimes(1);
   const feed = () => host.querySelector('.team-activity-recent')!;

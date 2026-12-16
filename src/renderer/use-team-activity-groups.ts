@@ -7,13 +7,14 @@ import { MEMBER_RUN_STALE_AFTER_MS } from './member-run-freshness';
 type GroupPage = { key: string; groups: TeamCoordinationGroup[]; incomplete: boolean };
 
 /** Separate from run polling so a slow card cannot delay a completion or stop notification. */
-export function useTeamActivityGroups(workspaceId: string, projectId: string, readScope: string | null,
+export function useTeamActivityGroups(scope: { workspaceId: string; projectId: string; expectedMemberId: string }, readScope: string | null,
   cards: ActivityCard[], events: TeamMemberRunEvent[], onDenied: (reason: unknown) => void) {
+  const { workspaceId, projectId, expectedMemberId } = scope;
   const [page, setPage] = useState<GroupPage>();
   const { targets, total, fast } = activityTargets(cards, events);
   const enabled = readScope !== null && targets.length > 0 && typeof window.studio?.teamCoordination === 'function';
   // Board snapshots refresh separately. Identical links must not restart in-flight reads.
-  const key = enabled ? JSON.stringify([workspaceId, projectId, readScope,
+  const key = enabled ? JSON.stringify([workspaceId, projectId, expectedMemberId, readScope,
     targets.sort((a, b) => a.groupId.localeCompare(b.groupId)), fast]) : '';
   useEffect(() => {
     setPage(undefined);
@@ -32,7 +33,7 @@ export function useTeamActivityGroups(workspaceId: string, projectId: string, re
       startedAt = performance.now();
       const results = await Promise.all(targets.map(async ({ cardId, groupId }) => {
         try {
-          const value = await window.studio.teamCoordination({ workspaceId, projectId, cardId });
+          const value = await window.studio.teamCoordination({ workspaceId, projectId, expectedMemberId, cardId });
           if (value.projectId !== projectId || value.workspaceId !== workspaceId || value.cardId !== cardId ||
             value.group?.id !== groupId || !value.group.cards.some(card => card.id === cardId)) return null;
           return value.group;
