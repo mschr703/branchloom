@@ -13,7 +13,7 @@ export async function placeIdeaOnWhiteboard(
   isActiveProject: () => boolean,
 ): Promise<WhiteboardNode> {
   if (idea.projectId !== projectId || !idea.id) throw new Error('Die Notiz gehört nicht zum aktuellen Projekt.');
-  if (await api.teamProjectLink(projectId)) throw new Error('Für Teamprojekte ist die Übernahme ins gemeinsame Whiteboard noch nicht verfügbar.');
+  if (await api.teamProjectLink(projectId)) throw new Error('Für Teamprojekte musst du die Vorschau fürs Team prüfen. Öffne das Projekt erneut.');
   if (!isActiveProject()) throw new Error('Das Projekt wurde gewechselt. Die Notiz wurde nicht platziert.');
   const board = await api.whiteboard(projectId);
   if (!isActiveProject()) throw new Error('Das Projekt wurde gewechselt. Die Notiz wurde nicht platziert.');

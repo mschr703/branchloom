@@ -744,7 +744,7 @@ export function App() {
           teamPresence={navigationPresence?.projectId === projectId ? navigationPresence.members : []}
           onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
           onOpenPrivateChat={(id) => openCardChat(id, 'private')} /> : null}
-        {view === 'ideas' ? <IdeasView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} onOpenCard={(id) => navigateToEntity('card', id)} onOpenAgents={() => setView('agents')} onOpenWhiteboard={(nodeId) => {
+        {view === 'ideas' ? <IdeasView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} workspaceId={localLink?.workspaceId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenAgents={() => setView('agents')} onOpenWhiteboard={(nodeId) => {
           // IdeasView already checks unsaved text before this explicit action. Placement finishes while its save is still busy.
           setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
         }} openIdeaId={ideaOpenId} openPlacement={ideaPlacementDraft?.projectId === snapshot.project.id && ideaPlacementDraft.ideaId === ideaOpenId ? ideaPlacementDraft.placement : null} onIdeaOpened={() => { setIdeaOpenId(null); setIdeaPlacementDraft(null); }} onNavigate={setView} registerLeaveGuard={registerIdeaLeaveGuard} language={language} /> : null}
@@ -767,7 +767,9 @@ export function App() {
         page={view === 'chat'} open={chatDockOpen} onClose={() => setChatDockOpen(false)}
         projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
         privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : setChatScope}>
-        {snapshot?.project.id === projectId && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">Projektgespräch wird geladen…</div>}><ProjectChat key={snapshot.project.id} focusCard={chatCard} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')} onOpenAgents={() => { setChatDockOpen(false); setView('agents'); }} onOpenCard={(id) => { setChatDockOpen(false); navigateToEntity('card', id); }} onOpenSession={(id) => { setChatDockOpen(false); void openSessionFromMemory(id); }} onOpenIdea={(id, placement) => { setChatDockOpen(false); setIdeaOpenId(id); setIdeaPlacementDraft(placement ? { projectId: snapshot.project.id, ideaId: id, placement } : null); setView('ideas'); }} onQueueCommand={(text) => { setQueueCommand((old) => ({ text, token: (old?.token ?? 0) + 1 })); setChatDockOpen(false); setView('workflows'); setQueueNavigationToken((value) => value + 1); }} onSaveTask={async (title, description) => {
+        {snapshot?.project.id === projectId && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">Projektgespräch wird geladen…</div>}><ProjectChat key={snapshot.project.id} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+          setChatDockOpen(false); showWhiteboard(nodeId);
+        }} focusCard={chatCard} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')} onOpenAgents={() => { setChatDockOpen(false); setView('agents'); }} onOpenCard={(id) => { setChatDockOpen(false); navigateToEntity('card', id); }} onOpenSession={(id) => { setChatDockOpen(false); void openSessionFromMemory(id); }} onOpenIdea={(id, placement) => { setChatDockOpen(false); setIdeaOpenId(id); setIdeaPlacementDraft(placement ? { projectId: snapshot.project.id, ideaId: id, placement } : null); setView('ideas'); }} onQueueCommand={(text) => { setQueueCommand((old) => ({ text, token: (old?.token ?? 0) + 1 })); setChatDockOpen(false); setView('workflows'); setQueueNavigationToken((value) => value + 1); }} onSaveTask={async (title, description) => {
           const sourceProjectId = snapshot.project.id;
           const column = snapshot.columns.find((item) => item.name.trim().toLocaleLowerCase() === 'to do') ?? snapshot.columns[0];
           if (!column) throw new Error('Dieses Projekt hat keine Boardspalte.');
@@ -781,7 +783,7 @@ export function App() {
           const sourceProjectId = snapshot.project.id;
           const linked = await window.studio.teamProjectLink(sourceProjectId);
           if (linked) {
-            throw new Error('Öffne das gemeinsame Whiteboard und speichere den Entwurf dort. Projektgespräch kann Team-Skizzen noch nicht sicher einreihen.');
+            throw new Error('Das Projekt wird jetzt geteilt. Öffne das Projekt erneut, um die Vorschau fürs Team zu prüfen.');
           }
           const node = await savePreparedChatCanvasNode(window.studio, sourceProjectId, title, description,
             () => activeProjectId.current === sourceProjectId);

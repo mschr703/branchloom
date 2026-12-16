@@ -1,0 +1,22 @@
+.hosted-draft {
+  margin: auto;
+  width: min(490px, calc(100vw - 28px));
+  max-width: none;
+  padding: clamp(16px, 4vw, 24px);
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 45px #0002;
+}
+.hosted-draft::backdrop { background: rgb(18 18 21 / 30%); }
+.hosted-draft h2 { margin: 0; font-size: 19px; }
+.hosted-draft header p, .hosted-draft small { display: block; color: var(--muted); font-size: 13px; margin: 5px 0 0; }
+.hosted-draft p { line-height: 1.5; font-size: 14px; overflow-wrap: anywhere; }
+.hosted-draft label { display: grid; gap: 6px; margin-top: 14px; }
+.hosted-draft :is(input, textarea) { width: 100%; min-width: 0; padding: 9px 10px; font: inherit; }
+.hosted-draft textarea { resize: vertical; line-height: 1.5; }
+.hosted-draft footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 22px; }
