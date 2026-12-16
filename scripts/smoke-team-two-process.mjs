@@ -201,25 +201,24 @@ async function launch(profileName) {
   child.stdout.on('data', (chunk) => { recentStdout = (recentStdout + chunk).slice(-4000); });
   child.stderr.on('data', (chunk) => { recentStderr = (recentStderr + chunk).slice(-4000); });
   child.once('exit', () => children.delete(child));
-  // On Windows a debugging socket can open well before the renderer has
-  // loaded. Share the existing discovery, connection and preload allowance
-  // across startup only. All subsequent commands keep their own timeout.
+  // A cold packaged launch can spend most of startup on window discovery.
+  // Keep the combined startup bound, including connection and preload.
   const readyBy = Math.min(deadline, Date.now() + 20_000 + 15_000 + 12_000);
-  const remaining = () => Math.max(0, readyBy - Date.now());
+  const remaining = (cap = Infinity) => Math.min(cap, Math.max(0, readyBy - Date.now()));
   const pageUrl = await waitFor(async () => {
     if (child.exitCode !== null) throw new Error(`${profileName} exited before its renderer was ready: ${recentStderr || recentStdout}`);
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_500) });
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(remaining(1_500)) });
       const pages = await response.json();
       return pages.find((page) => page.type === 'page' && page.url?.includes('renderer/index.html'))?.webSocketDebuggerUrl;
     } catch { return null; }
-  }, `${profileName} Electron renderer`, 20_000);
+  }, `${profileName} Electron renderer`, remaining());
   const socket = new WebSocket(pageUrl);
   await new Promise((resolveOpen, rejectOpen) => {
     const timeout = setTimeout(() => {
       try { socket.close(); } catch { /* The socket may never have reached the open state. */ }
       rejectOpen(new Error(`${profileName} debugging socket timed out.`));
-    }, 15_000);
+    }, remaining(15_000));
     socket.addEventListener('open', () => { clearTimeout(timeout); resolveOpen(); }, { once: true });
     socket.addEventListener('error', (error) => { clearTimeout(timeout); rejectOpen(error); }, { once: true });
   });
