@@ -2320,7 +2320,43 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     return Boolean(terminal && bounds && bounds.width > 100 && bounds.height > 100 && getComputedStyle(dialog).visibility === 'visible');
   })()`);
   if (!transcriptStillOpen) throw new Error('Saved terminal dialog closed before screenshot.');
-  writeFileSync(join(outputDirectory, 'activity-terminal.png'), (await smokeWindow.capturePage()).toPNG());
+  // After reload the hidden window can still hold a pre-reload frame.
+  smokeWindow.webContents.setBackgroundThrottling(false);
+  for (const [file, width, height, theme] of [
+    ['activity-terminal.png', 1440, 900, 'light'],
+    ['activity-terminal-dark.png', 1440, 900, 'dark'],
+    ['activity-terminal-narrow.png', 430, 760, 'light'],
+    ['activity-terminal-narrow-dark.png', 430, 760, 'dark'],
+  ] as const) {
+    smokeWindow.setSize(width, height);
+    const result = await smokeWindow.webContents.executeJavaScript(`(async () => {
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+      await document.fonts.ready;
+      const dialog = document.querySelector('.activity-transcript-dialog');
+      const terminal = dialog?.querySelector('.activity-terminal-output .session-terminal');
+      const actions = dialog?.querySelector('.dialog-actions');
+      const backdrop = dialog?.closest('.modal-backdrop');
+      if (!actions || !terminal || !backdrop || !terminal.querySelector('.xterm-screen'))
+        throw new Error('Missing terminal replay or actions.');
+      const button = actions.querySelector('button.primary-button');
+      for (const animation of [...backdrop.getAnimations(), ...dialog.getAnimations()]) animation.finish();
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const rect = button.getBoundingClientRect();
+      return {
+        overlap: terminal.getBoundingClientRect().bottom - actions.getBoundingClientRect().top,
+        overflow: dialog.scrollWidth - dialog.clientWidth,
+        clipped: dialog.scrollHeight - dialog.clientHeight,
+        topCovered: backdrop.contains(document.elementFromPoint(innerWidth / 2, 20)),
+        reachable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      };
+    })()`);
+    if (result.overlap > 0.5 || result.overflow > 1 || result.clipped > 1 || !result.topCovered || !result.reachable)
+      throw new Error(`Terminal layout failed for ${file}: ${JSON.stringify(result)}`);
+    await smokeWindow.capturePage();
+    smokeWindow.webContents.invalidate();
+    await new Promise(resolve => setTimeout(resolve, 220));
+    writeFileSync(join(outputDirectory, file), (await smokeWindow.capturePage()).toPNG());
+  }
 }
 
 async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise<void> {

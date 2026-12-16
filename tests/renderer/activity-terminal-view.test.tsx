@@ -47,6 +47,7 @@ describe('interactive agent transcript', () => {
       expect(host.querySelector('[data-testid="terminal-replay"]')).not.toBeNull();
       expect(host.textContent).toContain('Interaktiver Terminalstand');
       expect(host.textContent).not.toContain('Codex-Rohereignisse');
+      expect(host.querySelector('.activity-transcript-switch')).toBeNull();
       const saveButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('In Memory speichern'))!;
       await act(async () => { saveButton.click(); });
       expect(save).toHaveBeenCalledOnce();
