@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ProfileButton, makePortrait } from '../../src/renderer/components/TeamProfile';
+import { ProfileButton, TopbarProfile, makePortrait } from '../../src/renderer/components/TeamProfile';
 import { profileChanged } from '../../src/shared/team-profile';
 
 const scope = { workspaceId: 'w', projectId: 'p', memberId: 'm', expectedMemberId: 'm' };
@@ -35,7 +35,10 @@ async function setup() {
     HTMLDialogElement.prototype.close = oldClose;
   };
   const saved = vi.fn();
-  await act(async () => root.render(<ProfileButton scope={scope} onSaved={saved} />));
+  await act(async () => root.render(<>
+    <ProfileButton scope={scope} onSaved={saved} />
+    <TopbarProfile {...scope} />
+  </>));
   await act(async () => host.querySelector('button')!.click());
   const dialog = document.querySelector<HTMLDialogElement>('.team-profile-dialog')!;
   const update = async (value: string) => {
@@ -52,13 +55,16 @@ async function setup() {
 it('keeps the login stable and only writes the explicitly confirmed display profile', async () => {
   const { api, saved, dialog, update, save } = await setup();
   expect(dialog.open).toBe(true);
+  expect(document.querySelector('.topbar-profile')?.textContent).toBe('JO');
   expect(save.disabled).toBe(true);
   await update(' Sam ');
+  expect(document.querySelector('.topbar-profile')?.textContent).toBe('JO');
   expect(api.saveTeamMemberProfile).not.toHaveBeenCalled();
   await act(async () => save.click());
   expect(api.saveTeamMemberProfile).toHaveBeenCalledExactlyOnceWith({ ...scope,
     change: { expectedRevision: 5, picture: null, displayName: 'Sam' } });
   expect(saved).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('.topbar-profile')?.textContent).toBe('SA');
   expect(dialog.isConnected).toBe(false);
 });
 
@@ -68,6 +74,7 @@ it('preserves a draft on conflict and does not echo raw service details', async 
   await update('Kim');
   await act(async () => save.click());
   expect(saved).not.toHaveBeenCalled();
+  expect(document.querySelector('.topbar-profile')?.textContent).toBe('JO');
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(profileChanged);
   expect(dialog.querySelector<HTMLInputElement>('input[autocomplete=nickname]')!.value).toBe('Kim');
   await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Profil schließen"]')!.click());

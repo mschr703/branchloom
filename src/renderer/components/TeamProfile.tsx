@@ -7,6 +7,14 @@ import './team-profile.css';
 
 const supportedTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const photoLimit = 5 * 1024 * 1024;
+const profileUpdates = new EventTarget();
+
+export function memberMonogram(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  const letters = parts.length > 1 ? [parts[0]!, parts.at(-1)!].map(part => Array.from(part)[0]) :
+    Array.from(parts[0]!).slice(0, 2);
+  return letters.join('').toLocaleUpperCase() || '?';
+}
 
 /** Strip filenames and metadata by sampling a small square of pixels on this device. */
 export async function makePortrait(file: File): Promise<string> {
@@ -65,7 +73,27 @@ export function TeamPortrait({ scope, revision }: { scope: ProfileScope; revisio
   return image?.key === key ? <Portrait value={image.value} /> : null;
 }
 
-type Props = { scope: ProfileScope; onSaved: () => void; disabled?: boolean; compact?: boolean };
+type Props = { scope: ProfileScope; onSaved?: () => void; disabled?: boolean; compact?: boolean; avatar?: MemberProfile };
+
+/** Mount once per project and membership. Editing from the roster or account dialog updates the same portrait. */
+export function TopbarProfile({ workspaceId, projectId, memberId, disabled }: Omit<ProfileScope, 'expectedMemberId'> & { disabled?: boolean }) {
+  const [profile, setProfile] = useState<MemberProfile | null>(null);
+  useEffect(() => {
+    let active = true;
+    const key = workspaceId + '/' + memberId;
+    const changed = (event: Event) => {
+      const saved = (event as CustomEvent<MemberProfile>).detail;
+      if (saved.memberId === memberId) setProfile(saved);
+    };
+    profileUpdates.addEventListener(key, changed);
+    void window.studio.teamMemberProfile?.({ workspaceId, projectId, memberId, expectedMemberId: memberId }).then(row => {
+      if (active && row.memberId === memberId) setProfile(current => current ?? row);
+    }).catch(() => undefined);
+    return () => { active = false; profileUpdates.removeEventListener(key, changed); };
+  }, [workspaceId, projectId, memberId]);
+  return profile && <ProfileButton avatar={profile} disabled={disabled}
+    scope={{ workspaceId, projectId, memberId, expectedMemberId: memberId }} />;
+}
 
 function profileError(e: unknown) {
   const text = e instanceof Error ? e.message : '';
@@ -73,13 +101,17 @@ function profileError(e: unknown) {
     'Das Profil ist gerade nicht erreichbar. Prüfe deine Verbindung und öffne es erneut.';
 }
 
-export function ProfileButton({ scope, onSaved, disabled, compact }: Props) {
+export function ProfileButton({ scope, onSaved, disabled, compact, avatar }: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className={compact ? 'text-button profile-edit-link' : 'profile-action'}
-      disabled={disabled} onClick={() => setOpen(true)} aria-label="Mein Profil bearbeiten" title="Name und Profilbild ändern">
+    {avatar ? <button type="button" className="icon-button topbar-profile" aria-haspopup="dialog"
+      disabled={disabled} onClick={() => setOpen(true)} aria-label={'Teamprofil bearbeiten, ' + avatar.displayName}
+      title={avatar.displayName + ' · Profil bearbeiten'}>
+      <span aria-hidden="true">{avatar.picture ? <Portrait value={avatar.picture} /> : memberMonogram(avatar.displayName)}</span>
+    </button> : <button type="button" className={compact ? 'text-button profile-edit-link' : 'profile-action'}
+      disabled={disabled} onClick={() => setOpen(true)} aria-label="Mein Profil bearbeiten" title="Name und Profilbild ändern" aria-haspopup="dialog">
       <Pencil size={compact ? 13 : 16} aria-hidden="true" />{compact ? 'Profil' : 'Profil bearbeiten'}
-    </button>
+    </button>}
     {open && createPortal(<ProfileDialog key={[scope.workspaceId, scope.projectId, scope.expectedMemberId].join('/')}
       scope={scope} onSaved={onSaved} close={() => setOpen(false)} />, document.body)}
   </>;
@@ -127,19 +159,22 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
     const turn = ++generation.current;
     setBusy(true); setError('');
     try {
-      await window.studio.saveTeamMemberProfile({ ...scope, change: { expectedRevision: saved.revision, displayName: next, picture } });
-      if (turn === generation.current) { onSaved(); close(); }
+      const updated = await window.studio.saveTeamMemberProfile({ ...scope, change: { expectedRevision: saved.revision, displayName: next, picture } });
+      if (turn === generation.current) {
+        profileUpdates.dispatchEvent(new CustomEvent(workspaceId + '/' + memberId, { detail: updated }));
+        onSaved?.(); close();
+      }
     } catch (reason) { if (turn === generation.current) setError(profileError(reason)); }
     finally { if (turn === generation.current) setBusy(false); }
   }
-  return <dialog ref={dialog} className="team-access-dialog team-profile-dialog" aria-labelledby={title}
+  return <dialog ref={dialog} className="team-profile-dialog" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <header><h2 id={title}>Mein Teamprofil</h2>
       <button type="button" className="icon-button" aria-label="Profil schließen" disabled={busy} onClick={close}><X size={18} /></button>
     </header>
     {saved ? <form onSubmit={e => void save(e)}>
       <div className="profile-picture">
-        <span className="profile-preview" aria-hidden="true">{picture ? <Portrait value={picture} /> : Array.from(next)[0]?.toLocaleUpperCase('de')}</span>
+        <span className="profile-preview" aria-hidden="true">{picture ? <Portrait value={picture} /> : memberMonogram(next)}</span>
         <div>
           <input ref={input} type="file" hidden accept={supportedTypes.join(',')} onChange={e => {
             const file = e.currentTarget.files?.[0]; e.currentTarget.value = '';

@@ -1,6 +1,12 @@
 /* A project header and a small view rail keep every destination reachable at laptop height. */
 .sidebar { width: 196px; padding: 14px 10px 10px; overflow: hidden; }
 :root[data-theme] .brand { flex: none; padding: 0 6px 14px; }
+.brand-name { display: grid; gap: 2px; }
+.brand-cloud {
+  display: flex; align-items: center; gap: 4px; color: var(--muted);
+  font-size: 12px; line-height: 16px; font-weight: 520; letter-spacing: 0;
+}
+.topbar-actions:has(.topbar-profile) { gap: 10px; }
 .sidebar-projects { position: relative; z-index: 11; flex: none; padding: 0 2px 12px; border-bottom: 1px solid var(--border); }
 .sidebar-projects .side-section-title { display: block; margin: 0 0 6px; padding: 0 3px; font-size: 11px; }
 .sidebar-projects .project-select { min-height: 36px; padding: 6px 9px; font-size: 13px; }
@@ -68,10 +74,23 @@
   .brand strong { display: block; }
 }
 
+/* The project is already visible in the sidebar. Leave the remaining space for the view name. */
+@media (min-width: 601px) and (max-width: 800px) {
+  .topbar:has(.topbar-profile) { padding-inline: 16px; gap: 12px; }
+  .topbar-actions:has(.topbar-profile) { flex: none; gap: 6px; }
+  .topbar:has(.topbar-profile) .topbar-title { min-width: 0; }
+  :root[data-theme] .topbar:has(.topbar-profile) .topbar-title h1 { display: block; }
+  :root[data-theme] .topbar:has(.topbar-profile) .topbar-title h1 > :is(span:first-child, .topbar-breadcrumb-divider) { display: none; }
+}
+
 @media (max-width: 600px) {
   .sidebar { width: 100%; height: 56px; min-height: 56px; padding: 6px 8px; overflow: hidden; }
-  :root[data-theme] .brand { flex: none; padding: 0; margin-right: 8px; }
+  :root[data-theme] .brand { flex: none; padding: 0; margin-right: 8px; flex-direction: column; gap: 0; }
   .brand strong, .sidebar-projects { display: none; }
+  :root[data-theme] .brand:has(.brand-cloud) .brand-mark { height: 25px; }
+  .brand-cloud { justify-content: center; font-size: 11px; }
+  .brand-cloud svg { display: none; }
+  .topbar-actions:has(.topbar-profile) { gap: clamp(0px, calc((100vw - 350px) / 10), 8px); }
   .side-nav { display: flex; flex: 1; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0; scrollbar-width: thin; }
   .nav-primary, .nav-other, .nav-other-items { display: flex; flex: none; align-items: center; gap: 2px; padding: 0; margin: 0; border: 0; }
   .nav-other { border-left: 1px solid var(--border); padding-left: 5px; }

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
-import { Download, FolderOpen, KeyRound, MessageCircle, Moon, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
+import { Cloud, Download, FolderOpen, KeyRound, MessageCircle, Moon, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -20,6 +20,8 @@ import { ChangelogView } from './components/ChangelogView';
 import { ProjectPackageDialog } from './components/ProjectPackageDialog';
 import { ProjectFolderField } from './components/ProjectFolderField';
 import { BranchloomMark } from './components/BranchloomMark';
+import { useCloudOrigin } from './components/TeamCloudAccount';
+import { TopbarProfile } from './components/TeamProfile';
 import { sessionMemoryDraft } from './activity-transcript';
 import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './project-search';
 import { currentTheme, persistTheme, themeColorScheme, type ThemePreference } from './theme';
@@ -134,8 +136,9 @@ export function App() {
   }, [projectId, taskDraftReturn, view]);
   const [teamEpoch, setTeamEpoch] = useState(0);
   const teamProjects = useTeamProjects(teamEpoch);
-  const remoteMemberId = remoteBoard && (teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
-    item.projectId === remoteBoard.projectId)?.expectedMemberId ?? remoteBoard.expectedMemberId);
+  const activeTeamProject = remoteBoard && teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
+    item.projectId === remoteBoard.projectId);
+  const remoteMemberId = activeTeamProject?.expectedMemberId ?? remoteBoard?.expectedMemberId;
   useLayoutEffect(() => {
     setPrivateManager(false); setChatDockOpen(false); setChatScope('private'); setChatCard(null); setManagerFocus(0);
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
@@ -145,6 +148,10 @@ export function App() {
   const localLink = teamLink?.projectId === projectId ? teamLink : null;
   const selectedWorkspace = remoteBoard?.workspaceId ?? localLink?.workspaceId;
   const selectedProject = remoteBoard?.projectId ?? projectId ?? undefined;
+  const cloudOrigin = useCloudOrigin(true);
+  const connection = teamProjects.connections.find(row => row.workspaceId === selectedWorkspace &&
+    (!remoteBoard || row.memberId === activeTeamProject?.expectedMemberId));
+  const showCloud = cloudOrigin && (!selectedProject || (remoteBoard && connection?.coordinatorUrl === cloudOrigin + '/cloud'));
   const teamRequest = useRef(0);
   const navigationProjectId = selectedProject ?? null;
   const navigationWorkspaceId = selectedWorkspace ?? null;
@@ -745,7 +752,12 @@ export function App() {
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
       workspaceId={selectedWorkspace ?? null} view={view} />
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark"><BranchloomMark /></span><strong>Branchloom</strong></div>
+      <div className="brand">
+        <span className="brand-mark"><BranchloomMark /></span>
+        <div className="brand-name"><strong>Branchloom</strong>
+          {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}
+        </div>
+      </div>
       {projects.length || remoteBoard || teamProjects.projects.length ? <div className="sidebar-projects">
         <span className="side-section-title">{ui('project')}</span>
         <ProjectSwitcher projects={projects} projectId={projectId} organization={projectOrganization} language={language} {...sharedSwitcher}
@@ -804,6 +816,8 @@ export function App() {
           <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" /></button>
           <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</button>
           {projectId || remoteBoard ? <button className="icon-button" type="button" title={ui('refresh')} aria-label={ui('refresh')} onClick={() => { setTeamEpoch((value) => value + 1); void refresh(); }}><RefreshCw size={17} /></button> : null}
+          {connection && selectedProject && <TopbarProfile key={[connection.workspaceId, selectedProject, connection.memberId].join('/')}
+            workspaceId={connection.workspaceId} projectId={selectedProject} memberId={connection.memberId} disabled={teamEntryBusy} />}
         </div>
       </header>
       {projectId || remoteBoard || teamProjects.projects.length ? <div className="mobile-workspace">

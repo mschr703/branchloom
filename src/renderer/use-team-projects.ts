@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { SavedTeamConnection } from '../main/team-connection-store';
 
 export interface SharedProjectTarget {
   workspaceId: string;
@@ -10,11 +11,12 @@ export interface SharedProjectTarget {
 
 interface TeamProjects {
   projects: SharedProjectTarget[];
+  connections: SavedTeamConnection[];
   loading: boolean;
   unavailable: number;
 }
 
-const pending: TeamProjects = { projects: [], loading: true, unavailable: 0 };
+const pending: TeamProjects = { projects: [], connections: [], loading: true, unavailable: 0 };
 
 /** Recheck access on refresh. Never keep a previous connection's projects while checking the next one. */
 export function useTeamProjects(epoch: number): TeamProjects {
@@ -41,7 +43,7 @@ export function useTeamProjects(epoch: number): TeamProjects {
         const projects = [...targets.values()].sort((a, b) => a.projectName.localeCompare(b.projectName) ||
           (a.workspaceName ?? '').localeCompare(b.workspaceName ?? '') || a.workspaceId.localeCompare(b.workspaceId) ||
           a.projectId.localeCompare(b.projectId));
-        setResult({ epoch, data: { projects, loading: remaining > 0, unavailable } });
+        setResult({ epoch, data: { projects, connections, loading: remaining > 0, unavailable } });
       };
       if (!remaining) { publish(); return; }
       // A slow coordinator should not hold back the other teams or the local switcher.
@@ -67,7 +69,7 @@ export function useTeamProjects(epoch: number): TeamProjects {
       }));
     };
     void load().catch(() => {
-      if (active) setResult({ epoch, data: { projects: [], loading: false, unavailable: 1 } });
+      if (active) setResult({ epoch, data: { ...pending, loading: false, unavailable: 1 } });
     });
     return () => { active = false; };
   }, [epoch]);

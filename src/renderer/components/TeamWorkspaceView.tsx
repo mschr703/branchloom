@@ -9,7 +9,7 @@ import { ArrowDown, ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, S
 import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from './TeamPeopleActivity';
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
-import { ProfileButton, TeamPortrait } from './TeamProfile';
+import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -70,10 +70,7 @@ export function sortTeamMembers(members: HostedMember[], sort: MemberSort, proje
   });
 }
 
-export function memberMonogram(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  return parts.length > 1 ? `${parts[0]![0]}${parts.at(-1)![0]}`.toLocaleUpperCase() : (parts[0] ?? '?').slice(0, 2).toLocaleUpperCase();
-}
+export { memberMonogram };
 
 function projectMemberAccess(member: TeamProjectMember, showAgent = true): string {
   if (showAgent && member.canStartAgent) {
