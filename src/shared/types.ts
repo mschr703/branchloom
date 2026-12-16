@@ -609,6 +609,12 @@ export interface StudioAPI {
   resizeCommandTerminal(input: { terminalId: string; cols: number; rows: number }): Promise<void>;
   stopCommandTerminal(terminalId: string): Promise<void>;
   onCommandTerminalEvent(callback: (event: CommandTerminalEvent) => void): () => void;
+  previewTeamTerminal(input: import('./team-terminal').TeamTerminalScope): Promise<import('./team-terminal').TeamTerminalPreview>;
+  startTeamTerminal(input: import('./team-terminal').TeamTerminalStart): Promise<void>;
+  writeTeamTerminal(input: import('./team-terminal').TeamTerminalTarget & { data: string }): Promise<void>;
+  resizeTeamTerminal(input: import('./team-terminal').TeamTerminalTarget & { cols: number; rows: number }): Promise<void>;
+  stopTeamTerminal(input: import('./team-terminal').TeamTerminalTarget): Promise<void>;
+  onTeamTerminalEvent(callback: (event: import('./team-terminal').TeamTerminalEvent) => void): () => void;
   searchSessionTranscripts(input: { projectId: string; query: string }): Promise<SessionSearchHit[]>;
   refreshProjectMemoryIndex(projectId: string, force?: boolean): Promise<ProjectMemoryIndexStatus>;
   searchProjectMemoryIndex(input: ProjectMemorySearchInput): Promise<ProjectMemorySearch>;

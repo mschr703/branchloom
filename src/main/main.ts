@@ -81,6 +81,7 @@ import { detectAgents, SessionRunner } from './cli';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
+import { TeamTerminalService } from './team-terminal';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
@@ -309,13 +310,17 @@ function installIpc(): void {
   app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
-      if (candidate === window) { specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); }
+      if (candidate === window) {
+        specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
+      }
     };
     candidate.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
       if (isMainFrame && !isInPlace) cancelReview();
     });
     candidate.webContents.on('render-process-gone', cancelReview);
     candidate.on('close', cancelReview);
+    // destroy() may bypass the cancelable close event.
+    candidate.once('closed', () => { if (candidate === window) teamTerminal.cancel(); });
   });
   const userDataDirectory = app.getPath('userData');
   const teamConnections = new TeamConnectionStore(userDataDirectory,
@@ -473,14 +478,17 @@ function installIpc(): void {
   bind('recoverCloudPassword', async (input: Parameters<StudioAPI['recoverCloudPassword']>[0]) => {
     await cloudAccounts.recover(input);
     deviceManager.cancel();
+    teamTerminal.cancel();
   });
   bind('changeCloudPassword', (input: Parameters<StudioAPI['changeCloudPassword']>[0]) => cloudAccounts.password(input));
   bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => {
     deviceManager.cancel();
+    teamTerminal.cancel();
     return cloudAccounts.connect(input);
   });
   bind('disconnectCloudAccount', (workspaceId: string) => {
     deviceManager.cancel(workspaceId);
+    teamTerminal.cancel(workspaceId);
     return cloudAccounts.disconnect(workspaceId);
   });
   bind('inspectTeamInviteCode', (inviteCode: string) => {
@@ -539,6 +547,16 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   }, db.db);
+  const teamTerminal = new TeamTerminalService(agentSetup, teamRemoteClient, teamMemberDevice, event => {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed() && !window.webContents.isCrashed())
+      window.webContents.send('studio:team-terminal-event', event);
+  });
+  app.once('before-quit', () => teamTerminal.dispose());
+  bind('previewTeamTerminal', (input: Parameters<StudioAPI['previewTeamTerminal']>[0]) => teamTerminal.preview(input));
+  bind('startTeamTerminal', (input: Parameters<StudioAPI['startTeamTerminal']>[0]) => teamTerminal.start(input));
+  bind('writeTeamTerminal', (input: Parameters<StudioAPI['writeTeamTerminal']>[0]) => teamTerminal.write(input));
+  bind('resizeTeamTerminal', (input: Parameters<StudioAPI['resizeTeamTerminal']>[0]) => teamTerminal.resize(input));
+  bind('stopTeamTerminal', (input: Parameters<StudioAPI['stopTeamTerminal']>[0]) => teamTerminal.stop(input));
   const followPilot = new TeamFollowPilot(teamRemoteClient, teamMemberDevice, id => db.agent(id),
     (input, follow, controller) => startMemberWorker(input, undefined, controller, follow));
   app.once('before-quit', () => followPilot.dispose());

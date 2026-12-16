@@ -412,6 +412,16 @@ const studio: StudioAPI = {
   writeCommandTerminal: (input) => invoke('writeCommandTerminal', input),
   resizeCommandTerminal: (input) => invoke('resizeCommandTerminal', input),
   stopCommandTerminal: (id) => invoke('stopCommandTerminal', id),
+  previewTeamTerminal: (input) => invoke('previewTeamTerminal', input),
+  startTeamTerminal: (input) => invoke('startTeamTerminal', input),
+  writeTeamTerminal: (input) => invoke('writeTeamTerminal', input),
+  resizeTeamTerminal: (input) => invoke('resizeTeamTerminal', input),
+  stopTeamTerminal: (input) => invoke('stopTeamTerminal', input),
+  onTeamTerminalEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: import('../shared/team-terminal').TeamTerminalEvent) => callback(payload);
+    ipcRenderer.on('studio:team-terminal-event', listener);
+    return () => ipcRenderer.removeListener('studio:team-terminal-event', listener);
+  },
   onCommandTerminalEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: CommandTerminalEvent): void => callback(payload);
     ipcRenderer.on('studio:command-terminal-event', listener);
