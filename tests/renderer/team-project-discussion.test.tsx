@@ -109,6 +109,36 @@ function mount(api: Record<string, unknown>, canPost = true,
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('marks a public question for owner review without contacting or impersonating the manager', async () => {
+  const postTeamProjectMessage = vi.fn(async input => ({ message: sample({ ...input, authorId: memberId }) }));
+  const requestTeamManagerReply = vi.fn();
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage, requestTeamManagerReply,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId, repliesSupported: false }) });
+  try {
+    await act(async () => view.root.render(view.view()));
+    const field = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    const set = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const mark = () => view.host.querySelector<HTMLButtonElement>('.team-discussion-manager button')!.click();
+    await act(async () => mark());
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose [type=submit]')?.disabled).toBe(true);
+    await act(async () => set(field.value + 'Was braucht die Karte?'));
+    await act(async () => mark());
+    expect(field.value).toBe('Was braucht die Karte?');
+    await act(async () => mark());
+    expect(field.value).toBe('@Manager Was braucht die Karte?');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-discussion-compose [type=submit]')!.click());
+    expect(postTeamProjectMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedMemberId: memberId, topicCardId: null, body: '@Manager Was braucht die Karte?',
+    }));
+    expect(requestTeamManagerReply).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
 it('keeps the reading position on refresh and jumps to the latest message on demand', async () => {
   const listTeamProjectMessages = vi.fn().mockResolvedValue([sample()]);
   const view = mount({ listTeamProjectMessages });

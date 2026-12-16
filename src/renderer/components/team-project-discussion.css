@@ -69,6 +69,11 @@
   padding: 12px 0; list-style: none; scrollbar-width: thin; scrollbar-color: var(--border) transparent;
 }
 .team-discussion-messages:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.team-discussion-messages > li.team-owner-question {
+  box-shadow: inset 3px 0 var(--focus);
+  background: color-mix(in srgb, var(--focus) 6%, transparent);
+}
+.team-discussion-messages > li.team-owner-question .team-message-actions { opacity: 1; pointer-events: auto; }
 .team-chat-jump { position: relative; flex: none; height: 0; align-self: center; z-index: 1; }
 .team-chat-jump button {
   position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; gap: 5px;

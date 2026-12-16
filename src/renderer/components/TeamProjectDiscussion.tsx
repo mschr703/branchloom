@@ -14,6 +14,8 @@ import { TeamChatPlanningDraft, type PlanningSource } from './TeamChatPlanningDr
 import './team-project-discussion.css';
 
 const MAX_BODY = 2_000;
+const ownerMention = '@Manager ';
+const markedForOwner = (text: string) => /^@Manager(?:\s|$)/u.test(text);
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 function initials(name: string): string {
@@ -139,13 +141,27 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!mayAskManager) setManagerSelected(null);
   }, [mayAskManager]);
 
+  // A mention is an ordinary, visible message. Only an owner can take it into a private preview.
+  const ownerQuestion = manager?.repliesSupported === false && !canAskManager && canPost;
+  const marked = ownerQuestion && markedForOwner(body);
+  const incomplete = marked && (body.trim() === ownerMention.trim() || body.trim().length > 600);
+  function toggleMention() {
+    setBody(value => marked ? value.slice(ownerMention.length) : ownerMention + value);
+    setError(''); setNotice('');
+    requestAnimationFrame(() => document.getElementById('team-discussion-body')?.focus());
+  }
+
   const managerControl = active && !readError && <div className="team-discussion-manager">
     <span className="team-manager-heading"><Bot size={16} aria-hidden="true" />Team-Manager</span>
     {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
     {managerHostDisabled && onDeviceManager ? <button type="button" onClick={onDeviceManager}>
       <LockKeyhole size={13} aria-hidden="true" />{deviceManagerName ? `${deviceManagerName} privat fragen` : 'Privaten Manager wählen'}</button>
       : managerUnavailable ? <span>Auswahl nicht erreichbar</span> : !manager ? <span>Wird geladen…</span>
-      : managerHostDisabled && !canAskManager ? <span>Direkte Antworten sind in diesem Kanal ausgeschaltet.</span>
+      : ownerQuestion ? <button type="button" onClick={toggleMention} aria-pressed={marked}
+        disabled={busy || loading || Boolean(pending) || (!marked && body.length + ownerMention.length > 600)}
+        title="Öffentliche Frage für den Owner markieren. Er entscheidet, ob er den Manager einbezieht.">
+        {marked ? 'Markierung entfernen' : 'Frage für den Owner markieren'}</button>
+      : managerHostDisabled && !canAskManager ? <span>Dieses Gespräch ist schreibgeschützt.</span>
       : managerHostDisabled ? <span>Antworten auf diesem Server nicht verfügbar</span>
       : managerDisabled ? <span>Profil nicht verfügbar</span>
       : !manager.agentId && !canConfigure ? <span>Noch nicht eingerichtet</span>
@@ -270,7 +286,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   async function send(event?: FormEvent, askAfter = false) {
     event?.preventDefault();
-    if (!canPost || busy || loading || readError || (askAfter && !mayAskManager)) return;
+    if (!canPost || busy || loading || readError || (!pendingRef.current && incomplete) || (askAfter && !mayAskManager)) return;
     const current = pendingRef.current;
     if (current?.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX)) return;
     const text = current?.body ?? body.trim();
@@ -484,7 +500,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
         : <li tabIndex={-1} id={`team-message-${entry.id}`}
-          className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''}`}>
+          className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${manager?.repliesSupported === false && markedForOwner(entry.message.body) ? 'team-owner-question' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">
           {image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
         </span>
@@ -545,8 +561,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />Manager fragen</button> : null}
-        <button type="submit" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > MAX_BODY}>
+        <button type="submit" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || incomplete || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? 'Sendet…' : 'Senden'}</button></div>
+      {marked && <small className="team-manager-privacy">
+        {body.trim().length > 600 ? 'Kürze die markierte Frage auf 600 Zeichen oder entferne die Markierung.'
+          : 'Im Team sichtbar. Der Owner entscheidet, ob er den Manager fragt.'}
+      </small>}
       {mayAskManager && <small className="team-manager-privacy" id="team-manager-disclosure">
         {trimmed.length > 600 ? 'Manager-Fragen dürfen höchstens 600 Zeichen haben.' :
           <>„Manager fragen“ teilt Frage und Antwort im Team. Codex erhält den Gesprächskontext und passende Projektkarten.</>}
