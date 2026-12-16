@@ -13,7 +13,7 @@ type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mu
 const emptyForm = (day?: string): Form => ({ kind: 'meeting', title: '', startLocal: day ? day + 'T' : '', endLocal: day ? day + 'T' : '',
   startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-const accessLost = (reason: unknown) => /access was revoked|not permitted/i.test(messageOf(reason));
+const accessLost = (reason: unknown) => /access was revoked|not permitted|account changed|not saved on this device/i.test(messageOf(reason));
 const STALE_FOCUS_ERROR = 'Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.';
 const localInput = (iso: string): string => {
   const date = new Date(iso);
@@ -88,14 +88,25 @@ function MemberName({ member, current }: { member: TeamProjectMember; current: b
   </>;
 }
 
-export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canManage, members, cards, boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard }: {
-  workspaceId: string; projectId: string; currentMemberId?: string; canManage: boolean;
+interface TeamCalendarProps {
+  workspaceId: string; projectId: string; currentMemberId: string; canManage: boolean;
   members: TeamProjectMember[] | null; cards: TeamCalendarCard[];
   boardObservedAt?: string | null; boardTruncated?: boolean;
   focusEvent?: { id: string; startsAt: string; token: number | string } | null;
   onOpenCard: (cardId: string) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
-}) {
+}
+
+export function TeamCalendarView(props: TeamCalendarProps) {
+  if (!props.currentMemberId) return <p role="alert">Das Teamkonto für den Kalender konnte nicht bestätigt werden.</p>;
+  // Drafts, mutation IDs and pending responses belong to the member who opened the editor.
+  return <MemberCalendar key={JSON.stringify([props.workspaceId, props.projectId, props.currentMemberId])} {...props} />;
+}
+
+function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, members, cards,
+  boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard }: TeamCalendarProps) {
+  const scope = useMemo(() => ({ workspaceId, projectId, expectedMemberId: currentMemberId }),
+    [workspaceId, projectId, currentMemberId]);
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -139,7 +150,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     const editor = editorEpoch.current;
     const current = () => request === snapshotRequestEpoch.current && (source !== 'saved' || editor === editorEpoch.current);
     try {
-      const next = await window.studio.teamCalendarEvents({ workspaceId, projectId });
+      const next = await window.studio.teamCalendarEvents(scope);
       if (!current()) return;
       setSnapshot(next); setStale(false);
       setError((previous) => source === 'poll' && previous === STALE_FOCUS_ERROR ? previous : '');
@@ -149,7 +160,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
       setStale(true);
       setError(source === 'saved' ? 'Termin gespeichert. Die aktuelle Teamagenda konnte noch nicht neu geladen werden.' : messageOf(reason));
     }
-  }, [workspaceId, projectId, clearAccess]);
+  }, [scope, clearAccess]);
 
   useEffect(() => {
     let pending = false;
@@ -188,7 +199,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     // A cached calendar row cannot prove that the linked source still exists at this time.
     if (!hasEdits()) resetEditor(null);
     setNotice(''); setError('');
-    void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
+    void window.studio.teamCalendarEvents(scope).then((current) => {
       if (!active || requestEpoch !== snapshotRequestEpoch.current) return;
       setSnapshot(current); setStale(false);
       const target = current.events.find((event) => event.id === focusEvent.id &&
@@ -202,7 +213,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     } }).finally(() => { if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; });
     return () => { active = false;
       if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; };
-  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor]);
+  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, scope, clearAccess, resetEditor]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>
@@ -304,7 +315,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     setBusy(true); setError(''); setNotice('');
     try {
       mutationId.current ??= crypto.randomUUID();
-      const result = await window.studio.saveTeamCalendarEvent({ workspaceId, projectId,
+      const result = await window.studio.saveTeamCalendarEvent({ ...scope,
         eventId: editing?.id ?? null, expectedRevision: editing?.revision ?? 0,
         mutationId: mutationId.current, kind: form.kind, title: form.title,
         startsAt: start.toISOString(), endsAt: end.toISOString(), timeZone: zone,

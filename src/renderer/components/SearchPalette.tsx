@@ -68,7 +68,7 @@ function TeamSearch(props: TeamProps) {
     const target = { workspaceId, projectId };
     const [board, whiteboard, calendar] = await Promise.all([
       window.studio.teamBoard(scope), window.studio.teamWhiteboard(target),
-      onOpenCalendar ? window.studio.teamCalendarEvents(target) : undefined,
+      onOpenCalendar ? window.studio.teamCalendarEvents(scope) : undefined,
     ]);
     return { search: teamSearchIndex(projectId, board, whiteboard, calendar),
       limited: board.truncated || calendar?.truncated };

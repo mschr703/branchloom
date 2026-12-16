@@ -268,8 +268,8 @@ export interface StudioAPI {
     Promise<import('../main/team-card-create-outbox').PendingTeamCardCreate | null>;
   acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string;
     mutationId: string; cardId: string }): Promise<void>;
-  teamCalendarEvents(input: { workspaceId: string; projectId: string }): Promise<import('./team-calendar').TeamCalendarSnapshot>;
-  saveTeamCalendarEvent(input: { workspaceId: string; projectId: string } &
+  teamCalendarEvents(input: import('./team-calendar').TeamCalendarScope): Promise<import('./team-calendar').TeamCalendarSnapshot>;
+  saveTeamCalendarEvent(input: import('./team-calendar').TeamCalendarScope &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;
   supportsDeviceManager(): boolean;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;

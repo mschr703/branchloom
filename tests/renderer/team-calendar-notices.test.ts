@@ -36,7 +36,7 @@ describe('authorized team calendar notices', () => {
     const api = installStudio();
     const page = await loadTeamCalendarNotices(projectId, noQuiet,
       window.localStorage, now);
-    expect(api.teamCalendarEvents).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(api.teamCalendarEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
     expect(page.items).toHaveLength(1);
     expect(page.items[0]?.event.title).toBe('Synthetic review');
     expect(Array.from({ length: window.localStorage.length }, (_, index) =>

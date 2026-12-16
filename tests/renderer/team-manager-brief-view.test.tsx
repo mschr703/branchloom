@@ -30,7 +30,7 @@ async function activityView(events: Array<Omit<typeof event, 'kind'> & {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+  await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
     projectId="project" visibleCards={['card']} isOwner onOpenCard={vi.fn()} onOpenRun={vi.fn()} />); });
   return { host, unmount: async () => act(async () => { root.unmount(); }) };
 }
@@ -104,7 +104,7 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
   const onOpenCard = vi.fn();
   const onOpenRun = vi.fn();
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={onOpenCard} onOpenRun={onOpenRun} />); });
     const request = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('Aktivität zusammenfassen'));
@@ -126,7 +126,7 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     await act(async () => { briefRun!.click(); });
     expect(onOpenRun).toHaveBeenCalledTimes(2);
     expect(onOpenRun).toHaveBeenLastCalledWith('card', 'run');
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={onOpenCard} onOpenRun={onOpenRun} />); });
     expect(host.querySelector('.team-manager-brief')).toBeNull();
     expect(host.querySelector('.team-manager-brief-action')).toBeNull();
@@ -152,7 +152,7 @@ it('marks a cited brief as older when a new confirmed run event arrives and stay
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     const action = () => host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!;
     await act(async () => { action().click(); });
@@ -185,7 +185,7 @@ it('does not call a fresh brief stale because its source is newer than the previ
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('New run was checked on the host.');
@@ -213,7 +213,7 @@ it.each(['changed', 'missing'] as const)(
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Original card was discussed.');
@@ -239,7 +239,7 @@ it('does not offer the model action to a regular project member', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={[]} isOwner={false} onOpenCard={() => undefined}
       onOpenRun={() => undefined} />); });
     expect(host.querySelector('.team-manager-brief-action')).toBeNull();
@@ -262,7 +262,7 @@ it('shows bounded per-member run outcomes to a reader and clears them after acce
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
     const summary = host.querySelector('.team-member-run-counts')!;
     expect(summary.textContent).toContain('1 laufend gemeldet');
@@ -292,7 +292,7 @@ it('loads bounded older coordinator history separately from current activity and
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
     const older = () => host.querySelector<HTMLButtonElement>('.team-manager-event-history button.secondary-button');
     expect(older()).toBeTruthy();
@@ -331,7 +331,7 @@ it('clears loaded and pending history when a remote manager settings revision ar
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
     const older = () => host.querySelector<HTMLButtonElement>('.team-manager-event-history button.secondary-button');
     await act(async () => { older()!.click(); });
@@ -361,7 +361,7 @@ it('drops an owner brief on return and ignores an older read after access is rev
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Cited owner brief.');
@@ -401,7 +401,7 @@ it('does not show a late owner brief after a fresh access check fails', async ()
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -429,12 +429,12 @@ it('reads the authenticated team calendar on explicit request and links to the f
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host); const onOpenCalendar = vi.fn(); const onOpenCalendarEvent = vi.fn();
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={[]} isOwner onOpenCard={() => undefined}
       onOpenCalendar={onOpenCalendar} onOpenCalendarEvent={onOpenCalendarEvent} />); });
     expect(teamCalendarEvents).not.toHaveBeenCalled();
     await act(async () => { (host.querySelector('.team-manager-calendar button') as HTMLButtonElement).click(); });
-    expect(teamCalendarEvents).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project' });
+    expect(teamCalendarEvents).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader' });
     expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Synthetic planning');
     expect(host.querySelector('.team-manager-calendar-outlook')?.textContent).toContain('Quelle: aktueller Teamkalender');
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.team-manager-calendar-outlook button')];
@@ -456,7 +456,7 @@ it('clears calendar facts after a failed current read', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace"
+    await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={[]} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { (host.querySelector('.team-manager-calendar button') as HTMLButtonElement).click(); });
     expect(host.querySelector('.team-manager-calendar-outlook')).toBeNull();

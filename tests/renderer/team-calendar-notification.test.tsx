@@ -132,6 +132,7 @@ describe('team calendar in-app reminders', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); });
       // Initial load, bell refresh, and the click-time source recheck.
       expect(teamCalendarEvents).toHaveBeenCalledTimes(3);
+      expect(teamCalendarEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
       expect(onOpenTeamCalendar).toHaveBeenCalledWith({ workspaceId, projectId,
         eventId: appointment.id, startsAt: appointment.startsAt });
     } finally {

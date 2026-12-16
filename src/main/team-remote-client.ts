@@ -59,7 +59,7 @@ import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-ca
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
-import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult,
+import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult, TeamCalendarScope,
   TeamCalendarSnapshot } from '../shared/team-calendar';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
@@ -1531,10 +1531,15 @@ export class TeamRemoteClient {
     await this.cardCreateOutbox.acknowledge({ ...input, memberId: connection.memberId });
   }
 
-  async calendarEvents(input: { workspaceId: string; projectId: string }): Promise<TeamCalendarSnapshot> {
-    if (!UUID.test(input.projectId)) throw new Error('Invalid team calendar project.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/calendar/events`));
+  private calendarRequest(scope: TeamCalendarScope, body?: Record<string, unknown>) {
+    // IPC callers must never fall back to the currently saved account for another member's calendar.
+    if (!UUID.test(scope.workspaceId) || !UUID.test(scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+    if (!UUID.test(scope.projectId)) throw new Error('Invalid team calendar project.');
+    return this.projectRead(scope, `/v1/projects/${scope.projectId}/calendar/events`, body);
+  }
+
+  async calendarEvents(input: TeamCalendarScope): Promise<TeamCalendarSnapshot> {
+    const value = record(await this.calendarRequest(input));
     if (!value || value.projectId !== input.projectId || !Array.isArray(value.events) ||
       value.events.length > 500 || typeof value.truncated !== 'boolean' ||
       typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt)))
@@ -1543,17 +1548,14 @@ export class TeamRemoteClient {
       truncated: value.truncated, events: value.events.map((item) => checkedCalendarEvent(item, input.projectId)) };
   }
 
-  async saveCalendarEvent(input: { workspaceId: string; projectId: string } &
-    TeamCalendarMutationInput): Promise<TeamCalendarMutationResult> {
-    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId))
-      throw new Error('Invalid team calendar event.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/calendar/events`, {
-        eventId: input.eventId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-        kind: input.kind, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt,
-        timeZone: input.timeZone, agenda: input.agenda, participantIds: input.participantIds,
-        cardId: input.cardId, cancelled: input.cancelled,
-      }));
+  async saveCalendarEvent(input: TeamCalendarScope & TeamCalendarMutationInput): Promise<TeamCalendarMutationResult> {
+    if (!UUID.test(input.mutationId)) throw new Error('Invalid team calendar event.');
+    const value = record(await this.calendarRequest(input, {
+      eventId: input.eventId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+      kind: input.kind, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt,
+      timeZone: input.timeZone, agenda: input.agenda, participantIds: input.participantIds,
+      cardId: input.cardId, cancelled: input.cancelled,
+    }));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team calendar result.');
     return { event: checkedCalendarEvent(value.event, input.projectId), repeated: value.repeated };

@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from '../../src/main/team-calendar';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
@@ -110,19 +110,71 @@ it('serves the same checked event to two clients and denies member writes over H
       createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
     const base = await host.start();
     const client = (credential: string, memberId: string) => new TeamRemoteClient({
-      get: async () => ({ coordinatorUrl: base, credential, memberId }),
+      get: async () => ({ coordinatorUrl: base, workspaceId: owner.workspaceId, credential, memberId }),
     } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
     const admin = client(owner.credential, owner.owner.id);
     const reader = client(viewer.credential, viewer.member.id);
-    const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+    const scope = { workspaceId: owner.workspaceId, projectId: project.id, expectedMemberId: owner.owner.id };
+    const readerScope = { ...scope, expectedMemberId: viewer.member.id };
     const created = await admin.saveCalendarEvent({ ...scope, ...sample([viewer.member.id]) });
     expect(created.event.title).toBe('Review the prototype');
-    expect((await reader.calendarEvents(scope)).events).toEqual([created.event]);
-    await expect(reader.saveCalendarEvent({ ...scope, ...sample([]) })).rejects.toThrow('not permitted');
+    expect((await reader.calendarEvents(readerScope)).events).toEqual([created.event]);
+    await expect(reader.saveCalendarEvent({ ...readerScope, ...sample([]) })).rejects.toThrow('not permitted');
     const second = await admin.saveCalendarEvent({ ...scope, ...sample([]) });
-    expect((await reader.calendarEvents(scope)).events).toHaveLength(2);
+    expect((await reader.calendarEvents(readerScope)).events).toHaveLength(2);
     expect(second.event.id).not.toBe(created.event.id);
+    const alternate = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'admin').secret, 'Admin');
+    const replacement = client(alternate.credential, alternate.member.id);
+    await expect(replacement.saveCalendarEvent({ ...scope, ...sample([]) })).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+    const ownScope = { ...scope, expectedMemberId: alternate.member.id };
+    expect((await replacement.calendarEvents(ownScope)).events).toHaveLength(2);
+    expect((await replacement.saveCalendarEvent({ ...ownScope, ...sample([]) })).event.createdBy).toBe(alternate.member.id);
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(['read', 'save'] as const)('pins a calendar %s before dispatch and rejects responses from replaced sessions', async (action) => {
+  const memberId = randomUUID();
+  const workspaceId = randomUUID();
+  const projectId = randomUUID();
+  const connection = { workspaceId, memberId, coordinatorUrl: 'https://test.invalid', credential: randomUUID() };
+  const get = vi.fn(async () => ({ ...connection }));
+  const request = vi.fn<typeof fetch>();
+  const client = new TeamRemoteClient({ get } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request);
+  const command = sample([]);
+  const run = (expectedMemberId: string) => {
+    const scope = { workspaceId, projectId, expectedMemberId };
+    return action === 'read' ? client.calendarEvents(scope) : client.saveCalendarEvent({ ...scope, ...command });
+  };
+  for (const id of [undefined, '', randomUUID()]) {
+    await expect(run(id as string)).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+  }
+  // The account can also change between checking the selected member and obtaining the request credentials.
+  get.mockResolvedValueOnce({ ...connection }).mockResolvedValueOnce({ ...connection, memberId: randomUUID() });
+  await expect(run(memberId)).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+  expect(request).not.toHaveBeenCalled();
+
+  const now = new Date().toISOString();
+  const event = { ...command, id: randomUUID(), projectId, revision: 1, createdBy: memberId,
+    createdAt: now, updatedAt: now, cancelledAt: null };
+  for (const change of [{ credential: randomUUID() }, { memberId: randomUUID() }]) {
+    request.mockImplementationOnce(async () => {
+      Object.assign(connection, change);
+      return Response.json(action === 'read' ? { projectId, events: [event], observedAt: now, truncated: false }
+        : { event, repeated: false });
+    });
+    await expect(run(memberId)).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+  }
+  expect(request).toHaveBeenCalledTimes(2);
+  const [url, init] = request.mock.calls[0]!;
+  expect(url).toBe(connection.coordinatorUrl + '/v1/projects/' + projectId + '/calendar/events');
+  if (action === 'read') {
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
+  } else {
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toStrictEqual(command);
+  }
 });
 
 it('rejects events beyond the complete visible 500-event project calendar', () => {

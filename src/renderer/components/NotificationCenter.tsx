@@ -551,7 +551,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               void Promise.all([
                 window.studio.teamWorkspace(item.scope.workspaceId),
                 window.studio.teamCalendarEvents({ workspaceId: item.scope.workspaceId,
-                  projectId: item.scope.projectId }),
+                  projectId: item.scope.projectId, expectedMemberId: item.scope.memberId }),
               ]).then(([workspace, page]) => {
                 const current = page.events.find((event) => event.id === item.event.id &&
                   event.startsAt === item.event.startsAt && !event.cancelledAt &&

@@ -39,9 +39,9 @@ const calendarTime = (instant: string, timeZone: string): string => {
 };
 
 /** Coordinator facts stay visible beside an explicitly requested, cited model interpretation. */
-export function TeamManagerActivity({ workspaceId, projectId, visibleCards, coordinationCards = [], isOwner, onOpenCard,
+export function TeamManagerActivity({ workspaceId, projectId, expectedMemberId, visibleCards, coordinationCards = [], isOwner, onOpenCard,
   onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
-  workspaceId: string; projectId: string; visibleCards: string[]; isOwner: boolean;
+  workspaceId: string; projectId: string; expectedMemberId: string; visibleCards: string[]; isOwner: boolean;
   coordinationCards?: ActivityCard[];
   onOpenCard: (cardId: string) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
@@ -147,7 +147,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, coor
       olderRequest.current += 1; clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('branchloom:team-manager-settings-changed', changed); };
-  }, [workspaceId, projectId, accessRetry]);
+  }, [workspaceId, projectId, expectedMemberId, accessRetry]);
 
   useEffect(() => {
     if (!isOwner) { briefRequest.current += 1; setBrief(null); setBriefError(''); setBriefBusy(false); }
@@ -210,7 +210,7 @@ export function TeamManagerActivity({ workspaceId, projectId, visibleCards, coor
     const request = ++calendarRequest.current;
     setCalendarBusy(true); setCalendarError(''); setCalendar(null);
     try {
-      const snapshot = await window.studio.teamCalendarEvents({ workspaceId, projectId });
+      const snapshot = await window.studio.teamCalendarEvents({ workspaceId, projectId, expectedMemberId });
       if (request === calendarRequest.current) setCalendar(teamManagerCalendarOutlook(snapshot, settings.initiative));
     } catch (reason) {
       if (request === calendarRequest.current) {

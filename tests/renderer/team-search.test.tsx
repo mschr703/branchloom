@@ -60,7 +60,7 @@ it('searches only the authorized team snapshot and opens the exact card, box and
   expect(api.teamWorkspace).toHaveBeenCalledWith(target.workspaceId);
   expect(api.teamBoard).toHaveBeenCalledWith({ ...target, expectedMemberId: member.id });
   expect(api.teamWhiteboard).toHaveBeenCalledWith(target);
-  expect(api.teamCalendarEvents).toHaveBeenCalledWith(target);
+  expect(api.teamCalendarEvents).toHaveBeenCalledWith({ ...target, expectedMemberId: member.id });
   expect(host.querySelector('.search-inline [role="listbox"]')).not.toBeNull();
   expect(document.activeElement).toBe(input());
   expect(options()).toHaveLength(3);

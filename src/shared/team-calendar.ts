@@ -1,3 +1,10 @@
+/** Local request guard. It is not part of the calendar payload sent to the coordinator. */
+export interface TeamCalendarScope {
+  workspaceId: string;
+  projectId: string;
+  expectedMemberId: string;
+}
+
 export interface TeamCalendarEvent {
   id: string;
   projectId: string;

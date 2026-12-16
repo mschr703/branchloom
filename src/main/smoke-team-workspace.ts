@@ -1758,6 +1758,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const title = 'Synthetic manager calendar source';
     const startsAt = new Date(Date.now() + 36 * 60 * 60_000).toISOString();
     const saved = await window.studio.saveTeamCalendarEvent({ workspaceId: ${JSON.stringify(result.workspaceId)},
+      expectedMemberId: ${JSON.stringify(ownerConnection.memberId)},
       projectId: ${JSON.stringify(project.id)}, eventId: null, expectedRevision: 0,
       mutationId: crypto.randomUUID(), kind: 'review', title, startsAt,
       endsAt: new Date(Date.parse(startsAt) + 60 * 60_000).toISOString(), timeZone: 'UTC',
@@ -1777,7 +1778,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       document.querySelector('.team-calendar')?.textContent?.includes('Verknüpften Termin geöffnet.'),
       'exact calendar detail');
     const current = await window.studio.teamCalendarEvents({ workspaceId: ${JSON.stringify(result.workspaceId)},
-      projectId: ${JSON.stringify(project.id)} });
+      projectId: ${JSON.stringify(project.id)}, expectedMemberId: ${JSON.stringify(ownerConnection.memberId)} });
     if (!current.events.some((event) => event.id === saved.event.id && event.startsAt === startsAt))
       throw new Error('Visible manager calendar source is not the saved coordinator event.');
     return { eventId: saved.event.id, startsAt };

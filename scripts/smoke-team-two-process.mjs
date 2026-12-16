@@ -367,7 +367,10 @@ try {
     ?.textContent.includes('Termin gespeichert') &&
     document.querySelector('.team-calendar-agenda')?.textContent.includes(${JSON.stringify(meetingTitle)})`),
   'owner meeting saved and shown in agenda');
+  const calendarOwnerId = hosted.members.find((entry) => entry.role === 'owner')?.id;
+  if (!calendarOwnerId) throw new Error('The calendar owner is unavailable.');
   const sharedMeeting = await owner.page.evaluate(`window.studio.teamCalendarEvents({
+    expectedMemberId: ${JSON.stringify(calendarOwnerId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((calendar) => calendar.events.find((event) => event.title === ${JSON.stringify(meetingTitle)}))`);
   if (!sharedMeeting || sharedMeeting.cardId !== card.id || !sharedMeeting.participantIds.includes(joined.memberId))
@@ -468,6 +471,7 @@ try {
     .find((item) => item.textContent.includes('Synthetic completed team card') &&
       item.textContent.includes('Erledigt')))`), 'member sees explicit card completion in team agenda', 20_000);
   const deniedCalendarWrite = await member.page.evaluate(`window.studio.saveTeamCalendarEvent({
+    expectedMemberId: ${JSON.stringify(joined.memberId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     eventId: null, expectedRevision: 0, mutationId: crypto.randomUUID(), kind: 'meeting',
     title: 'Denied member meeting', startsAt: ${JSON.stringify(sharedMeeting.startsAt)},
@@ -481,6 +485,7 @@ try {
   const reminderTitle = 'Synthetic member reminder';
   const upcoming = new Date(Date.now() + 10 * 60_000);
   const reminderEvent = await owner.page.evaluate(`window.studio.saveTeamCalendarEvent({
+    expectedMemberId: ${JSON.stringify(calendarOwnerId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     eventId: null, expectedRevision: 0, mutationId: crypto.randomUUID(), kind: 'review',
     title: ${JSON.stringify(reminderTitle)}, startsAt: ${JSON.stringify(upcoming.toISOString())},

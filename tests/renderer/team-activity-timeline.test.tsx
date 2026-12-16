@@ -57,7 +57,7 @@ function setup() {
   Object.defineProperty(window, 'studio', { configurable: true, value: studio });
   const onOpenRun = vi.fn(), onOpenCard = vi.fn();
   const render = async (board = cards) => act(async () =>
-    root.render(<TeamManagerActivity workspaceId="workspace" projectId="project" isOwner={false}
+    root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader" projectId="project" isOwner={false}
       visibleCards={board.map(card => card.id)} coordinationCards={board} onOpenRun={onOpenRun} onOpenCard={onOpenCard} />));
   return { ...studio, render, onOpenRun, onOpenCard };
 }

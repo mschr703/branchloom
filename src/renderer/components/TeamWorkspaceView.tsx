@@ -625,7 +625,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={memberId} {...scoped}
               expectedMemberId={memberId} cardTitles={new Map(board.cards.map(item => [item.id, item.title]))}
               refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
-          <TeamManagerActivity {...scoped} isOwner={owner} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
+          <TeamManagerActivity {...scoped} expectedMemberId={memberId} isOwner={owner} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
             onOpenCard={openCard} onOpenRun={(cardId, runId) => {
               if (!allowLeave()) return;
               setManagerRunFocus((current) => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));

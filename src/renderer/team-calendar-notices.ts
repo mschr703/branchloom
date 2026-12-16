@@ -31,7 +31,8 @@ export async function loadTeamCalendarNotices(projectId: string, preferences: Te
         clearTeamReminderState(storage, scope);
         return [];
       }
-      const snapshot = await window.studio.teamCalendarEvents({ workspaceId: connection.workspaceId, projectId });
+      const snapshot = await window.studio.teamCalendarEvents({ workspaceId: connection.workspaceId, projectId,
+        expectedMemberId: connection.memberId });
       if (snapshot.projectId !== projectId) throw new Error('Calendar project changed.');
       const state = loadTeamReminderState(storage, scope, now);
       return dueTeamReminders(snapshot.events.filter((event: TeamCalendarEvent) => event.projectId === projectId),

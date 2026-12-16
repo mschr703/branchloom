@@ -11,6 +11,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const projectId = '207ade91-4598-4ed1-b81e-d8d40bff0078';
 const workspaceId = '8fc01e96-7038-4844-95d2-8b2f3dd6837a';
+const calendarProps = { workspaceId, projectId, currentMemberId: 'reader' };
 const event: TeamCalendarEvent = {
   id: '39aef13e-b110-4e27-a824-218952aa2ef0', projectId, kind: 'review', title: 'Review the prototype',
   startsAt: new Date(new Date().getFullYear(), new Date().getMonth(), 14, 11).toISOString(),
@@ -46,7 +47,7 @@ it('distinguishes a spring gap from both real instants in an autumn overlap', ()
 it('requires an explicit overlap choice and saves the selected UTC instants', async () => {
   process.env.TZ = 'Europe/Berlin';
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const setInput = (input: HTMLInputElement, value: string) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -82,7 +83,7 @@ it('keeps the later occurrence when an existing overlap event is edited', async 
   process.env.TZ = 'Europe/Berlin';
   const saved = { ...event, startsAt: '2026-10-25T01:15:00.000Z', endsAt: '2026-10-25T01:45:00.000Z' };
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [saved] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: saved.id, startsAt: saved.startsAt, token: 3 }} />); });
   const startChoice = mount!.querySelector<HTMLSelectElement>('select[aria-label="Anfang bei doppelter Stunde"]');
@@ -112,7 +113,7 @@ function setup(canManage: boolean, source = snapshot) {
 
 it('shows a shared event read-only to a member and opens its agenda detail', async () => {
   setup(false);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined} />); });
   expect(mount?.textContent).toContain('Review the prototype');
   expect(mount?.querySelector('button')?.textContent).not.toContain('Termin anlegen');
@@ -124,8 +125,8 @@ it('shows a shared event read-only to a member and opens its agenda detail', asy
 
 it('drops private fields and a pending cancellation when editing rights are removed', async () => {
   const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
-  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
-    projectId={projectId} canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text);
   const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
   const agenda = () => mount!.querySelector<HTMLTextAreaElement>('.team-calendar-detail textarea')!;
@@ -156,8 +157,8 @@ it('drops private fields and a pending cancellation when editing rights are remo
 
 it('ignores a delayed save from before a role change and clears an unsaved new appointment on downgrade', async () => {
   const { saveTeamCalendarEvent } = setup(true);
-  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
-    projectId={projectId} canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!;
   const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
   let finish!: (value: { event: TeamCalendarEvent; repeated: boolean }) => void;
@@ -186,7 +187,7 @@ it('shows only explicit team-card completions for the selected period and opens 
   const completed = new Date(new Date().getFullYear(), new Date().getMonth(), 12, 15, 20).toISOString();
   const outside = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 12, 9).toISOString();
   const onOpenCard = vi.fn();
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[
       { id: 'done', title: 'Reviewed navigation', completedAt: completed },
       { id: 'old', title: 'Old completion', completedAt: outside },
@@ -216,7 +217,7 @@ it('opens a reminder source event in another month instead of only opening the c
   const start = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 14, 11);
   const later = { ...event, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 60 * 60_000).toISOString() };
   setup(false, { ...snapshot, events: [later] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: later.id, startsAt: later.startsAt, token: 1 }} />); });
   expect(mount?.textContent).toContain(start.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }));
@@ -228,10 +229,12 @@ it('refreshes an older calendar snapshot before focusing a newly created reminde
   const { teamCalendarEvents } = setup(false, { ...snapshot, events: [] });
   teamCalendarEvents.mockResolvedValueOnce({ ...snapshot, events: [] });
   teamCalendarEvents.mockResolvedValue({ ...snapshot, events: [event] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: event.id, startsAt: event.startsAt, token: 2 }} />); });
   expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
+  expect(teamCalendarEvents).toHaveBeenNthCalledWith(1, { workspaceId, projectId, expectedMemberId: calendarProps.currentMemberId });
+  expect(teamCalendarEvents).toHaveBeenNthCalledWith(2, { workspaceId, projectId, expectedMemberId: calendarProps.currentMemberId });
   expect(mount?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.value).toBe(event.title);
 });
 
@@ -239,7 +242,7 @@ it('rejects a manager link when the calendar event has changed', async () => {
   const { teamCalendarEvents } = setup(false);
   teamCalendarEvents.mockResolvedValueOnce(snapshot)
     .mockResolvedValueOnce({ ...snapshot, events: [{ ...event, startsAt: new Date(Date.parse(event.startsAt) + 60_000).toISOString() }] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: event.id, startsAt: new Date(Date.parse(event.startsAt) - 60_000).toISOString(), token: 'manager:1' }} />); });
   expect(mount?.textContent).toContain('Der verknüpfte Termin wurde geändert');
@@ -253,12 +256,12 @@ it.each([
   ['deleted', []],
 ])('revalidates a %s manager source even when the old event is cached', async (_label, events) => {
   const { teamCalendarEvents } = setup(false);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined} />); });
   expect(mount?.textContent).toContain(event.title);
   let resolveSource!: (value: TeamCalendarSnapshot) => void;
   teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveSource = resolve; }));
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:cached' }} />); });
   expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
@@ -275,7 +278,7 @@ it('does not restore an older calendar response after a focused source was delet
   let resolveInitial!: (value: TeamCalendarSnapshot) => void;
   teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
     .mockResolvedValueOnce({ ...snapshot, events: [] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:race' }} />); });
   expect(teamCalendarEvents).toHaveBeenCalledTimes(2);
@@ -291,7 +294,7 @@ it('does not restore an older calendar response after focused access was revoked
   let resolveInitial!: (value: TeamCalendarSnapshot) => void;
   teamCalendarEvents.mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
     .mockRejectedValueOnce(new Error('Access was revoked'));
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: event.id, startsAt: event.startsAt, token: 'manager:revoked-race' }} />); });
   expect(mount?.textContent).toContain('Access was revoked');
@@ -303,7 +306,7 @@ it('does not restore an older calendar response after focused access was revoked
 it('clears calendar data when a manager source refresh loses access', async () => {
   const { teamCalendarEvents } = setup(false);
   teamCalendarEvents.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new Error('Access was revoked'));
-  await act(async () => { root!.render(<TeamCalendarView key="revoked" workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView key="revoked" {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: 'missing', startsAt: event.startsAt, token: 'manager:2' }} />); });
   expect(mount?.textContent).toContain('Access was revoked');
@@ -313,7 +316,7 @@ it('clears calendar data when a manager source refresh loses access', async () =
 
 it('lets an admin explicitly save a new event through the team API', async () => {
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const title = mount!.querySelector('input[maxlength="160"]') as HTMLInputElement;
   const times = mount!.querySelectorAll('.team-calendar-time input');
@@ -331,7 +334,66 @@ it('lets an admin explicitly save a new event through the team API', async () =>
   const save = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Termin anlegen')!;
   await act(async () => { save.click(); });
   expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId,
-    eventId: null, expectedRevision: 0, title: 'Team review', kind: 'meeting', cancelled: false }));
+    expectedMemberId: calendarProps.currentMemberId, eventId: null, expectedRevision: 0,
+    title: 'Team review', kind: 'meeting', cancelled: false }));
+});
+
+it('clears the draft if a different account is saved on the device before the next calendar poll', async () => {
+  const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
+  await act(async () => root!.render(<TeamCalendarView {...calendarProps}
+    canManage members={[]} cards={[]} onOpenCard={vi.fn()} />));
+  await act(async () => mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!.click());
+  await act(async () => {
+    for (const [selector, value] of [['input[maxlength="160"]', 'First account draft'],
+      ['[aria-label="Anfang – Uhrzeit"]', '11:30'], ['[aria-label="Ende – Uhrzeit"]', '12:00']] as const) {
+      const field = mount!.querySelector<HTMLInputElement>(selector)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  saveTeamCalendarEvent.mockRejectedValueOnce(new Error('Team action is not permitted for this project.'));
+  await act(async () => mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click());
+  expect(saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    workspaceId, projectId, expectedMemberId: calendarProps.currentMemberId, eventId: null, title: 'First account draft',
+  }));
+  expect(teamCalendarEvents).toHaveBeenCalledOnce();
+  expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
+  expect(mount!.textContent).not.toContain(event.title);
+  expect(mount!.textContent).toContain('Kalender derzeit nicht zugänglich');
+});
+
+it('never carries an open form or its late cancellation across accounts with identical calendar rights', async () => {
+  const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
+  const render = (currentMemberId: string) => act(async () => root!.render(<TeamCalendarView {...calendarProps}
+    currentMemberId={currentMemberId} canManage members={[]} cards={[]} onOpenCard={vi.fn()} />));
+  const click = (label: string) => act(async () => {
+    [...mount!.querySelectorAll('button')].find(button => button.textContent === label)!.click();
+  });
+  await render('');
+  expect(teamCalendarEvents).not.toHaveBeenCalled();
+  await render('first');
+  await click(event.title);
+  const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), 'Unsent edit');
+    title().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await render('second');
+  expect(title().value).toBe('');
+  await click(event.title);
+  await click('Absagen');
+  let finish!: (value: { event: TeamCalendarEvent; repeated: boolean }) => void;
+  saveTeamCalendarEvent.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click('Absage bestätigen');
+  expect(saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    expectedMemberId: 'second', eventId: event.id, cancelled: true,
+  }));
+  await render('third');
+  await act(async () => finish({ event: { ...event, title: 'Delayed response' }, repeated: false }));
+  expect(teamCalendarEvents).toHaveBeenCalledTimes(3);
+  expect(teamCalendarEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: 'third' });
+  expect(title().value).toBe('');
+  expect(mount!.textContent).not.toMatch(/Termin abgesagt|Delayed response|Unsent edit/);
 });
 
 it('prefills the chosen day, identifies the signed-in account and saves only explicitly checked IDs', async () => {
@@ -367,7 +429,7 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
 
 it('replaces an untouched day with today but keeps dates and times once the user edits them', async () => {
   setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const click = (selector: string) => act(async () => { mount!.querySelector<HTMLButtonElement>(selector)!.click(); });
   const dates = () => [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input[type="date"]')].map(field => field.value);
@@ -397,7 +459,7 @@ it('protects unsaved new appointments and edits when switching agenda entries', 
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [event, other] });
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   try {
-    await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
       canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
     const select = (name: string) => act(async () => { [...mount!.querySelectorAll('button')].find(item => item.textContent === name)!.click(); });
     const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
@@ -434,8 +496,8 @@ it('guards tab changes and checks the current draft once before opening a verifi
     guard = next;
     return () => { if (next === guard) guard = undefined; };
   };
-  const render = (token?: number) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
-    projectId={projectId} canManage members={[]} cards={[]} onOpenCard={vi.fn()} registerLeaveGuard={registerLeaveGuard}
+  const render = (token?: number) => act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage members={[]} cards={[]} onOpenCard={vi.fn()} registerLeaveGuard={registerLeaveGuard}
     focusEvent={token ? { id: event.id, startsAt: event.startsAt, token } : null} />); });
   const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
   try {
@@ -490,7 +552,7 @@ it('links a locally hosted project calendar to its matching team calendar', asyn
 
 it('keeps the last confirmed agenda visible but blocks writes during a fetch outage', async () => {
   const { teamCalendarEvents } = setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   const refresh = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Aktualisieren')!;
@@ -504,7 +566,7 @@ it('keeps the last confirmed agenda visible but blocks writes during a fetch out
 
 it('clears confirmed calendar details when team access is revoked', async () => {
   const { teamCalendarEvents } = setup(false);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={false} members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const title = [...mount!.querySelectorAll('button')].find((button) => button.textContent === event.title)!;
   await act(async () => { title.click(); });
@@ -518,7 +580,7 @@ it('clears confirmed calendar details when team access is revoked', async () => 
 
 it('does not repopulate calendar details from a manual refresh that predates an access denial', async () => {
   const { teamCalendarEvents } = setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const refresh = [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Aktualisieren')!;
   let finish!: (value: TeamCalendarSnapshot) => void;
@@ -534,7 +596,7 @@ it('does not repopulate calendar details from a manual refresh that predates an 
 
 it('removes the saved event when the confirmation reload reports revoked access', async () => {
   const { teamCalendarEvents } = setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!;
   await act(async () => { button(event.title).click(); });
@@ -548,7 +610,7 @@ it('removes the saved event when the confirmation reload reports revoked access'
 
 it('preserves an unsent edit after a stale revision and requires a second click to cancel', async () => {
   const { saveTeamCalendarEvent } = setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const title = [...mount!.querySelectorAll('button')].find((button) => button.textContent === event.title)!;
   await act(async () => { title.click(); });
@@ -573,7 +635,7 @@ it('preserves an unsent edit after a stale revision and requires a second click 
 
 it('explains an invalid participant without discarding the unsent event form', async () => {
   const { saveTeamCalendarEvent } = setup(true);
-  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const title = [...mount!.querySelectorAll('button')].find((button) => button.textContent === event.title)!;
   await act(async () => { title.click(); });
