@@ -51,11 +51,12 @@ async function mount(api = studio(), initial: Partial<typeof scope> = {}) {
   document.body.append(el);
   const root = createRoot(el);
   const onOpenAgents = vi.fn();
+  const onOpenTeam = vi.fn();
   let guard!: () => boolean;
   const remove = vi.fn();
   const register = (callback: () => boolean) => { guard = callback; return remove; };
   const render = (next: Partial<typeof scope> = {}) => act(async () => {
-    root.render(<TeamTerminalView {...scope} {...next} onOpenAgents={onOpenAgents} registerLeaveGuard={register} />);
+    root.render(<TeamTerminalView {...scope} {...next} onOpenTeam={onOpenTeam} onOpenAgents={onOpenAgents} registerLeaveGuard={register} />);
   });
   const unmount = () => act(() => root.render(null));
   onTestFinished(() => {
@@ -63,7 +64,7 @@ async function mount(api = studio(), initial: Partial<typeof scope> = {}) {
     el.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   });
   await render(initial);
-  return { api, render, unmount, remove, guard: () => guard(), onOpenAgents };
+  return { api, render, unmount, remove, guard: () => guard(), onOpenAgents, onOpenTeam };
 }
 
 it('previews the device path, requires specific shell confirmation and uses only transient team I/O', async () => {
@@ -161,6 +162,24 @@ it('uses an explicit stop, clears output and requires a fresh confirmation for a
   await click('.team-terminal-actions .secondary-button');
   expect(api.previewTeamTerminal).toHaveBeenCalledTimes(2);
   expect((find('.primary-button') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('distinguishes a confirmed missing grant from an unverified connection without starting a shell', async () => {
+  const api = studio();
+  api.teamWorkspace.mockResolvedValue({ member: { id: 'member', workspaceId: 'team' },
+    projects: [{ id: 'project', canStartAgent: false }] });
+  api.previewTeamTerminal.mockRejectedValue(Error('Der Teamzugriff und die Berechtigung zum Agentenstart müssen bestätigt sein.'));
+  const { onOpenTeam } = await mount(api);
+  expect(text()).toContain('Freigabe „Agenten starten“');
+  expect(find('[role=alert]')).toBeNull();
+  expect(find('input[type=checkbox]')).toBeNull();
+  await click('.team-terminal-actions .text-button');
+  expect(onOpenTeam).toHaveBeenCalledOnce();
+  api.teamWorkspace.mockRejectedValueOnce(Error('Coordinator is unavailable.'));
+  await click('.team-terminal-actions .secondary-button');
+  expect(find('[role=alert]')).toBeTruthy();
+  expect(text()).not.toContain('Team öffnen');
+  expect(api.startTeamTerminal).not.toHaveBeenCalled();
 });
 
 it('releases the exact capability after an ambiguous launch failure', async () => {

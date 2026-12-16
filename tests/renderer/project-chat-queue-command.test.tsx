@@ -16,7 +16,7 @@ it('routes a work-until request to the reviewed queue instead of treating a mode
     columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
-  const onQueueCommand = vi.fn();
+  const onQueueCommand = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
   try {
     await act(async () => root.render(<ProjectChat snapshot={snapshot} onQueueCommand={onQueueCommand} />));
     const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
@@ -26,6 +26,10 @@ it('routes a work-until request to the reviewed queue instead of treating a mode
     });
     await act(async () => mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(onQueueCommand).toHaveBeenCalledWith('hey arbeite bis 20 Uhr');
+    expect(field.value).toBe('hey arbeite bis 20 Uhr');
+    await act(async () => mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(onQueueCommand).toHaveBeenCalledTimes(2);
+    expect(field.value).toBe('');
     expect(discussProject).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); mount.remove(); }
 });

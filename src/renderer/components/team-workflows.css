@@ -1,0 +1,28 @@
+.team-workflows {
+  width: 100%;
+  max-width: 960px;
+  min-width: 0;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.team-workflows .view-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.team-workflows .view-header h2 { margin-right: auto; }
+.team-workflows .team-manager-coordination { margin-top: 16px; }
+.team-workflows .workflow-plan { max-width: 680px; padding-block: 4px 24px; }
+.team-workflows .workflow-plan h3 { font-size: 15px; margin: 0 0 4px; }
+.team-workflows .workflow-plan > p, .team-workflows > p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.workflow-select { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.workflow-select select { flex: 1 1 260px; min-width: 0; max-width: 100%; }
+.team-workflows .workflow-plan select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.team-workflows .workflow-plan details { margin-top: 12px; }
+@media (max-width: 640px) {
+  .team-workflows .view-header h2 { width: 100%; }
+  .team-workflows .view-header { flex-direction: row; justify-content: flex-start; }
+  .team-workflows .view-header .text-button { width: auto; }
+  .team-workflows .view-header .icon-button { margin-left: auto; }
+}

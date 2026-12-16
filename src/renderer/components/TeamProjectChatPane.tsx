@@ -1,3 +1,4 @@
+import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
 
@@ -7,6 +8,7 @@ type Access = { workspaceId: string; memberId: string; canPost: boolean; canProp
 interface Props {
   projectId: string;
   remoteWorkspaceId?: string;
+  expectedMemberId?: string;
   active: boolean;
   focusTopic?: { cardId: string; token: number } | null;
   onDeviceManager?: () => void;
@@ -15,7 +17,7 @@ interface Props {
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard }: Props) {
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,6 +35,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, active, focu
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (!current) return;
         const project = workspace.projects.find((item) => item.id === projectId);
+        requireProjectMember(workspace.member, workspaceId, expectedMemberId);
         const memberId = workspace.member.id;
         if (!project || !memberId) throw new Error('Das Teamprojekt ist für dieses Mitglied nicht erreichbar.');
         const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
@@ -45,7 +48,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, active, focu
       } catch (reason) { if (current) { setAccess(null); setError(messageOf(reason)); setLoading(false); } }
     })();
     return () => { current = false; };
-  }, [projectId, remoteWorkspaceId, active, focusTopic?.token, retry]);
+  }, [projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic?.token, retry]);
 
   // A dock can remain open while the saved identity or the member's role changes.
   // Never substitute a different person into the existing composer.
@@ -62,7 +65,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, active, focu
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (!current) return;
         const project = workspace.projects.find(item => item.id === projectId);
-        if (!project || workspace.member.id !== memberId) {
+        if (!project || workspace.member.revokedAt || workspace.member.id !== memberId) {
           setAccess(null);
           setError('Das Teamkonto oder der Projektzugriff hat sich geändert. Prüfe den Zugang erneut.');
           return;

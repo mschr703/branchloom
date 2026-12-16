@@ -1,3 +1,4 @@
+import { requireProjectMember } from '../project-member';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
@@ -72,6 +73,7 @@ function OfflineHelp({ workspaceId, memberId, hasBoard }: {
 }
 
 interface RemoteTeamBoardProps {
+  expectedMemberId?: string;
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
   onOpenChat?: (cardId: string) => void;
@@ -106,7 +108,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
 
 /** Never carry a previous project's cards, controls or drafts into a new project. */
 export function RemoteTeamBoardView(props: RemoteTeamBoardProps) {
-  return <RemoteProjectBoard key={`${props.workspaceId}:${props.projectId}`} {...props} />;
+  return <RemoteProjectBoard key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId])} {...props} />;
 }
 
 function RemoteProjectBoard(props: RemoteTeamBoardProps) {
@@ -115,7 +117,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenChat, onOpenWhiteboard, teamPresence,
+function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenWhiteboard, teamPresence,
   focusCardId, focusToken, teamReviewFocus, initialCardId, restart }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -158,7 +160,7 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenChat, 
   const [reloadToken, setReloadToken] = useState(0);
 
   const focusedCard = useRef(initialCardId);
-  const sessionMember = useRef<string | null>(null);
+  const sessionMember = useRef<string | null>(pinnedReader ?? null);
   const boardRead = useRef(0);
   const mounted = useRef(false);
   useEffect(() => {
@@ -410,6 +412,7 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenChat, 
         window.studio.teamWorkspace(workspaceId).then((workspace) => {
           const project = workspace.projects.find((item) => item.id === projectId);
           if (!project) throw new Error('Kein Zugriff auf dieses Projekt.');
+          requireProjectMember(workspace.member, workspaceId, pinnedReader);
           const admin = workspace.member.role === 'owner' || workspace.member.role === 'admin';
           const canCreateCard = admin && project.canAcceptPlan;
           const canManageAsAdmin = admin && project.canManageTask;
@@ -459,7 +462,7 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenChat, 
       }
       throw reason;
     } finally { if (generation === boardRead.current) boardPending.current = false; }
-  }, [workspaceId, projectId, selectCard, restart]);
+  }, [workspaceId, projectId, pinnedReader, selectCard, restart]);
 
   useEffect(() => {
     const load = () => { void readBoard().catch(() => { /* Displayed by readBoard. */ }); };

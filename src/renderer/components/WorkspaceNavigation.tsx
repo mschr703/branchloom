@@ -1,51 +1,11 @@
 import { useLayoutEffect, useRef } from 'react';
 import { AgentIdentity } from './AgentIdentity';
-import { Activity, ArrowUpRight, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, GitCommitHorizontal, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { TeamPresenceMember, TeamPresenceView } from '../../shared/team-presence';
 import type { LanguagePreference } from '../language';
-
-export type View = 'board' | 'ideas' | 'chat' | 'activity' | 'workflows' | 'calendar' | 'team' | 'decisions' | 'whiteboard' | 'memory' | 'milestones' | 'agents' | 'terminal' | 'browser' | 'design' | 'changelog' | 'settings';
-
-export const views: { id: View; name: string; icon: typeof Columns3 }[] = [
-  { id: 'board', name: 'Board', icon: Columns3 },
-  { id: 'ideas', name: 'Ideenraum', icon: Lightbulb },
-  { id: 'chat', name: 'Projektgespräch', icon: MessageCircle },
-  { id: 'activity', name: 'Aktivität', icon: Activity },
-  { id: 'changelog', name: 'Changelog', icon: GitCommitHorizontal },
-  { id: 'workflows', name: 'Workflows', icon: GitBranch },
-  { id: 'calendar', name: 'Kalender', icon: CalendarDays },
-  { id: 'team', name: 'Team', icon: UsersRound },
-  { id: 'decisions', name: 'Entscheidungen', icon: Inbox },
-  { id: 'whiteboard', name: 'Whiteboard', icon: Network },
-  { id: 'memory', name: 'Memory', icon: BrainCircuit },
-  { id: 'milestones', name: 'Zeitmaschine', icon: History },
-  { id: 'agents', name: 'Agenten', icon: Bot },
-  { id: 'terminal', name: 'Projekt-Terminal', icon: TerminalSquare },
-  { id: 'browser', name: 'Webvorschau', icon: Globe2 },
-  { id: 'design', name: 'Design', icon: MousePointer2 },
-  { id: 'settings', name: 'Einstellungen', icon: Settings2 },
-];
-
-const englishViewNames: Record<View, string> = {
-  board: 'Board', ideas: 'Ideas', chat: 'Project chat', activity: 'Activity', workflows: 'Workflows', calendar: 'Calendar',
-  team: 'Team', decisions: 'Decisions', whiteboard: 'Whiteboard', memory: 'Memory',
-  milestones: 'Timeline', agents: 'Agents', terminal: 'Project terminal', browser: 'Web preview',
-  design: 'Design', changelog: 'Changelog', settings: 'Settings',
-};
-
-export function viewName(view: View, language: LanguagePreference): string {
-  return language === 'en' ? englishViewNames[view] : views.find((item) => item.id === view)?.name ?? view;
-}
-
-const primaryViewIds: View[] = ['board', 'ideas', 'whiteboard', 'workflows', 'calendar'];
-const primaryViews = primaryViewIds.map((id) => views.find((item) => item.id === id)!);
-const secondaryGroups: { name: string; nameEn: string; ids: View[] }[] = [
-  { name: 'Zusammenarbeit', nameEn: 'Collaboration', ids: ['chat', 'team', 'decisions'] },
-  { name: 'Wissen & Entwurf', nameEn: 'Knowledge & design', ids: ['memory', 'design', 'milestones'] },
-  { name: 'Verlauf & Prüfung', nameEn: 'History & review', ids: ['activity', 'changelog'] },
-  { name: 'Werkzeuge', nameEn: 'Tools', ids: ['agents', 'terminal', 'browser', 'settings'] },
-];
+import { navigationGroups, sharedViewName, viewName, type View, type views } from '../project-views';
+export { sharedViewName, viewName, views, type View } from '../project-views';
 
 interface Props {
   activeView: View;
@@ -93,16 +53,12 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
 
 type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView'>;
 
-export function sharedViewName(id: View, language: 'de' | 'en') {
-  return id === 'activity' ? language === 'en' ? 'Activity' : 'Verlauf' : viewName(id, language);
-}
-
 function useNavigationRail(activeView: View) {
   const rail = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const reveal = () => {
       const nav = rail.current;
-      if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+      if (!nav || (nav.scrollWidth <= nav.clientWidth && nav.scrollHeight <= nav.clientHeight)) return;
       nav.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     };
     reveal();
@@ -134,44 +90,34 @@ function navigationItem({ activeView, language = 'de', decisionCount, decisionHa
   };
 }
 
-// Shared views use the same groups and ordering. Never route a remote ID through a local snapshot.
-const sharedViews = new Set<View>(['board', 'ideas', 'whiteboard', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design', 'activity', 'agents']);
-const sharedPlanning = primaryViews.filter(({ id }) => sharedViews.has(id));
-const sharedGroups = secondaryGroups.map(group => ({ ...group, ids: group.ids.filter(id => sharedViews.has(id)) }))
-  .filter(group => group.ids.length);
-
-export function SharedProjectNavigation(props: NavigationProps) {
-  const item = navigationItem(props, sharedViewName);
-  const en = props.language === 'en';
+function ProjectNavigation(props: NavigationProps & Partial<Props> & { shared?: boolean }) {
+  const language = props.language ?? 'de';
+  const en = language === 'en';
+  const item = navigationItem(props, props.shared ? sharedViewName : viewName);
   const rail = useNavigationRail(props.activeView);
-  return <nav ref={rail} className="side-nav" aria-label={en ? 'Shared project' : 'Gemeinsames Projekt'}>
+  const label = props.shared ? en ? 'Shared project' : 'Gemeinsames Projekt' : en ? 'Main navigation' : 'Hauptnavigation';
+  return <nav ref={rail} className="side-nav" aria-label={label}>
     <div className="nav-primary" role="group" aria-label={en ? 'Planning' : 'Planung'}>
       <span className="nav-other-title" aria-hidden="true">{en ? 'Planning' : 'Planung'}</span>
-      {sharedPlanning.map(item)}
+      {navigationGroups.find(group => group.id === 'planning')!.items.map(item)}
     </div>
     <div className="nav-other" role="group" aria-label={en ? 'More views' : 'Weitere Ansichten'}>
-      {sharedGroups.map(group => <div key={group.name} className="nav-other-group" role="group"
-        aria-label={en ? group.nameEn : group.name}>
-        <span className="nav-other-title" aria-hidden="true">{en ? group.nameEn : group.name}</span>
-        <div className="nav-other-items">{group.ids.map(id => item(views.find(view => view.id === id)!))}</div>
-      </div>)}
+      {navigationGroups.filter(group => group.id !== 'planning').map(group =>
+        <div key={group.id} className="nav-other-group" role="group" aria-label={group[language]}>
+          <span className="nav-other-title" aria-hidden="true">{group[language]}</span>
+          <div className="nav-other-items">{group.items.map(item)}</div>
+        </div>)}
     </div>
   </nav>;
 }
 
-/** Project context stays above this compact, fully labelled navigation. */
+export function SharedProjectNavigation(props: NavigationProps) {
+  return <ProjectNavigation {...props} shared />;
+}
+
 export function WorkspaceNavigation(props: Props) {
   const { language = 'de', onView, onOpenCard, status } = props;
-  const item = navigationItem(props);
-  const rail = useNavigationRail(props.activeView);
-  return <><nav ref={rail} className="side-nav" aria-label={language === 'en' ? 'Main navigation' : 'Hauptnavigation'}>
-    <div className="nav-primary" role="group" aria-label={language === 'en' ? 'Planning' : 'Planung'}><span className="nav-other-title" aria-hidden="true">{language === 'en' ? 'Planning' : 'Planung'}</span>{primaryViews.map(item)}</div>
-    <div className="nav-other" role="group" aria-label={language === 'en' ? 'More views' : 'Weitere Ansichten'}>{secondaryGroups.map((group) =>
-      <div key={group.name} className="nav-other-group" role="group" aria-label={language === 'en' ? group.nameEn : group.name}>
-        <span className="nav-other-title" aria-hidden="true">{language === 'en' ? group.nameEn : group.name}</span>
-        <div className="nav-other-items">{group.ids.map((id) => item(views.find((view) => view.id === id)!))}</div>
-      </div>)}</div>
-  </nav>{status ? <div className="sidebar-status" aria-label={language === 'en' ? 'Project status' : 'Projektstatus'}>
+  return <><ProjectNavigation {...props} />{status ? <div className="sidebar-status" aria-label={language === 'en' ? 'Project status' : 'Projektstatus'}>
     <div className="sidebar-status-summary">
       <button type="button" className="sidebar-sessions-link" onClick={() => onView('activity')}
         aria-label={language === 'en' ? `Open agent sessions: ${status.runningSessions} active` : `Agentensitzungen öffnen: ${status.runningSessions} aktiv`}

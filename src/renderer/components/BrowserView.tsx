@@ -7,7 +7,7 @@ import './browser-diagnostics.css';
 const EMPTY: BrowserState = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [] };
 const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
-export function BrowserView({ active, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
+export function BrowserView({ active, shared = false, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; shared?: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
   const [state, setState] = useState<BrowserState>(EMPTY);
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
@@ -202,7 +202,7 @@ export function BrowserView({ active, snapshot = null, onOpenCard, onOpenSetting
     </div>
     {error || state.error ? <div className="browser-error" role="alert">{error || state.error}</div> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
-    <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
+    {shared ? <small className="browser-device-note">Tabs und Fehlerberichte bleiben auf diesem Gerät.</small> : <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
       <summary>Fehlerablauf aufnehmen</summary>
       {!bugRecording && !bugDraft ? <p>Nur lokale Vorschauen. Bis zu fünf Klicks auf Elemente mit <code>data-testid</code> oder ID und ausdrücklich markierte Größenwechsel. Eingaben, Seitentext und Cookies werden nicht übernommen.</p> : null}
       <button className="secondary-button small" type="button" disabled={!active || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? 'Bitte warten…' : bugRecording ? 'Aufnahme stoppen' : 'Aufnahme starten'}</button>
@@ -216,26 +216,29 @@ export function BrowserView({ active, snapshot = null, onOpenCard, onOpenSetting
         <button className="secondary-button" type="submit" disabled={bugBusy || !bugCardId || !bugTargetValue.trim() || !bugDraft.actions.length}>An Karte speichern</button>
       </form> : null}
       {!snapshot ? <small>Wähle zuerst ein Projekt.</small> : null}
-    </details>
-    {state.diagnostics.length ? <BrowserDiagnostics diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} onToggle={() => requestAnimationFrame(syncBounds)} /> : null}
+    </details>}
+    {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} onToggle={() => requestAnimationFrame(syncBounds)} /> : null}
     <div className="browser-viewport" ref={viewport}>
-      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>Webvorschau</h2><p>Öffne hier eine Seite von Hand. Kartenagenten erhalten keinen Zugriff auf diese Tabs. Ihre lesende lokale Browserprüfung stellst du unter Einstellungen ein.</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>Browser-Einstellungen öffnen</button> : null}</div> : null}
+      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>Webvorschau</h2><p>Öffne hier eine Seite von Hand. Kartenagenten erhalten keinen Zugriff auf diese Tabs.{!shared && ' Ihre lesende lokale Browserprüfung stellst du unter Einstellungen ein.'}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>Browser-Einstellungen öffnen</button> : null}</div> : null}
     </div>
   </section>;
 }
 
-export function BrowserDiagnostics({ diagnostics, selectedId, snapshot, columnId, reproduction, saving, onSelect, onColumn, onReproduction, onCreate, onToggle }: {
+export function BrowserDiagnostics({ readOnly = false, diagnostics, selectedId, snapshot, columnId, reproduction, saving, onSelect, onColumn, onReproduction, onCreate, onToggle }: {
+  readOnly?: boolean;
   diagnostics: BrowserDiagnostic[]; selectedId: string | null; snapshot: ProjectSnapshot | null; columnId: string; reproduction: string; saving: boolean;
   onSelect: (id: string) => void; onColumn: (id: string) => void; onReproduction: (value: string) => void; onCreate: (event: React.FormEvent<HTMLFormElement>) => void; onToggle?: () => void;
 }) {
   return <details className="browser-diagnostics" onToggle={onToggle}><summary>{diagnostics.length} Fehler im lokalen Dev-Server erfasst</summary>
-      <p>Nur Konsolenfehler und Ladefehler von localhost werden erfasst. Der Verlauf bleibt bis zum Schließen des Tabs oder App-Neustart im Arbeitsspeicher. Eine Karte wird erst auf deinen Klick gespeichert.</p>
-      <form onSubmit={onCreate}>
+      <p>Nur Konsolenfehler und Ladefehler von localhost werden erfasst. Der Verlauf bleibt bis zum Schließen des Tabs oder App-Neustart im Arbeitsspeicher.{!readOnly && ' Eine Karte wird erst auf deinen Klick gespeichert.'}</p>
+      <form onSubmit={readOnly ? (event) => event.preventDefault() : onCreate}>
         <label>Fehler auswählen<select value={selectedId ?? ''} onChange={(event) => onSelect(event.target.value)}>{diagnostics.map((item) => <option key={item.id} value={item.id}>{item.kind === 'console' ? 'Konsole' : 'Laden'} · {item.message.slice(0, 100)}</option>)}</select></label>
         {diagnostics.filter((item) => item.id === selectedId).map((item) => <div className="browser-diagnostic-source" key={item.id}><strong>{item.message}</strong><small>{item.pageUrl}{item.sourceUrl ? ` · ${item.sourceUrl}${item.line ? `:${item.line}` : ''}` : ''}</small></div>)}
-        <label>Reproduktionsschritte<textarea rows={2} maxLength={2_000} value={reproduction} onChange={(event) => onReproduction(event.target.value)} placeholder="Was hast du vor dem Fehler getan?" /></label>
-        <div className="browser-diagnostic-action"><label>Spalte<select value={columnId} disabled={!snapshot || saving} onChange={(event) => onColumn(event.target.value)}>{snapshot?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="submit" disabled={!snapshot || !columnId || saving}>{saving ? 'Speichere…' : 'Als Karte anlegen'}</button></div>
-        {!snapshot ? <small>Wähle zuerst ein Projekt, um eine Karte anzulegen.</small> : null}
+        {!readOnly && <>
+          <label>Reproduktionsschritte<textarea rows={2} maxLength={2_000} value={reproduction} onChange={(event) => onReproduction(event.target.value)} placeholder="Was hast du vor dem Fehler getan?" /></label>
+          <div className="browser-diagnostic-action"><label>Spalte<select value={columnId} disabled={!snapshot || saving} onChange={(event) => onColumn(event.target.value)}>{snapshot?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="submit" disabled={!snapshot || !columnId || saving}>{saving ? 'Speichere…' : 'Als Karte anlegen'}</button></div>
+          {!snapshot ? <small>Wähle zuerst ein Projekt, um eine Karte anzulegen.</small> : null}
+        </>}
       </form>
     </details>;
 }

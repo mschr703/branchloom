@@ -13,7 +13,7 @@ export function useTeamConversationAccess<T extends { memberId: string }>(
   load: (expectedMemberId?: string) => Promise<T>,
 ) {
   const identity = JSON.stringify([workspaceId, projectId]);
-  const [record, setRecord] = useState<{ identity: string; value?: T; error?: string }>();
+  const [record, setRecord] = useState<{ identity: string; value?: T; error?: string; interrupted?: boolean }>();
   const [epoch, setEpoch] = useState(0);
   const known = useRef<{ identity: string; memberId: string } | undefined>(undefined);
   useEffect(() => {
@@ -29,9 +29,12 @@ export function useTeamConversationAccess<T extends { memberId: string }>(
         if (!value.memberId || memberId && value.memberId !== memberId) throw new Error();
         known.current = { identity, memberId: value.memberId };
         setRecord({ identity, value });
-      } catch {
-        if (active && request === sequence)
-          setRecord({ identity, error: 'Projektzugriff konnte nicht bestätigt werden. Prüfe Verbindung und Teamkonto.' });
+      } catch (reason) {
+        if (active && request === sequence) {
+          const message = reason instanceof Error ? reason.message : String(reason);
+          setRecord({ identity, interrupted: /(?:^|: )Coordinator is unavailable\.$/.test(message),
+            error: 'Projektzugriff konnte nicht bestätigt werden. Prüfe Verbindung und Teamkonto.' });
+        }
       }
     };
     void refresh();
@@ -43,8 +46,8 @@ export function useTeamConversationAccess<T extends { memberId: string }>(
   const current = record?.identity === identity ? record : undefined;
   const memberId = expectedMemberId ?? (known.current?.identity === identity ? known.current.memberId : undefined);
   const value = !memberId || current?.value?.memberId === memberId ? current?.value : undefined;
-  return { value, error: current?.error, refresh: () => {
-    if (!expectedMemberId && current?.error) known.current = undefined;
+  return { value, error: current?.error, interrupted: current?.interrupted, refresh: () => {
+    if (!expectedMemberId && current?.error && !current.interrupted) known.current = undefined;
     setEpoch(version => version + 1);
   } };
 }

@@ -34,13 +34,13 @@ export function TeamRunDependencies({ card, cards, offline, onOpenCard }: Props)
 }
 
 /** Only explicit order links belong here. A manager suggestion is not a dependency. */
-export function ManagerRunOrder({ cards, onOpenCard, offline }: Omit<Props, 'card'>) {
+export function ManagerRunOrder({ cards, onOpenCard, offline, initiallyOpen }: Omit<Props, 'card'> & { initiallyOpen?: boolean }) {
   const [more, setMore] = useState(false);
   const links = cards.filter(c => !c.completedAt && c.runGate?.dependencies.length)
     .sort((a,b) => Number(a.runGate!.canStart) - Number(b.runGate!.canStart));
   if (!links.length) return null;
   const waiting = links.filter(c => !c.runGate!.canStart).length;
-  return <details className="team-run-order">
+  return <details className="team-run-order" open={initiallyOpen}>
     <summary>Reihenfolge <span>{offline ? 'Letzter Stand' : waiting ? waiting + (waiting === 1 ? ' Karte wartet' : ' Karten warten') : 'Voraussetzungen erfüllt'}</span></summary>
     {links.slice(0, more ? undefined : 4).map(card => <div key={card.id}>
       <TeamRunDependencies card={card} cards={cards} onOpenCard={onOpenCard} offline={offline} />

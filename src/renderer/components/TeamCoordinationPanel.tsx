@@ -32,6 +32,7 @@ interface Props extends TeamCoordinationTarget {
   onQuestions?: (groupId: string, count: number) => void;
   onAccessDenied?: () => void;
   onEditing?: (editing: boolean) => void;
+  onSaving?: (saving: boolean) => void;
 }
 
 type Draft = Omit<TeamCoordinationSave, keyof TeamCoordinationTarget> & {
@@ -187,7 +188,7 @@ export function TeamCoordinationPanel(props: Props) {
 }
 
 function CardCoordination({ previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
-  onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied }: Props) {
+  onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied, onSaving }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
   const [state, setState] = useState<ReadState>('loading');
@@ -199,6 +200,10 @@ function CardCoordination({ previewGate, workspaceId, projectId, cardId, expecte
   const generation = useRef(0);
   const target = { workspaceId, projectId, cardId, ...(expectedMemberId ? { expectedMemberId } : {}) };
   useLayoutEffect(() => () => { generation.current++; }, []);
+  useLayoutEffect(() => {
+    onSaving?.(busy);
+    return () => onSaving?.(false);
+  }, [busy, onSaving]);
   useEffect(() => {
     onEditing?.(Boolean(draft));
     return () => onEditing?.(false);

@@ -20,6 +20,7 @@ const ended = {
 interface Props extends TeamAgentScope {
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   onOpenAgents: () => void;
+  onOpenTeam?: () => void;
 }
 
 function safeError(reason: unknown) {
@@ -44,7 +45,7 @@ export function TeamTerminalView(props: Props) {
   return <Console key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId])} {...props} />;
 }
 
-function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard, onOpenAgents }: Props) {
+function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard, onOpenAgents, onOpenTeam }: Props) {
   const account = useRef(expectedMemberId);
   const target = useRef<TeamTerminalTarget | null>(null);
   const active = useRef(false);
@@ -54,6 +55,7 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
   const [phase, setPhase] = useState<'loading' | 'ready' | 'starting' | 'running' | 'stopping' | 'ended'>('loading');
   const [output, setOutput] = useState('');
   const [notice, setNotice] = useState('');
+  const [needsGrant, setNeedsGrant] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
@@ -69,7 +71,7 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
 
   useLayoutEffect(() => {
     let live = true;
-    setPhase('loading'); setError(''); setNotice('');
+    setPhase('loading'); setError(''); setNotice(''); setNeedsGrant(false);
     const unsubscribe = window.studio.onTeamTerminalEvent(event => {
       if (!live || !target.current || !matches(target.current, event)) return;
       if (event.type === 'output') {
@@ -98,7 +100,24 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
         target.current = targetOf(value);
         setPreview(value); setPhase('ready');
       } catch (reason) {
-        if (live) { clear(); setError(safeError(reason)); }
+        if (!live) return;
+        const message = safeError(reason);
+        // Only offer the team rights route when that specific member still
+        // belongs to the project and the server confirms the missing grant.
+        if (message === messages.access) {
+          try {
+            const { member, projects } = await window.studio.teamWorkspace(workspaceId);
+            if (!live) return;
+            if (member.workspaceId === workspaceId && !member.revokedAt && member.id &&
+                (!account.current || member.id === account.current) &&
+                projects.some(item => item.id === projectId && item.canStartAgent === false)) {
+              account.current = member.id;
+              clear(); setNeedsGrant(true);
+              return;
+            }
+          } catch { /* The original access error still applies. */ }
+        }
+        if (live) { clear(); setError(message); }
       }
     }
     void read();
@@ -145,6 +164,7 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
     </div></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {needsGrant && <p role="status">Für das Terminal brauchst du die Freigabe „Agenten starten“. Wende dich dafür an den Team-Owner.</p>}
     {phase === 'loading' ? <p role="status">Berechtigung und Arbeitskopie werden geprüft…</p> :
       preview && ticket ? phase === 'ready' ? <>
         <div className="command-terminal-start">
@@ -191,7 +211,8 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
       </section> : <div className="team-terminal-actions">
         <button className="secondary-button" type="button" onClick={() => setRefresh(count => count + 1)}>
           <RefreshCw size={15} aria-hidden="true" />Erneut prüfen</button>
-        <button className="text-button" type="button" onClick={onOpenAgents}>Agenten öffnen</button>
+        {needsGrant && onOpenTeam ? <button className="text-button" type="button" onClick={onOpenTeam}>Team öffnen</button>
+          : <button className="text-button" type="button" onClick={onOpenAgents}>Agenten öffnen</button>}
       </div>}
   </section>;
 }

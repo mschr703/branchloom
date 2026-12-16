@@ -30,5 +30,5 @@ export function useTeamProjectRead<T>({ workspaceId, projectId, expectedMemberId
       rights.some(key => before.project[key] !== after.project[key])) throw new Error();
     return { memberId, data };
   });
-  return { data: access.value?.data, error: access.error, refresh: access.refresh };
+  return { data: access.value?.data, error: access.error, interrupted: access.interrupted, refresh: access.refresh };
 }

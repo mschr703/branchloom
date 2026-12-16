@@ -1,3 +1,4 @@
+import { requireProjectMember } from '../project-member';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -6,7 +7,7 @@ import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './team-memory.css';
 
 type Props = {
-  workspaceId: string; projectId: string; onOpenCard?: (id: string) => void;
+  workspaceId: string; projectId: string; expectedMemberId?: string; onOpenCard?: (id: string) => void;
   onEditing?: (editing: boolean) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
 };
@@ -22,11 +23,11 @@ function withQuestions(board: CollaborativeTeamBoard, groupId: string, openQuest
 export function TeamMemoryView(props: Props) {
   const [session, setSession] = useState(0);
   const restart = useCallback(() => setSession((current) => current + 1), []);
-  return <TeamMemoryProject key={props.workspaceId + '/' + props.projectId + '/' + session} {...props} restart={restart} />;
+  return <TeamMemoryProject key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId, session])} {...props} restart={restart} />;
 }
 
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
-function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
+function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
   const viewer = useRef<string | null>(null);
   const [reader, setReader] = useState<{ memberId: string; canManage: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
@@ -72,6 +73,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
         // Verify the reader before sending the previous member's pinned card ID.
         const { member, projects } = await window.studio.teamWorkspace(workspaceId);
         if (!active || pendingIndex.current !== updates) return;
+        requireProjectMember(member, workspaceId, expectedMemberId);
         const project = projects.find((item) => item.id === projectId);
         if (!project || member.workspaceId !== workspaceId || !member.id || member.revokedAt) return clearDenied();
         const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}`;
@@ -98,7 +100,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
     const timer = window.setInterval(update, 15_000);
     document.addEventListener('visibilitychange', update);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
-  }, [workspaceId, projectId, refresh, clearDenied, restart]);
+  }, [workspaceId, projectId, expectedMemberId, refresh, clearDenied, restart]);
 
   const cards = board?.cards ?? [];
   const sorted = [...cards].sort((a, b) => (b.coordination?.openQuestions ?? -1) - (a.coordination?.openQuestions ?? -1));

@@ -21,7 +21,7 @@ interface Props {
   workspaceId?: string;
   onSharedDraft?: (nodeId: string) => void;
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
-  onQueueCommand?: (text: string) => void;
+  onQueueCommand?: (text: string) => boolean | void;
   onOpenAgents?: () => void;
   active?: boolean;
   focusCard?: { cardId: string; token: number } | null;
@@ -159,7 +159,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     if (queueRequest && onQueueCommand) {
       try {
         parseQueueDeadline(message.trim());
-        onQueueCommand(message.trim());
+        if (onQueueCommand(message.trim()) === false) return;
         setMessage(''); setError('');
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
       return;

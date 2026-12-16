@@ -11,13 +11,14 @@ vi.mock('../../src/renderer/components/TeamWorkspaceView', () => ({
     data-project={projectId} data-focused-node={focusWhiteboard?.nodeId ?? ''} />,
 }));
 vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
-  RemoteTeamBoardView: ({ onTeam }: { onTeam: (nodeId?: string) => void }) =>
-    <button type="button" onClick={() => onTeam('node-a')}>Open linked team plan</button>,
+  RemoteTeamBoardView: ({ onTeam, focusCardId }: { onTeam: (nodeId?: string) => void; focusCardId?: string }) =>
+    <button data-card-focus={focusCardId} type="button" onClick={() => onTeam('node-a')}>Open linked team plan</button>,
 }));
 
 import { App } from '../../src/renderer/App';
 
 it('routes a member board card link to the same team whiteboard node', async () => {
+  const snapshot = vi.fn(() => new Promise(() => undefined));
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
   const priorApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -26,13 +27,17 @@ it('routes a member board card link to the same team whiteboard node', async () 
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     projects: async () => [],
     agents: async () => [],
-    teamBoard: async () => ({ columns: [], cards: [] }),
+    teamBoard: async () => ({ columns: [{ id: 'todo', name: 'Offen' }],
+      cards: [{ id: 'shared-task', title: 'Aufgabe aus dem Team', columnId: 'todo' }] }),
+    teamWhiteboard: async () => ({ projectId: 'project-a', nodes: [] }),
+    teamCalendarEvents: async () => ({ projectId: 'project-a', events: [] }),
+    teamMemberRunEvents: async () => ({ events: [], hasMore: false }),
     teamProjectMembers: async () => [{ id: 'guest', role: 'editor', projectAccess: 'edit', roleRevision: 0 }],
     teamManagerSettings: async () => null,
     teamWorkspace: async () => ({ member: { workspaceId: 'workspace-a', id: 'guest', role: 'editor', revokedAt: null },
       projects: [{ id: 'project-a', name: 'Shared' }] }),
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
-    snapshot: () => new Promise(() => undefined),
+    snapshot,
     hostedTeamProject: async () => null,
     teamDesignGuide: async ({ workspaceId, projectId }: { workspaceId: string; projectId: string }) => ({
       workspaceId, projectId, memberId: 'guest', approved: { text: workspaceId + ':' + projectId, revision: 1 },
@@ -53,6 +58,18 @@ it('routes a member board card link to the same team whiteboard node', async () 
       const button = mount.querySelector<HTMLButtonElement>(`nav[aria-label="Gemeinsames Projekt"] button[aria-label="${label}"]`)!;
       await act(async () => { button.click(); });
     };
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true })); });
+    const result = mount.querySelector<HTMLButtonElement>('.search-inline [role=option]');
+    expect(result?.textContent).toContain('Aufgabe aus dem Team');
+    await act(async () => { result!.click(); });
+    expect(mount.querySelector('[data-card-focus]')?.getAttribute('data-card-focus')).toBe('shared-task');
+    expect(mount.querySelector('.search-inline')).toBeNull();
+    expect(snapshot).not.toHaveBeenCalled();
+    await navigate('Kalender');
+    await act(async () => { mount.querySelectorAll<HTMLButtonElement>('.calendar-mode button')[1]!.click(); });
+    expect(mount.querySelector('.calendar-mode button[aria-pressed=true]')?.textContent).toContain('Aufgaben und Läufe');
+    expect(mount.querySelector('[data-testid="team-workspace"]')).toBeNull();
+    await navigate('Board');
     for (const [label, area] of [['Team', 'team'], ['Kalender', 'calendar'], ['Entscheidungen', 'reviews']]) {
       await navigate(label!);
       expect(mount.querySelector<HTMLElement>('[data-testid="team-workspace"]')?.dataset)
@@ -77,6 +94,7 @@ it('routes a member board card link to the same team whiteboard node', async () 
       .find((button) => button.textContent === 'Open linked team plan')!.click(); });
     expect(mount.querySelector('[data-testid="team-workspace"]')?.getAttribute('data-focused-node')).toBe('node-a');
     expect(mount.querySelector('[data-testid="team-workspace"]')?.getAttribute('data-area')).toBe('whiteboard');
+    expect(snapshot).not.toHaveBeenCalled();
   } finally {
     await act(async () => { root.unmount(); });
     if (priorApi) Object.defineProperty(window, 'studio', priorApi); else Reflect.deleteProperty(window, 'studio');

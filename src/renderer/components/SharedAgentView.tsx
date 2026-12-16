@@ -1,3 +1,4 @@
+import { requireProjectMember } from '../project-member';
 import { useEffect, useState } from 'react';
 import { Laptop, RefreshCw, Workflow } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -11,7 +12,7 @@ import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import './agent-overview.css';
 
-interface Scope { workspaceId: string; projectId: string }
+interface Scope { workspaceId: string; projectId: string; expectedMemberId?: string }
 interface Access extends Scope {
   memberId: string;
   roleRevision: number;
@@ -21,9 +22,10 @@ interface Access extends Scope {
   board: CollaborativeTeamBoard;
 }
 
-async function currentAccess({ workspaceId, projectId }: Scope): Promise<Access> {
+async function currentAccess({ workspaceId, projectId, expectedMemberId }: Scope): Promise<Access> {
   const workspace = await window.studio.teamWorkspace(workspaceId);
   const project = workspace.projects.find(item => item.id === projectId);
+  requireProjectMember(workspace.member, workspaceId, expectedMemberId);
   const memberId = workspace.member.id;
   if (!project || !memberId) throw new Error('Das Projekt ist nicht für dich freigegeben.');
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
@@ -94,7 +96,7 @@ function MemberProfileChoice({ workspaceId, projectId, memberId }: Access) {
 
 type Props = Scope & { onOpenConversation?: OpenConversation };
 
-function ProjectAgents({ workspaceId, projectId, onOpenConversation }: Props) {
+function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConversation }: Props) {
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -106,7 +108,7 @@ function ProjectAgents({ workspaceId, projectId, onOpenConversation }: Props) {
       if (pending) return;
       pending = true;
       try {
-        const next = await currentAccess({ workspaceId, projectId });
+        const next = await currentAccess({ workspaceId, projectId, expectedMemberId });
         if (current) { setAccess(next); setError(''); }
       } catch {
         if (current) { setAccess(null); setError('Der Teamzugriff ist nicht bestätigt. Prüfe Verbindung und Projektfreigabe.'); }
@@ -117,7 +119,7 @@ function ProjectAgents({ workspaceId, projectId, onOpenConversation }: Props) {
     const timer = setInterval(refresh, 8_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, projectId, reload]);
+  }, [workspaceId, projectId, expectedMemberId, reload]);
 
   const automatic = access?.board.columns.filter(column => column.startsAgent) ?? [];
   return <div className="standard-page agent-overview">
@@ -143,5 +145,5 @@ function ProjectAgents({ workspaceId, projectId, onOpenConversation }: Props) {
 }
 
 export function SharedAgentView(props: Props) {
-  return <ProjectAgents key={JSON.stringify([props.workspaceId, props.projectId])} {...props} />;
+  return <ProjectAgents key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId])} {...props} />;
 }

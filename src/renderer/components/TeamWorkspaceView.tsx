@@ -1,3 +1,4 @@
+import { requireProjectMember } from '../project-member';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -344,6 +345,7 @@ interface Props {
   projectId?: string;
   projectName?: string;
   workspaceId?: string;
+  expectedMemberId?: string;
   localOwner?: boolean;
   area?: ProjectArea;
   onCreateProject?: () => void;
@@ -370,11 +372,11 @@ export function TeamWorkspaceView(props: Props) {
         onBusyChange={props.onEntryBusyChange}
         onCreateProject={props.onCreateProject} onConnectionChange={props.onConnected} onSignedOut={props.onSignedOut} />
     </div>;
-  return <ProjectCollaboration key={`${props.workspaceId}/${props.projectId}/${props.area}`}
+  return <ProjectCollaboration key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId, props.area])}
     {...props} workspaceId={props.workspaceId} projectId={props.projectId ?? ''} />;
 }
 
-function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team', onConnected, onSignedOut,
+function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
   focusCalendar, focusWhiteboard, focusManager, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
@@ -391,7 +393,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       if (!origin || !active) return;
       const list = await window.studio.teamConnections();
       const saved = list.find(row => row.workspaceId === workspaceId && row.coordinatorUrl === origin + '/cloud');
-      if (!active || !saved) return;
+      if (!active || !saved || (expectedMemberId && saved.memberId !== expectedMemberId)) return;
       const profile = { memberId: saved.memberId, displayName: saved.displayName };
       setCloud(profile);
       if (saved.role === 'owner' && window.studio.supportsDeviceManager?.()) {
@@ -401,7 +403,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       }
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [workspaceId, localOwner, area, Boolean(onSignedOut)]);
+  }, [workspaceId, expectedMemberId, localOwner, area, Boolean(onSignedOut)]);
 
   const [workspace, setWorkspace] = useState<RemoteWorkspace | null>(null);
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
@@ -465,6 +467,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       try {
         const next = await window.studio.teamWorkspace(workspaceId);
         if (!active) return;
+        requireProjectMember(next.member, workspaceId, expectedMemberId);
         if (viewer.current && (viewer.current.id !== next.member.id || viewer.current.role !== next.member.role)) {
           setBoard(null); setMembers(null); setHosted(null); setAccess(null); setRosterError('');
           setManagerRunFocus(null); setWorkArea('members');
@@ -523,7 +526,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
     const timer = setInterval(refresh, 4_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, projectId, area, refreshToken, localOwner]);
+  }, [workspaceId, projectId, expectedMemberId, area, refreshToken, localOwner]);
 
   const openCard = (cardId: string) => onOpenCard?.(cardId);
   const openNode = (nodeId: string) => onOpenWhiteboard?.(nodeId);

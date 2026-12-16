@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ChevronRight } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, type TeamRunOrderChange } from '../../shared/team-run-order';
@@ -8,6 +8,10 @@ type Card = CollaborativeTeamBoard['cards'][number];
 type Props = {
   workspaceId: string; projectId: string; memberId: string; card: Card;
   board: CollaborativeTeamBoard; onReload: () => Promise<unknown>;
+  initiallyOpen?: boolean;
+  offline?: boolean;
+  onEditing?: (editing: boolean) => void;
+  onSaving?: (saving: boolean) => void;
 };
 type Selection = { command: TeamRunOrderChange; title: string; parent: string };
 const short = (card: Card) => '#' + card.id.slice(0, 6);
@@ -19,7 +23,7 @@ export function TeamRunOrderEditor(props: Props) {
   return <Editor {...props} key={[props.workspaceId, props.projectId, props.memberId, props.card.id].join('/')} />;
 }
 
-function Editor({ card, board, workspaceId, projectId, memberId, onReload }: Props) {
+function Editor({ card, board, workspaceId, projectId, memberId, onReload, initiallyOpen, onEditing, onSaving, offline }: Props) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -27,12 +31,21 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload }: Pro
   const anchor = useId();
   const select = useRef<HTMLSelectElement>(null);
 
+  useLayoutEffect(() => {
+    onEditing?.(Boolean(selection));
+    return () => onEditing?.(false);
+  }, [Boolean(selection), onEditing]);
+  useLayoutEffect(() => {
+    onSaving?.(saving);
+    return () => onSaving?.(false);
+  }, [saving, onSaving]);
+
   const links = card.runGate?.dependencies ?? [];
   const related = new Set(links.map(d => d.prerequisiteCardId));
   const others = board.cards.filter(other => other.id !== card.id);
   const editable = others.filter(c => links.some(link => link.source === 'manual' && link.prerequisiteCardId === c.id));
   const available = links.length < 8 ? others.filter(c => !related.has(c.id)) : [];
-  const lock = board.projectPauseState !== 'active' || board.queueState === 'running' || busy(card);
+  const lock = !!offline || board.projectPauseState !== 'active' || board.queueState === 'running' || busy(card);
   const current = others.find(c => c.id === selection?.command.prerequisiteCardId);
   const stale = selection && (!current || current.revision !== selection.command.expectedPrerequisiteRevision
     || card.revision !== selection.command.expectedChildRevision || current.title !== selection.parent
@@ -67,7 +80,7 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload }: Pro
   }
 
   if (!others.length || card.completedAt) return null;
-  return <details className="team-order-editor">
+  return <details className="team-order-editor" open={initiallyOpen}>
     <summary><ChevronRight size={14} aria-hidden="true" />Reihenfolge ändern</summary>
     {lock && <p>Die Reihenfolge lässt sich ändern, wenn beide Karten frei sind und das Projekt aktiv ist.</p>}
     {available.length > 0 && <label htmlFor={anchor}>Diese Karte wartet auf

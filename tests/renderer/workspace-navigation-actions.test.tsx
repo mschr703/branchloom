@@ -6,7 +6,7 @@ import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer
 
 afterEach(() => { document.body.replaceChildren(); });
 
-it.each(['local', 'shared'])('reveals an externally selected %s destination on horizontal overflow without moving focus', async (mode) => {
+it.each(['local', 'shared'])('reveals an externally selected %s destination on horizontal and vertical overflow without moving focus', async (mode) => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div');
   document.body.append(host);
@@ -19,7 +19,9 @@ it.each(['local', 'shared'])('reveals an externally selected %s destination on h
     await render('board');
     const nav = host.querySelector('nav')!;
     let width = 300;
-    Object.defineProperties(nav, { clientWidth: { get: () => width }, scrollWidth: { value: 540 } });
+    let height = 800;
+    Object.defineProperties(nav, { clientWidth: { get: () => width }, scrollWidth: { value: 540 },
+      clientHeight: { get: () => height }, scrollHeight: { value: 800 } });
     const board = nav.querySelector<HTMLButtonElement>('[aria-label="Board"]')!;
     const memory = nav.querySelector<HTMLButtonElement>('[aria-label="Memory"]')!;
     memory.scrollIntoView = vi.fn();
@@ -34,6 +36,10 @@ it.each(['local', 'shared'])('reveals an externally selected %s destination on h
     width = 300;
     window.dispatchEvent(new Event('resize'));
     expect(memory.scrollIntoView).toHaveBeenCalledTimes(2);
+    width = 540; height = 600;
+    window.dispatchEvent(new Event('resize'));
+    expect(memory.scrollIntoView).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(board);
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -49,13 +55,17 @@ it('navigates the selected shared project directly, with presence only at report
     const nav = host.querySelector('nav[aria-label="Gemeinsames Projekt"]')!;
     const buttons = [...nav.querySelectorAll('button')];
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
-      'Board', 'Ideenraum', 'Whiteboard', 'Kalender', 'Projektgespräch', 'Team · Aktuell hier: Ada Tor', 'Entscheidungen', 'Memory', 'Design', 'Verlauf', 'Agenten',
+      'Board', 'Ideenraum', 'Whiteboard', 'Workflows', 'Kalender', 'Projektgespräch', 'Team · Aktuell hier: Ada Tor',
+      'Entscheidungen', 'Memory', 'Design', 'Zeitmaschine', 'Verlauf', 'Changelog', 'Agenten', 'Projekt-Terminal', 'Webvorschau', 'Einstellungen',
     ]);
     expect(nav.querySelector('[aria-current="page"]')?.getAttribute('aria-label')).toBe('Kalender');
     expect(nav.querySelectorAll('.nav-presence')).toHaveLength(1);
     expect(nav.querySelector('.nav-count, .sidebar-status')).toBeNull();
     await act(async () => { buttons.forEach((button) => button.click()); });
-    expect(onView.mock.calls.map(([id]) => id)).toEqual(['board', 'ideas', 'whiteboard', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design', 'activity', 'agents']);
+    expect(onView.mock.calls.map(([id]) => id)).toEqual([
+      'board', 'ideas', 'whiteboard', 'workflows', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design', 'milestones',
+      'activity', 'changelog', 'agents', 'terminal', 'browser', 'settings',
+    ]);
     await act(async () => root.render(<SharedProjectNavigation activeView="team" language="en" onView={onView} />));
     expect(host.querySelector('nav[aria-label="Shared project"] button[aria-label="Activity"]')).toBeTruthy();
     expect(host.querySelector('nav[aria-label="Shared project"] button[aria-current="page"]')?.getAttribute('aria-label')).toBe('Team');

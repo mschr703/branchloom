@@ -19,6 +19,9 @@ interface Props extends TeamManagerScope {
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
   standalone?: boolean;
+  workflow?: boolean;
+  canReorder?: boolean;
+  onSaving?: (saving: boolean) => void;
   /** A board hint opens the same editor. The authenticated read must still contain the exact suggestion. */
   review?: { proposal: TeamManagerProposal; current: boolean; cancel: () => void; saving: (pending: boolean) => void };
   refresh: number;
@@ -213,9 +216,9 @@ export function TeamManagerCoordination(props: Props) {
 }
 
 function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied, deviceSuggestions, review, standalone = false }: Props) {
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
   const panelId = useId();
-  const [expanded, setExpanded] = useState(standalone);
+  const [expanded, setExpanded] = useState(standalone || workflow);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
   const [more, setMore] = useState(false);
   const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
@@ -237,6 +240,10 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     && typeof window.studio.teamManagerSettings === 'function';
   const canManage = workspaceAllows !== false && report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
 
+  useLayoutEffect(() => {
+    onSaving?.(saving);
+    return () => onSaving?.(false);
+  }, [saving, onSaving]);
   useLayoutEffect(() => {
     onEditing(Boolean(draft));
     return () => onEditing(false);
@@ -311,7 +318,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const saved = row && 'groupId' in row ? row : null;
   const latest = saved ? groups.find(group => group.groupId === saved.groupId) :
     row && proposals.find(item => identity(item) === identity(row));
-  const choices = standalone && memberId ? directions(row, cards) : [];
+  const choices = (standalone || workflow) && canReorder && memberId ? directions(row, cards) : [];
   const existing = choices.find(({ before, after }) => after.runGate?.dependencies.some(d => d.prerequisiteCardId === before.id));
   const selection = choices.find(({ before, after }) => before.id === draft?.order?.before && after.id === draft.order.after);
   const orderChanged = draft?.order && (!selection || existing || full(selection));
@@ -370,7 +377,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.cardId !== cardId || !next.group)
         throw new Error('Unconfirmed change');
       analysis.current++; setAnalyzing(false); setResults(null);
-      setDraft(null); setReport(null); setState('loading'); setExpanded(standalone);
+      setDraft(null); setReport(null); setState('loading'); setExpanded(standalone || workflow);
       onSaved(cardId);
     } catch (reason) {
       if (request !== writes.current) return;
@@ -470,8 +477,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
             onClick={analyze}>{analyzing ? 'Analysiert…' : 'KI-Vorschläge anfordern'}</button>
         </div>}
         {results && !analyzing && !proposals.some(item => item.source === 'manager') && <p role="status">Keine zusätzlichen KI-Vorschläge.</p>}
-        {cardEditing && !standalone && <p>Beende zuerst die Bearbeitung der Karte.</p>}
-        {report && !entries.length && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
+        {cardEditing && !standalone && !workflow && <p>Beende zuerst die Bearbeitung der Karte.</p>}
+        {report && !entries.length && workflow && <p>Keine Absprachen oder Vorschläge für diese Karten.</p>}
+        {report && !entries.length && !workflow && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
         {report?.truncated && <p>Die Übersicht zeigt einen Ausschnitt des Projekts.</p>}
         {entries.length > 0 && <ul className="manager-items">{(more ? entries : entries.slice(0, 3)).map(showItem)}</ul>}
         {entries.length > 3 && <button className="text-button" type="button" aria-expanded={more}
