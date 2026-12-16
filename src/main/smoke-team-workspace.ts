@@ -889,7 +889,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const topbarWasVisible = window.isVisible();
   try {
     window.showInactive();
-    for (const width of [1280, 1260, 1240, 1200, 1024, 960, 850, 760]) {
+    for (const width of [1280, 1260, 1240, 1200, 1024, 960, 850, 760, 700, 620, 430, 420]) {
       window.setSize(width, 800);
       await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       const topbar = await window.webContents.executeJavaScript(`(() => {
@@ -898,11 +898,13 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         const search = searchElement?.getBoundingClientRect();
         const pause = pauseElement?.getBoundingClientRect();
         const bar = document.querySelector('.topbar')?.getBoundingClientRect();
-        return search && pause && bar ? { viewportWidth: window.innerWidth, gap: pause.left - search.right,
+        const profile = document.querySelector('.topbar-actions .topbar-profile')?.getBoundingClientRect();
+        return search && pause && bar && profile ? { viewportWidth: window.innerWidth, gap: pause.left - search.right,
+          leftSpace: search.left - bar.left, rightSpace: Math.min(bar.right, window.innerWidth) - profile.right,
           centerOffset: Math.abs((search.left + search.right) / 2 - (bar.left + bar.right) / 2),
           searchPosition: getComputedStyle(searchElement).position, searchWidth: search.width,
           pauseWidth: pause.width } : null;
-      })()`) as { viewportWidth: number; gap: number; centerOffset: number;
+      })()`) as { viewportWidth: number; gap: number; leftSpace: number; rightSpace: number; centerOffset: number;
         searchPosition: string; searchWidth: number; pauseWidth: number } | null;
       if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
         writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT.replace(/\.png$/, `-${width}.png`), (await window.capturePage()).toPNG());
@@ -910,6 +912,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       // Center the visible field; the 38px compact button only needs clear space.
       if (!topbar || topbar.gap < 8 || (topbar.searchWidth > 50 && topbar.centerOffset > 2))
         throw new Error(`The project search overlaps Safe Stop at laptop width ${width}: ${JSON.stringify(topbar)}`);
+      if (topbar.leftSpace < 0 || topbar.rightSpace < 0)
+        throw new Error(`Team header actions exceed the window at width ${width}: ${JSON.stringify(topbar)}`);
     }
   } finally { window.setSize(topbarSize[0]!, topbarSize[1]!); if (!topbarWasVisible) window.hide(); }
   const screenshot = process.env.BRANCHLOOM_TEAM_WORKSPACE_SCREENSHOT;

@@ -74,13 +74,23 @@
   .brand strong { display: block; }
 }
 
+/* The compact search joins the action row. Let the title shrink before the controls. */
+@media (max-width: 1200px) {
+  .topbar-actions:has(.topbar-search-slot) { flex: none; gap: 8px; }
+}
+
 /* The project is already visible in the sidebar. Leave the remaining space for the view name. */
 @media (min-width: 601px) and (max-width: 800px) {
-  .topbar:has(.topbar-profile) { padding-inline: 16px; gap: 12px; }
-  .topbar-actions:has(.topbar-profile) { flex: none; gap: 6px; }
+  .topbar:has(.topbar-search-slot) { padding-inline: 16px; gap: 12px; }
   .topbar:has(.topbar-profile) .topbar-title { min-width: 0; }
   :root[data-theme] .topbar:has(.topbar-profile) .topbar-title h1 { display: block; }
   :root[data-theme] .topbar:has(.topbar-profile) .topbar-title h1 > :is(span:first-child, .topbar-breadcrumb-divider) { display: none; }
+}
+
+/* At the narrowest sidebar widths, use the same labelled icon as on mobile. */
+@media (min-width: 601px) and (max-width: 700px) {
+  .topbar-actions .project-pause-button { min-width: 32px; padding: 6px; justify-content: center; }
+  .topbar-actions .project-pause-button span { display: none; }
 }
 
 @media (max-width: 600px) {
@@ -90,7 +100,6 @@
   :root[data-theme] .brand:has(.brand-cloud) .brand-mark { height: 25px; }
   .brand-cloud { justify-content: center; font-size: 11px; }
   .brand-cloud svg { display: none; }
-  .topbar-actions:has(.topbar-profile) { gap: clamp(0px, calc((100vw - 350px) / 10), 8px); }
   .side-nav { display: flex; flex: 1; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0; scrollbar-width: thin; }
   .nav-primary, .nav-other, .nav-other-items { display: flex; flex: none; align-items: center; gap: 2px; padding: 0; margin: 0; border: 0; }
   .nav-other { border-left: 1px solid var(--border); padding-left: 5px; }
