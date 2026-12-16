@@ -1,11 +1,31 @@
+.main-area:has(> .view-area > .shared-ideas) { min-height: 0; }
 .shared-ideas { max-width: 760px; margin-inline: auto; padding: 32px 24px; font-size: 14px; line-height: 1.5; }
 .shared-ideas h2 { margin: 0 0 8px; font-size: 21px; font-weight: 580; }
 .shared-ideas > p { max-width: 68ch; margin: 0 0 24px; color: var(--muted); }
+.shared-idea-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.shared-idea-entry button { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; font-size: 14px; }
+.shared-idea-entry .shared-idea-new { flex: none; }
+.shared-idea-entry button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.shared-idea-entry button:active:not(:disabled) { transform: scale(.98); }
+.shared-idea-saved { display: grid; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.shared-idea-saved button { padding: 0; text-align: left; white-space: normal; }
+.shared-idea-saved button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .shared-ideas .ideas-ask textarea { font-size: 14px; }
 .shared-ideas .ideas-ask button { min-height: 40px; }
 .shared-ideas .ideas-ask :is(button,textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 650px) {
   .shared-ideas { padding: 16px; }
+  .shared-idea-entry { flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 12px; margin-bottom: 16px; }
+  .shared-idea-entry button { min-height: 44px; }
   .shared-ideas .ideas-ask button { min-height: 44px; }
 }
 @media (min-width: 1081px) {

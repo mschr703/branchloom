@@ -20,3 +20,7 @@
 .hosted-draft :is(input, textarea) { width: 100%; min-width: 0; padding: 9px 10px; font: inherit; }
 .hosted-draft textarea { resize: vertical; line-height: 1.5; }
 .hosted-draft footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 22px; }
+.hosted-draft :is(input, textarea, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) {
+  .hosted-draft :is(input, button) { min-height: 44px; }
+}

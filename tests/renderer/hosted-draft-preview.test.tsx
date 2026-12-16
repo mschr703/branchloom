@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HostedDraftPreview } from '../../src/renderer/components/HostedDraftPreview';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import { SharedIdeasView } from '../../src/renderer/components/SharedIdeasView';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { project: { id: 'one', name: 'Test', path: '/synthetic', createdAt: '' },
@@ -12,14 +13,17 @@ const snapshot = { project: { id: 'one', name: 'Test', path: '/synthetic', creat
   sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as ProjectSnapshot;
 const working = { member: { id: 'alice', workspaceId: 'ws', role: 'owner' },
   projects: [{ id: 'one', name: 'Hafen', canEditDraft: true }] };
+const editor = { ...working, member: { ...working.member, role: 'editor' } };
+const readOnly = { ...editor, projects: [{ ...working.projects[0]!, canEditDraft: false }] };
 
 let root: ReturnType<typeof createRoot>;
 const share = vi.fn(async (_input: unknown) => 'team-node');
 const workspace = vi.fn(async () => working);
+const link = vi.fn(async () => ({ workspaceId: 'ws' }));
 const onShared = vi.fn();
 const onLocal = vi.fn();
-function field(input: HTMLTextAreaElement, value: string) {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+function field(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 function button(title: string) {
@@ -33,11 +37,14 @@ const preview = <HostedDraftPreview projectId="one" workspaceId="ws" title="Hafe
 const dialogMethods = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
 beforeEach(() => {
   vi.clearAllMocks();
+  workspace.mockReset().mockResolvedValue(working);
+  share.mockReset().mockResolvedValue('team-node');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
+    agents: async () => [], brainstormIdeas: vi.fn(),
     workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null }),
     conversationAgent: async () => ({ settings: { agentId: 'codex' }, workflowId: null, overrideId: null }),
-    teamProjectLink: async () => ({ workspaceId: 'ws' }), teamWorkspace: workspace, shareBrainstormFeature: share,
+    teamProjectLink: link, teamWorkspace: workspace, shareBrainstormFeature: share,
     ideas: async () => [{ id: 'local-idea', title: 'Hafen', body: 'Ein Anleger', projectId: 'one', category: 'idea',
       updatedAt: '2026-01-02T00:00:00Z', turns: [{ role: 'assistant', text: 'Private idea transcript' }] }],
     discussProject: async () => ({ answer: 'Private answer', sources: [{ kind: 'task', sourceId: 'private-id',
@@ -105,6 +112,7 @@ it('shares a reviewed chat sketch without its private citations, answer or quest
 });
 
 it.each([{ ...working, member: { ...working.member, id: 'other' } },
+  editor,
   { ...working, projects: [{ ...working.projects[0], canEditDraft: false }] },
   { ...working, member: { ...working.member, workspaceId: 'changed' } },
 ])('refuses a session or scope change after review %#', async (changed) => {
@@ -126,4 +134,155 @@ it('retries the same mutation after a lost response and never falls back to loca
   expect(share.mock.calls[0]).toEqual(share.mock.calls[1]);
   expect(onShared).toHaveBeenCalledOnce();
   expect(onLocal).not.toHaveBeenCalled();
+});
+
+it('keeps local copies restricted to the linked owner even when an editor can write drafts', async () => {
+  workspace.mockResolvedValue(editor);
+  await act(async () => root.render(preview));
+  expect(document.querySelector('dialog input')).toBeNull();
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Ein Anleger');
+  await act(async () => root.render(null));
+  workspace.mockResolvedValue(working);
+  await act(async () => root.render(preview));
+  link.mockResolvedValueOnce({ workspaceId: 'another' });
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  expect(document.querySelector('dialog input')).toBeNull();
+  expect(share).not.toHaveBeenCalled();
+});
+
+function teamView(expectedMemberId = editor.member.id) {
+  let canLeave: (() => boolean) | undefined;
+  const view = <SharedIdeasView workspaceId="ws" projectId="one" expectedMemberId={expectedMemberId}
+    registerLeaveGuard={guard => { canLeave = guard; return () => { canLeave = undefined; }; }} onOpenWhiteboard={onShared} />;
+  return { render: () => act(async () => root.render(view)), canLeave: () => canLeave?.() };
+}
+const write = () => act(async () => button('Eigene Idee schreiben').click());
+const title = () => document.querySelector<HTMLInputElement>('dialog input')!;
+const body = () => document.querySelector<HTMLTextAreaElement>('dialog textarea')!;
+const fill = (name = 'Anlegestelle', text = 'Kurzer Weg') => act(async () => {
+  field(title(), name);
+  field(body(), text);
+});
+
+it('lets an editor without an agent write a separate blank draft and open only the confirmed node', async () => {
+  workspace.mockResolvedValue(editor);
+  const view = teamView();
+  await view.render();
+  const message = document.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
+  await act(async () => field(message, 'Unsent personal question'));
+  expect(button('Privat besprechen').disabled).toBe(true);
+  await write();
+  expect(view.canLeave()).toBe(false);
+  expect(document.activeElement).toBe(title());
+  expect([title().value, body().value]).toEqual(['', '']);
+  const save = button('Im Team-Whiteboard teilen');
+  expect(save.disabled).toBe(true);
+  await fill('a'.repeat(121));
+  expect(save.disabled).toBe(true);
+  await fill('Name', 'b'.repeat(601));
+  expect(save.disabled).toBe(true);
+  await fill(' Anlegestelle ', ' Kurzer Weg ');
+  expect(share).not.toHaveBeenCalled();
+  await act(async () => { save.click(); save.click(); });
+  expect(share).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'one', expectedMemberId: editor.member.id,
+    title: 'Anlegestelle', body: 'Kurzer Weg', mutationId: expect.any(String) });
+  expect(message.value).toBe('Unsent personal question');
+  expect(document.querySelector('.shared-idea-saved')?.getAttribute('data-node-id')).toBe('team-node');
+  expect(document.querySelector('.shared-idea-saved')?.textContent).toContain('Anlegestelle');
+  expect(onShared).not.toHaveBeenCalled();
+  await act(async () => button('Entwurf im Whiteboard öffnen').click());
+  expect(onShared).toHaveBeenCalledExactlyOnceWith('team-node');
+  expect(window.studio.brainstormIdeas).not.toHaveBeenCalled();
+  expect(onLocal).not.toHaveBeenCalled();
+  expect(link).not.toHaveBeenCalled();
+  await act(async () => field(message, ''));
+});
+
+it('keeps unsent text on escape until discard is confirmed and retries an uncertain share with one mutation', async () => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal('confirm', confirm);
+  workspace.mockResolvedValue(editor);
+  await teamView().render(); await write(); await fill();
+  await act(async () => { document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(title().value).toBe('Anlegestelle');
+  await act(async () => button('Abbrechen').click());
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(share).not.toHaveBeenCalled();
+  await write(); await fill();
+  share.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  expect(document.querySelector('.shared-idea-saved')).toBeNull();
+  expect(body().readOnly).toBe(true);
+  await act(async () => button('Erneut versuchen').click());
+  expect(share.mock.calls[0]).toEqual(share.mock.calls[1]);
+  expect(document.querySelector('.shared-idea-saved')).toBeTruthy();
+});
+
+it('offers no manual sharing to readers and clears an open draft when editing rights disappear', async () => {
+  workspace.mockResolvedValue(editor);
+  await teamView().render(); await write(); await fill();
+  workspace.mockResolvedValue(readOnly);
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(document.querySelector('dialog, .shared-idea-new')).toBeNull();
+  expect(document.querySelector('.ideas-ask textarea')).not.toBeNull();
+  workspace.mockResolvedValue(editor);
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(document.querySelector('dialog')).toBeNull();
+  await write();
+  expect([title().value, body().value]).toEqual(['', '']);
+  expect(share).not.toHaveBeenCalled();
+});
+
+it.each([readOnly, { ...editor, projects: [] }, { ...editor, member: { ...editor.member, id: 'next' } },
+  { ...editor, member: { ...editor.member, revokedAt: '2026-01-02T00:00:00Z' } },
+])('rechecks the original writer, project and rights at the share click %#', async (changed) => {
+  workspace.mockResolvedValue(editor);
+  await teamView().render(); await write(); await fill();
+  workspace.mockResolvedValue(changed);
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  expect(document.querySelector('dialog [role="alert"]')).toBeTruthy();
+  expect(title()).toBeNull();
+  expect(share).not.toHaveBeenCalled();
+  expect(onShared).not.toHaveBeenCalled();
+});
+
+it('does not expose a late confirmation to a different team member', async () => {
+  workspace.mockResolvedValue(editor);
+  let finish!: (id: string) => void;
+  share.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await teamView().render(); await write(); await fill();
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  expect(button('Schließen').disabled).toBe(true);
+  workspace.mockResolvedValue({ ...editor, member: { ...editor.member, id: 'next' } });
+  await teamView('next').render();
+  await act(async () => finish('delayed'));
+  expect(document.querySelector('dialog, .shared-idea-saved')).toBeNull();
+  expect(onShared).not.toHaveBeenCalled();
+  await write();
+  expect([title().value, body().value]).toEqual(['', '']);
+});
+
+it('hides the reviewed draft after an explicit denial from the final write guard', async () => {
+  workspace.mockResolvedValue(editor);
+  share.mockRejectedValueOnce(new Error('Zugriff oder Teamkonto hat sich geändert. Bitte neu laden.'));
+  await teamView().render(); await write(); await fill();
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  expect(document.querySelector('dialog [role="alert"]')).toBeTruthy();
+  expect(document.querySelector('dialog input, dialog textarea, dialog .primary-button, .shared-idea-saved')).toBeNull();
+  expect(onShared).not.toHaveBeenCalled();
+});
+
+it('allows writing while profiles are pending and cancels a late access check before sending', async () => {
+  vi.spyOn(window.studio, 'agents').mockImplementation(() => new Promise(() => {}));
+  workspace.mockResolvedValue(editor);
+  await teamView().render(); await write(); await fill();
+  let confirm!: (value: typeof editor) => void;
+  workspace.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+  await act(async () => button('Im Team-Whiteboard teilen').click());
+  workspace.mockResolvedValue({ ...editor, member: { ...editor.member, id: 'next' } });
+  await teamView('next').render();
+  await act(async () => confirm(editor));
+  expect(document.querySelector('dialog, .shared-idea-saved')).toBeNull();
+  expect(share).not.toHaveBeenCalled();
+  expect(onShared).not.toHaveBeenCalled();
 });
