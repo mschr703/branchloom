@@ -13,6 +13,7 @@ import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
 import { DesignGuidePanel, hasLocalDesignInput } from './DesignGuidePanel';
 import { DesignProofs } from './DesignProofs';
+import { TeamDesignProofs } from './TeamDesignProofs';
 import type { Card, Column, ProjectQaCapture, ProjectQaCaptureIndex, QueueState } from '../../shared/types';
 import type { ProjectWireframeIndex } from '../../shared/card-wireframe';
 import './design-inspection.css';
@@ -27,7 +28,7 @@ const nextFrameOrTimeout = (): Promise<void> => new Promise((resolve) => {
   frame = requestAnimationFrame(finish);
 });
 
-export function DesignInspectionView({ projectId, active, cards, startCardId, columns, queueState, onOpenCard,
+export function DesignInspectionView({ projectId, workspaceId, active, cards, startCardId, columns, queueState, onOpenCard,
   onOpenQaReport, onOpenQaSetup, onCreated, onOpenAgents, registerLeaveGuard }: {
   projectId: string; active: boolean; cards: Card[]; startCardId?: string | null; columns: Column[]; queueState: QueueState;
   onOpenCard: (cardId: string) => void | Promise<void>;
@@ -35,6 +36,7 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
   onOpenQaSetup?: (cardId: string) => void;
   onOpenAgents?: () => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
+  workspaceId?: string;
   onCreated: () => void | Promise<void>;
 }) {
   const [url, setUrl] = useState('');
@@ -267,6 +269,8 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
     <div hidden={workspaceMode !== 'overview'}>
       {workspaceMode === 'overview' && active && <DesignProofs key={projectId} projectId={projectId}
         onOpenCard={onOpenCard} onQa={onOpenQaSetup} refresh={overviewRevision} />}
+      {workspaceMode === 'overview' && active && workspaceId &&
+        <TeamDesignProofs hosted key={[workspaceId, projectId, overviewRevision].join('/')} scope={{ workspaceId, projectId }} />}
       <DesignProjectOverview key={projectId} cards={cards}
         index={wireframeIndex?.projectId === projectId ? wireframeIndex.index : null}
         captures={qaCaptureIndex?.projectId === projectId ? qaCaptureIndex.index : null}

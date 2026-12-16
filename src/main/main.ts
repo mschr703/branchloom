@@ -1543,6 +1543,8 @@ function installIpc(): void {
     return removeLocalProof(db, projectId, runId, { workspaceId: snapshot.workspaceId, memberId: snapshot.memberId });
   });
   bind('sharedProofs', (input: Parameters<StudioAPI['sharedProofs']>[0]) => teamRemoteClient.sharedProofs(input));
+  bind('hostedDesignProofs', (input: Parameters<StudioAPI['hostedDesignProofs']>[0]) => teamLocalService!.hostedDesignProofs(input));
+  bind('hostedDesignProofImage', (input: Parameters<StudioAPI['hostedDesignProofImage']>[0]) => teamLocalService!.hostedDesignProofImage(input));
   bind('sharedProofImage', (input: Parameters<StudioAPI['sharedProofImage']>[0]) => teamRemoteClient.sharedProofImage(input));
   bind('previewTeamProof', (input: Parameters<StudioAPI['previewTeamProof']>[0]) => teamProofPreview.preview(input));
   bind('publishTeamProof', (input: Parameters<StudioAPI['publishTeamProof']>[0]) => teamProofPreview.publish(input));

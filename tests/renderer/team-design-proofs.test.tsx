@@ -10,7 +10,7 @@ const runId = 'local-run', title = 'Getränkeautomat', revision = 2;
 const local = { sessionId: runId, source: 'agent', image: 'data:image/png;base64,aa', cardTitle: title,
   cardId: 'card', capturedAt: new Date().toISOString(), revision };
 
-async function render(owner = false, draw = true) {
+async function render(owner = false, draw = true, hosted = false) {
   const node = document.createElement('div'), root = createRoot(node);
   document.body.append(node);
   const item = { runId, revision, cardTitle: title, cardId: 'card', memberName: 'Member', expiresAt: Date.now() + 120_000 };
@@ -19,7 +19,9 @@ async function render(owner = false, draw = true) {
   let list = owner ? shared : empty;
   const studio = {
     teamDesignProofs: async () => owner ? [] : [local],
-    sharedProofs: async () => list,
+    sharedProofs: vi.fn(async () => list),
+    hostedDesignProofs: vi.fn(async () => ({ ...list, canShare: false })),
+    hostedDesignProofImage: vi.fn(async () => ({ picture, runId, expiresAt: item.expiresAt })),
     sharedProofImage: vi.fn(async () => ({ picture, runId, expiresAt: item.expiresAt })),
     previewTeamProof: vi.fn(async () => ({ token: 'once', picture, revision, cardTitle: title, expiresAt: item.expiresAt })),
     publishTeamProof: vi.fn(async () => list = shared),
@@ -31,7 +33,9 @@ async function render(owner = false, draw = true) {
   const putImageData = vi.fn();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(draw ?
     { createImageData: () => ({ data: new Uint8ClampedArray(480 * 300 * 4) }), putImageData } as unknown as CanvasRenderingContext2D : null);
-  await act(async () => { root.render(<TeamDesignProofs scope={scope} projectName="Testprojekt" />); });
+  await act(async () => { root.render(hosted
+    ? <TeamDesignProofs hosted scope={{ workspaceId: scope.workspaceId, projectId: scope.projectId }} />
+    : <TeamDesignProofs scope={scope} projectName="Testprojekt" />); });
   const click = async (label: string) => {
     await act(async () => { [...node.querySelectorAll('button')].find(button => button.textContent === label)!.click(); });
   };
@@ -68,6 +72,26 @@ it('does not permit sharing if the preview failed to draw', async () => {
     await f.click('Bild für Owner prüfen');
     expect(f.node.textContent).toContain('nicht anzeigen');
     await f.click('Dieses Bild mit dem Owner teilen');
+    expect(f.studio.publishTeamProof).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('uses only read-only local owner operations, fetches on demand and hides a revoked capture', async () => {
+  const f = await render(true, true, true);
+  try {
+    expect(f.studio.hostedDesignProofs).toHaveBeenCalledWith({ workspaceId: scope.workspaceId, projectId: scope.projectId });
+    expect(f.studio.hostedDesignProofImage).not.toHaveBeenCalled();
+    expect(f.node.textContent).toContain(title);
+    expect(f.node.textContent).not.toMatch(/Freigabe aufheben|Bild für Owner prüfen|gesperrt/);
+    await f.click('Bild ansehen');
+    expect(f.studio.hostedDesignProofImage).toHaveBeenCalledWith({ ...scope, runId, revision });
+    expect(f.putImageData).toHaveBeenCalledOnce();
+    f.studio.hostedDesignProofs.mockRejectedValueOnce(new Error('Zugriff fehlt'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(f.node.querySelector('canvas')).toBeNull();
+    expect(f.node.textContent).not.toContain(title);
+    expect(f.studio.sharedProofs).not.toHaveBeenCalled();
+    expect(f.studio.sharedProofImage).not.toHaveBeenCalled();
     expect(f.studio.publishTeamProof).not.toHaveBeenCalled();
   } finally { await f.close(); }
 });

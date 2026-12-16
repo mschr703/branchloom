@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PROOF_DENIED, PROOF_HEIGHT, PROOF_MAX, PROOF_TTL, PROOF_UNAVAILABLE, PROOF_WIDTH, validProofPixels,
-  type ProofImage, type ProofList, type ProofPreview, type ProofScope } from '../../shared/team-design-proofs';
+  type HostedProofScope, type ProofImage, type ProofList, type ProofPreview, type ProofScope } from '../../shared/team-design-proofs';
 import { DesignProofs } from './DesignProofs';
 
 function ReviewImage({ picture, title, onReady }: { picture: string; title: string; onReady?: () => void }) {
@@ -36,9 +36,12 @@ function reason(error: unknown) {
 }
 
 type Pending = ProofPreview & { runId: string };
-export function TeamDesignProofs({ scope, projectName }: { scope: ProofScope; projectName: string }) {
+type Props = { hosted?: false; scope: ProofScope; projectName: string }
+  | { hosted: true; scope: HostedProofScope; projectName?: never };
+export function TeamDesignProofs({ scope, projectName, hosted }: Props) {
   const [list, setList] = useState<ProofList>();
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending>();
   const [ready, setReady] = useState('');
@@ -61,26 +64,29 @@ export function TeamDesignProofs({ scope, projectName }: { scope: ProofScope; pr
   }, [image]);
 
   useEffect(() => {
-    if (!window.studio.sharedProofs || busy) return;
+    if (busy || (!hosted && !window.studio.sharedProofs)) return;
     let active = true;
     const load = async () => {
       const request = ++sequence.current;
       try {
-        const result = await window.studio.sharedProofs(scope);
+        const result = hosted ? await window.studio.hostedDesignProofs(scope) : await window.studio.sharedProofs(scope);
         if (!active || request !== sequence.current) return;
-        setList(result);
+        if (result.workspaceId !== scope.workspaceId || result.projectId !== scope.projectId ||
+          (hosted ? !result.owner : result.expectedMemberId !== scope.expectedMemberId)) throw new Error(PROOF_DENIED);
+        setLoadError(''); setList(result);
         setPending(current => current && result.canShare && result.approvedRevision === current.revision &&
           !result.items.some(item => item.runId === current.runId) ? current : undefined);
         setImage(current => current && result.owner && result.items.some(item => item.runId === current.runId) ? current : undefined);
       } catch (error) {
         if (!active || request !== sequence.current) return;
-        setList(undefined); setPending(undefined); setImage(undefined); setError(reason(error));
+        setList(undefined); setPending(undefined); setImage(undefined); setLoadError(reason(error));
       }
     };
     void load();
     const timer = setInterval(load, 20_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [scope.workspaceId, scope.projectId, scope.expectedMemberId, busy]);
+    window.addEventListener('focus', load);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', load); };
+  }, [scope.workspaceId, scope.projectId, hosted, hosted ? null : scope.expectedMemberId, busy]);
 
   async function act(action: () => Promise<void>) {
     if (busy) return;
@@ -91,7 +97,7 @@ export function TeamDesignProofs({ scope, projectName }: { scope: ProofScope; pr
   }
 
   return <>
-    <DesignProofs projectId={scope.projectId} team={scope}
+    {!hosted && <DesignProofs projectId={scope.projectId} team={scope}
       onRemoved={runId => setPending(current => current?.runId === runId ? undefined : current)} renderActions={item => {
       if (!list?.approvedRevision || !list.canShare || item.source !== 'agent' ||
         list.items.some(proof => proof.runId === item.sessionId)) return null;
@@ -116,13 +122,13 @@ export function TeamDesignProofs({ scope, projectName }: { scope: ProofScope; pr
             })}>Dieses Bild mit dem Owner teilen</button>
         </div>
       </div>;
-    }} />
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    }} />}
+    {(loadError || error) && <p className="inline-error" role="alert">{loadError || error}</p>}
     {list?.approvedRevision && <section className="design-proofs" aria-label="Bildfreigaben">
       <h3>{list.owner ? 'Für dich freigegebene Bilder' : 'Deine Bildfreigaben'}</h3>
       <p>Regeln v{list.approvedRevision} · Maximal {PROOF_MAX} Bilder pro Projekt für bis zu sieben Tage ab Laufende.
         Bei einem Regelwechsel werden die Freigaben entfernt.</p>
-      {!list.canShare && <p>Teilen ist derzeit gesperrt. Bitte den Owner, die Ergebnisfreigabe und den Projektstatus zu prüfen.</p>}
+      {!hosted && !list.canShare && <p>Teilen ist derzeit gesperrt. Bitte den Owner, die Ergebnisfreigabe und den Projektstatus zu prüfen.</p>}
       {!list.items.length && <p>Noch keine Bilder freigegeben.</p>}
       {list.items.map(item => <article className="design-proof-entry" key={item.runId}>
         <strong>{item.cardTitle}</strong>
@@ -132,12 +138,16 @@ export function TeamDesignProofs({ scope, projectName }: { scope: ProofScope; pr
         <div className="design-proof-actions">
           {list.owner && <button className="text-button" type="button" disabled={busy}
             aria-expanded={image?.runId === item.runId} onClick={() => void act(async () => {
-              setImage(image?.runId === item.runId ? undefined : await window.studio.sharedProofImage({ ...scope, runId: item.runId }));
+              if (image?.runId === item.runId) { setImage(undefined); return; }
+              setImage(hosted
+                ? await window.studio.hostedDesignProofImage({ ...scope, expectedMemberId: list.expectedMemberId,
+                    runId: item.runId, revision: item.revision })
+                : await window.studio.sharedProofImage({ ...scope, runId: item.runId }));
             })}>{image?.runId === item.runId ? 'Bild schließen' : 'Bild ansehen'}</button>}
-          <button className="text-button" type="button" disabled={busy} onClick={() => void act(async () => {
+          {!hosted && <button className="text-button" type="button" disabled={busy} onClick={() => void act(async () => {
             setList(await window.studio.removeTeamProof({ ...scope, runId: item.runId }));
             if (item.runId === image?.runId) setImage(undefined);
-          })}>Freigabe aufheben</button>
+          })}>Freigabe aufheben</button>}
         </div>
       </article>)}
     </section>}

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { DesignProofCollector } from '../../src/main/design-proofs';
@@ -12,6 +12,7 @@ import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TeamProofPreview } from '../../src/main/team-proof-preview';
+import { TeamLocalService } from '../../src/main/team-local-service';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from '../../src/main/team-design-proofs';
 import { PROOF_DENIED, PROOF_MAX, PROOF_TTL, PROOF_UNAVAILABLE } from '../../src/shared/team-design-proofs';
 import { acceptTeamMemberInvite, claimTeamMemberRun, createTeamWorkspace, createTeamMemberInvite, reportTeamMemberRun,
@@ -155,6 +156,51 @@ it('checks run success, card, actor, device, access, rule version, retention and
     pruneDesignProofs(f.server.db, Date.now() + PROOF_TTL);
     expect(f.server.db.prepare('SELECT 1 FROM shared_design_proofs').get()).toBeUndefined();
   } finally { f.close(); }
+}, 60_000);
+
+it('allows a verified local owner to read only confirmed current shares without starting the coordinator', async () => {
+  const f = fixture();
+  const connections = new TeamConnectionStore(f.root, secure);
+  const host = new TeamLocalService(f.server, connections);
+  const start = vi.spyOn(TeamCoordinatorHttp.prototype, 'start').mockRejectedValue(new Error('unexpected coordinator start'));
+  try {
+    const saved = { workspaceId: f.scope.workspaceId, memberId: f.owner.owner.id, credential: f.owner.credential,
+      displayName: 'Owner', role: 'owner' as const, coordinatorUrl: 'http://127.0.0.1:48213' };
+    const scope = { projectId: f.projectId, workspaceId: f.scope.workspaceId };
+    const command = f.finish();
+    const key = { ...f.ownerScope, runId: command.runId, revision: command.revision };
+    await expect(host.hostedDesignProofs(scope)).rejects.toThrow(PROOF_DENIED);
+    await connections.save(saved);
+    expect((await host.hostedDesignProofs(scope)).items).toHaveLength(0);
+    await expect(host.hostedDesignProofImage(key)).rejects.toThrow(PROOF_UNAVAILABLE);
+    changeSharedProof(f.server, f.member.credential, f.projectId, command, Date.now());
+    const list = await host.hostedDesignProofs(scope);
+    expect(list).toMatchObject({ ...f.ownerScope, owner: true, canShare: false, approvedRevision: 2,
+      items: [{ runId: key.runId, memberId: f.member.member.id, cardId: f.card.id, revision: 2 }] });
+    expect(list.items[0]).not.toHaveProperty('picture');
+    expect((await host.hostedDesignProofImage(key)).picture === picture).toBe(true);
+    await expect(host.hostedDesignProofImage({ ...key, revision: 3 })).rejects.toThrow(PROOF_UNAVAILABLE);
+    await expect(host.hostedDesignProofImage({ ...key, runId: randomUUID() })).rejects.toThrow(PROOF_UNAVAILABLE);
+    await expect(host.hostedDesignProofImage({ ...key, expectedMemberId: f.member.member.id })).rejects.toThrow(PROOF_DENIED);
+    for (const other of [{ workspaceId: randomUUID() }, { projectId: randomUUID() }]) {
+      await expect(host.hostedDesignProofs({ ...scope, ...other })).rejects.toThrow(PROOF_DENIED);
+      await expect(host.hostedDesignProofImage({ ...key, ...other })).rejects.toThrow(PROOF_DENIED);
+    }
+    // A saved role label alone cannot authorize an actual member credential.
+    await connections.save({ ...saved, memberId: f.member.member.id, credential: f.member.credential });
+    await expect(host.hostedDesignProofs(scope)).rejects.toThrow(PROOF_DENIED);
+    await expect(host.hostedDesignProofImage(key)).rejects.toThrow(PROOF_DENIED);
+    await connections.save(saved);
+    f.grant(false);
+    await expect(host.hostedDesignProofImage(key)).rejects.toThrow(PROOF_UNAVAILABLE);
+    f.grant(true);
+    const next = f.finish();
+    changeSharedProof(f.server, f.member.credential, f.projectId, next, Date.now());
+    decideDesignGuide(f.server, { ...scope, expectedRevision: 2, action: 'revoke' });
+    expect((await host.hostedDesignProofs(scope)).items).toHaveLength(0);
+    await expect(host.hostedDesignProofImage({ ...key, runId: next.runId })).rejects.toThrow(PROOF_UNAVAILABLE);
+    expect(start).not.toHaveBeenCalled();
+  } finally { start.mockRestore(); await host.close(); f.close(); }
 }, 60_000);
 
 it('destroys shared images on membership revocation', () => {

@@ -64,6 +64,33 @@ it('refreshes all three sources on demand and opens the precise saved browser re
   }
 });
 
+it('shows only verified team shares in a linked local overview and clears them on deactivation', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  const scope = { workspaceId: 'host-workspace', projectId: 'host-project' };
+  const hostedDesignProofs = vi.fn(async () => ({ ...scope, expectedMemberId: 'host-owner', owner: true, canShare: false,
+    approvedRevision: 3, items: [{ runId: 'member-run', cardTitle: 'Reviewed scene', memberName: 'Member', revision: 3,
+      expiresAt: Date.now() + 120_000 }] }));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    designSelections: async () => [], onDesignSelection: () => () => undefined, hostedDesignProofs,
+    listProjectWireframes: async () => ({ items: [] }), listProjectQaCaptures: async () => ({ items: [] }),
+    designInspectionSetBounds: async () => undefined,
+    designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false }),
+  });
+  const view = (workspaceId?: string, active = true) => <DesignInspectionView projectId={scope.projectId} workspaceId={workspaceId}
+    active={active} cards={[]} columns={[]} queueState="off" onOpenCard={() => undefined} onCreated={() => undefined} />;
+  try {
+    await act(async () => root.render(view()));
+    expect(hostedDesignProofs).not.toHaveBeenCalled();
+    await act(async () => root.render(view(scope.workspaceId)));
+    expect(hostedDesignProofs).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(mount.textContent).toContain('Reviewed scene');
+    await act(async () => root.render(view(scope.workspaceId, false)));
+    expect(mount.textContent).not.toContain('Reviewed scene');
+  } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
+});
+
 it('restores a local design question and rule draft after opening Agents, scoped to project, workspace and revision', async () => {
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);

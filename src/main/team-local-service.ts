@@ -1,5 +1,7 @@
 import type { StudioStore } from './store';
 import { projectCoordinationLinks } from './team-coordination';
+import { listSharedProofs, readSharedProof } from './team-design-proofs';
+import { proofId, PROOF_DENIED, PROOF_UNAVAILABLE, type HostedProofKey, type HostedProofScope } from '../shared/team-design-proofs';
 import type { TeamCoordinationLink } from '../shared/team-coordination';
 import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection,
   type TeamConnectionSecret } from './team-connection-store';
@@ -116,6 +118,26 @@ export class TeamLocalService {
   async hostedProjectOwner(projectId: string): Promise<{ workspaceId: string } | null> {
     const owned = await this.ownedProject(projectId);
     return owned ? { workspaceId: owned.row.id } : null;
+  }
+
+  /** Read only the original member's confirmed shares, even when hosting is stopped. */
+  async hostedDesignProofs({ workspaceId, projectId }: HostedProofScope) {
+    if (!proofId(workspaceId) || !proofId(projectId)) throw new Error(PROOF_DENIED);
+    const owned = await this.ownedProject(projectId).catch(() => null);
+    if (!owned || owned.row.id !== workspaceId) throw new Error(PROOF_DENIED);
+    const list = listSharedProofs(this.store, owned.connection.credential, projectId, Date.now());
+    if (!list.owner || list.workspaceId !== workspaceId || list.expectedMemberId !== owned.connection.memberId)
+      throw new Error(PROOF_DENIED);
+    return { ...list, canShare: false };
+  }
+
+  async hostedDesignProofImage({ workspaceId, projectId, expectedMemberId, runId, revision }: HostedProofKey) {
+    if (![workspaceId, projectId, expectedMemberId, runId].every(proofId)) throw new Error(PROOF_DENIED);
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new Error(PROOF_UNAVAILABLE);
+    const owned = await this.ownedProject(projectId).catch(() => null);
+    if (!owned || owned.row.id !== workspaceId || owned.connection.memberId !== expectedMemberId)
+      throw new Error(PROOF_DENIED);
+    return readSharedProof(this.store, owned.connection.credential, projectId, runId, Date.now(), revision);
   }
 
   /** Read and assign through the saved owner credential without starting a stopped coordinator. */

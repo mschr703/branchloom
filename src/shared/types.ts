@@ -770,6 +770,8 @@ export interface StudioAPI {
   removeLocalProof(input: { projectId: string; runId: string; team?: import('./team-design-proofs').ProofScope }): Promise<void>;
   teamDesignProofs(input: import('./design-guide').TeamDesignScope): Promise<import('./design-guide').DesignProof[]>;
   sharedProofs(input: import('./team-design-proofs').ProofScope): Promise<import('./team-design-proofs').ProofList>;
+  hostedDesignProofs(input: import('./team-design-proofs').HostedProofScope): Promise<import('./team-design-proofs').ProofList>;
+  hostedDesignProofImage(input: import('./team-design-proofs').HostedProofKey): Promise<import('./team-design-proofs').ProofImage>;
   sharedProofImage(input: import('./team-design-proofs').ProofKey): Promise<import('./team-design-proofs').ProofImage>;
   previewTeamProof(input: import('./team-design-proofs').ProofKey): Promise<import('./team-design-proofs').ProofPreview>;
   publishTeamProof(input: string): Promise<import('./team-design-proofs').ProofList>;

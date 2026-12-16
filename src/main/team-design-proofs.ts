@@ -92,12 +92,13 @@ export function listSharedProofs(store: StudioStore, credential: string, project
   return store.db.transaction(() => visible(store, credential, projectId, now))();
 }
 
-export function readSharedProof(store: StudioStore, credential: string, projectId: string, runId: string, now: number): ProofImage {
+export function readSharedProof(store: StudioStore, credential: string, projectId: string, runId: string, now: number,
+  expectedRevision?: number): ProofImage {
   return store.db.transaction(() => {
     const list = visible(store, credential, projectId, now);
     if (!list.owner) throw new Error(denied);
     const item = list.items.find(proof => proof.runId === runId);
-    if (!item) throw new Error(PROOF_UNAVAILABLE);
+    if (!item || expectedRevision !== undefined && expectedRevision !== item.revision) throw new Error(PROOF_UNAVAILABLE);
     const row = store.db.prepare('SELECT rgb FROM shared_design_proofs WHERE run_id = ? AND project_id = ?')
       .get(runId, projectId) as { rgb: Buffer };
     const picture = row.rgb.toString('base64');

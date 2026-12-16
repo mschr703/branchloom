@@ -8,6 +8,8 @@ export const PROOF_DENIED = 'Für diese Aufnahme fehlt die Berechtigung. Prüfe 
 
 export type ProofScope = { projectId: string; workspaceId: string; expectedMemberId: string };
 export type ProofKey = ProofScope & { runId: string };
+export type HostedProofScope = Pick<ProofScope, 'workspaceId' | 'projectId'>;
+export type HostedProofKey = ProofKey & { revision: number };
 export type ProofShare = ProofKey & { action: 'share'; deviceId: string; cardId: string; revision: number; picture: string };
 export type ProofCommand = ProofShare | (ProofKey & { action: 'remove' });
 export interface SharedProof {
