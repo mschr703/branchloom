@@ -61,6 +61,7 @@ if (!process.versions.electron) {
     const desktop = await captureJointPage(files, 'index.html', 'desktop', false);
     assert.equal(desktop.kind, 'image');
     assert.equal(desktop.incomplete, true);
+    assert.equal(desktop.linkCheck, undefined);
     assert.deepEqual(desktop.links.map(link => link.page), ['pages/item one.html']);
     const image = nativeImage.createFromDataURL(desktop.image);
     assert.equal(image.getSize().width, 1280);
@@ -72,8 +73,38 @@ if (!process.versions.electron) {
     assert.deepEqual(mobile.links.map(link => link.page), ['index.html']);
     const shell = await captureJointPage(files, 'app.html', 'desktop', false);
     assert.equal(shell.kind, 'script-shell');
+    const navigation = html('<!doctype html><body>' +
+      '<a href="pages/item%20one.html"><span>Item</span></a>' +
+      '<a href="retired.html">Earlier page</a><a href="./retired.html">Again</a>' +
+      '<a href="pages/item%20one.html?x=1">Query</a><a href="retired.html#section">Fragment</a>' +
+      '<a href="' + other + '/other.html">External</a><a download href="save.html">Download</a>' +
+      '<a href="dynamic.html" data-route="redirect">Interactive</a><a href="hidden.html" hidden>Hidden</a>' +
+      '<a href="empty.html"><img width="30" height="20"></a><a href="nothing.html"><svg width="8" height="8"></svg></a>' +
+      '<a href="disabled.html" aria-disabled="true">Disabled</a><a href="blur.html" style="filter:opacity(0)">Blur</a>' +
+      '<div style="opacity:0"><a href="transparent.html">Hidden</a></div>' +
+      '<a style="color:transparent" href="clear.html">Hidden</a>' +
+      '<div style="height:0;overflow:hidden"><a href="closed.html">Closed</a></div>');
+    const current = new Map([['index.html', navigation], ['pages/item one.html', files.get('pages/item one.html')]]);
+    const base = new Map([...current, ['retired.html', html('<p>Before</p>')]]);
+    const before = await captureJointPage(base, 'index.html', 'desktop', false);
+    const after = await captureJointPage(current, 'index.html', 'desktop', false);
+    assert.deepEqual(before.linkCheck, { present: ['pages/item one.html', 'retired.html'], missing: [], limited: false });
+    assert.deepEqual(after.linkCheck, { present: ['pages/item one.html'], missing: ['retired.html'], limited: false });
+    assert.deepEqual(after.links.map(link => link.page), ['pages/item one.html']);
+    const partial = await captureJointPage(current, 'index.html', 'mobile', true);
+    assert.equal(partial.linkCheck, undefined);
+    assert.deepEqual(partial.links.map(link => link.page), ['pages/item one.html']);
+    current.set('index.html', html('<body style="height:3000px"><a href="missing.html">Missing</a>'));
+    const clipped = await captureJointPage(current, 'index.html', 'desktop', false);
+    assert.equal(clipped.clipped, true);
+    assert.equal(clipped.linkCheck, undefined);
+    current.set('index.html', html('<base href="other/"><a href="pages/item%20one.html">Item</a>'));
+    const ambiguous = await captureJointPage(current, 'index.html', 'desktop', false);
+    assert.equal(ambiguous.incomplete, true);
+    assert.equal(ambiguous.linkCheck, undefined);
+    assert.deepEqual(ambiguous.links, []);
     assert.equal(BrowserWindow.getAllWindows().length, 0);
-    assert.equal(sessions.size, 3);
+    assert.equal(sessions.size, 8);
     assert.equal(requests, 0);
     console.log('TEAM_JOINT_PROJECT_OK');
     sentinel.close();

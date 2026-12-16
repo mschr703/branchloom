@@ -15,9 +15,18 @@ export interface JointProjectLink {
   height: number;
 }
 
+export const JOINT_PAGE_LINK_LIMIT = 64;
+
+/** Distinct local HTML targets in one snapshot. Presence does not mean the target was rendered. */
+export interface JointProjectLinkCheck {
+  present: string[];
+  missing: string[];
+  limited: boolean;
+}
+
 export type JointProjectFrame =
   | { kind: 'image'; image: string; width: number; height: number; links: JointProjectLink[];
-      clipped: boolean; incomplete: boolean }
+      clipped: boolean; incomplete: boolean; linkCheck?: JointProjectLinkCheck }
   | { kind: 'missing' | 'unavailable' | 'legacy' | 'failed' | 'script-shell' };
 
 export interface JointProjectDiff {

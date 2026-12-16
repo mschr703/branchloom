@@ -172,3 +172,54 @@ it('aligns separated edits, final newline and CRLF, and limits oversized lines',
   expect(diff('a\r\n', 'a').lines.map(l => l.text)).toEqual(['a␍', 'a  ⟨ohne Zeilenumbruch⟩']);
   expect(diff('old', 'x'.repeat(90_000)).state).toBe('truncated');
 });
+
+function inspectLinks(hrefs: string[]) {
+  const strings: string[] = [];
+  const key = (value: string) => strings.push(value) - 1;
+  const nodes = { nodeName: [] as number[], attributes: [] as number[][], parentIndex: [] as number[] };
+  const layout = { nodeIndex: [] as number[], bounds: [] as number[][], text: [] as number[], styles: [] as number[][] };
+  const style = ['visible', 'auto', '1', 'visible', 'none', 'auto', 'none', 'none', 'visible', 'visible',
+    'rgb(0, 0, 0)', '14px'].map(key);
+  for (const href of hrefs) {
+    const node = nodes.nodeName.length;
+    nodes.nodeName.push(key('A'), key('#text'));
+    nodes.attributes.push([key('href'), key(href)], []);
+    nodes.parentIndex.push(-1, node);
+    layout.nodeIndex.push(node, node + 1);
+    layout.bounds.push([5, 12, 100, 20], [5, 12, 100, 20]);
+    layout.styles.push(style, style);
+    layout.text.push(-1, key('Visible'));
+  }
+  const files = new Map(['docs/current.html', 'docs/item one.html', 'index.html'].map(path =>
+    [path, { mime: 'text/html', bytes: Buffer.alloc(0) }]));
+  const check = { present: [], missing: [], limited: false };
+  const links = capture.localPageLinks({ strings, documents: [{ nodes, layout }] },
+    'https://fixture.invalid/docs/current.html', files, 1280, 800, check);
+  return { ...check, buttons: links.map(link => link.page) };
+}
+
+it('resolves against the selected page, deduplicates targets and keeps only existing destinations clickable', () => {
+  expect(inspectLinks(['item%20one.html', './item one.html', '/', 'current.html', 'lost.htm', './lost.htm', 'other/']))
+    .toEqual({ present: ['docs/item one.html', 'index.html', 'docs/current.html'], missing: ['docs/lost.htm'],
+      limited: false, buttons: ['docs/item one.html', 'docs/item one.html', 'index.html'] });
+});
+
+it('rejects unsafe literal references before URL normalization for the report and the clickable areas alike', () => {
+  expect(inspectLinks(['//fixture.invalid/index.html', 'https://fixture.invalid/index.html',
+    'https://elsewhere.invalid/index.html', 'https://example:example@fixture.invalid/index.html',
+    'file:///index.html', 'javascript:void(0)', '/index.html?', '/index.html#', 'item%20one.html?x=1',
+    'item%20one.html#section', 'a%23b.html', 'a%3Fb.html', 'a%2540b.html', 'a%2fb.html', '%2e%2e/index.html',
+    '../../index.html', 'a/../lost.html', '\\index.html', '/.git/index.html', 'users/other.html', 'credentials.html',
+    'secret.html', 'token.html', 'BLC1.' + 'K'.repeat(20) + '.html', 'api-key.html', 'bad%XX.html', 'item-:id.html',
+    '{{path}}.html', 'asset.svg', 'file.zip', 'a'.repeat(300) + '.html']))
+    .toEqual({ present: [], missing: [], limited: false, buttons: [] });
+});
+
+it('bounds checked links independently of the existing navigation limit', () => {
+  const paths = Array.from({ length: 64 }, (_, i) => 'lost-' + i + '.html');
+  expect(inspectLinks(paths).limited).toBe(false);
+  expect(inspectLinks([...paths, 'later.htm', '/index.html'])).toEqual({
+    present: [], missing: paths.map(path => 'docs/' + path), limited: true, buttons: ['index.html'],
+  });
+  expect(inspectLinks(Array(70).fill('/index.html')).buttons).toHaveLength(64);
+});

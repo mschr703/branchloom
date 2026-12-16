@@ -186,6 +186,19 @@ dialog.joint-sheet::backdrop { background: rgb(21 20 18 / 39%); }
 .joint-web-surface[aria-busy=true] { opacity: .65; }
 .joint-web-surface > p, .joint-web-surface .joint-diff { margin-top: 8px; }
 .joint-web-hint { padding-block: 12px; }
+.joint-page-links { margin-top: 6px; font-size: 13px; }
+.joint-page-links summary, .joint-page-links li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; line-height: 1.45;
+}
+.joint-page-links summary { min-height: 36px; padding-block: 4px; list-style: none; cursor: pointer; font-weight: 550; }
+.joint-page-links:not([open]) summary svg { transform: rotate(-90deg); }
+.joint-page-links summary span:last-child, .joint-page-links li span {
+  margin-left: auto; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.joint-page-links :is(summary,li) [data-missing=true] { color: var(--danger); }
+.joint-page-links ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.joint-page-links li { padding-block: 7px; border-top: 1px solid var(--border); }
+.joint-page-links bdi { min-width: 0; overflow-wrap: anywhere; }
 .joint-files .joint-diff-text {
   max-height: min(42dvh, 428px); overflow: auto; margin: 0 0 12px;
   font: 13px/1.65 ui-monospace, Consolas, monospace; tab-size: 2; user-select: text;
@@ -199,6 +212,7 @@ dialog.joint-sheet::backdrop { background: rgb(21 20 18 / 39%); }
 .joint-diff-text [data-kind=added] > span:nth-child(3) { color: var(--positive); }
 .joint-diff-text [data-kind=removed] > span:nth-child(3) { color: var(--danger); }
 @media (max-width: 760px) {
+  .joint-page-links summary { min-height: 44px; }
   .joint-project [role=group] button, .joint-web-title .text-button, .joint-web-navigation select { min-height: 44px; }
   .joint-web-navigation [role=group] button { min-width: 44px; }
   .joint-web-navigation { flex-basis: 100%; justify-content: space-between; }

@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import type { JointProjectFrame, JointProjectLink } from '../shared/team-joint-project';
+import { JOINT_PAGE_LINK_LIMIT, type JointProjectFrame, type JointProjectLink, type JointProjectLinkCheck } from '../shared/team-joint-project';
 import type { JointWebFiles } from './team-joint-project';
+import { webType } from './team-joint-project-base';
 
 const CSP = "default-src 'none'; script-src 'none'; connect-src 'none'; frame-src 'none'; " +
   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-same-origin; " +
   "style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'";
 const MAX_HEIGHT = 2_800;
 const MAX_IMAGE_LENGTH = 5_600_000;
+const computedStyles = ['visibility', 'pointer-events', 'opacity', 'content-visibility', 'clip-path', 'clip',
+  'filter', 'mask-image', 'overflow-x', 'overflow-y', 'color', 'font-size'];
 
 /** URL resolution is used for relative links only. Every returned name is looked up in memory. */
 export function jointWebPath(target: string, origin: string) {
@@ -34,39 +37,103 @@ function scriptShell({ strings, documents }: PageLayout) {
     !doc.layout.nodeIndex.some(i => /^(IMG|SVG|VIDEO|INPUT|BUTTON)$/i.test(strings[doc.nodes.nodeName[i]!] ?? ''));
 }
 
-/** Read layout data, never evaluate a script in the page or expose its markup to the app. */
+type Bounds = Omit<JointProjectLink, 'page'>;
+type Anchor = { href: string; box: Bounds };
+
+function intersect(bounds: number[] | undefined, clip: Bounds): Bounds | undefined {
+  if (!bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return;
+  const x = Math.max(clip.x, bounds[0]!), y = Math.max(clip.y, bounds[1]!);
+  const right = Math.min(clip.x + clip.width, bounds[0]! + bounds[2]!);
+  const bottom = Math.min(clip.y + clip.height, bounds[1]! + bounds[3]!);
+  if (right > x && bottom > y) return { x, y, width: right - x, height: bottom - y };
+}
+
+/** Check the literal reference before URL normalization can discard credentials, queries or traversal. */
+function localTarget(href: string, address: string, files: JointWebFiles) {
+  if (!href || href.length > 1024 || href.trim() !== href || /%(?:2f|5c|2e)/i.test(href)) return;
+  try {
+    const raw = decodeURIComponent(href);
+    if (!/^[\p{L}\p{N}\p{M} ._()/-]+$/u.test(raw) || raw.includes('//') || raw.split('/').includes('..')) return;
+    if (/(?:^|[/. _-])(?:password|bearer|api[-_]?key|session|token|secret)(?=[/. _-]|$)|[a-z0-9_-]{43}/i.test(raw)) return;
+    const page = jointWebPath(new URL(href, address).href, new URL(address).origin);
+    if (!page || !webType(page)?.startsWith('text/html')) return;
+    const file = files.get(page);
+    // Keep existing directory-index navigation. A directory is not evidence for a missing HTML file.
+    if (file ? !file.mime.startsWith('text/html') : !/\.html?$/i.test(raw)) return;
+    return { page, present: Boolean(file) };
+  } catch { return; }
+}
+
+/** Inspect the captured layout only. Never return an anchor label, source URL or hidden menu destination. */
 export function localPageLinks(snapshot: PageLayout, address: string, files: JointWebFiles,
-  width: number, height: number) {
+  width: number, height: number, check?: JointProjectLinkCheck) {
   const links: JointProjectLink[] = [];
   const doc = snapshot.documents[0];
   if (!doc) return links;
   const { strings } = snapshot;
   const { nodes, layout } = doc;
-  const origin = new URL(address).origin;
-  // Layout boxes can still exist for invisible menus. Do not put an active button over them.
-  const transparent = new Set(layout.nodeIndex.filter((_, i) => strings[layout.styles[i]?.[2]!] === '0'));
-  for (const [node, parent] of nodes.parentIndex.entries()) if (transparent.has(parent)) transparent.add(node);
-  for (const [i, node] of layout.nodeIndex.entries()) {
-    if (strings[nodes.nodeName[node]!] !== 'A' || transparent.has(node)) continue;
-    const style = layout.styles[i];
-    if (!style || strings[style[0]!] !== 'visible' || strings[style[1]!] === 'none') continue;
+  const current = jointWebPath(address, new URL(address).origin);
+  const viewport = { x: 0, y: 0, width, height };
+  const rows = new Map(layout.nodeIndex.map((node, i) => [node, i]));
+  const hidden = new Set<number>();
+  const clips = new Map<number, Bounds>();
+  const owners = new Map<number, Anchor>();
+  const visible = new Set<Anchor>();
+
+  // Chromium lists parents before their children. A layout box alone can be transparent, clipped
+  // by a collapsed ancestor or entirely empty. Require text or a rendered image inside the anchor.
+  for (const [node, parent] of nodes.parentIndex.entries()) {
+    if (hidden.has(parent)) { hidden.add(node); continue; }
+    const tag = strings[nodes.nodeName[node]!] ?? '';
     const attributes = nodes.attributes[node] ?? [];
-    if (attributes.some((key, index) => index % 2 === 0 && strings[key] === 'download')) continue;
+    let href = '', hasImage = false;
     for (let j = 0; j < attributes.length; j += 2) {
-      if (strings[attributes[j]!] !== 'href') continue;
-      const href = strings[attributes[j + 1]!];
-      if (!href || href.length > 1024 || href.startsWith('#')) continue;
-      let page: string | undefined;
-      try { page = jointWebPath(new URL(href, address).href, origin); } catch { continue; }
-      if (!page || !files.get(page)?.mime.startsWith('text/html') || page === jointWebPath(address, origin)) continue;
-      const bounds = layout.bounds[i];
-      if (!bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) continue;
-      const x = Math.max(0, bounds[0]!), y = Math.max(0, bounds[1]!);
-      const right = Math.min(width, bounds[0]! + bounds[2]!), bottom = Math.min(height, bounds[1]! + bounds[3]!);
-      if (right <= x || bottom <= y) continue;
-      links.push({ page, x, y, width: right - x, height: bottom - y });
-      if (links.length === 64) return links;
+      const key = strings[attributes[j]!] ?? '', value = strings[attributes[j + 1]!] ?? '';
+      if (key === 'href') href = value;
+      if ((key === 'src' || key === 'srcset') && value.trim()) hasImage = true;
+      if (/^(?:hidden|inert|download|ping|routerlink|:href|v-bind:href|@click|x-on:click|wire:click|v-on:click)$/i.test(key) ||
+        /^data-(?:href|route|router|action|link)(-|$)|^on[a-z]+$|^(?:data-)?hx-/i.test(key) ||
+        (/^aria-(hidden|disabled)$/i.test(key) && value.toLowerCase() === 'true')) hidden.add(node);
     }
+    if (hidden.has(node)) continue;
+    const row = rows.get(node);
+    const [visibility, pointer, opacity, content, clipPath, clipping, filter, mask, overflowX, overflowY, color, size] =
+      row === undefined ? [] : layout.styles[row]?.map(index => strings[index]) ?? [];
+    if (visibility === 'hidden' || visibility === 'collapse' || pointer === 'none' || opacity === '0' ||
+      content === 'hidden' || [clipPath, filter, mask].some(value => value && value !== 'none') ||
+      (clipping && clipping !== 'auto')) { hidden.add(node); continue; }
+    const clip = clips.get(parent) ?? viewport;
+    const box = row === undefined ? undefined : intersect(layout.bounds[row], clip);
+    if ([overflowX, overflowY].some(value => value && /^(hidden|clip|auto|scroll)$/.test(value))) {
+      if (!box) { hidden.add(node); continue; }
+      clips.set(node, box);
+    } else if (clip !== viewport) clips.set(node, clip);
+    let owner = owners.get(parent);
+    if (tag === 'A') {
+      if (!box || !href || visibility !== 'visible') continue;
+      owner = { href, box };
+    }
+    if (!owner) continue;
+    owners.set(node, owner);
+    if (row === undefined || !box) continue;
+    const text = strings[layout.text[row]!] ?? '';
+    if ((tag === 'IMG' && hasImage) || (text.trim() && size !== '0px' && !/^(?:transparent|rgba\(.+, 0\))$/.test(color ?? '')))
+      visible.add(owner);
+  }
+  const seen = new Set<string>();
+  let count = 0;
+  for (const anchor of visible) {
+    const target = localTarget(anchor.href, address, files);
+    if (!target) continue;
+    const { page, present } = target;
+    // Absent targets count against the report, never against the separate limit for clickable areas.
+    if (check && ++count > JOINT_PAGE_LINK_LIMIT) check.limited = true;
+    else if (check && !seen.has(page)) {
+      (present ? check.present : check.missing).push(page);
+      seen.add(page);
+    }
+    if (present && page !== current && links.length < JOINT_PAGE_LINK_LIMIT) links.push({ page, ...anchor.box });
+    if (links.length === JOINT_PAGE_LINK_LIMIT && (!check || check.limited)) break;
   }
   return links;
 }
@@ -136,15 +203,22 @@ export async function captureJointPage(files: JointWebFiles, page: string, viewp
       const full = Math.ceil(metrics.cssContentSize.height);
       if (!Number.isFinite(full) || full < 1) throw Error();
       const frameHeight = Math.min(MAX_HEIGHT, Math.max(height, full));
-      const snapshot: PageLayout = await inspector.sendCommand('DOMSnapshot.captureSnapshot',
-        { computedStyles: ['visibility', 'pointer-events', 'opacity'] });
+      const snapshot: PageLayout = await inspector.sendCommand('DOMSnapshot.captureSnapshot', { computedStyles });
       if (scriptShell(snapshot)) return { kind: 'script-shell' };
-      const links = localPageLinks(snapshot, address, files, width, frameHeight);
       const clip = { x: 0, y: 0, width, height: frameHeight, scale: 1 };
       const { data } = await inspector.sendCommand('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip });
       if (!data || data.length > MAX_IMAGE_LENGTH || contents.getURL() !== address) throw Error();
+      const clipped = full > MAX_HEIGHT || metrics.cssContentSize.width > width;
+      // CSP blocks <base href>, so relative references in such a page may have a different real target.
+      const { nodes } = snapshot.documents[0] ?? {};
+      const hasBase = nodes?.nodeName.some((index, i) => snapshot.strings[index] === 'BASE' &&
+        nodes.attributes[i]?.some((key, j) => j % 2 === 0 && snapshot.strings[key] === 'href'));
+      if (!nodes || hasBase) incomplete = true;
+      const linkCheck = incomplete || clipped ? undefined :
+        { present: [], missing: [], limited: false };
+      const links = hasBase ? [] : localPageLinks(snapshot, address, files, width, frameHeight, linkCheck);
       return { kind: 'image', image: 'data:image/png;base64,' + data, width, height: frameHeight, links,
-        clipped: full > MAX_HEIGHT || metrics.cssContentSize.width > width, incomplete };
+        clipped, incomplete, ...(linkCheck ? { linkCheck } : {}) };
     };
     return await Promise.race([render(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(Error()), 12_000);

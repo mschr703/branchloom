@@ -101,6 +101,71 @@ it('opens only on demand and binds local links, widths and the plain-text compar
   expect(api.publishTeamJointReport).not.toHaveBeenCalled();
 });
 
+const inspected = { ...frame, image: 'data:image/png;base64,Yg==',
+  links: [{ page: 'menu.html', x: 10, y: 30, width: 80, height: 30 }],
+  linkCheck: { present: ['menu.html'], missing: ['retired.html', 'other.html'], limited: false } };
+const previous = { ...frame, image: 'data:image/png;base64,YQ==',
+  linkCheck: { present: ['retired.html'], missing: ['menu.html'], limited: false } };
+
+it('shows only this page and revision below the image, comparing just the same linked targets on both sides', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, pages: [...project.pages, 'retired.html', 'other.html'],
+    current: inspected, base: previous });
+  await click(button('Projekt öffnen'));
+  const details = find('.joint-web-scroll + details.joint-page-links');
+  expect(details?.hasAttribute('open')).toBe(false);
+  expect(find('.joint-page-links summary')?.textContent).toContain('Prüfstand');
+  expect(find('.joint-page-links summary')?.textContent).toContain('1 vorhanden · 2 Ziele fehlen');
+  await click(find('.joint-page-links summary'));
+  expect(details?.hasAttribute('open')).toBe(true);
+  expect(details?.querySelector('button, a')).toBeNull();
+  expect(details?.textContent).toContain('Zielseiten wurden nicht geöffnet');
+  const rows = () => [...document.querySelectorAll('.joint-page-links li')].map(li =>
+    [li.querySelector('bdi')?.textContent, li.querySelector('span')?.textContent]);
+  // The selector includes other.html, but no visible link to that page was verified in the base.
+  expect(rows()).toEqual([['retired.html', 'Fehlt · In der Git-Basis vorhanden'], ['other.html', 'Fehlt'],
+    ['menu.html', 'Vorhanden']]);
+  expect(document.querySelectorAll('.joint-web-link')).toHaveLength(1);
+  await click(button('Git-Basis'));
+  expect(find('.joint-page-links')?.hasAttribute('open')).toBe(false);
+  expect(find('.joint-page-links summary')?.textContent).toContain('Git-Basis');
+  expect(find('.joint-page-links summary')?.textContent).toContain('1 vorhanden · 1 Ziel fehlt');
+  expect(rows()).toEqual([['menu.html', 'Fehlt · Im Prüfstand vorhanden'], ['retired.html', 'Vorhanden']]);
+  await click(button('Änderungen'));
+  expect(find('.joint-page-links')).toBeNull();
+  expect(api.previewTeamJointProject).toHaveBeenCalledOnce();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+});
+
+it('withholds partial evidence and avoids comparisons across limited, blocked or mismatched captures', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project,
+    current: { ...inspected, incomplete: true }, base: { ...previous, clipped: true } });
+  await click(button('Projekt öffnen'));
+  expect(find('.joint-web-surface')?.textContent).toContain('unvollständig');
+  expect(find('.joint-page-links')).toBeNull();
+  await click(button('Git-Basis'));
+  expect(find('.joint-web-surface')?.textContent).toContain('Ausschnitt');
+  expect(find('.joint-page-links')).toBeNull();
+  await click(button('Zum Prüfbericht'));
+  for (const base of [{ ...previous, linkCheck: { ...previous.linkCheck, limited: true } },
+    { ...previous, width: 390 }, { ...previous, incomplete: true }, { kind: 'script-shell' as const }]) {
+    api.previewTeamJointProject.mockResolvedValueOnce({ ...project, current: inspected, base });
+    await click(button('Projekt öffnen'));
+    expect(find('.joint-page-links li span')?.textContent).toBe('Fehlt');
+    await click(button('Zum Prüfbericht'));
+  }
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project,
+    current: { ...inspected, linkCheck: { ...inspected.linkCheck, limited: true } },
+    base: { ...previous, linkCheck: { present: [], missing: [], limited: false } } });
+  await click(button('Projekt öffnen'));
+  expect(find('.joint-page-links summary')?.textContent).toContain('Auswahl');
+  expect(find('.joint-page-links p')?.textContent).toContain('ersten 64');
+  await click(button('Git-Basis'));
+  expect(find('.joint-web-surface')?.textContent).toContain('Keine sichtbaren lokalen HTML-Verweise erkannt');
+});
+
 it('forgets a late image after live withdrawal and drops the open page on a pause', async () => {
   const { api, render } = await setup();
   await click(button('Projekt öffnen'));
@@ -108,16 +173,20 @@ it('forgets a late image after live withdrawal and drops the open page on a paus
   expect(find('.joint-project')).toBeNull();
   expect(button('Projekt öffnen')?.disabled).toBe(true);
   await render();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, current: inspected });
   await click(button('Projekt öffnen'));
+  expect(find('.joint-page-links')).toBeTruthy();
   let release!: (value: JointProjectPreview) => void;
   api.previewTeamJointProject.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
   await click(find('.joint-web-link'));
   expect(find('.joint-web-surface')?.getAttribute('aria-busy')).toBe('true');
+  expect(find('.joint-page-links')).toBeNull();
   api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: null,
     parts: parts.map(p => ({ ...p, generation: 2, digest: null, sharedAt: null })) });
   await step();
   expect(find('.joint-project')).toBeNull();
-  await act(async () => release({ ...project, page: 'menu.html' }));
+  await act(async () => release({ ...project, current: inspected, page: 'menu.html' }));
+  expect(document.body.textContent).not.toContain('retired.html');
   expect(find('dialog img, .joint-files, .joint-project, .joint-open')).toBeNull();
   expect(document.body.textContent).not.toContain('changed file');
 });

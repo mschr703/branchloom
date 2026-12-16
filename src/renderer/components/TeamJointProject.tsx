@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, Monitor, Smartphone } from 'lucide-react';
-import type { JointProjectDiff, JointProjectFrame, JointProjectPreview } from '../../shared/team-joint-project';
+import { JOINT_PAGE_LINK_LIMIT, type JointProjectDiff, type JointProjectFrame, type JointProjectPreview } from '../../shared/team-joint-project';
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { jointMessage } from '../../shared/team-joint-messages';
 
-type View = 'current' | 'base' | 'changes';
+const revisionLabel = { current: 'Prüfstand', base: 'Git-Basis' };
+type Revision = keyof typeof revisionLabel;
+type View = Revision | 'changes';
 type Viewport = JointProjectPreview['viewport'];
 type Navigate = (page?: string, viewport?: Viewport) => void;
 
@@ -76,15 +78,48 @@ const tips = {
   failed: 'Die Aufnahme ist fehlgeschlagen. Öffne das Projekt erneut oder prüfe die Änderungen im Dateivergleich.',
 };
 
-function ProjectImage({ frame, page, label, disabled, navigate }: {
-  frame: JointProjectFrame; page: string; label: string; disabled: boolean; navigate: (page: string) => void;
+function linkEvidence(frame: JointProjectFrame) {
+  if (frame.kind !== 'image' || !frame.image.startsWith('data:image/png;base64,') ||
+      frame.incomplete || frame.clipped) return;
+  return frame.linkCheck;
+}
+
+function PageLinks({ frame, other, revision }: { frame: JointProjectFrame; other: JointProjectFrame; revision: Revision }) {
+  const check = linkEvidence(frame);
+  if (!check) return null;
+  const { missing, present, limited } = check;
+  if (!missing.length && !present.length) return <p>Keine sichtbaren lokalen HTML-Verweise erkannt.</p>;
+  // The page selector is a union of both inventories. Only a matching link on the other side proves a change.
+  const comparison = linkEvidence(other);
+  const comparable = !limited && !comparison?.limited && frame.kind === 'image' && other.kind === 'image' &&
+    frame.width === other.width ? comparison : undefined;
+  const elsewhere = revision === 'current' ? 'In der Git-Basis vorhanden' : 'Im Prüfstand vorhanden';
+  return <details className="joint-page-links">
+    <summary>
+      <ChevronDown size={16} aria-hidden="true" />
+      <span>Seitenlinks · {revisionLabel[revision]}</span>
+      <span>{present.length} vorhanden{missing.length > 0 && <> · <strong data-missing="true">
+        {missing.length === 1 ? '1 Ziel fehlt' : `${missing.length} Ziele fehlen`}</strong></>}{limited && ' · Auswahl'}</span>
+    </summary>
+    <p>Nur sichtbare lokale HTML-Links dieser Seite. Die Zielseiten wurden nicht geöffnet.
+      {limited && ` Die Auswertung ist auf die ersten ${JOINT_PAGE_LINK_LIMIT} passenden Links begrenzt.`}</p>
+    <ul>{missing.map(target => <li key={target}>
+      <bdi>{target}</bdi>
+      <span data-missing="true">Fehlt{comparable?.present.includes(target) && ' · ' + elsewhere}</span>
+    </li>)}
+    {present.map(target => <li key={target}><bdi>{target}</bdi><span>Vorhanden</span></li>)}</ul>
+  </details>;
+}
+
+function ProjectImage({ frame, other, page, revision, disabled, navigate }: {
+  frame: JointProjectFrame; other: JointProjectFrame; page: string; revision: Revision; disabled: boolean; navigate: (page: string) => void;
 }) {
   if (frame.kind !== 'image') return <p className="joint-web-hint" role="status">{tips[frame.kind]}</p>;
   if (!frame.image.startsWith('data:image/png;base64,')) return <p role="alert">{tips.failed}</p>;
   return <>
     <div className="joint-web-scroll" tabIndex={0} role="region" aria-label={'Projektseite ' + page}>
       <div className="joint-web-page" style={{ maxWidth: frame.width }}>
-        <img src={frame.image} width={frame.width} height={frame.height} alt={label + ' von ' + page} draggable={false} />
+        <img src={frame.image} width={frame.width} height={frame.height} alt={revisionLabel[revision] + ' von ' + page} draggable={false} />
         {frame.links.map((link, index) => <button type="button" key={index} className="joint-web-link"
           disabled={disabled} aria-label={'Seite ' + link.page + ' öffnen'} title={link.page}
           style={{ left: 100 * link.x / frame.width + '%', top: 100 * link.y / frame.height + '%',
@@ -92,7 +127,8 @@ function ProjectImage({ frame, page, label, disabled, navigate }: {
           onClick={() => navigate(link.page)} />)}
       </div>
     </div>
-    {frame.incomplete && <p>Einige Inhalte sind gesperrt oder fehlen. Prüfe lokale Verweise und die geänderten Dateien.</p>}
+    {!disabled && <PageLinks key={revision} frame={frame} other={other} revision={revision} />}
+    {frame.incomplete && <p>Die Aufnahme ist unvollständig. Seitenlinks lassen sich hier nicht verlässlich prüfen.</p>}
     {frame.clipped && <p>Die Aufnahme zeigt einen Ausschnitt. Prüfe lange oder breite Seiten auch im Projekt.</p>}
   </>;
 }
@@ -141,8 +177,8 @@ export function TeamJointProject({ project, loading, load, close }: {
     {loading && <p role="status">Die Seite wird lokal geprüft und dargestellt …</p>}
     <div className="joint-web-surface" aria-busy={loading} tabIndex={-1} ref={panel}>
       {view === 'changes' || !page ? <ProjectDiff files={project.changes} />
-        : <ProjectImage key={page + viewport} frame={view === 'current' ? current : base}
-          label={view === 'current' ? 'Prüfstand' : 'Git-Basis'} page={page} disabled={loading}
+        : <ProjectImage key={page + viewport} frame={project[view]} other={view === 'current' ? base : current}
+          revision={view} page={page} disabled={loading}
           navigate={next => load(next, viewport)} />}
     </div>
     {view !== 'changes' && <p>Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.</p>}
