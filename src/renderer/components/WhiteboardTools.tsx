@@ -62,7 +62,7 @@ export function WhiteboardTools(props: ToolProps) {
         title="Zwei Elemente verbinden"><Link2 /><span>Verbinden</span></button>
         : tool('line', 'Linie zeichnen', 'Linie', <Minus />, props.onLine, !props.lineDisabled)}
       <hr />
-      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={disabled} aria-label="Elemente hinzufügen"
+      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label="Elemente hinzufügen"
         aria-expanded={open} aria-controls={paletteId} title="Alle Elemente" onClick={() => onOpenChange(!open)}><Plus /><span>Mehr</span></button>
     </div>
     {open && <div ref={palette} id={paletteId} className={'sketch-palette ' + paletteId} role="group" aria-label="Weitere Whiteboard-Elemente"

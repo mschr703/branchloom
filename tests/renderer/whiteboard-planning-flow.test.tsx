@@ -377,6 +377,22 @@ describe('Whiteboard planning surface', () => {
     const discard = async () => { await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find((item) => item.textContent?.trim() === 'Verwerfen')!.click(); }); };
     try {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      const canvas = host.querySelector<HTMLElement>('.wb-canvas .react-flow')!;
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 40, 800, 600));
+      const shortcut = (tool: string) => host.querySelector<HTMLButtonElement>(`.wb-tool-shortcut[data-tool="${tool}"]`)!;
+      await act(async () => { shortcut('checklist').click(); });
+      expect(host.querySelector<HTMLElement>('.wb-unsaved-node.wb-node-checklist')?.dataset).toMatchObject({ x: '330', y: '290', width: '340' });
+      await discard();
+      await act(async () => { shortcut('note').click(); });
+      expect(host.querySelector<HTMLElement>('.wb-unsaved-node')?.dataset).toMatchObject({ x: '389', y: '290' });
+      await discard();
+      const palette = host.querySelector<HTMLButtonElement>('.wb-tool-add')!;
+      await act(async () => { palette.click(); });
+      await act(async () => { shortcut('line').click(); });
+      expect(host.querySelector('.wb-tool-palette')).toBeNull();
+      expect(palette.disabled).toBe(true);
+      await act(async () => { shortcut('line').click(); });
+      expect(palette.disabled).toBe(false);
       await drop('.wb-tool-shortcut[aria-label="Notiz hinzufügen"]');
       expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-x')).toBe('389');
       expect(host.querySelector('.wb-unsaved-node')?.getAttribute('data-y')).toBe('310');
@@ -385,7 +401,7 @@ describe('Whiteboard planning surface', () => {
       expect(host.querySelector('.wb-unsaved-node.wb-shape-document')?.getAttribute('data-x')).toBe('389');
       await discard();
       await drop('.wb-tool-palette [data-wb-tool="checklist"]');
-      expect(host.querySelector('.wb-unsaved-node.wb-node-checklist')?.getAttribute('data-y')).toBe('310');
+      expect(host.querySelector<HTMLElement>('.wb-unsaved-node.wb-node-checklist')?.dataset).toMatchObject({ x: '330', y: '310' });
       await discard();
       await drop('.wb-tool-palette [data-wb-tool="image"]');
       expect(chooseWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ x: 350, y: 260 }));

@@ -658,7 +658,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     finally { setBusy(false); }
   }
 
-  function addNode(shape: WhiteboardNodeShape = 'card', dropPoint?: { x: number; y: number }) {
+  function addNode(shape: WhiteboardNodeShape = 'card', dropPoint?: { x: number; y: number }, width = 222) {
     const index = board.nodes.length;
     const canvas = document.querySelector('.wb-canvas .react-flow');
     const rect = canvas?.getBoundingClientRect();
@@ -667,10 +667,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const center = flowApi.current?.screenToFlowPosition(dropPoint ?? { x: (rect?.left ?? 0) + ((rect?.width ?? 0) - inspectorWidth) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2 });
     const title = '';
     const section = !dropPoint ? board.sections?.find((item) => item.id === selectedSectionId) : undefined;
-    const x = section ? section.x + 18 : center ? Math.round(center.x - 111) : (index % 3) * 260;
+    const x = section ? section.x + 18 : center ? Math.round(center.x - width / 2) : (index % 3) * 260;
     const y = section ? section.y + 64 : center ? Math.round(center.y - 50) : Math.floor(index / 3) * 180;
     setEditing('');
-    setNewNodeDraft({ ...emptyDraft(), shape, projectId, clientId: crypto.randomUUID(), title, x, y, sectionId: section?.id ?? sectionAt(x, y),
+    setNewNodeDraft({ ...emptyDraft(), shape, projectId, clientId: crypto.randomUUID(), title, x, y, sectionId: section?.id ?? sectionAt(x, y, width),
       widthText: '', heightText: '' });
     setToolPaletteOpen(false);
     discardMoveDraft(); setCanvasMode('board'); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setLineMode(false); setCardDraft(null); setSelectArea(false); setAreaReply(null); setAreaError('');
@@ -683,8 +683,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   function addChecklistNode(dropPoint?: { x: number; y: number }) {
-    addNode('note', dropPoint);
-    setNewNodeDraft((current) => current ? { ...current, title: '', contentKind: 'checklist', checklistItems: [], widthText: '340' } : null);
+    const width = 340;
+    addNode('note', dropPoint, width);
+    setNewNodeDraft((current) => current ? { ...current, title: '', contentKind: 'checklist', checklistItems: [], widthText: String(width) } : null);
   }
 
   async function chooseImage(dropPoint?: { x: number; y: number }) {
@@ -766,15 +767,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     void run(async () => { await window.studio.deleteWhiteboardSection({ projectId, id: selectedSection.id }); setSelectedSectionId(null); });
   }
 
-  function sectionAt(x: number, y: number): string | null {
-    const centerX = x + 110; const centerY = y + 50;
+  function sectionAt(x: number, y: number, width = 220): string | null {
+    const centerX = x + width / 2; const centerY = y + 50;
     return [...(board.sections ?? [])].reverse().find((item) => centerX >= item.x && centerX <= item.x + item.width && centerY >= item.y && centerY <= item.y + item.height)?.id ?? null;
   }
 
   function toggleLineMode() {
     if (busy || newNodeDraft || newEdgeDraft || freeLineDraft || !mayLeaveNode()) return;
     discardMoveDraft();
-    setCanvasMode('board'); setLineMode((value) => !value);
+    setToolPaletteOpen(false); setCanvasMode('board'); setLineMode((value) => !value);
     setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectArea(false); setCardDraft(null); setError('');
   }
 
@@ -1348,7 +1349,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>Entfernen</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>Entfernen</span></button> : edge ? <button type="button" className="is-danger" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={18} aria-hidden="true" /><span>Entfernen</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>Entfernen</span></button> : null}
         </div> : <WhiteboardTools open={toolPaletteOpen} onOpenChange={setToolPaletteOpen}
           disabled={busy || Boolean(newEdgeDraft || freeLineDraft)} dragType={shapeDragType} onShape={addNode} drawing={lineMode}
-          lineDisabled={busy || Boolean(newEdgeDraft || freeLineDraft)} onLine={toggleLineMode} onChecklist={addChecklistNode} onImage={() => void chooseImage()}>
+          lineDisabled={busy || Boolean(newEdgeDraft || freeLineDraft)} onLine={toggleLineMode} onChecklist={() => addChecklistNode()} onImage={() => void chooseImage()}>
           {(['Inhalt', 'Ablauf'] as const).map((group) => <div className="wb-tool-palette-group" key={group} role="group" aria-label={group}><small>{group}</small>
             {shapeOptions.filter((option) => option.group === group).map((option) => <button key={option.shape} data-wb-shape={option.shape} type="button" draggable={!busy && !lineMode} disabled={busy || lineMode} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, option.shape); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode(option.shape)}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" />{option.label}</button>)}
           </div>)}
