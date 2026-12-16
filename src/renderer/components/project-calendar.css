@@ -1,10 +1,17 @@
-.project-calendar { container: project-calendar / inline-size; max-width: 1500px; }
+.project-calendar.standard-page {
+  container: project-calendar / inline-size;
+  max-width: 1500px;
+  min-height: auto;
+  font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
+}
+.main-area:has(> .view-area > .project-calendar) { min-height: 0; }
 .project-calendar-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(296px, 30%, 400px); gap: 24px; align-items: start; }
 .project-calendar-month { min-width: 0; }
 .project-calendar-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
 .project-calendar-header h2 { margin: 0 0 4px; font-size: 25px; letter-spacing: -.025em; }
 .project-calendar-header p { margin: 0; color: var(--muted); font-size: 14px; }
 .project-calendar-month-controls { display: flex; align-items: center; gap: 8px; }
+.project-calendar-month-controls .secondary-button { transition: none; }
 .project-calendar-month-controls strong { min-width: 130px; text-align: center; font-size: 15px; text-transform: capitalize; }
 .project-calendar-month-controls button:focus-visible, .project-calendar-day:focus-visible, .project-calendar-event button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .project-calendar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 12px; color: var(--soft); font-size: 12px; }
@@ -47,7 +54,7 @@
 .project-calendar-event.is-run-started .project-calendar-event-mark,
 .project-calendar-event.is-run-ended .project-calendar-event-mark { background: #68789e; }
 .project-calendar-event > div { display: grid; gap: 3px; min-width: 0; }
-.project-calendar-event > div small { color: var(--muted); font-size: 11px; }
+.project-calendar-event > div small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .project-calendar-event button, .project-calendar-event strong { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .project-calendar-event strong { cursor: default; }
 .project-calendar-event button:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -62,7 +69,8 @@
   .project-calendar-header h2 { font-size: 20px; }
   .project-calendar-header p { display: none; }
   .project-calendar-month-controls { flex-wrap: wrap; }
-  .project-calendar-month-controls button, .project-calendar-agenda-scope button { min-height: 44px; }
+  .project-calendar-month-controls button, .project-calendar-agenda-scope button,
+  .project-calendar-agenda-pages button, .project-calendar-event button { min-height: 44px; min-width: 44px; }
   .project-calendar-month-controls .text-button { flex-basis: 100%; }
   .project-calendar-legend { gap: 6px 12px; }
   .project-calendar-legend small { display: none; }

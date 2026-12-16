@@ -1,7 +1,9 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
+import type { TeamMemberRunEvent } from '../main/team-workspace';
 import type { AgentPreset, Card, Session } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
 
+type CalendarCard = Pick<Card, 'id' | 'title' | 'plannedDueDate' | 'completedAt'>;
 export interface CalendarCardEvent { id: string; cardId: string; title: string; date: string; kind: 'planned' | 'completed' }
 export interface CalendarAgendaEvent {
   id: string;
@@ -18,7 +20,7 @@ export function localDateKey(value: Date): string {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 }
 
-export function cardCalendarEvents(cards: Card[]): CalendarCardEvent[] {
+export function cardCalendarEvents(cards: CalendarCard[]): CalendarCardEvent[] {
   const events: CalendarCardEvent[] = [];
   for (const card of cards) {
     if (card.plannedDueDate && validCalendarDate(card.plannedDueDate)) events.push({ id: `${card.id}:planned`, cardId: card.id, title: card.title, date: card.plannedDueDate, kind: 'planned' });
@@ -30,10 +32,9 @@ export function cardCalendarEvents(cards: Card[]): CalendarCardEvent[] {
   return events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.kind.localeCompare(b.kind));
 }
 
-/** Keep planned dates, explicit completions, and observed agent work distinct. */
-export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: AgentPreset[]): CalendarAgendaEvent[] {
+function cardAgendaEvents(cards: CalendarCard[]): CalendarAgendaEvent[] {
   const cardsById = new Map(cards.map((card) => [card.id, card]));
-  const entries: CalendarAgendaEvent[] = cardCalendarEvents(cards).map((event) => {
+  return cardCalendarEvents(cards).map((event) => {
     const completedAt = event.kind === 'completed' ? cardsById.get(event.cardId)?.completedAt : null;
     return {
       ...event,
@@ -41,6 +42,40 @@ export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: 
       detail: event.kind === 'planned' ? 'Geplanter Kartentermin' : 'Abschluss ausdrücklich markiert',
     };
   });
+}
+
+function agendaOrder(a: CalendarAgendaEvent, b: CalendarAgendaEvent) {
+  return a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title);
+}
+
+/** Reservations and requests to stop do not prove a start or a result. */
+export function teamAgendaEvents(projectId: string, cards: Array<CalendarCard & { runningSince: string | null }>,
+  reports: TeamMemberRunEvent[]): CalendarAgendaEvent[] {
+  const entries = cardAgendaEvents(cards);
+  const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+  for (const card of cards) {
+    if (!card.runningSince) continue;
+    const at = new Date(card.runningSince);
+    if (Number.isFinite(at.getTime())) entries.push({ id: `${card.id}:running`, cardId: card.id, title: card.title,
+      date: localDateKey(at), time: time.format(at), kind: 'run-started', detail: 'Agentenlauf · Start laut Teamboard' });
+  }
+  for (const report of reports) {
+    if (report.projectId !== projectId) throw new Error();
+    const detail = report.kind === 'running' ? 'Laufstart gemeldet'
+      : report.kind === 'succeeded' ? 'Erfolg gemeldet' : report.kind === 'failed' ? 'Fehler gemeldet' : null;
+    const at = new Date(report.occurredAt);
+    if (!detail || !Number.isFinite(at.getTime())) continue;
+    entries.push({ id: `team-run:${report.sequence}`, cardId: report.cardId, title: report.cardTitle,
+      date: localDateKey(at), time: time.format(at), kind: report.kind === 'running' ? 'run-started' : 'run-ended',
+      detail: `${report.actorName} · ${detail}` });
+  }
+  return entries.sort(agendaOrder);
+}
+
+/** Keep planned dates, explicit completions, and observed agent work distinct. */
+export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: AgentPreset[]): CalendarAgendaEvent[] {
+  const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const entries = cardAgendaEvents(cards);
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   for (const session of sessions) {
     const started = new Date(session.startedAt);
@@ -64,7 +99,7 @@ export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: 
       time: ended.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), kind: 'run-ended',
       ...runDetail(outcome === 'Ergebnis unbekannt' ? ' · Ergebnis unbekannt' : ` · Lauf ${outcome}`) });
   }
-  return entries.sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
+  return entries.sort(agendaOrder);
 }
 
 export function calendarMonthDays(year: number, monthIndex: number): Array<{ date: string; day: number; inMonth: boolean }> {

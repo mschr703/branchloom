@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Plus, RefreshCw } from 'lucide-react';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
@@ -88,12 +88,13 @@ function MemberName({ member, current }: { member: TeamProjectMember; current: b
   </>;
 }
 
-export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canManage, members, cards, boardObservedAt, boardTruncated, focusEvent, onOpenCard }: {
+export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canManage, members, cards, boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard }: {
   workspaceId: string; projectId: string; currentMemberId?: string; canManage: boolean;
   members: TeamProjectMember[] | null; cards: TeamCalendarCard[];
   boardObservedAt?: string | null; boardTruncated?: boolean;
   focusEvent?: { id: string; startsAt: string; token: number | string } | null;
   onOpenCard: (cardId: string) => void;
+  registerLeaveGuard?: (guard: () => boolean) => () => void;
 }) {
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -168,24 +169,32 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     };
   }, [refresh]);
 
+  // A user can edit the open form while the linked source is being checked.
+  const openConfirmedEvent = useEffectEvent((target: TeamCalendarEvent) => {
+    if (busy) return;
+    if (editing?.id === target.id && editing.revision === target.revision && hasEdits()) { showDetails(); return; }
+    if (!mayLeave()) return;
+    const start = new Date(target.startsAt);
+    setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+    setSelectedDay(eventDay(target));
+    resetEditor(target);
+    setNotice('Verknüpften Termin geöffnet.'); setError('');
+  });
   useEffect(() => {
-    if (!focusEvent) return;
+    if (!focusEvent || busy) return;
     let active = true;
     focusedSourcePending.current = true;
     const requestEpoch = ++snapshotRequestEpoch.current;
     // A cached calendar row cannot prove that the linked source still exists at this time.
-    resetEditor(null); setNotice(''); setError('');
+    if (!hasEdits()) resetEditor(null);
+    setNotice(''); setError('');
     void window.studio.teamCalendarEvents({ workspaceId, projectId }).then((current) => {
       if (!active || requestEpoch !== snapshotRequestEpoch.current) return;
       setSnapshot(current); setStale(false);
       const target = current.events.find((event) => event.id === focusEvent.id &&
         event.startsAt === focusEvent.startsAt && !event.cancelledAt);
       if (!target) { setError(STALE_FOCUS_ERROR); return; }
-      const start = new Date(target.startsAt);
-      setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
-      setSelectedDay(eventDay(target));
-      beginForm(target);
-      setNotice('Verknüpften Termin geöffnet.'); setError('');
+      openConfirmedEvent(target);
     }).catch((reason: unknown) => { if (active && requestEpoch === snapshotRequestEpoch.current) {
       if (accessLost(reason)) clearAccess();
       else setStale(true);
@@ -193,7 +202,7 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
     } }).finally(() => { if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; });
     return () => { active = false;
       if (requestEpoch === snapshotRequestEpoch.current) focusedSourcePending.current = false; };
-  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor, beginForm]);
+  }, [focusEvent?.token, focusEvent?.id, focusEvent?.startsAt, workspaceId, projectId, clearAccess, resetEditor]);
 
   const monthPrefix = localDateKey(month).slice(0, 7);
   const visible = useMemo(() => (snapshot?.events ?? []).filter((event) =>
@@ -249,6 +258,11 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
       (endInstants.length > 1 && form.endInstant !== initial.endInstant) ||
       form.participantIds.length !== initial.participantIds.length || form.participantIds.some(id => !initial.participantIds.includes(id));
   }
+  const dirty = canManage && hasEdits();
+  function mayLeave() {
+    return !busy && (!dirty || window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?'));
+  }
+  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, busy]);
   function selectDay(day: string) {
     setSelectedDay(day);
     if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
@@ -256,17 +270,14 @@ export function TeamCalendarView({ workspaceId, projectId, currentMemberId, canM
   }
   function selectEvent(event: TeamCalendarEvent) {
     if (busy) return;
-    if (hasEdits()) {
-      if (editing?.id === event.id && editing.revision === event.revision) { showDetails(); return; }
-      if (!window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?')) return;
-    }
+    if (dirty && editing?.id === event.id && editing.revision === event.revision) { showDetails(); return; }
+    if (!mayLeave()) return;
     showDetails();
     beginForm(event); setNotice(''); setError('');
   }
   function startNew() {
     if (busy) return;
-    const dirty = hasEdits();
-    if (editing && dirty && !window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?')) return;
+    if (editing && !mayLeave()) return;
     if (editing || !dirty) {
       beginForm(null, selectedDay ?? localDateKey(new Date()));
       setNotice(''); setError('');

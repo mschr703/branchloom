@@ -426,6 +426,48 @@ it('protects unsaved new appointments and edits when switching agenda entries', 
   } finally { confirm.mockRestore(); }
 });
 
+it('guards tab changes and checks the current draft once before opening a verified search result', async () => {
+  const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  let guard: (() => boolean) | undefined;
+  const registerLeaveGuard = (next: () => boolean) => {
+    guard = next;
+    return () => { if (next === guard) guard = undefined; };
+  };
+  const render = (token?: number) => act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId}
+    projectId={projectId} canManage members={[]} cards={[]} onOpenCard={vi.fn()} registerLeaveGuard={registerLeaveGuard}
+    focusEvent={token ? { id: event.id, startsAt: event.startsAt, token } : null} />); });
+  const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
+  try {
+    await render();
+    expect(guard?.()).toBe(true);
+    let respond!: (result: TeamCalendarSnapshot) => void;
+    teamCalendarEvents.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    await render(1);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), 'Unsent draft');
+      title().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => respond(snapshot));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(title().value).toBe('Unsent draft');
+    expect(guard?.()).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    teamCalendarEvents.mockResolvedValueOnce({ ...snapshot, events: [] });
+    await render(2);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(title().value).toBe('Unsent draft');
+    confirm.mockReturnValueOnce(true);
+    await render(3);
+    expect(title().value).toBe(event.title);
+    expect(guard?.()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+    await act(async () => { root!.render(null); });
+    expect(guard).toBeUndefined();
+  } finally { confirm.mockRestore(); }
+});
+
 it('links a locally hosted project calendar to its matching team calendar', async () => {
   const onOpenTeamCalendar = vi.fn();
   const hostedTeamProject = vi.fn(async () => ({ workspaceId }));

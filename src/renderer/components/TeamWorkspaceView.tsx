@@ -557,6 +557,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
   if (area === 'calendar') return <div className="standard-page team-project-calendar">
     {status}
     {selectedProject && <TeamCalendarView key={memberId} currentMemberId={memberId} {...scoped} canManage={admin && selectedProject.canManageTask}
+      registerLeaveGuard={registerLeaveGuard}
       focusEvent={calendar?.eventId && calendar.startsAt ? { id: calendar.eventId, startsAt: calendar.startsAt, token: calendar.token } : null}
       members={members} cards={board?.cards.map(({ id, title, completedAt }) => ({ id, title, completedAt })) ?? []}
       boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false} onOpenCard={openCard} />}
