@@ -6,6 +6,37 @@ import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer
 
 afterEach(() => { document.body.replaceChildren(); });
 
+it.each(['local', 'shared'])('reveals an externally selected %s destination on horizontal overflow without moving focus', async (mode) => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (activeView: 'board' | 'memory') => act(async () => {
+    const props = { activeView, onView: vi.fn() };
+    root.render(mode === 'shared' ? <SharedProjectNavigation {...props} /> : <WorkspaceNavigation {...props} decisionCount={0} />);
+  });
+  try {
+    await render('board');
+    const nav = host.querySelector('nav')!;
+    let width = 300;
+    Object.defineProperties(nav, { clientWidth: { get: () => width }, scrollWidth: { value: 540 } });
+    const board = nav.querySelector<HTMLButtonElement>('[aria-label="Board"]')!;
+    const memory = nav.querySelector<HTMLButtonElement>('[aria-label="Memory"]')!;
+    memory.scrollIntoView = vi.fn();
+    board.focus();
+    await render('memory');
+    expect(memory.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(document.activeElement).toBe(board);
+    await render('memory');
+    width = 540;
+    window.dispatchEvent(new Event('resize'));
+    expect(memory.scrollIntoView).toHaveBeenCalledTimes(1);
+    width = 300;
+    window.dispatchEvent(new Event('resize'));
+    expect(memory.scrollIntoView).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('navigates the selected shared project directly, with presence only at reported destinations', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div');

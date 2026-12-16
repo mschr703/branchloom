@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { AgentIdentity } from './AgentIdentity';
 import { Activity, ArrowUpRight, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, GitCommitHorizontal, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
@@ -96,6 +97,21 @@ export function sharedViewName(id: View, language: 'de' | 'en') {
   return id === 'activity' ? language === 'en' ? 'Activity' : 'Verlauf' : viewName(id, language);
 }
 
+function useNavigationRail(activeView: View) {
+  const rail = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const reveal = () => {
+      const nav = rail.current;
+      if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+      nav.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    };
+    reveal();
+    window.addEventListener('resize', reveal);
+    return () => window.removeEventListener('resize', reveal);
+  }, [activeView]);
+  return rail;
+}
+
 function navigationItem({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, status, teammates = [] }:
   NavigationProps & Partial<Pick<Props, 'decisionCount' | 'decisionHasMore' | 'status'>>, nameFor = viewName) {
   return ({ id, icon: Icon }: typeof views[number]) => {
@@ -127,7 +143,8 @@ const sharedGroups = secondaryGroups.map(group => ({ ...group, ids: group.ids.fi
 export function SharedProjectNavigation(props: NavigationProps) {
   const item = navigationItem(props, sharedViewName);
   const en = props.language === 'en';
-  return <nav className="side-nav" aria-label={en ? 'Shared project' : 'Gemeinsames Projekt'}>
+  const rail = useNavigationRail(props.activeView);
+  return <nav ref={rail} className="side-nav" aria-label={en ? 'Shared project' : 'Gemeinsames Projekt'}>
     <div className="nav-primary" role="group" aria-label={en ? 'Planning' : 'Planung'}>
       <span className="nav-other-title" aria-hidden="true">{en ? 'Planning' : 'Planung'}</span>
       {sharedPlanning.map(item)}
@@ -146,7 +163,8 @@ export function SharedProjectNavigation(props: NavigationProps) {
 export function WorkspaceNavigation(props: Props) {
   const { language = 'de', onView, onOpenCard, status } = props;
   const item = navigationItem(props);
-  return <><nav className="side-nav" aria-label={language === 'en' ? 'Main navigation' : 'Hauptnavigation'}>
+  const rail = useNavigationRail(props.activeView);
+  return <><nav ref={rail} className="side-nav" aria-label={language === 'en' ? 'Main navigation' : 'Hauptnavigation'}>
     <div className="nav-primary" role="group" aria-label={language === 'en' ? 'Planning' : 'Planung'}><span className="nav-other-title" aria-hidden="true">{language === 'en' ? 'Planning' : 'Planung'}</span>{primaryViews.map(item)}</div>
     <div className="nav-other" role="group" aria-label={language === 'en' ? 'More views' : 'Weitere Ansichten'}>{secondaryGroups.map((group) =>
       <div key={group.name} className="nav-other-group" role="group" aria-label={language === 'en' ? group.nameEn : group.name}>
