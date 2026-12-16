@@ -16,7 +16,7 @@ import { TeamProjectActivity } from './TeamProjectActivity';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
-import { TeamProjectDiscussion } from './TeamProjectDiscussion';
+import { TeamChatChannel } from './TeamChatChannel';
 import { DeviceTeamManager } from './DeviceTeamManager';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
@@ -629,9 +629,10 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
             }} onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
         </>}
         {memberId && <div hidden={workArea !== 'discussion'}>
-          <TeamProjectDiscussion {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
+          <TeamChatChannel {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
             canPropose={selectedProject.canProposePlan} canAskManager={owner} localOwner={Boolean(localOwner)}
-            onDeviceManager={deviceManager && !error && !rosterError ? () => setWorkArea('manager') : undefined}
+            deviceMode={deviceManager && !managerOffline ? 'inline' : undefined}
+            onDeviceManager={() => setWorkArea('manager')} onOpenCard={onOpenCard} onRecheck={refreshMembers}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?
               { cardId: focusDiscussion.topicCardId, runId: focusDiscussion.runId, token: focusDiscussion.token } : null)}

@@ -4,18 +4,21 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
-vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: () => null }));
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
 
 async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported') {
   const scope = { workspaceId: 'ws', projectId: 'game' };
   const origin = 'https://service.example.org';
-  const owner = {id: 'owner', displayName: 'Ada', role: 'owner', projectAccess: 'edit', roleRevision: 1,
+  const owner = {id: 'owner', workspaceId:scope.workspaceId, revokedAt:null, displayName: 'Ada', role: 'owner', projectAccess: 'edit', roleRevision: 1,
     canStartAgent: mode !== 'restricted', canManageTask: true, canEditDraft: true, lastCardChangeAt: null, colorRevision: 0 };
   const project = {id: 'game', name: 'Spiel', canAcceptPlan: true, canStartAgent: true, canManageTask: true, canEditDraft: true};
   const cards = ['Shop','Inventar'].map(id => ({ id, title:id, revision:1, columnId:'a', memberRun:null }));
   const desk = { ...scope, memberId:owner.id, revision:1, agentId: null, profiles:[], attempts:0, limit:5 };
   const service = {
+    listTeamProjectMessages: vi.fn().mockResolvedValue([{ id: 'm', projectId: scope.projectId, topicCardId: null,
+      mutationId: 'original', body: 'Wie planen wir den Hafen?', authorId: 'mate', authorName: 'Jo', createdAt: '2026-03-01T10:00:00Z' }]),
+    listTeamTopicMutes: vi.fn().mockResolvedValue([]), listTeamManagerReplies: vi.fn().mockResolvedValue([]),
+    pendingTeamProjectMessages: vi.fn().mockResolvedValue([]), postTeamProjectMessage: vi.fn(),
     teamWorkspace: vi.fn().mockResolvedValue({ workspaceName:'Atelier', member:owner, projects:[project] }),
     teamProjectMembers: vi.fn().mockResolvedValue([owner]),
     teamBoard: vi.fn().mockResolvedValue({observedAt:'2026-03-01T10:00:00Z',cards,columns:[],projectPauseState:'active',recentMemberRuns:[]}),
@@ -25,7 +28,7 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported') {
     teamConnections: vi.fn().mockResolvedValue([{...scope,role:'owner',memberId:owner.id,coordinatorUrl:origin+'/cloud'}]),
     supportsDeviceManager: () => mode !== 'unsupported',
     teamManagerSettings: vi.fn().mockResolvedValue({...scope,repliesSupported:mode==='server'}),
-    deviceManagerSettings: vi.fn().mockResolvedValue(desk),
+    deviceManagerSettings: vi.fn().mockResolvedValue({...desk, agentId: 'planner', profiles: [{id:'planner', name:'Lou'}]}),
     teamManagerCoordination: vi.fn().mockResolvedValue({...scope,canManage:true,canAnalyze:false,groups:[],proposals:[{
       cardIds: ['Shop','Inventar'], expectedCards: {Shop:1,Inventar:1}, agreement:'Beide Karten verwenden die Artikel-ID.',
       reason:'Gleiche Schnittstelle', source:'evidence',
@@ -79,4 +82,16 @@ it('guards an unsaved agreement during navigation and keeps its text while offli
   expect(host.querySelector('.manager-agreement')).toBeNull();
   expect(leave()).toBe(true);
   expect(service.saveTeamCoordination).not.toHaveBeenCalled();
+});
+
+it('uses the same private profile and message action inside the team tab as in the project conversation', async () => {
+  const { host, service, click } = await load('owner');
+  await click('[data-area=discussion]');
+  expect(host.querySelector('.team-discussion-manager button')?.textContent).toContain('Lou privat fragen');
+  await click('.team-manager-ask-link');
+  expect(host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe('Wie planen wir den Hafen?');
+  await click('.manager-in-chat nav button');
+  expect(host.querySelector('.manager-in-chat')).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('');
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
