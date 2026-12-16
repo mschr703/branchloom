@@ -5,7 +5,7 @@ import { makeTeamInviteCode, readTeamInviteCode } from '../../src/shared/team-in
 const secret = 'a'.repeat(43);
 
 describe('one-value team invitation', () => {
-  it.each(['https://team.example.org', 'https://62.83.156.249', 'http://127.0.0.1:4567',
+  it.each(['https://team.example.org', 'https://203.0.113.8', 'http://127.0.0.1:4567',
     'http://100.73.95.17:4567'])('round-trips an allowed coordinator origin without weakening the secret', (origin) => {
     const code = makeTeamInviteCode(origin, secret);
     expect(code).toMatch(/^BL1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
