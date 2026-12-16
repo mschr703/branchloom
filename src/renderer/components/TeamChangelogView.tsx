@@ -138,7 +138,7 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
 
   return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? 'Zeitmaschine' : 'Changelog'}>
     <div className="cl-heading">
-      <div className="cl-title"><h2>{milestones ? 'Zeitmaschine' : 'Projektverlauf'}</h2></div>
+      <div className="cl-title"><h2>{milestones ? 'Zeitmaschine' : 'Changelog'}</h2></div>
       <div className="changelog-controls"><div className="changelog-controls-primary">
         {!milestones && <label><select aria-label="Zeitraum" value={hours} onChange={event => setHours(Number(event.target.value))}>
           <option value="0">Alle Nachweise</option>

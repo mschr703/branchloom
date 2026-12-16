@@ -100,6 +100,7 @@ async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}, Vi
 
 it('reads distinct Git evidence and links only the matching source runs without a local checkout', async () => {
   const { api, onOpenCard } = await mount();
+  expect(node('h2').textContent).toBe('Changelog');
   for (const call of [api.teamBoard, api.reviewBaseHistory, api.teamManagerCoordination]) expect(call).toHaveBeenCalledWith(scope);
   expect(api.teamJointOverview).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
     memberId: 'member', groupId: 'group', revision: 7 });

@@ -517,7 +517,7 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
   </details>;
   return <section className="standard-page changelog-page" aria-label="Changelog">
     <div className="cl-heading">
-      <div className="cl-title"><h2>Projektverlauf</h2>
+      <div className="cl-title"><h2>Changelog</h2>
         {running?.length ? <span title={'Stand ' + fullTime(currentResult!.checkedAt)}>{currentResult!.agentRunTotal > currentResult!.agentRuns.length ? 'Mindestens ' : ''}{running.length} {running.length === 1 ? 'aktiver Lauf' : 'aktive Läufe'}</span> : null}
       </div>
       <div className="changelog-controls">

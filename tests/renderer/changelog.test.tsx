@@ -62,6 +62,7 @@ describe('changelog presentation', () => {
   });
   it('renders a labelled period control and refresh without fabricated commit data during loading', () => {
     const html = renderToStaticMarkup(createElement(ChangelogView, { projectId: 'synthetic' }));
+    expect(html).toContain('<h2>Changelog</h2>');
     expect(html).toContain('Projektverlauf wird gelesen');
     expect(html).toContain('Letzte 24 Stunden');
     expect(html).toContain('Projekt-HEAD + Karten-Worktrees');
